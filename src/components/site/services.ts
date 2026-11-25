@@ -220,7 +220,7 @@ export const INDUSTRIES: Industry[] = [
   ind("nonprofits", "Nonprofits and causes", "More time for the cause", "Charities, clubs, places of worship and community groups",
     [["Receipts take evenings", "They send themselves"], ["Regular gifts lapse", "Failed gifts are retried with care"], ["Events and donors are apart", "One record for both"]], ["fundraising", "events", "marketing", "customers", "books", "reports"], ["Create a campaign", "Share the page", "See your first gift"]),
   ind("events", "Event organisers", "Sell out without the chaos", "Conferences, workshops, concerts and meetups",
-    [["Fees and payouts are unclear", "You sell through your own account"], ["Queues at the door", "Scan on any phone"], ["Plans change", "Refund or transfer in a click"]], ["events", "marketing", "website", "invoices", "loyalty", "reports"], ["Publish an event", "Add tickets", "Try the door screen"]),
+    [["Sales are spread over several sites", "Every ticket and buyer in one list"], ["Queues at the door", "Scan on any phone"], ["Plans change", "Transfers and refunds are tracked for each ticket"]], ["events", "marketing", "website", "invoices", "loyalty", "reports"], ["Publish an event", "Add tickets", "Try the door screen"]),
 ];
 export const industryBySlug = (slug: string) => INDUSTRIES.find((x) => x.slug === slug) ?? null;
 
