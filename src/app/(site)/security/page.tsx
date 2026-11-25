@@ -7,7 +7,7 @@ const FACTS: [string, string][] = [
   ["Your data stays yours", "Every record belongs to one workspace and every request is checked against it. Export everything whenever you want."],
   ["People see what they need", "Roles set what each person can view and change. Sensitive changes are written to an audit log."],
   ["AI asks first", "You set how far each agent may go. Risky actions wait for a person, and text from outside is treated as untrusted."],
-  ["Payments stay with your provider", "Card details are entered with your payment provider. Amounts are always calculated on the server."],
+  ["Card details never touch us", "Customers enter their card on the payment provider's page. Amounts are always calculated on the server."],
   ["Links that expire", "Private customer links are hard to guess, stored only as a fingerprint, and can be switched off."],
   ["Keys kept locked", "Connection keys are encrypted. In production the app refuses to store them without an encryption key."],
   ["Your customers' rights", "Consent records, access and deletion requests, retention rules and an incident log are built in."],
