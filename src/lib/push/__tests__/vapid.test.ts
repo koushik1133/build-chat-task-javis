@@ -23,6 +23,10 @@ describe("VAPID keys", () => {
     expect(publicKey).not.toMatch(/[+/=]/);
   });
 
+  it("always generates a full length private key", () => {
+    for (let i = 0; i < 1500; i++) expect(fromB64url(generateVapidKeys().privateKey)).toHaveLength(32);
+  });
+
   it("rejects malformed public keys", () => {
     expect(() => parsePublicKeyBytes("AAAA")).toThrow(/65-byte/);
   });

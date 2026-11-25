@@ -9,6 +9,7 @@ import { LiquidLogo } from "@/components/landing/liquid-logo";
 import { LandingNav } from "@/components/landing/nav";
 import { Reveal, WordReveal } from "@/components/landing/reveal";
 import { Trades } from "@/components/landing/trades";
+import { SiteFooter } from "@/components/site/footer";
 import { PLANS, TRIAL_DAYS } from "@/lib/plans/catalog";
 import { createClient } from "@/lib/supabase/server";
 import "@/components/landing/landing.css";
@@ -90,6 +91,7 @@ export default async function Landing() {
               <p className="mt-4 max-w-[560px] text-lg text-[color:var(--ink-soft)]">Each page hands its work to the next. Step through an example visit and watch both sides.</p>
             </Reveal>
             <div className="mt-10"><Journey /></div>
+            <Link href="/how-it-connects" className="mt-8 inline-flex min-h-11 items-center text-base font-semibold underline underline-offset-4">See how every service connects</Link>
           </div>
         </section>
 
@@ -104,6 +106,7 @@ export default async function Landing() {
             <p className="mt-4 max-w-[560px] text-lg text-[color:var(--ink-soft)]">Pick your kind of business. You only turn on the pages you need.</p>
           </Reveal>
           <div className="mt-10"><Trades /></div>
+          <p className="mt-8 flex flex-wrap gap-x-6"><Link href="/services" className="inline-flex min-h-11 items-center text-base font-semibold underline underline-offset-4">Browse all services</Link><Link href="/for" className="inline-flex min-h-11 items-center text-base font-semibold underline underline-offset-4">See every kind of business</Link></p>
         </section>
 
         <section className="kh-wrap py-20 sm:py-24" aria-labelledby="say">
@@ -149,17 +152,7 @@ export default async function Landing() {
         </section>
       </main>
 
-      <footer className="border-t border-[color:var(--line)]">
-        <div className="kh-wrap flex flex-col gap-4 py-8 text-sm text-[color:var(--ink-soft)] sm:flex-row sm:items-center sm:justify-between">
-          <p>&copy; {new Date().getFullYear()} KernelHub</p>
-          <nav aria-label="Legal" className="flex flex-wrap gap-x-6 gap-y-2">
-            <Link href="/pricing" className="underline-offset-4 hover:underline">Pricing</Link>
-            <Link href="/privacy" className="underline-offset-4 hover:underline">Privacy policy</Link>
-            <Link href="/terms" className="underline-offset-4 hover:underline">Terms of service</Link>
-            <a href="mailto:koushik9924@gmail.com" className="underline-offset-4 hover:underline">Contact</a>
-          </nav>
-        </div>
-      </footer>
+      <SiteFooter />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd }} />
     </div>
   );
