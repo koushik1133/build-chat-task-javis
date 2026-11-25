@@ -4,6 +4,8 @@ import { UNTRUSTED_PREAMBLE, wrapUntrusted } from "@/lib/ai/untrusted";
 import { meteredComplete } from "@/lib/llm/metering";
 import { parseModelJson } from "@/lib/model-json";
 import { getAttachment } from "@/lib/attachments/store";
+import { AREA_FOR_ENTITY } from "@/lib/attachments/types";
+import type { Area } from "@/lib/auth/roles";
 import { getObject } from "@/lib/attachments/storage";
 import { getDocument } from "@/lib/documents/documents";
 import { listClauses } from "./clauses";
@@ -69,9 +71,10 @@ export function docxToText(buf: Buffer): string {
   throw new ContractError("DOCX has no document body", 415, "unsupported_file");
 }
 
-export async function attachmentText(dataId: string, attachmentId: string): Promise<string> {
+/** `canView` decides by the attachment's own area: HR files, CVs and receipts must not be readable through contract extraction. */
+export async function attachmentText(dataId: string, attachmentId: string, canView?: (area: Area) => boolean): Promise<string> {
   const a = await getAttachment(dataId, attachmentId);
-  if (!a) throw new ContractError("Attachment not found", 404, "not_found");
+  if (!a || (canView && !canView(AREA_FOR_ENTITY[a.entity_kind]))) throw new ContractError("Attachment not found", 404, "not_found");
   const obj = await getObject(a.storage_path, a.content_type);
   if (!obj) throw new ContractError("Attachment bytes are not available", 404, "not_found");
   const name = a.file_name.toLowerCase();
@@ -112,8 +115,8 @@ export async function extractTermsFromText(dataId: string, text: string): Promis
   return terms;
 }
 
-export async function extractTerms(dataId: string, input: { text?: string; attachment_id?: string }): Promise<ExtractedTerms & { source: "text" | "attachment"; chars: number }> {
-  const text = input.text?.trim() ? input.text : input.attachment_id ? await attachmentText(dataId, input.attachment_id) : "";
+export async function extractTerms(dataId: string, input: { text?: string; attachment_id?: string }, canView?: (area: Area) => boolean): Promise<ExtractedTerms & { source: "text" | "attachment"; chars: number }> {
+  const text = input.text?.trim() ? input.text : input.attachment_id ? await attachmentText(dataId, input.attachment_id, canView) : "";
   const terms = await extractTermsFromText(dataId, text);
   return { ...terms, source: input.text?.trim() ? "text" : "attachment", chars: text.length };
 }

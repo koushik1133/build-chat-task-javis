@@ -18,7 +18,7 @@ import { remindDueSoon } from "@/lib/privacy/dsr";
 import { applyRetention } from "@/lib/privacy/retention";
 import { markOverdue, sendReminders } from "@/lib/money/dunning";
 import { runDueSchedules } from "@/lib/money/recurring";
-import { businessSteps, runBusinessSweeps } from "@/lib/cron/business-sweeps";
+import { businessSteps, runBusinessSweeps, systemStateStore } from "@/lib/cron/business-sweeps";
 import { pruneVitals } from "@/lib/vitals";
 import { sendDueDigests, sendDueReportSchedules } from "@/lib/reports/digest";
 import { expireDocuments } from "@/lib/documents/documents";
@@ -244,7 +244,8 @@ async function handleTick(req: Request) {
   try { counts.invoices_overdue = (await markOverdue(200)).marked; } catch (err) { console.error("[cron/agents] overdue sweep failed:", err); }
   try { counts.invoice_reminders = (await sendReminders(100)).sent; } catch (err) { console.error("[cron/agents] reminder sweep failed:", err); }
   try { counts.recurring_invoices = (await runDueSchedules(50)).created; } catch (err) { console.error("[cron/agents] recurring sweep failed:", err); }
-  const sweeps = await runBusinessSweeps(businessSteps(Boolean(counts.hourly_ran)));
+  // Throttled steps keep their own slot (not the shared hourly one), so a step skipped for time runs next tick, not next hour.
+  const sweeps = await runBusinessSweeps(businessSteps(), { budgetMs: Math.max(5_000, Math.min(25_000, 55_000 - (Date.now() - tickStart))), store: systemStateStore });
   counts.business_ran = sweeps.ran;
   counts.business_failed = sweeps.failed;
   counts.business_skipped = sweeps.skipped;

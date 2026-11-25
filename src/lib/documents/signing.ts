@@ -12,7 +12,7 @@ import { emailText, renderEmail } from "@/lib/i18n/email";
 import { CONSENT_TEXT } from "@/lib/pdf/quote-document";
 import { uploadAttachment } from "@/lib/attachments/store";
 import type { AttachmentEntityKind } from "@/lib/attachments/types";
-import { buildDocumentPdf, buildUnsignedPdf, DocumentError, getDocument, getDocumentById, listSigners, PUBLIC_SIGNED_SUFFIX, referenceFor, servePdf, signerToDto, type SignerRow } from "./documents";
+import { buildDocumentPdf, buildUnsignedPdf, contractGate, DocumentError, getDocument, getDocumentById, listSigners, PUBLIC_SIGNED_SUFFIX, referenceFor, servePdf, signerToDto, type SignerRow } from "./documents";
 import { emailHint, type DocumentDTO, type DocumentSignerDTO, type PublicDocument } from "./types";
 
 /**
@@ -98,12 +98,16 @@ export interface SendOptions {
  * signers whose turn it is. Re-sending a `sent`/`viewed` document re-emails
  * the current signers without changing the hash.
  */
-export async function sendForSignature(dataId: string, documentId: string, opts: SendOptions = {}, actorId?: string | null): Promise<{ document: DocumentDTO; notified: Array<{ signer_id: string; email: string; url: string }> }> {
+export async function sendForSignature(dataId: string, documentId: string, opts: SendOptions = {}, actorId?: string | null, flow: { fromContract?: boolean } = {}): Promise<{ document: DocumentDTO; notified: Array<{ signer_id: string; email: string; url: string }> }> {
   const doc = await getDocument(dataId, documentId);
   if (!doc) throw new DocumentError("Document not found", 404);
   if (!["draft", "sent", "viewed"].includes(doc.status)) throw new DocumentError(`Document is ${doc.status} and cannot be sent`);
   if (doc.signers.length === 0) throw new DocumentError("Add at least one signer before sending");
   if (!doc.body_md.trim()) throw new DocumentError("Document body is empty");
+  // A contract's document only leaves through the contract, after its approval chain (and its changed-after-approval check).
+  if (doc.status === "draft" && !flow.fromContract && (await contractGate(dataId, documentId))) {
+    throw new DocumentError("This document belongs to a contract; send it from the contract once it is approved", 409);
+  }
 
   if (doc.status === "draft") {
     const sentAt = new Date().toISOString();

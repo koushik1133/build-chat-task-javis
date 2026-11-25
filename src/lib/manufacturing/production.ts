@@ -629,7 +629,14 @@ export async function releaseProductionOrder(dataId: string, id: string, opts: {
     }
   }
   if (!(await transition(dataId, id, ["draft"], "released"))) throw new MfgError("bad_state", "The order changed while releasing; reload and try again");
-  const reserved = await reserveComponents(dataId, o.id, o.location_id, opts.actorId ?? null, Boolean(opts.allowShortage));
+  let reserved: Array<{ product_id: string; qty: number }>;
+  try {
+    reserved = await reserveComponents(dataId, o.id, o.location_id, opts.actorId ?? null, Boolean(opts.allowShortage));
+  } catch (err) {
+    // Stock went elsewhere between the check and the reservation: back to draft, not released holding nothing.
+    await transition(dataId, id, ["released"], "draft").catch(() => false);
+    throw err;
+  }
   void emitEvent(dataId, { type: "production.released", entity: "production_order", entityId: o.id, data: { number: o.number, product_id: o.product_id, qty_planned: o.qty_planned, location_id: o.location_id, shortage: !availability.ok, reserved } });
   return { order: await mustGet(dataId, id), availability, reserved };
 }

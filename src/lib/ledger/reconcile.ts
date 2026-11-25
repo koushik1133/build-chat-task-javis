@@ -129,7 +129,9 @@ export async function importStatement(dataId: string, input: ImportInput): Promi
     for (const r of rows) existing.add(r.hash);
   }
   const fresh = mapped.rows.map((r, i) => ({ ...r, hash: hashes[i] })).filter((r) => !existing.has(r.hash));
-  const withBalance = [...mapped.rows].filter((r) => r.balance_minor !== null);
+  const withBalance = mapped.rows.filter((r) => r.balance_minor !== null);
+  // Newest-first exports list the closing line first; put them in time order so same-day lines sort right.
+  if (withBalance.length > 1 && withBalance[0].posted_at > withBalance[withBalance.length - 1].posted_at) withBalance.reverse();
   const closing = input.closing_minor ?? (withBalance.length ? withBalance.sort((a, b) => a.posted_at.localeCompare(b.posted_at))[withBalance.length - 1].balance_minor : null);
   const statementId = randomUUID();
   await query(
@@ -404,8 +406,12 @@ export interface ReconcileSummary {
 export async function reconcileSummary(dataId: string, statementId: string): Promise<ReconcileSummary> {
   const statement = await getStatement(dataId, statementId);
   if (!statement) throw new Error("Statement not found");
-  const lines = await listLines(dataId, { statement_id: statementId, limit: 1000 });
-  const through = lines.length ? lines[lines.length - 1].posted_at : null;
+  // Counts and the cut-off come from every line: a statement may hold more lines than one page lists.
+  const [unmatched, agg] = await Promise.all([
+    listLines(dataId, { statement_id: statementId, status: "unmatched", limit: 1000 }),
+    query<{ match_status: string; n: string; through: string | null }>(`SELECT match_status, COUNT(*) AS n, MAX(posted_at)::text AS through FROM bank_lines WHERE user_id = $1 AND statement_id = $2 GROUP BY match_status`, [dataId, statementId]),
+  ]);
+  const through = agg.reduce<string | null>((a, r) => (r.through && (!a || r.through > a) ? r.through : a), null);
   const bal = await queryOne<{ bal: string | null }>(
     `SELECT SUM(l.debit_minor - l.credit_minor) AS bal FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id AND e.user_id = l.user_id
       WHERE l.user_id = $1 AND l.account_id = $2 AND l.currency = $3 AND e.status IN ('posted', 'reversed') AND ($4::date IS NULL OR e.entry_date <= $4::date)`,
@@ -413,11 +419,11 @@ export async function reconcileSummary(dataId: string, statementId: string): Pro
   );
   const ledger = Number(bal?.bal ?? 0);
   const counts = { matched: 0, unmatched: 0, excluded: 0 };
-  for (const l of lines) counts[l.match_status] += 1;
+  for (const r of agg) if (r.match_status === "matched" || r.match_status === "unmatched" || r.match_status === "excluded") counts[r.match_status] += Number(r.n);
   const difference = statement.closing_minor === null ? null : statement.closing_minor - ledger;
   return {
     statement, statement_closing_minor: statement.closing_minor, ledger_balance_minor: ledger, difference_minor: difference, through, counts,
-    unreconciled: lines.filter((l) => l.match_status === "unmatched"), can_reconcile: counts.unmatched === 0 && (difference === null || difference === 0) && !statement.reconciled_at,
+    unreconciled: unmatched, can_reconcile: counts.unmatched === 0 && (difference === null || difference === 0) && !statement.reconciled_at,
   };
 }
 

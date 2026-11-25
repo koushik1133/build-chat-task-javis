@@ -277,10 +277,25 @@ export interface UpdateDocumentInput {
 }
 
 /** Drafts only: once sent the body is frozen (its hash is what signers agree to). */
+/** Status of the contract this document is the body of while that contract is still before signature, else null. */
+export async function contractGate(dataId: string, documentId: string): Promise<"draft" | "in_review" | "approved" | null> {
+  if (!(await tableExists("contracts"))) return null;
+  const c = await queryOne<{ status: "draft" | "in_review" | "approved" }>(
+    `SELECT status FROM contracts WHERE user_id = $1 AND document_id = $2 AND status IN ('draft', 'in_review', 'approved') ORDER BY created_at DESC LIMIT 1`,
+    [dataId, documentId]
+  );
+  return c?.status ?? null;
+}
+
 export async function updateDocument(dataId: string, id: string, patch: UpdateDocumentInput, actorId?: string | null): Promise<DocumentDTO> {
   const before = await getDocument(dataId, id);
   if (!before) throw new DocumentError("Document not found", 404);
   if (before.status !== "draft") throw new DocumentError(`Only drafts can be edited (status is ${before.status})`);
+  if (patch.body_md !== undefined || patch.merge_data !== undefined || patch.signers) {
+    // What approvers reviewed is what gets signed: merge values change the text just as much as the body does.
+    const gate = await contractGate(dataId, id);
+    if (gate === "in_review" || gate === "approved") throw new DocumentError("This document belongs to a contract that is in review or approved; reopen the contract to change it", 409);
+  }
   const sets: string[] = [];
   const values: unknown[] = [dataId, id];
   const set = (col: string, v: unknown) => {

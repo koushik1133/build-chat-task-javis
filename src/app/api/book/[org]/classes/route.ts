@@ -72,6 +72,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const body = await parseBody(req, Body, 8_192);
     if (!body.ok) return body.res;
     const d = body.data;
+    // Per address too: a public booking can spend the matching contact's prepaid credits.
+    if (!(await rateLimitAsync(`book-classes-email:${org.dataId}:${d.email.toLowerCase()}`, 10, 3_600_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "3600" } });
     const evidence = { ip: clientIp(req), ua: req.headers.get("user-agent"), text_version: "booking:classes" };
     try {
       const booked = await bookSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, source: "public" });

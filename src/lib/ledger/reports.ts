@@ -181,10 +181,10 @@ function addTo(map: Map<string, number>, currency: string, amount: number): void
 
 /**
  * Sub-ledger tie-outs, per document currency:
- *   receivables  ledger A/R  vs  open invoices (total − net paid) − issued credit notes
+ *   receivables  ledger A/R  vs  open invoices (total − net paid; voided ones only what was paid) − issued credit notes
  *   payables     ledger A/P  vs  open supplier bills (total − paid)
  *   tax          tax payable credited in the window  vs  tax on the invoices and credit notes the
- *                tax compliance reports select for the same window (issued, non-void, by issue date)
+ *                tax compliance reports select for the same window (issued, non-void, by issue date) plus till sales net of till refunds
  * Documents dated before the books' start date are only in the sub-ledger; the notes say so.
  */
 export async function getTieOut(dataId: string, range: { from: string; to: string }): Promise<TieOut> {
@@ -200,7 +200,7 @@ export async function getTieOut(dataId: string, range: { from: string; to: strin
   const arSub = new Map<string, number>();
   const taxSub = new Map<string, number>();
   const inv = await query<{ currency: string; open: string }>(
-    `SELECT currency, SUM(total_minor - COALESCE(paid_minor, 0)) AS open FROM invoices WHERE user_id = $1 AND status NOT IN ('draft', 'void') GROUP BY currency`,
+    `SELECT currency, SUM((CASE WHEN status = 'void' THEN 0 ELSE total_minor END) - COALESCE(paid_minor, 0)) AS open FROM invoices WHERE user_id = $1 AND status <> 'draft' GROUP BY currency`,
     [dataId]
   );
   for (const r of inv) addTo(arSub, r.currency, Number(r.open));
@@ -219,6 +219,19 @@ export async function getTieOut(dataId: string, range: { from: string; to: strin
       [dataId, range.from, range.to]
     );
     for (const r of cnTax) addTo(taxSub, r.currency, -Number(r.tax));
+  }
+  if (await tableExists("pos_sales")) {
+    // Till sales have no invoice: their tax is owed all the same.
+    const pos = await query<{ currency: string; tax: string }>(
+      `SELECT currency, SUM(tax_minor) AS tax FROM pos_sales WHERE user_id = $1 AND status IN ('completed', 'refunded', 'partially_refunded') AND completed_at >= $2::date AND completed_at < ($3::date + 1) GROUP BY currency`,
+      [dataId, range.from, range.to]
+    );
+    for (const r of pos) addTo(taxSub, r.currency, Number(r.tax));
+    const back = await query<{ currency: string; tax: string }>(
+      `SELECT s.currency, SUM(r.tax_minor) AS tax FROM pos_refunds r JOIN pos_sales s ON s.id = r.sale_id AND s.user_id = r.user_id WHERE r.user_id = $1 AND r.created_at >= $2::date AND r.created_at < ($3::date + 1) GROUP BY s.currency`,
+      [dataId, range.from, range.to]
+    );
+    for (const r of back) addTo(taxSub, r.currency, -Number(r.tax));
   }
   const apSub = new Map<string, number>();
   if (await tableExists("supplier_bills")) {

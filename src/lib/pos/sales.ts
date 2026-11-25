@@ -7,6 +7,8 @@ import { recordAudit } from "@/lib/audit";
 import { adjustStock, isInsufficientStock, resolveLocation } from "@/lib/inventory/stock";
 import { getProductsByIds, type ProductDTO } from "@/lib/inventory/products";
 import { getLocation } from "@/lib/inventory/locations";
+import { ledgerHints } from "@/lib/manufacturing/ledger-hooks";
+import { consumeLots } from "@/lib/manufacturing/lots";
 import { listTaxRates } from "@/lib/money/tax-rates";
 import { getBillingSettings } from "@/lib/money/settings";
 import type { LineItem } from "@/lib/money/items";
@@ -52,6 +54,8 @@ export interface SaleLine extends PricedLine {
   stock_consumed: number;
   location_id: string | null;
   refunded_qty: number;
+  /** Kit lines: the component units taken out of stock for the whole line (the kit itself holds no stock). */
+  kit?: Array<{ product_id: string; qty: number }>;
 }
 
 export interface SaleDiscounts {
@@ -187,6 +191,9 @@ export function parseSaleLines(raw: string | null | undefined): SaleLine[] {
       stock_consumed: Number(x.stock_consumed ?? 0),
       location_id: typeof x.location_id === "string" ? x.location_id : null,
       refunded_qty: Number(x.refunded_qty ?? 0),
+      ...(Array.isArray(x.kit)
+        ? { kit: x.kit.filter((k): k is { product_id: string; qty: number } => Boolean(k) && typeof k === "object" && typeof (k as { product_id?: unknown }).product_id === "string" && Number((k as { qty?: unknown }).qty) > 0) }
+        : {}),
     }));
 }
 
@@ -608,7 +615,11 @@ export interface CompleteResult {
 export async function completeSale(dataId: string, actor: PosActor, input: CompleteSaleInput): Promise<CompleteResult> {
   // 1. Idempotency: a uuid that already produced a sale returns it untouched.
   const prior = await queryOne<SaleRow>(`SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND client_uuid = $2`, [dataId, input.client_uuid]);
-  if (prior && prior.status === "processing") throw new PosError(409, "in_progress", "This sale is still being completed. Try again in a moment.");
+  if (prior && prior.status === "processing") {
+    // The request that claimed it died: undo what it did and ring the sale up again.
+    if (await recoverStaleSale(dataId, prior.id)) return completeSale(dataId, actor, input);
+    throw new PosError(409, "in_progress", "This sale is still being completed. Try again in a moment.");
+  }
   if (prior && prior.status !== "parked") {
     const sale = await getSale(dataId, prior.id);
     if (!sale) throw new Error("Sale vanished");
@@ -688,22 +699,42 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
     // 5. Stock at the register's location. Conditional updates; the oversell policy decides what a shortage means.
     const loc = await resolveLocation(dataId, register.location_id);
     const lines: SaleLine[] = totals.lines.map((l) => ({ ...l, stock_consumed: 0, location_id: loc, refunded_qty: 0 }));
+    const lotPicks: Array<{ product_id: string; qty: number }> = [];
+    const stockItems = lines.filter((l) => l.product_id).map((l) => ({ product_id: l.product_id, qty: l.qty }));
+    const hints = await ledgerHints(dataId, stockItems);
+    const hasKits = hints.items !== stockItems;
     for (const line of lines) {
       const p = line.product_id ? products.get(line.product_id) : null;
-      if (!p || !p.track_stock) continue;
-      const take = async (qty: number): Promise<void> => {
-        await adjustStock(dataId, p.id, { kind: "consume", qty, ref_kind: "pos_sale", ref_id: saleId, note: "POS sale", location_id: loc }, actor.userId);
-        line.stock_consumed += qty;
-        undo.push(() => adjustStock(dataId, p.id, { kind: "receive", qty, ref_kind: "pos_sale", ref_id: saleId, note: "POS sale rolled back", location_id: loc }, actor.userId));
-      };
-      try {
-        await take(line.qty);
-      } catch (err) {
-        if (!isInsufficientStock(err)) throw err;
-        if (register.settings.oversell === "block") throw new PosError(409, "insufficient_stock", `Only ${Math.max(0, err.available)} of "${p.name}" left at this location`, { product_id: p.id, available: Math.max(0, err.available) });
-        // Oversell allowed: take what the shelf has; the shortfall stays visible on the line (qty − stock_consumed).
-        const have = Math.min(line.qty, Math.max(0, Math.trunc(err.available)));
-        if (have > 0) await take(have).catch((e) => { if (!isInsufficientStock(e)) throw e; });
+      if (!p) continue;
+      // A kit is sold as its components (same rule as invoices and the shop); everything else is the product itself.
+      const parts = hasKits ? (await ledgerHints(dataId, [{ product_id: p.id, qty: line.qty }])).items : [];
+      const isKit = parts.length > 0 && (parts.length > 1 || parts[0].product_id !== p.id);
+      const wanted = new Map<string, number>();
+      if (isKit) for (const part of parts) if (part.product_id) wanted.set(part.product_id, (wanted.get(part.product_id) ?? 0) + part.qty);
+      const componentInfo = isKit ? await getProductsByIds(dataId, [...wanted.keys()]) : null;
+      const targets = isKit
+        ? [...wanted].map(([id, qty]) => ({ product: componentInfo?.get(id) ?? null, qty: Math.ceil(qty - 1e-9) }))
+        : [{ product: p as ProductDTO | null, qty: line.qty }];
+      if (isKit) line.kit = [];
+      for (const t of targets) {
+        const target = t.product;
+        if (!target || !target.track_stock || t.qty <= 0) continue;
+        const take = async (qty: number): Promise<void> => {
+          await adjustStock(dataId, target.id, { kind: "consume", qty, ref_kind: "pos_sale", ref_id: saleId, note: isKit ? `POS sale (${p.name})` : "POS sale", location_id: loc }, actor.userId);
+          if (isKit) line.kit?.push({ product_id: target.id, qty });
+          else line.stock_consumed += qty;
+          if (hints.lotTracked.has(target.id)) lotPicks.push({ product_id: target.id, qty });
+          undo.push(() => adjustStock(dataId, target.id, { kind: "receive", qty, ref_kind: "pos_sale", ref_id: saleId, note: "POS sale rolled back", location_id: loc }, actor.userId));
+        };
+        try {
+          await take(t.qty);
+        } catch (err) {
+          if (!isInsufficientStock(err)) throw err;
+          if (register.settings.oversell === "block") throw new PosError(409, "insufficient_stock", `Only ${Math.max(0, err.available)} of "${target.name}" left at this location`, { product_id: target.id, available: Math.max(0, err.available) });
+          // Oversell allowed: take what the shelf has; the shortfall stays visible on the line (qty − stock_consumed).
+          const have = Math.min(t.qty, Math.max(0, Math.trunc(err.available)));
+          if (have > 0) await take(have).catch((e) => { if (!isInsufficientStock(e)) throw e; });
+        }
       }
     }
 
@@ -736,7 +767,8 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
       await eng.commitDiscounts(dataId, discount, { kind: "order", id: order.id }, contact?.id ?? null);
     }
 
-    // 8. Tenders.
+    // 8. Tenders. The gift card ref is per attempt: a parked sale retried after a rollback must debit the card again.
+    const attempt = randomUUID();
     const paymentRows: Array<{ id: string; p: SettledPayment; provider: string | null; ref: string | null }> = [];
     for (const [i, p] of settled.payments.entries()) {
       let provider: string | null = null;
@@ -752,8 +784,8 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
         const g = giftTenders.find((x) => x.payment === p);
         if (!g) throw new Error("Gift card tender lost");
         const gc = await import("@/lib/engagement/giftcards");
-        const res = await gc.redeemGiftCard(dataId, g.cardId, p.amount_minor, { refKind: "pos_sale", refId: `${saleId}:${g.cardId}` });
-        undo.push(() => gc.refundToGiftCard(dataId, g.cardId, res.applied, { refKind: "pos_sale_rollback", refId: `${saleId}:${g.cardId}` }));
+        const res = await gc.redeemGiftCard(dataId, g.cardId, p.amount_minor, { refKind: "pos_sale", refId: `${saleId}:${g.cardId}:${attempt}` });
+        undo.push(() => gc.refundToGiftCard(dataId, g.cardId, res.applied, { refKind: "pos_sale_rollback", refId: `${saleId}:${g.cardId}:${attempt}` }));
         if (res.applied !== p.amount_minor) throw new PosError(409, "gift_card_balance", "The gift card balance changed. Check the balance and try again.");
         provider = "gift_card";
         ref = g.cardId;
@@ -789,7 +821,8 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
     );
     if (done.length === 0) throw new Error("Sale was changed while completing");
 
-    // 10. After the fact (never fails the sale): loyalty earn, events, audit.
+    // 10. After the fact (never fails the sale): lot picks (FEFO), loyalty earn, events, audit.
+    for (const l of lotPicks) await consumeLots(dataId, l.product_id, loc, l.qty, { kind: "pos_sale", id: saleId }).catch((err) => console.error(`[pos] lot pick failed for ${l.product_id}:`, err));
     let earned = 0;
     if (contact && totals.net_minor > 0 && (await tableExists("loyalty_accounts"))) {
       try {
@@ -815,6 +848,42 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
   const sale = await getSale(dataId, saleId);
   if (!sale) throw new Error("Sale vanished after completion");
   return { sale, duplicate: false };
+}
+
+/**
+ * A sale left in `processing` by a request that died (crash, platform timeout):
+ * after ten minutes whoever trips over it gives back the stock, gift card
+ * balances, vouchers and points it took, and removes it (a parked sale goes
+ * back to parked). Without this the uuid could never be replayed and the
+ * session could never be closed. Claimed, so one caller does it.
+ */
+export async function recoverStaleSale(dataId: string, saleId: string): Promise<boolean> {
+  const claimed = await withRetry(() =>
+    query<{ cart: string | null }>(`UPDATE pos_sales SET updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'processing' AND updated_at < NOW() - INTERVAL '10 minutes' RETURNING cart`, [saleId, dataId])
+  );
+  if (claimed.length === 0) return false;
+  const moves = await query<{ product_id: string; location_id: string | null; net: string | number }>(
+    `SELECT product_id, location_id, SUM(CASE WHEN kind = 'consume' THEN qty WHEN kind = 'receive' THEN -qty ELSE 0 END) AS net
+       FROM stock_movements WHERE user_id = $1 AND ref_kind = 'pos_sale' AND ref_id = $2 GROUP BY product_id, location_id`,
+    [dataId, saleId]
+  );
+  for (const m of moves) {
+    if (Number(m.net) > 0) await adjustStock(dataId, m.product_id, { kind: "receive", qty: Number(m.net), ref_kind: "pos_sale", ref_id: saleId, note: "Interrupted POS sale rolled back", location_id: m.location_id }, null);
+  }
+  const orders = await query<{ id: string; contact_id: string | null }>(`SELECT id, contact_id FROM orders WHERE user_id = $1 AND channel = 'pos' AND payment_ref = $2`, [dataId, `pos:${saleId}`]);
+  for (const o of orders) {
+    await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, o.id, o.contact_id)).catch(() => undefined);
+    await query(`DELETE FROM orders WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [o.id, dataId]);
+  }
+  const cards = await query<{ gift_card_id: string; amount_minor: string | number; ref_id: string }>(`SELECT gift_card_id, amount_minor, ref_id FROM gift_card_ledger WHERE user_id = $1 AND kind = 'redeem' AND ref_kind = 'pos_sale' AND ref_id LIKE $2`, [dataId, `${saleId}:%`]).catch(() => []);
+  for (const c of cards) {
+    const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
+    await refundToGiftCard(dataId, c.gift_card_id, Math.abs(Number(c.amount_minor)), { refKind: "pos_sale_rollback", refId: c.ref_id });
+  }
+  await query(`DELETE FROM pos_payments WHERE user_id = $1 AND sale_id = $2`, [dataId, saleId]);
+  if (claimed[0].cart) await query(`UPDATE pos_sales SET status = 'parked', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'processing'`, [saleId, dataId]);
+  else await query(`DELETE FROM pos_sales WHERE id = $1 AND user_id = $2 AND status = 'processing'`, [saleId, dataId]);
+  return true;
 }
 
 /** The sale another request created for this uuid (lost race or replay). */
@@ -879,6 +948,9 @@ export async function voidSale(dataId: string, actor: PosActor, id: string, inpu
   if (claimed.length === 0) throw new PosError(409, "conflict", "This sale changed. Reload and try again.");
 
   for (const line of sale.items) {
+    for (const k of line.kit ?? []) {
+      await adjustStock(dataId, k.product_id, { kind: "receive", qty: k.qty, ref_kind: "pos_sale", ref_id: id, note: `POS sale ${sale.number ?? ""} voided`, location_id: line.location_id }, actor.userId).catch((err) => console.error(`[pos] void restock failed for ${id}:`, err));
+    }
     if (!line.product_id || line.stock_consumed <= 0) continue;
     await adjustStock(dataId, line.product_id, { kind: "receive", qty: line.stock_consumed, ref_kind: "pos_sale", ref_id: id, note: `POS sale ${sale.number ?? ""} voided`, location_id: line.location_id }, actor.userId).catch((err) => console.error(`[pos] void restock failed for ${id}:`, err));
   }
@@ -934,7 +1006,8 @@ export async function refundSale(dataId: string, actor: PosActor, id: string, in
   const register = await getRegister(dataId, sale.register_id);
   const staff = await staffFromToken(dataId, input.staff_token);
   let approvedBy: string | null = null;
-  if (amount > (register?.settings.void_approval_minor ?? 0)) {
+  // Judged on everything refunded from this sale so far, so a large refund cannot be split into small unapproved ones.
+  if (amount > 0 && sale.refunded_minor + amount > (register?.settings.void_approval_minor ?? 0)) {
     try {
       approvedBy = (await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, input.approval)).by;
     } catch (err) {
@@ -984,7 +1057,20 @@ export async function refundSale(dataId: string, actor: PosActor, id: string, in
   for (const part of parts) {
     const line = sale.items[part.line];
     let restocked = 0;
-    if (input.restock && line.product_id) {
+    if (input.restock && line.kit?.length) {
+      for (const k of line.kit) {
+        // Share of the component units these kits used; the last kits of the line take the remainder.
+        const share = (n: number): number => Math.floor((k.qty * Math.min(n, line.qty)) / line.qty);
+        const qty = share(line.refunded_qty + part.qty) - share(line.refunded_qty);
+        if (qty <= 0) continue;
+        try {
+          await adjustStock(dataId, k.product_id, { kind: "receive", qty, ref_kind: "pos_refund", ref_id: refundId, note: `POS refund ${sale.number ?? ""}`, location_id: line.location_id }, actor.userId);
+          restocked = part.qty;
+        } catch (err) {
+          console.error(`[pos] refund restock failed for ${id}:`, err);
+        }
+      }
+    } else if (input.restock && line.product_id) {
       // Only units that actually left stock can come back (an allowed oversell consumed fewer than were sold).
       const alreadyBack = Math.min(line.refunded_qty, line.stock_consumed);
       const qty = Math.max(0, Math.min(part.qty, line.stock_consumed - alreadyBack));

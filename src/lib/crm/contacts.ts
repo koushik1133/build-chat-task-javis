@@ -1,5 +1,6 @@
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
+import { parseContactLanguage } from "@/lib/crm/contact-language";
 import { likeContains } from "@/lib/like";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 
@@ -22,6 +23,7 @@ export interface ContactRow {
   lifecycle: string;
   notes: string | null;
   last_contact: string | null;
+  language?: string | null;
   deal_value: string | number | null;
   created_at: string;
   updated_at: string;
@@ -40,11 +42,13 @@ export interface ContactDTO {
   deal_value: number;
   domain: string;
   last_contact: string | null;
+  /** Preferred language (locale code); null = workspace default. */
+  language: string | null;
   created_at: string;
   updated_at: string;
 }
 
-const COLS = "id, user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, last_contact, deal_value, created_at, updated_at";
+const COLS = "id, user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, last_contact, language, deal_value, created_at, updated_at";
 
 function parseTags(raw: string | null): string[] {
   if (!raw) return [];
@@ -70,6 +74,7 @@ export function toContactDTO(r: ContactRow): ContactDTO {
     deal_value: Number(r.deal_value ?? 0),
     domain: r.domain,
     last_contact: r.last_contact,
+    language: r.language ?? null,
     created_at: r.created_at,
     updated_at: r.updated_at,
   };
@@ -121,12 +126,13 @@ export interface ContactInput {
   notes?: string | null;
   deal_value?: number;
   domain?: string;
+  language?: string | null;
 }
 
 export async function createContact(dataId: string, input: ContactInput): Promise<ContactDTO> {
   const row = await queryOne<ContactRow>(
-    `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${COLS}`,
+    `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value, language)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${COLS}`,
     [
       dataId,
       input.domain ?? "general",
@@ -139,6 +145,7 @@ export async function createContact(dataId: string, input: ContactInput): Promis
       input.lifecycle ?? "lead",
       input.notes ?? null,
       input.deal_value ?? 0,
+      parseContactLanguage(input.language),
     ]
   );
   if (!row) throw new Error("Insert returned no row");
@@ -165,6 +172,7 @@ export async function updateContact(dataId: string, id: string, patch: Partial<C
   if (patch.notes !== undefined) push("notes", patch.notes);
   if (patch.deal_value !== undefined) push("deal_value", patch.deal_value);
   if (patch.domain !== undefined) push("domain", patch.domain);
+  if (patch.language !== undefined) push("language", parseContactLanguage(patch.language));
   const row = await queryOne<ContactRow>(`UPDATE crm_contacts SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2 RETURNING ${COLS}`, params);
   if (!row) throw new Error("Contact not found");
   if (patch.lifecycle !== undefined && patch.lifecycle !== existing.lifecycle) {

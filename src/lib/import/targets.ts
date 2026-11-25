@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { query } from "@/lib/dsql";
+import { parseContactLanguage } from "@/lib/crm/contact-language";
 import type { Area } from "@/lib/auth/roles";
 
 /**
@@ -93,6 +94,7 @@ const contacts: ImportTarget = {
     { key: "tags", label: "Tags", type: "tags", synonyms: ["tags", "labels", "categories", "segments"] },
     { key: "deal_value", label: "Deal value", type: "money", synonyms: ["deal value", "value", "amount", "deal", "revenue", "deal size"] },
     { key: "last_contact", label: "Last contacted", type: "datetime", synonyms: ["last contact", "last contacted", "last touch", "last activity"] },
+    { key: "language", label: "Language", type: "string", synonyms: ["language", "lang", "locale", "preferred language"], description: "Code (fr, pt-BR) or name (French, Français). Unknown languages are left blank." },
     { key: "notes", label: "Notes", type: "string", synonyms: ["notes", "note", "comments", "description", "remarks"] },
   ],
   async existingKeys(dataId) {
@@ -105,7 +107,7 @@ const contacts: ImportTarget = {
   async insert(dataId, rows) {
     await insertRows(
       "crm_contacts",
-      ["user_id", "domain", "full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact"],
+      ["user_id", "domain", "full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "language"],
       rows.map((r) => [
         dataId,
         "general",
@@ -120,6 +122,7 @@ const contacts: ImportTarget = {
         // crm_contacts.deal_value is NUMERIC(12,2) in major units.
         n(r.deal_value) !== null ? (n(r.deal_value) as number) / 100 : 0,
         s(r.last_contact),
+        parseContactLanguage(r.language),
       ])
     );
   },

@@ -393,9 +393,14 @@ export const en = {
   "books.acct.exp_meals": "Meals and entertainment",
   "books.acct.exp_fees": "Bank and service fees",
   "books.acct.payroll_expense": "Wages and salaries",
+  "books.acct.accumulated_depreciation": "Accumulated depreciation",
+  "books.acct.exp_depreciation": "Depreciation",
   "books.acct.promotions": "Promotions and loyalty",
   "books.acct.fx_gain_loss": "Foreign exchange gain/loss",
   "books.acct.rounding": "Rounding",
+  "crm.contactLanguage": "Language",
+  "crm.contactLanguageDefault": "Workspace default",
+  "crm.contactLanguageHint": "Used for the emails, texts and public pages this contact receives.",
 } as const;
 
 export type MessageKey = keyof typeof en;

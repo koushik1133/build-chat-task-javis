@@ -11,7 +11,7 @@ import { completeDonation, createDonationRow, failDonation } from "./donations";
 import { matchOrCreateDonor } from "./donors";
 import { activePageId, leaderboard, toPublicPage, type PublicPageDTO } from "./pages";
 import { RECURRING_INTERVALS, TRIBUTE_KINDS, isUkPostcode, type Progress, type RecurringInterval } from "./pure";
-import { chargeGiftNow, createRecurringGift, manageUrl } from "./recurring";
+import { chargeGiftNow, createRecurringGift, manageUrl, recurringIdFor } from "./recurring";
 import { getFundSettings } from "./settings";
 
 /** Public giving pages: campaign list, campaign detail and the donate flow. */
@@ -232,12 +232,17 @@ export async function donate(dataId: string, orgSlug: string, c: CampaignDTO, in
   }
 
   // Regular gift: dedupe a replayed submit by the key kept in the schedule's template.
+  const interval = input.recurring;
+  const replayOf = async (giftId: string): Promise<DonateResult> => {
+    const first = await queryOne<{ id: string; status: string; amount_minor: string; fee_minor: string; total_minor: string; error: string | null }>(`SELECT id, status, amount_minor, fee_minor, total_minor, error FROM fund_donations WHERE user_id = $1 AND recurring_gift_id = $2 ORDER BY created_at ASC LIMIT 1`, [dataId, giftId]);
+    return { status: first?.status === "succeeded" ? "succeeded" : "failed", donation_id: first?.id ?? null, recurring_gift_id: giftId, amount_minor: Number(first?.amount_minor ?? input.amount_minor), fee_minor: Number(first?.fee_minor ?? 0), total_minor: Number(first?.total_minor ?? input.amount_minor), currency: c.currency, recurring: interval, error: first?.error ?? null };
+  };
   const dup = await queryOne<{ id: string }>(`SELECT id FROM fund_recurring_gifts WHERE user_id = $1 AND contact_id = $2 AND donation_template LIKE $3 LIMIT 1`, [dataId, contact.id, likeContains(`"web_key":"${key}"`)]);
-  if (dup) {
-    const first = await queryOne<{ id: string; status: string; amount_minor: string; fee_minor: string; total_minor: string; error: string | null }>(`SELECT id, status, amount_minor, fee_minor, total_minor, error FROM fund_donations WHERE user_id = $1 AND recurring_gift_id = $2 ORDER BY created_at ASC LIMIT 1`, [dataId, dup.id]);
-    return { status: first?.status === "succeeded" ? "succeeded" : "failed", donation_id: first?.id ?? null, recurring_gift_id: dup.id, amount_minor: Number(first?.amount_minor ?? input.amount_minor), fee_minor: Number(first?.fee_minor ?? 0), total_minor: Number(first?.total_minor ?? input.amount_minor), currency: c.currency, recurring: input.recurring, error: first?.error ?? null };
-  }
-  const { gift, manageToken } = await createRecurringGift(dataId, {
+  if (dup) return replayOf(dup.id);
+  // The id is derived from the key, so two submits racing past the check above still create one schedule.
+  const giftId = recurringIdFor(dataId, contact.id, key);
+  const created = await createRecurringGift(dataId, {
+    id: giftId,
     contactId: contact.id,
     campaignId: c.id,
     fundId,
@@ -252,6 +257,8 @@ export async function donate(dataId: string, orgSlug: string, c: CampaignDTO, in
     template: { donor_name: name, donor_email: input.donor.email, anonymous: Boolean(input.anonymous), gift_aid: giftAid, donor_tax_id: input.donor_tax_id ?? null, web_key: key },
     startAt: now,
   });
+  if (!created) return replayOf(giftId);
+  const { gift, manageToken } = created;
   const outcome = await chargeGiftNow(dataId, gift.id, now, { manageUrl: manageUrl(orgSlug, manageToken), tribute, message: input.message ?? null, first: true });
   const d = outcome.outcome === "skipped" ? null : outcome.donation;
   const error = outcome.outcome === "retry" || outcome.outcome === "failed" ? outcome.error : outcome.outcome === "skipped" ? "not_charged" : null;

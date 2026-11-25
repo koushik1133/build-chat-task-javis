@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { Loader2, Mail } from "lucide-react";
+import { useLocale, useT } from "@/components/i18n/provider";
+import { LocalizedError, localizedMessage, publicErrorText } from "@/components/i18n/public-error";
+import { majorToMinor } from "@/lib/i18n/format";
 import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
@@ -9,6 +12,8 @@ import { Input, Textarea } from "@/components/ui/input";
 
 /** "Fundraise for this campaign": creates a pending page and emails the owner a confirmation link. */
 export function StartPageForm({ org, campaign, currency }: { org: string; campaign: string; currency: string }) {
+  const t = useT();
+  const locale = useLocale();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -27,17 +32,15 @@ export function StartPageForm({ org, campaign, currency }: { org: string; campai
       const res = await fetch(`/api/give/${encodeURIComponent(org)}/${encodeURIComponent(campaign)}/pages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ owner: { name: name.trim(), email: email.trim() }, title: title.trim(), goal_minor: Math.round((Number(goal) || 0) * 100), story_md: story.trim() || null }),
+        body: JSON.stringify({ owner: { name: name.trim(), email: email.trim() }, title: title.trim(), goal_minor: majorToMinor(Number(goal) || 0, currency), story_md: story.trim() || null }),
       });
-      const data = (await res.json().catch(() => null)) as { error?: string; detail?: string } | null;
+      const data = (await res.json().catch(() => null)) as { error?: string; detail?: unknown } | null;
       if (!res.ok) {
-        if (data?.error === "rate_limited") throw new Error("Too many attempts. Please try again later.");
-        if (data?.error === "invalid_body") throw new Error("Please check the details: the title needs 3+ characters and the goal at least 1.");
-        throw new Error(data?.detail ?? "Could not start your page.");
+        throw new LocalizedError(publicErrorText(t, locale, res.status, data, { invalid_body: "public.give.start.invalid" }, "public.give.start.failed"));
       }
       setSent(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not start your page.");
+      setError(localizedMessage(err, t("public.give.start.failed")));
     } finally {
       setBusy(false);
     }
@@ -47,26 +50,26 @@ export function StartPageForm({ org, campaign, currency }: { org: string; campai
     return (
       <div className="rounded-lg border border-border p-4 text-sm" role="status">
         <Mail className="mb-2 h-5 w-5 text-emerald-600" aria-hidden />
-        Check your inbox: open the link we sent to {email} within 7 days to publish your page.
+        {t("public.give.start.sent", { email })}
       </div>
     );
   }
-  if (!open) return <Button variant="outline" touch onClick={() => setOpen(true)}>Start your own fundraising page</Button>;
+  if (!open) return <Button variant="outline" touch onClick={() => setOpen(true)}>{t("public.give.start.open")}</Button>;
   return (
-    <form onSubmit={submit} className="space-y-3 rounded-lg border border-border p-4" aria-label="Start a fundraising page">
+    <form onSubmit={submit} className="space-y-3 rounded-lg border border-border p-4" aria-label={t("public.give.start.label")}>
       {error && <Banner tone="error">{error}</Banner>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Your name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" /></Field>
-        <Field label="Your email" required hint="We email you a link to publish the page."><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} autoComplete="email" /></Field>
+        <Field label={t("public.give.start.yourName")} required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" /></Field>
+        <Field label={t("public.give.start.yourEmail")} required hint={t("public.give.start.emailHint")}><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} autoComplete="email" /></Field>
       </div>
       <div className="grid gap-3 sm:grid-cols-[1fr_8rem]">
-        <Field label="Page title" required><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="e.g. Sam runs 10k for clean water" /></Field>
-        <Field label={`Goal (${currency})`} required><Input inputMode="decimal" value={goal} onChange={(e) => setGoal(e.target.value)} /></Field>
+        <Field label={t("public.give.start.pageTitle")} required><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder={t("public.give.start.pageTitlePlaceholder")} /></Field>
+        <Field label={t("public.give.start.goal", { currency })} required><Input inputMode="decimal" value={goal} onChange={(e) => setGoal(e.target.value)} /></Field>
       </div>
-      <Field label="Why you are fundraising"><Textarea value={story} onChange={(e) => setStory(e.target.value)} rows={3} maxLength={5000} /></Field>
+      <Field label={t("public.give.start.why")}><Textarea value={story} onChange={(e) => setStory(e.target.value)} rows={3} maxLength={5000} /></Field>
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" touch disabled={busy || !name.trim() || !email.trim() || title.trim().length < 3}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Create my page</Button>
-        <Button type="button" variant="outline" touch onClick={() => setOpen(false)}>Cancel</Button>
+        <Button type="submit" touch disabled={busy || !name.trim() || !email.trim() || title.trim().length < 3}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {t("public.give.start.create")}</Button>
+        <Button type="button" variant="outline" touch onClick={() => setOpen(false)}>{t("common.cancel")}</Button>
       </div>
     </form>
   );

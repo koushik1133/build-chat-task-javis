@@ -18,9 +18,14 @@ import { round, roundSigned, UnbalancedEntryError, type AccountKey, type RuleEnt
  *   supplier bill       DR GRNI (stocked PO lines) | purchases, DR input tax   CR payable
  *   bill payment        DR payable               CR bank
  *   stock receipt       DR inventory             CR GRNI (PO) | inventory adjustments (manual)
- *   stock consumption   DR cost of goods sold    CR inventory   (weighted average cost)
+ *   stock consumption   DR cost of goods sold    CR inventory   (weighted average cost; customer returns mirror it)
+ *   production          components out / finished goods in move through inventory adjustments
  *   gift card (manual)  DR promotions            CR gift card liability; expiry releases it to other income
  *   payroll             DR payroll expense       CR payroll payable
+ *   POS sale            DR bank | clearing | gift card liability per tender   CR revenue, tax payable, tips, cash rounding
+ *   POS refund          DR discounts & returns, DR tax payable               CR the tenders refunded
+ *   donation            DR bank | clearing       CR revenue   (mirror on refund)
+ *   depreciation        DR depreciation          CR accumulated depreciation (month end)
  *   FX settlement       receivable relieved at the invoice rate, cash at the payment rate, difference to FX gain/loss
  */
 
@@ -246,13 +251,15 @@ export function paymentEntry(p: PaymentForPosting): RuleEntry | null {
 export interface RefundForPosting extends PaymentForPosting {
   /** Cumulative refunded total on the payment after this refund; makes the posting idempotent. */
   cumulative_minor: number;
+  /** Refunded total already in the books: the posting key, so two racing syncs can never both post the same slice. */
+  from_minor?: number;
 }
 
 export function refundEntry(r: RefundForPosting): RuleEntry | null {
   if (r.amount_minor <= 0) return null;
   const memo = `Refund on ${r.invoice_number}${r.provider ? ` (${r.provider})` : ""}`;
   return {
-    source_kind: "refund", source_id: r.id, source_event_id: `cum:${r.cumulative_minor}`, entry_date: r.date, currency: r.currency, memo,
+    source_kind: "refund", source_id: r.id, source_event_id: r.from_minor === undefined ? `cum:${r.cumulative_minor}` : `from:${r.from_minor}`, entry_date: r.date, currency: r.currency, memo,
     lines: settlementLines({ cash: cashAccountFor(r.provider), party: "ar", amount: r.amount_minor, direction: "refund", fx: r.fx, memo, contact_id: r.contact_id }),
   };
 }
@@ -331,6 +338,9 @@ export interface StockMovementForPosting {
   product_name?: string | null;
 }
 
+/** Receipts that put back goods a sale already expensed (they reverse cost of goods sold). */
+const RETURN_REFS: ReadonlySet<string> = new Set(["order", "return", "pos_sale", "pos_refund"]);
+
 export function stockEntry(m: StockMovementForPosting): RuleEntry | null {
   const value = round(Math.abs(m.qty) * m.unit_cost_minor);
   if (!value) return null;
@@ -339,10 +349,11 @@ export function stockEntry(m: StockMovementForPosting): RuleEntry | null {
   let memo: string;
   if (m.kind === "receive") {
     memo = `Stock received: ${what}`;
-    lines = [line("inventory", "debit", value, { memo }), line(m.ref_kind === "purchase_order" ? "grni" : "inventory_adjustment", "credit", value, { memo })];
+    lines = [line("inventory", "debit", value, { memo }), line(m.ref_kind === "purchase_order" ? "grni" : RETURN_REFS.has(m.ref_kind ?? "") ? "cogs" : "inventory_adjustment", "credit", value, { memo })];
   } else if (m.kind === "consume") {
-    memo = `Cost of goods sold: ${what}`;
-    lines = [line("cogs", "debit", value, { memo }), line("inventory", "credit", value, { memo })];
+    const production = m.ref_kind === "production_order";
+    memo = production ? `Issued to production: ${what}` : `Cost of goods sold: ${what}`;
+    lines = [line(production ? "inventory_adjustment" : "cogs", "debit", value, { memo }), line("inventory", "credit", value, { memo })];
   } else if (m.kind === "adjust") {
     memo = `Stock adjustment: ${what}`;
     const signed = m.qty < 0 ? -value : value;
@@ -394,6 +405,106 @@ export function payrollEntry(p: { from: string; to: string; currency: string; gr
   return {
     source_kind: "payroll", source_id: `${p.from}:${p.to}:${p.currency}`, source_event_id: "", entry_date: p.date ?? p.to, currency: p.currency, memo,
     lines: compact([line("payroll_expense", "debit", p.gross_minor, { memo }), line("payroll_payable", "credit", p.gross_minor, { memo })]),
+  };
+}
+
+/* ─── point of sale ────────────────────────────────────────────────────── */
+
+/** Where a till tender lands: cash in the bank/cash account, cards and terminals in clearing, cards we issued against the liability. */
+export function tenderAccount(method: string): AccountKey {
+  if (method === "cash") return "bank";
+  if (method === "gift_card" || method === "store_credit") return "gift_card_liability";
+  return "clearing";
+}
+
+function tenderLines(side: "debit" | "credit", tenders: ReadonlyArray<{ method: string; amount_minor: number }>, memo: string): Array<RuleLine | null> {
+  const by = new Map<AccountKey, number>();
+  for (const t of tenders) by.set(tenderAccount(t.method), (by.get(tenderAccount(t.method)) ?? 0) + t.amount_minor);
+  return [...by].map(([account, amount]) => line(account, side, amount, { memo }));
+}
+
+export interface PosSaleForPosting {
+  id: string;
+  number: string | null;
+  date: string;
+  currency: string;
+  contact_id?: string | null;
+  tax_minor: number;
+  tip_minor: number;
+  rounding_minor: number;
+  total_minor: number;
+  breakdown: TaxPart[];
+  tenders: ReadonlyArray<{ method: string; amount_minor: number }>;
+}
+
+export function posSaleEntry(s: PosSaleForPosting): RuleEntry | null {
+  const memo = `POS sale ${s.number ?? s.id.slice(0, 8)}`;
+  const lines = compact([
+    ...tenderLines("debit", s.tenders, memo),
+    line("revenue", "credit", s.total_minor - s.tax_minor - s.tip_minor - s.rounding_minor, { memo, contact_id: s.contact_id ?? null }),
+    ...taxLines("tax_payable", "credit", s.tax_minor, s.breakdown),
+    line("other_income", "credit", s.tip_minor, { memo: `${memo}: tips` }),
+    line("rounding", "credit", s.rounding_minor, { memo: `${memo}: cash rounding` }),
+  ]);
+  if (lines.length === 0) return null;
+  return { source_kind: "pos_sale", source_id: s.id, source_event_id: "", entry_date: s.date, currency: s.currency, memo, lines: balanced(lines) };
+}
+
+export interface PosRefundForPosting {
+  id: string;
+  sale_number: string | null;
+  date: string;
+  currency: string;
+  amount_minor: number;
+  tax_minor: number;
+  tenders: ReadonlyArray<{ method: string; amount_minor: number }>;
+}
+
+export function posRefundEntry(r: PosRefundForPosting): RuleEntry | null {
+  if (r.amount_minor <= 0) return null;
+  const memo = `POS refund ${r.sale_number ?? r.id.slice(0, 8)}`;
+  const lines = compact([
+    line("discounts", "debit", r.amount_minor - r.tax_minor, { memo }),
+    line("tax_payable", "debit", r.tax_minor, { memo: "Tax refunded" }),
+    ...tenderLines("credit", r.tenders, memo),
+  ]);
+  return { source_kind: "pos_refund", source_id: r.id, source_event_id: "", entry_date: r.date, currency: r.currency, memo, lines: balanced(lines) };
+}
+
+/* ─── donations, depreciation ──────────────────────────────────────────── */
+
+export interface DonationForPosting {
+  id: string;
+  date: string;
+  currency: string;
+  method: string;
+  total_minor: number;
+  contact_id?: string | null;
+}
+
+/** The whole charge is income; the processor's real fee comes in from the bank line (the stored fee is an estimate). */
+export function donationEntry(d: DonationForPosting): RuleEntry | null {
+  if (d.total_minor <= 0) return null;
+  const memo = `Donation (${d.method.replace(/_/g, " ")})`;
+  const cash: AccountKey = d.method === "card" || d.method === "simulated" ? "clearing" : "bank";
+  return {
+    source_kind: "donation", source_id: d.id, source_event_id: "", entry_date: d.date, currency: d.currency, memo,
+    lines: compact([line(cash, "debit", d.total_minor, { memo }), line("revenue", "credit", d.total_minor, { memo, contact_id: d.contact_id ?? null })]),
+  };
+}
+
+export function donationRefundEntry(d: DonationForPosting): RuleEntry | null {
+  const e = donationEntry(d);
+  if (!e) return null;
+  return { ...e, source_kind: "donation_refund", memo: `${e.memo} refunded`, lines: reverseLines(e.lines) };
+}
+
+export function depreciationEntry(d: { id: string; asset: string; period_key: string; date: string; currency: string; amount_minor: number }): RuleEntry | null {
+  if (d.amount_minor <= 0) return null;
+  const memo = `Depreciation ${d.period_key}: ${d.asset}`.slice(0, 300);
+  return {
+    source_kind: "depreciation", source_id: d.id, source_event_id: "", entry_date: d.date, currency: d.currency, memo,
+    lines: compact([line("exp_depreciation", "debit", d.amount_minor, { memo }), line("accumulated_depreciation", "credit", d.amount_minor, { memo })]),
   };
 }
 

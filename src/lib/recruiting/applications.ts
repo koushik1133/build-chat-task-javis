@@ -138,12 +138,17 @@ export async function logTimeline(dataId: string, applicationId: string, kind: s
   );
 }
 
-export async function listTimeline(dataId: string, applicationId: string): Promise<TimelineEntry[]> {
+/** `blind`: hide scorecard recommendations (blind feedback) from readers who cannot see every scorecard. */
+export async function listTimeline(dataId: string, applicationId: string, opts: { blind?: boolean } = {}): Promise<TimelineEntry[]> {
   const rows = await query<{ id: string; kind: string; actor_id: string | null; data: string; created_at: string | Date }>(
     `SELECT id, kind, actor_id, data, created_at FROM application_events WHERE user_id = $1 AND application_id = $2 ORDER BY created_at DESC, id DESC LIMIT 300`,
     [dataId, applicationId]
   );
-  return rows.map((r) => ({ id: r.id, kind: r.kind, actor_id: r.actor_id, data: parseJsonObject(r.data), created_at: new Date(r.created_at).toISOString() }));
+  return rows.map((r) => {
+    const data = parseJsonObject(r.data);
+    if (opts.blind && r.kind === "scorecard") delete data.recommendation;
+    return { id: r.id, kind: r.kind, actor_id: r.actor_id, data, created_at: new Date(r.created_at).toISOString() };
+  });
 }
 
 /* ---------- CV text ---------- */

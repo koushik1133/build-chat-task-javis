@@ -427,7 +427,10 @@ export interface RefundLineAmount {
  */
 export function refundAmounts(lines: readonly Pick<PricedLine, "qty" | "total_minor" | "tax_minor">[], requests: readonly RefundLineRequest[], refundedQty: readonly number[] = []): RefundLineAmount[] {
   const out: RefundLineAmount[] = [];
-  for (const r of requests) {
+  // The same line listed twice is one request: each entry is checked against what is left, so duplicates would refund the line twice.
+  const merged = new Map<number, number>();
+  for (const r of requests) merged.set(r.line, (merged.get(r.line) ?? 0) + Number(r.qty));
+  for (const r of [...merged].map(([line, qty]) => ({ line, qty }))) {
     const l = lines[r.line];
     if (!l) throw new Error(`Line ${r.line + 1} does not exist on this sale`);
     const already = Number(refundedQty[r.line] ?? 0);

@@ -497,6 +497,11 @@ export async function consumeForOrder(dataId: string, orderId: string, invoiceId
   return consumeForInvoice(dataId, invoiceId, items, { reservation: { kind: "order", id: orderId } });
 }
 
+function isMissingRelation(err: unknown): boolean {
+  const e = err && typeof err === "object" ? (err as { code?: unknown; cause?: { code?: unknown } }) : null;
+  return String(e?.code ?? "") === "42P01" || String(e?.cause?.code ?? "") === "42P01";
+}
+
 /**
  * Consume stock for an invoice (goods shipped / job done). If the invoice came
  * from a quote (or storefront order) with open reservations, those
@@ -517,6 +522,15 @@ export async function consumeForInvoice(
   // part-way on an InsufficientStockError); never consume it twice, but do finish the rest so a retry completes the invoice.
   const priorQty = new Map<string, number>();
   for (const r of prior) priorQty.set(r.product_id, (priorQty.get(r.product_id) ?? 0) + Number(r.qty));
+  // A field-service job takes its parts off the van when it completes: the invoice it raised must not take them again.
+  const onJob = await query<StockMovementRow>(
+    `SELECT product_id, kind, qty FROM stock_movements WHERE user_id = $1 AND ref_kind = 'service_job' AND kind = 'consume' AND ref_id IN (SELECT id FROM service_jobs WHERE user_id = $1 AND invoice_id = $2)`,
+    [dataId, invoiceId]
+  ).catch((err: unknown) => {
+    if (isMissingRelation(err)) return [] as StockMovementRow[];
+    throw err;
+  });
+  for (const r of onJob) priorQty.set(r.product_id, (priorQty.get(r.product_id) ?? 0) + Number(r.qty));
   const consumed: StockOp[] = [...priorQty].map(([product_id, qty]) => ({ product_id, qty }));
 
   // Manufacturing hook: a kit is consumed as its components, and lot/serial tracked

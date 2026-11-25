@@ -509,6 +509,14 @@ export async function findInvoiceForEvent(provider: string, evt: PaymentEvent): 
 export async function applyPaymentEvent(provider: string, evt: PaymentEvent): Promise<{ invoiceId: string; status: InvoiceStatus | null } | null> {
   const inv = await findInvoiceForEvent(provider, evt);
   if (!inv) return null;
+  if (inv.status === "void" && evt.type === "payment.succeeded") {
+    // Tickets paid after their reservation lapsed: the money is real, so record it (then fulfil or refund).
+    const owner = await queryOne<{ user_id: string }>(`SELECT user_id FROM invoices WHERE id = $1`, [inv.id]);
+    if (owner) {
+      const { reopenLapsedInvoice } = await import("@/lib/ticketing/checkout");
+      await reopenLapsedInvoice(owner.user_id, inv.id);
+    }
+  }
   const res = await recordPayment({
     invoiceId: inv.id,
     provider,

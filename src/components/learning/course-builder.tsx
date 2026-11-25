@@ -81,7 +81,7 @@ export function CourseBuilder({ courseId }: { courseId: string }) {
     <PageContainer
       wide
       title={c.title}
-      eyebrow={<Link href="/learning" className="inline-flex min-h-11 items-center gap-1 text-xs text-muted-foreground hover:text-foreground sm:min-h-0"><ArrowLeft className="h-3.5 w-3.5" aria-hidden /> All courses</Link>}
+      eyebrow={<Link href="/learning" className="inline-flex min-h-11 items-center gap-1 text-xs text-muted-foreground hover:text-foreground sm:min-h-0"><ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden /> All courses</Link>}
       actions={
         <div className="flex flex-wrap gap-2">
           {isPublished && c.visibility !== "internal" && <Button asChild variant="outline" touch><a href={landing} target="_blank" rel="noopener noreferrer"><ExternalLink className="h-4 w-4" aria-hidden /> Landing page</a></Button>}

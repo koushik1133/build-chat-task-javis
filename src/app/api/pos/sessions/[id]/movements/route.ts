@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
 import { paramId, parseBody, posError, posScope, posWriteLimit, NO_STORE } from "@/lib/pos/http";
-import { addCashMovement, CashMovementSchema, listCashMovements } from "@/lib/pos/sessions";
+import { addCashMovement, authorizeCashMovement, CashMovementSchema, listCashMovements } from "@/lib/pos/sessions";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,8 +24,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const id = await paramId(ctx);
     const body = await parseBody(req, CashMovementSchema, 4_000);
     if (!body.ok) return body.res;
+    const approvedBy = await authorizeCashMovement(scope.dataId, id, body.data, { userId: scope.userId, role: scope.role });
     const movement = await addCashMovement(scope.dataId, id, body.data, scope.userId);
-    void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: `pos.cash.${body.data.kind}`, entity: "pos_session", entityId: id, after: { amount_minor: body.data.amount_minor, reason: body.data.reason ?? null }, req });
+    void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: `pos.cash.${body.data.kind}`, entity: "pos_session", entityId: id, after: { amount_minor: body.data.amount_minor, reason: body.data.reason ?? null, approved_by: approvedBy }, req });
     return NextResponse.json({ movement }, { status: 201 });
   } catch (err) {
     return posError(err, "pos.sessions.id.movements.POST");

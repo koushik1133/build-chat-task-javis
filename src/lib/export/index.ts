@@ -38,7 +38,7 @@ export const EXPORT_ENTITIES: Record<ExportEntityKey, ExportEntity> = {
     label: "Contacts",
     table: "crm_contacts",
     area: "crm",
-    columns: ["id", "full_name", "email", "phone", "company", "role", "lifecycle", "tags", "deal_value", "last_contact", "notes", "created_at", "updated_at"],
+    columns: ["id", "full_name", "email", "phone", "company", "role", "lifecycle", "tags", "deal_value", "last_contact", "language", "notes", "created_at", "updated_at"],
     jsonColumns: ["tags"],
     dateColumn: "created_at",
     deletedColumn: "deleted_at",

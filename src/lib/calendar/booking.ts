@@ -11,7 +11,7 @@ import type { I18nBundle } from "@/lib/i18n/public";
 import { externalBusyIntervals } from "@/lib/calsync/busy";
 import { listSlots, wouldClash, zonedParts, type AvailabilityRule, type Interval } from "@/lib/calendar/slots";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
-import { advancedSlots, isAdvanced, loadTypeConfig, moveAllocations, releaseAllocations, resolveAssignment, resourceConflicts, staffConflicts, type TypeConfig } from "@/lib/scheduling/availability";
+import { advancedSlots, isAdvanced, loadTypeConfig, moveAllocations, releaseAllocations, resolveAssignment, resourceConflicts, setAllocations, staffAllocation, staffConflicts, type TypeConfig } from "@/lib/scheduling/availability";
 import type { OfferedSlot } from "@/lib/scheduling/engine";
 
 /**
@@ -418,6 +418,7 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
   const cancelToken = randomBytes(24).toString("base64url");
 
   await withRetry(() => transaction(async (client) => {
+    await lockForBooking((s, p) => client.query(s, p), dataId, calendarId, assignment);
     const lo = new Date(start.getTime() - 24 * 60 * MS_PER_MIN).toISOString();
     const hi = new Date(end.getTime() + 24 * 60 * MS_PER_MIN).toISOString();
     const rows = await client.query<{ starts_at: string; ends_at: string }>(
@@ -444,6 +445,20 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
             [dataId, assignment.staffIds, lo, hi]
           );
           if (wouldClash({ start, end }, sb.rows.map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) })), buffers)) throw new BookingConflictError();
+        }
+        if (assignment.staffIds.length > 0) {
+          const held = await client.query<{ starts_at: string; ends_at: string }>(
+            `SELECT starts_at, ends_at FROM resource_allocations WHERE user_id = $1 AND resource_id = ANY($2::text[]) AND starts_at < $4 AND ends_at > $3`,
+            [dataId, assignment.staffIds.map(staffAllocation), lo, hi]
+          );
+          if (wouldClash({ start, end }, held.rows.map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) })), buffers)) throw new BookingConflictError();
+          // The row names one person; everyone else on a collective booking is held too.
+          for (const sid of assignment.staffIds.slice(1)) {
+            await client.query(
+              `INSERT INTO resource_allocations (id, user_id, resource_id, ref_kind, ref_id, starts_at, ends_at, created_at) VALUES ($1, $2, $3, 'booking', $4, $5, $6, NOW())`,
+              [randomUUID(), dataId, staffAllocation(sid), id, start.toISOString(), end.toISOString()]
+            );
+          }
         }
         if (assignment.resourceIds.length > 0) {
           const rb = await client.query<{ starts_at: string; ends_at: string }>(
@@ -579,12 +594,38 @@ export async function listBookingTypes(dataId: string, opts: { activeOnly?: bool
   );
 }
 
+/**
+ * Writes the rows two bookings would fight over before anything is read: the calendar, the assigned
+ * staff and the resources. Postgres queues the second transaction behind the first; DSQL fails the
+ * loser with an OCC conflict that withRetry replays. Either way the clash check below sees the winner.
+ */
+async function lockForBooking(run: (sql: string, params: unknown[]) => Promise<unknown>, dataId: string, calendarId: string, a: Pick<OfferedSlot, "staffIds" | "resourceIds"> | null): Promise<void> {
+  await run(`UPDATE calendars SET timezone = timezone WHERE id = $1 AND user_id = $2`, [calendarId, dataId]);
+  for (const sid of [...(a?.staffIds ?? [])].sort()) await run(`UPDATE staff_profiles SET display_name = display_name WHERE id = $1 AND user_id = $2`, [sid, dataId]);
+  for (const rid of [...(a?.resourceIds ?? [])].sort()) await run(`UPDATE resources SET name = name WHERE id = $1 AND user_id = $2`, [rid, dataId]);
+}
+
+/**
+ * Group appointments: the first booking of a slot holds its staff member and resources. When it leaves
+ * (cancelled or moved) they pass to another attendee of the same slot instead of being freed under them.
+ */
+async function handOverGroup(dataId: string, b: Pick<BookingRow, "id" | "booking_type_id" | "starts_at">): Promise<boolean> {
+  if (!b.booking_type_id) return false;
+  const cfg = await loadTypeConfig(dataId, b.booking_type_id);
+  if (cfg.capacity <= 1) return false;
+  const heir = await queryOne<{ id: string }>(`SELECT id FROM bookings WHERE user_id = $1 AND booking_type_id = $2 AND status = 'confirmed' AND starts_at = $3 AND id <> $4 ORDER BY created_at ASC LIMIT 1`, [dataId, b.booking_type_id, b.starts_at, b.id]);
+  if (!heir) return false;
+  await query(`UPDATE bookings SET staff_id = (SELECT staff_id FROM bookings WHERE id = $2 AND user_id = $1) WHERE user_id = $1 AND id = $3 AND staff_id IS NULL`, [dataId, b.id, heir.id]);
+  await query(`UPDATE resource_allocations SET ref_id = $3 WHERE user_id = $1 AND ref_kind = 'booking' AND ref_id = $2`, [dataId, b.id, heir.id]);
+  return true;
+}
+
 export async function cancelBooking(dataId: string, id: string, reason?: string): Promise<BookingRow | null> {
   const existing = await getBooking(dataId, id);
   if (!existing) return null;
   if (existing.status === "cancelled") return existing;
   await query(`UPDATE bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id]);
-  await releaseAllocations(dataId, { kind: "booking", id });
+  if (!(await handOverGroup(dataId, existing))) await releaseAllocations(dataId, { kind: "booking", id });
   const updated = { ...existing, status: "cancelled" as const };
   const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1`, [existing.calendar_id]);
   const when = fmtWhen(existing.starts_at, cal?.timezone ?? "UTC");
@@ -712,11 +753,11 @@ export async function rescheduleBooking(
   if (!cal) throw new BookingValidationError("unknown calendar");
   const buffers = { before: type?.buffer_before ?? 0, after: type?.buffer_after ?? 0 };
 
-  const loadBusy = async (q: (sql: string, p: unknown[]) => Promise<Array<{ starts_at: string; ends_at: string }>>): Promise<Interval[]> => {
+  const loadBusy = async (q: (sql: string, p: unknown[]) => Promise<Array<{ starts_at: string; ends_at: string }>>, blocksOnly = false): Promise<Interval[]> => {
     const lo = new Date(start.getTime() - 24 * 60 * MS_PER_MIN).toISOString();
     const hi = new Date(end.getTime() + 24 * 60 * MS_PER_MIN).toISOString();
     const [b, k] = await Promise.all([
-      q(`SELECT starts_at, ends_at FROM bookings WHERE calendar_id = $1 AND status = 'confirmed' AND id <> $4 AND starts_at < $3 AND ends_at > $2`, [existing.calendar_id, lo, hi, existing.id]),
+      blocksOnly ? Promise.resolve([]) : q(`SELECT starts_at, ends_at FROM bookings WHERE calendar_id = $1 AND status = 'confirmed' AND id <> $4 AND starts_at < $3 AND ends_at > $2`, [existing.calendar_id, lo, hi, existing.id]),
       q(`SELECT starts_at, ends_at FROM calendar_blocks WHERE calendar_id = $1 AND starts_at < $3 AND ends_at > $2`, [existing.calendar_id, lo, hi]),
     ]);
     return [...b, ...k].map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) }));
@@ -725,14 +766,34 @@ export async function rescheduleBooking(
   // Customers/agents must also respect the owner's synced external (Google/Outlook) busy time; staff may override.
   const external = by !== "staff" ? await externalBusyIntervals(dataId, new Date(start.getTime() - 24 * 60 * MS_PER_MIN), new Date(end.getTime() + 24 * 60 * MS_PER_MIN)) : [];
 
+  const typeCfg = type ? await loadTypeConfig(dataId, type.id) : null;
   if (by !== "staff") {
     const rules = await listRules(existing.calendar_id);
-    const busy = await loadBusy((s, p) => query<{ starts_at: string; ends_at: string }>(s, p));
+    // Staffed / resourced / group types clash per person and resource (checked below), not with the whole calendar.
+    const busy = await loadBusy((s, p) => query<{ starts_at: string; ends_at: string }>(s, p), Boolean(typeCfg && isAdvanced(typeCfg)));
     const t = type ?? { duration_minutes: Math.round(durationMs / MS_PER_MIN), buffer_before: 0, buffer_after: 0, min_notice_minutes: 0, max_days_ahead: 365 };
     const slots = listSlots({ rules, existing: busy, blocks: [], busy: external, type: t, from: new Date(start.getTime() - 1), to: new Date(end.getTime() + 1), now, timezone: cal.timezone });
     if (!slots.includes(start.toISOString())) throw new BookingConflictError();
   }
 
+  if (type && typeCfg && typeCfg.capacity > 1) {
+    // Group appointments join (or open) the group at the new time; the old slot keeps its staff and resources while others remain in it.
+    if (new Date(existing.starts_at).getTime() !== start.getTime()) {
+      const target = await resolveAssignment(type, typeCfg, start, { excludeBookingId: existing.id, ignoreRules: by === "staff", skipExternal: by === "staff", now });
+      if (!target) throw new BookingConflictError();
+      await withRetry(() => transaction(async (client) => {
+        await lockForBooking((q, v) => client.query(q, v), dataId, existing.calendar_id, target);
+        const seats = await client.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM bookings WHERE user_id = $1 AND booking_type_id = $2 AND status = 'confirmed' AND starts_at = $3 AND id <> $4`, [dataId, type.id, start.toISOString(), existing.id]);
+        const taken = Number(seats.rows[0]?.n ?? 0);
+        // A group that opened there since we looked already holds its own staff; ours was resolved for an empty slot.
+        if (taken >= typeCfg.capacity || (taken > 0 && target.staffIds.length + target.resourceIds.length > 0)) throw new BookingConflictError();
+        await client.query(`UPDATE bookings SET starts_at = $3, ends_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, existing.id, start.toISOString(), end.toISOString()]);
+      }));
+      await handOverGroup(dataId, existing);
+      await query(`UPDATE bookings SET staff_id = $3 WHERE user_id = $1 AND id = $2`, [dataId, existing.id, target.staffIds[0] ?? null]);
+      await setAllocations(dataId, { kind: "booking", id: existing.id }, [...target.resourceIds, ...target.staffIds.slice(1).map(staffAllocation)], start, end);
+    }
+  } else {
   // Scheduling 2.0 bookings keep their staff member and resources: both must be free at the new time.
   const assigned = await queryOne<{ staff_id: string | null }>(`SELECT staff_id FROM bookings WHERE user_id = $1 AND id = $2`, [dataId, existing.id]).catch(() => null);
   const held = await query<{ resource_id: string }>(`SELECT resource_id FROM resource_allocations WHERE user_id = $1 AND ref_kind = 'booking' AND ref_id = $2`, [dataId, existing.id]).catch(() => [] as Array<{ resource_id: string }>);
@@ -741,12 +802,14 @@ export async function rescheduleBooking(
   if (held.length > 0 && (await resourceConflicts(dataId, held.map((h) => h.resource_id), start, end, { kind: "booking", id: existing.id })).length > 0) throw new BookingConflictError();
 
   await withRetry(() => transaction(async (client) => {
-    const busy = advanced ? [] : await loadBusy(async (s, p) => (await client.query<{ starts_at: string; ends_at: string }>(s, p)).rows);
+    await lockForBooking((s, p) => client.query(s, p), dataId, existing.calendar_id, { staffIds: assigned?.staff_id ? [assigned.staff_id] : [], resourceIds: held.map((h) => h.resource_id) });
+    const busy = advanced && by === "staff" ? [] : await loadBusy(async (s, p) => (await client.query<{ starts_at: string; ends_at: string }>(s, p)).rows, advanced);
     if (wouldClash({ start, end }, [...busy, ...external], buffers)) throw new BookingConflictError();
     await client.query(`UPDATE bookings SET starts_at = $3, ends_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, existing.id, start.toISOString(), end.toISOString()]);
   }));
 
   if (held.length > 0) await moveAllocations(dataId, { kind: "booking", id: existing.id }, start, end);
+  }
   const updated = (await getBooking(dataId, existing.id)) ?? { ...existing, starts_at: start.toISOString(), ends_at: end.toISOString() };
   const when = fmtWhen(updated.starts_at, cal.timezone);
   const label = type?.name ?? "appointment";

@@ -381,7 +381,12 @@ export const es: Messages = {
   "books.acct.exp_meals": "Comidas y representación",
   "books.acct.exp_fees": "Comisiones bancarias y de servicio",
   "books.acct.payroll_expense": "Sueldos y salarios",
+  "books.acct.accumulated_depreciation": "Amortización acumulada",
+  "books.acct.exp_depreciation": "Amortización",
   "books.acct.promotions": "Promociones y fidelidad",
   "books.acct.fx_gain_loss": "Diferencias de cambio",
   "books.acct.rounding": "Redondeo",
+  "crm.contactLanguage": "Idioma",
+  "crm.contactLanguageDefault": "Idioma del espacio de trabajo",
+  "crm.contactLanguageHint": "Se usa en los correos, SMS y páginas públicas que recibe este contacto.",
 };

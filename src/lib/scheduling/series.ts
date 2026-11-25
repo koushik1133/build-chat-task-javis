@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { zonedParts, zonedToUtc } from "@/lib/calendar/slots";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { enqueueNotification } from "@/lib/notifications/outbox";
@@ -136,6 +137,18 @@ export async function rescheduleSeries(dataId: string, seriesId: string, fromBoo
   if (!pivot) throw new SeriesError("Booking is not part of this series", 404);
   const delta = new Date(newStart).getTime() - new Date(pivot.starts_at).getTime();
   if (!Number.isFinite(delta)) throw new SeriesError("Invalid start");
+  // Shift by wall-clock time: a move across a daylight-saving change must keep 09:00 at 09:00 for every occurrence.
+  const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1 AND user_id = $2`, [pivot.calendar_id, dataId]);
+  const tz = cal?.timezone ?? "UTC";
+  const wall = (d: Date): number => {
+    const p = zonedParts(d, tz);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute);
+  };
+  const wallDelta = wall(new Date(newStart)) - wall(new Date(pivot.starts_at));
+  const shifted = (startsAt: string): Date => {
+    const t = new Date(wall(new Date(startsAt)) + wallDelta);
+    return zonedToUtc(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate(), t.getUTCHours() * 60 + t.getUTCMinutes(), tz);
+  };
   const moved: string[] = [];
   const skipped: Array<{ id: string; reason: string }> = [];
   const following = all.filter((b) => b.status === "confirmed" && new Date(b.starts_at).getTime() >= new Date(pivot.starts_at).getTime());
@@ -143,7 +156,7 @@ export async function rescheduleSeries(dataId: string, seriesId: string, fromBoo
   if (delta > 0) following.reverse();
   for (const b of following) {
     try {
-      await rescheduleBooking(dataId, b.id, new Date(new Date(b.starts_at).getTime() + delta), "staff");
+      await rescheduleBooking(dataId, b.id, shifted(b.starts_at), "staff");
       moved.push(b.id);
     } catch (err) {
       skipped.push({ id: b.id, reason: err instanceof Error ? err.message : "error" });

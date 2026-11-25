@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
     if (!(await rateLimitAsync(`contracts:extract:${scope.userId}`, 10, 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
     const body = await parseBody(req, ExtractRequestSchema, 400_000);
     if (!body.ok) return body.res;
-    return NextResponse.json({ suggestions: await extractTerms(scope.dataId, { text: body.data.text, attachment_id: body.data.attachment_id }) });
+    return NextResponse.json({ suggestions: await extractTerms(scope.dataId, { text: body.data.text, attachment_id: body.data.attachment_id }, (area) => scope.can(area)) });
   } catch (err) {
     return contractErrorResponse(err, "contracts.extract.POST");
   }

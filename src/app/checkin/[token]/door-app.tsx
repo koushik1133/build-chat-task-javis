@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, CameraOff, CheckCircle2, CloudOff, Loader2, Search, XCircle, AlertTriangle } from "lucide-react";
+import { useLocale, useT, useTn } from "@/components/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
@@ -42,6 +43,9 @@ function newId(): string {
 }
 
 export function DoorApp({ token, title, gate, label, cancelled, initialCounts }: { token: string; title: string; gate: string | null; label: string; cancelled: boolean; initialCounts: DoorCounts }) {
+  const t = useT();
+  const tn = useTn();
+  const locale = useLocale();
   const api = `/api/ticketing/checkin/${encodeURIComponent(token)}`;
   const qKey = `kh_door_queue_${token.slice(0, 12)}`;
   const [counts, setCounts] = useState(initialCounts);
@@ -93,11 +97,11 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
       saveQueue(queue.filter((s) => !done.has(s.client_scan_id)));
       setCounts(data.counts);
       const bad = data.results.filter((r) => r.result !== "ok").length;
-      show({ result: bad ? "duplicate" : "ok", message: `Synced ${data.results.length} offline scan${data.results.length === 1 ? "" : "s"}${bad ? ` — ${bad} not admitted, check the log` : ""}`, ticket: null });
+      show({ result: bad ? "duplicate" : "ok", message: bad ? t("public.checkin.syncedWithProblems", { synced: tn("public.checkin.synced", data.results.length), count: bad }) : tn("public.checkin.synced", data.results.length), ticket: null });
     } catch {
       /* still offline */
     }
-  }, [api, gate, queue, saveQueue, show]);
+  }, [api, gate, queue, saveQueue, show, t, tn]);
 
   useEffect(() => {
     const on = () => {
@@ -129,11 +133,11 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
     try {
       const res = await fetch(api, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...item, ...(gate ? { gate } : {}) }) });
       if (!res.ok && res.status >= 500) throw new Error("server");
-      const data = (await res.json()) as ScanOutcome & { counts?: DoorCounts; detail?: string };
+      const data = (await res.json()) as ScanOutcome & { counts?: DoorCounts };
       if (!res.ok) {
-        show({ result: "invalid", message: data.detail ?? "Scan failed", ticket: null });
+        show({ result: "invalid", message: t("public.checkin.scanFailed"), ticket: null });
       } else {
-        show({ result: data.result, message: data.message, ticket: data.ticket });
+        show({ result: data.result, message: locale === "en" ? data.message : t(`public.checkin.result.${data.result}`), ticket: data.ticket });
         if (data.counts) setCounts(data.counts);
       }
       setOnline(true);
@@ -141,11 +145,11 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
       // Offline (or the server is unreachable): queue it; warn when this device already saw the code.
       saveQueue([...queue, item]);
       setOnline(false);
-      show({ result: last ? "duplicate" : "queued", message: last ? "Already scanned on this device — saved, will verify when back online" : "Offline — scan saved and will be verified when the connection returns", ticket: null });
+      show({ result: last ? "duplicate" : "queued", message: t(last ? "public.checkin.seenOnDevice" : "public.checkin.savedOffline"), ticket: null });
     } finally {
       setBusy(false);
     }
-  }, [api, gate, queue, saveQueue, show]);
+  }, [api, gate, queue, saveQueue, show, t, locale]);
 
   async function search(e: React.FormEvent) {
     e.preventDefault();
@@ -170,17 +174,17 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
         </div>
         <div className="text-end" aria-live="polite">
           <p className="text-2xl font-semibold tabular-nums">{counts.checked_in}<span className="text-base text-muted-foreground"> / {counts.total}</span></p>
-          <p className="text-xs text-muted-foreground">checked in ({pct}%)</p>
+          <p className="text-xs text-muted-foreground">{t("public.checkin.checkedInPct", { percent: pct })}</p>
         </div>
       </div>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Checked in" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+      <div className="mt-2 h-2 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label={t("public.checkin.checkedIn")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
         <div className="h-full bg-emerald-500 transition-[width] motion-reduce:transition-none" style={{ width: `${pct}%` }} />
       </div>
-      {cancelled && <Banner tone="error" className="mt-4">This event is cancelled. No tickets will be admitted.</Banner>}
+      {cancelled && <Banner tone="error" className="mt-4">{t("public.checkin.eventCancelled")}</Banner>}
       {(!online || queue.length > 0) && (
         <p className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-sky-500/10 px-2 py-1 text-xs font-medium text-sky-900 dark:text-sky-200" role="status">
-          <CloudOff className="h-3.5 w-3.5" aria-hidden /> {online ? "Back online" : "Offline"} · {queue.length} scan{queue.length === 1 ? "" : "s"} waiting to sync
-          {online && queue.length > 0 && <button type="button" className="ms-2 underline" onClick={() => void flush()}>Sync now</button>}
+          <CloudOff className="h-3.5 w-3.5" aria-hidden /> {tn(online ? "public.checkin.waitingOnline" : "public.checkin.waitingOffline", queue.length)}
+          {online && queue.length > 0 && <button type="button" className="ms-2 underline" onClick={() => void flush()}>{t("public.checkin.syncNow")}</button>}
         </p>
       )}
 
@@ -189,7 +193,7 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
           {shown.result === "ok" ? <CheckCircle2 className="h-8 w-8 shrink-0" aria-hidden /> : shown.result === "duplicate" || shown.result === "queued" ? <AlertTriangle className="h-8 w-8 shrink-0" aria-hidden /> : <XCircle className="h-8 w-8 shrink-0" aria-hidden />}
           <div className="min-w-0">
             <p className="text-lg font-semibold">{shown.message}</p>
-            {shown.ticket && <p className="text-sm">{shown.ticket.holder_name} · {shown.ticket.ticket_type ?? "Ticket"} · <span className="font-mono">{shown.ticket.code}</span></p>}
+            {shown.ticket && <p className="text-sm">{shown.ticket.holder_name} · {shown.ticket.ticket_type ?? t("public.tickets.ticket")} · <span className="font-mono" dir="ltr">{shown.ticket.code}</span></p>}
           </div>
         </div>
       )}
@@ -197,24 +201,24 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
       <Scanner onCode={(c) => void scan(c)} paused={busy} />
 
       <form onSubmit={(e) => { e.preventDefault(); void scan(code); setCode(""); }} className="mt-4 flex items-end gap-2">
-        <Field label="Ticket code" className="flex-1"><Input value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-12345" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={200} /></Field>
-        <Button type="submit" touch disabled={busy || !code.trim()}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Check in</Button>
+        <Field label={t("public.checkin.ticketCode")} className="flex-1"><Input dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABCDE-12345" autoComplete="off" autoCapitalize="characters" spellCheck={false} maxLength={200} /></Field>
+        <Button type="submit" touch disabled={busy || !code.trim()}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {t("public.checkin.checkIn")}</Button>
       </form>
 
       <form onSubmit={search} className="mt-4 flex items-end gap-2" role="search">
-        <Field label="Find by name or email" className="flex-1"><Input value={q} onChange={(e) => setQ(e.target.value)} maxLength={100} /></Field>
-        <Button type="submit" variant="outline" touch aria-label="Search attendees"><Search className="h-4 w-4" aria-hidden /></Button>
+        <Field label={t("public.checkin.find")} className="flex-1"><Input value={q} onChange={(e) => setQ(e.target.value)} maxLength={100} /></Field>
+        <Button type="submit" variant="outline" touch aria-label={t("public.checkin.searchAttendees")}><Search className="h-4 w-4" aria-hidden /></Button>
       </form>
       {results && (
         <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
-          {results.length === 0 && <li className="p-3 text-sm text-muted-foreground">No matching tickets.</li>}
+          {results.length === 0 && <li className="p-3 text-sm text-muted-foreground">{t("public.checkin.noMatches")}</li>}
           {results.map((r) => (
             <li key={r.id} className="flex items-center justify-between gap-3 p-3">
               <div className="min-w-0">
                 <p className="truncate font-medium">{r.holder_name}</p>
-                <p className="text-xs text-muted-foreground">{r.ticket_type ?? "Ticket"} · <span className="font-mono">{r.code}</span>{r.status === "checked_in" ? " · checked in" : ""}</p>
+                <p className="text-xs text-muted-foreground">{r.ticket_type ?? t("public.tickets.ticket")} · <span className="font-mono" dir="ltr">{r.code}</span>{r.status === "checked_in" ? ` · ${t("public.checkin.checkedInTag")}` : ""}</p>
               </div>
-              <Button size="sm" touch variant={r.status === "checked_in" ? "outline" : "default"} disabled={busy} onClick={() => void scan(r.code)} aria-label={`Check in ${r.holder_name}`}>{r.status === "checked_in" ? "Rescan" : "Admit"}</Button>
+              <Button size="sm" touch variant={r.status === "checked_in" ? "outline" : "default"} disabled={busy} onClick={() => void scan(r.code)} aria-label={t("public.checkin.checkInName", { name: r.holder_name })}>{r.status === "checked_in" ? t("public.checkin.rescan") : t("public.checkin.admit")}</Button>
             </li>
           ))}
         </ul>
@@ -222,7 +226,7 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
 
       {counts.by_type.length > 1 && (
         <ul className="mt-6 grid gap-2 text-sm sm:grid-cols-2">
-          {counts.by_type.map((t) => <li key={t.name} className="flex justify-between rounded-md border border-border px-3 py-2"><span className="truncate">{t.name}</span><span className="tabular-nums">{t.checked_in} / {t.total}</span></li>)}
+          {counts.by_type.map((x) => <li key={x.name} className="flex justify-between rounded-md border border-border px-3 py-2"><span className="truncate">{x.name}</span><span className="tabular-nums">{x.checked_in} / {x.total}</span></li>)}
         </ul>
       )}
     </div>
@@ -231,6 +235,7 @@ export function DoorApp({ token, title, gate, label, cancelled, initialCounts }:
 
 /** Camera QR scanning with BarcodeDetector when the browser has it; otherwise the manual field is the fallback. */
 function Scanner({ onCode, paused }: { onCode: (code: string) => void; paused: boolean }) {
+  const t = useT();
   const video = useRef<HTMLVideoElement>(null);
   const [supported, setSupported] = useState<boolean | null>(null);
   const [on, setOn] = useState(false);
@@ -238,10 +243,12 @@ function Scanner({ onCode, paused }: { onCode: (code: string) => void; paused: b
   const lastHit = useRef<{ v: string; t: number }>({ v: "", t: 0 });
   const pausedRef = useRef(paused);
   const onCodeRef = useRef(onCode);
+  const tRef = useRef(t);
   useEffect(() => {
     pausedRef.current = paused;
     onCodeRef.current = onCode;
-  }, [paused, onCode]);
+    tRef.current = t;
+  }, [paused, onCode, t]);
 
   useEffect(() => {
     setSupported(typeof window !== "undefined" && "BarcodeDetector" in window && Boolean(navigator.mediaDevices?.getUserMedia));
@@ -280,29 +287,29 @@ function Scanner({ onCode, paused }: { onCode: (code: string) => void; paused: b
         };
         void tick();
       } catch {
-        setError("Camera unavailable — allow camera access, or type the code below.");
+        setError(tRef.current("public.checkin.cameraUnavailable"));
         setOn(false);
       }
     })();
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      stream?.getTracks().forEach((t) => t.stop());
+      stream?.getTracks().forEach((track) => track.stop());
     };
   }, [on]);
 
-  if (supported === false) return <p className="mt-4 text-sm text-muted-foreground">This browser cannot scan QR codes with the camera. Type the ticket code or search by name below.</p>;
+  if (supported === false) return <p className="mt-4 text-sm text-muted-foreground">{t("public.checkin.cameraUnsupported")}</p>;
   return (
     <div className="mt-4">
       {error && <Banner tone="warn">{error}</Banner>}
       {on && (
         <div className="relative overflow-hidden rounded-lg bg-black">
-          <video ref={video} className="aspect-video w-full object-cover" muted playsInline aria-label="Camera preview" />
+          <video ref={video} className="aspect-video w-full object-cover" muted playsInline aria-label={t("public.checkin.cameraPreview")} />
           <div aria-hidden className="pointer-events-none absolute inset-8 rounded-lg border-2 border-white/70" />
         </div>
       )}
       <Button type="button" variant={on ? "outline" : "default"} touch className="mt-2 w-full sm:w-auto" disabled={supported === null} onClick={() => { setError(null); setOn((v) => !v); }}>
-        {on ? <CameraOff className="h-4 w-4" aria-hidden /> : <Camera className="h-4 w-4" aria-hidden />} {on ? "Stop camera" : "Scan with camera"}
+        {on ? <CameraOff className="h-4 w-4" aria-hidden /> : <Camera className="h-4 w-4" aria-hidden />} {on ? t("public.checkin.stopCamera") : t("public.checkin.startCamera")}
       </Button>
     </div>
   );

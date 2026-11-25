@@ -17,12 +17,12 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ org: string
     const event = o ? await getEventBySlug(o.dataId, slug) : null;
     if (!o || !event || event.status === "draft") return NextResponse.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
     const code = req.nextUrl.searchParams.get("code")?.slice(0, 60) ?? undefined;
-    const unlocked = code ? unlockedBy(await listTicketTypes(o.dataId, event.id), code) : new Set<string>();
-    if (code && unlocked.size === 0) {
-      // Slow down access-code guessing.
+    if (code) {
+      // Checked before the code is evaluated: limiting only wrong answers would let a guesser spot the right one past the limit.
       const guess = await ticketingRateLimit(req, "code", 20);
       if (guess) return guess;
     }
+    const unlocked = code ? unlockedBy(await listTicketTypes(o.dataId, event.id), code) : new Set<string>();
     const pub = await buildPublicEvent(o.dataId, event, unlocked);
     return NextResponse.json({ org: { name: o.name, slug: o.slug }, event: pub, code_accepted: code ? unlocked.size > 0 : null }, { headers: NO_STORE });
   } catch (err) {

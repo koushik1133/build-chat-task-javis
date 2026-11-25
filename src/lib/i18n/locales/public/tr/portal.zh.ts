@@ -187,4 +187,13 @@ export const portal_zh: Partial<PublicMessages> = {
   "public.portal.membership.cancelConfirm": "在周期结束时取消",
   "public.portal.membership.cancelKeep": "保留会员资格",
   "public.portal.membership.invoices": "发票",
+  "public.portal.contracts.title": "您的合同",
+  "public.portal.contracts.ongoing": "持续有效",
+  "public.portal.contracts.renewsUnless": "除非在 {date} 前通知，否则自动续约",
+  "public.portal.contracts.signedCopy": "已签署副本",
+  "public.portal.contracts.status.signed": "已签署",
+  "public.portal.contracts.status.active": "生效中",
+  "public.portal.contracts.status.renewed": "已续约",
+  "public.portal.contracts.status.expired": "已到期",
+  "public.portal.contracts.status.terminated": "已终止",
 };

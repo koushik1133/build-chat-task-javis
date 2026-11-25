@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
 import { externalBusyIntervals } from "@/lib/calsync/busy";
 import type { AvailabilityRule, Interval } from "@/lib/calendar/slots";
 import type { BookingTypeRow } from "@/lib/calendar/booking";
@@ -64,9 +64,23 @@ export async function loadTypeConfig(dataId: string, typeId: string): Promise<Ty
       noShowFeeMinor: row.no_show_fee_minor == null ? null : Number(row.no_show_fee_minor),
       resources: res.map((r) => ({ resource_id: r.resource_id, required: r.required !== false })),
     };
-  } catch {
+  } catch (err) {
+    // Only a database without the scheduling 2.0 schema falls back; a transient error must not turn a staffed type into a plain one.
+    if (!notMigrated(err)) throw err;
     return DEFAULT_TYPE_CONFIG;
   }
+}
+
+/** Undefined table / column: the migration has not been applied yet. */
+function notMigrated(err: unknown): boolean {
+  if (isUndefinedColumn(err)) return true;
+  const e = err && typeof err === "object" ? (err as { code?: unknown; cause?: { code?: unknown } }) : null;
+  return String(e?.code ?? "") === "42P01" || String(e?.cause?.code ?? "") === "42P01";
+}
+
+function emptyIfNotMigrated<T>(err: unknown): T[] {
+  if (notMigrated(err)) return [];
+  throw err;
 }
 
 /** True when the type needs the scheduling 2.0 engine (staff, resources or group seats). */
@@ -142,8 +156,8 @@ export async function loadStaffAvailability(dataId: string, staffIds: readonly s
   const ids = [...new Set(staffIds)];
   const lo = new Date(from.getTime() - DAY).toISOString();
   const hi = new Date(to.getTime() + DAY).toISOString();
-  const none = <T,>(): T[] => [];
-  const [shifts, anyShift, leave, bookings, sessions, jobs, load] = await Promise.all([
+  const none = emptyIfNotMigrated;
+  const [shifts, anyShift, leave, bookings, sessions, jobs, load, extra] = await Promise.all([
     query<Win & { staff_id: string }>(
       `SELECT staff_id, starts_at, ends_at FROM shifts WHERE user_id = $1 AND staff_id = ANY($2::text[]) AND status IN ('published','confirmed','swapped') AND starts_at < $4 AND ends_at > $3`,
       [dataId, ids, lo, hi]
@@ -169,12 +183,18 @@ export async function loadStaffAvailability(dataId: string, staffIds: readonly s
       `SELECT staff_id, COUNT(*)::text AS n FROM bookings WHERE user_id = $1 AND staff_id = ANY($2::text[]) AND status = 'confirmed' AND starts_at >= $3 GROUP BY staff_id`,
       [dataId, ids, new Date(Date.now() - 30 * DAY).toISOString()]
     ).catch(none<{ staff_id: string; n: string }>),
+    // Collective bookings name one person on the row; the others are held through allocations.
+    query<Win & { resource_id: string; ref_id: string }>(
+      `SELECT resource_id, ref_id, starts_at, ends_at FROM resource_allocations WHERE user_id = $1 AND ref_kind = 'booking' AND resource_id = ANY($2::text[]) AND starts_at < $4 AND ends_at > $3`,
+      [dataId, ids.map(staffAllocation), lo, hi]
+    ).catch(none<Win & { resource_id: string; ref_id: string }>),
   ]);
   const rota = Boolean(anyShift);
   const loadBy = new Map(load.map((r) => [r.staff_id, Number(r.n)]));
   return ids.map((id) => {
     const busy: Interval[] = [];
     for (const b of bookings) if (b.staff_id === id && b.id !== exclude.bookingId) busy.push(toI(b));
+    for (const x of extra) if (x.resource_id === staffAllocation(id) && x.ref_id !== exclude.bookingId) busy.push(toI(x));
     for (const s of sessions) if (s.staff_id === id && s.id !== exclude.sessionId) busy.push(toI(s));
     for (const j of jobs) {
       if (j.id === exclude.jobId) continue;
@@ -207,6 +227,9 @@ export async function staffConflicts(dataId: string, staffIds: readonly string[]
 }
 
 /* ---------- resources ---------- */
+
+/** Allocation key that holds a person (the second and later members of a collective booking). */
+export const staffAllocation = (staffId: string): string => `staff:${staffId}`;
 
 export type AllocationRef = { kind: "booking" | "session" | "job"; id: string };
 

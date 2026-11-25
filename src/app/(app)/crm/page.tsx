@@ -9,6 +9,8 @@ import {
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
 import { Button } from "@/components/ui/button";
 import { ContactTaxFields } from "@/components/tax/contact-tax-fields";
+import { useT } from "@/components/i18n/provider";
+import { LOCALES, LOCALE_LABELS } from "@/lib/i18n/core";
 import { LoadMore } from "@/components/ui/load-more";
 
 type Contact = {
@@ -22,6 +24,7 @@ type Contact = {
   tags: string; // JSON
   lifecycle: string;
   notes: string | null;
+  language?: string | null;
   deal_value: number;
   last_contact: string | null;
   created_at: string;
@@ -82,13 +85,14 @@ export default function CrmPage() {
   const [filterDomain, setFilterDomain] = useState("general");
   const [filterLifecycle, setFilterLifecycle] = useState("");
 
+  const t = useT();
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     full_name: "", email: "", phone: "", company: "", role: "",
-    tags: "", lifecycle: "lead" as Lifecycle, notes: "", deal_value: 0, domain: "general"
+    tags: "", lifecycle: "lead" as Lifecycle, notes: "", deal_value: 0, domain: "general", language: ""
   });
   const [saving, setSaving] = useState(false);
 
@@ -138,14 +142,14 @@ export default function CrmPage() {
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("new") !== "contact") return;
     setEditingId(null);
-    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general" });
+    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "" });
     setShowAdd(true);
     router.replace("/crm", { scroll: false });
   }, [router]);
 
   function openAdd() {
     setEditingId(null);
-    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general" });
+    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "" });
     setShowAdd(true);
   }
 
@@ -156,7 +160,7 @@ export default function CrmPage() {
       full_name: contact.full_name, email: contact.email ?? "", phone: contact.phone ?? "",
       company: contact.company ?? "", role: contact.role ?? "",
       tags: tags.join(", "), lifecycle: contact.lifecycle as Lifecycle,
-      notes: contact.notes ?? "", deal_value: contact.deal_value, domain: contact.domain
+      notes: contact.notes ?? "", deal_value: contact.deal_value, domain: contact.domain, language: contact.language ?? ""
     });
     setShowAdd(true);
   }
@@ -471,6 +475,16 @@ export default function CrmPage() {
               <label className="text-xs font-medium text-muted-foreground mb-1 block">Tags (comma-separated)</label>
               <input value={form.tags} onChange={e => setForm(f => ({ ...f, tags: e.target.value }))}
                 placeholder="enterprise, warm-lead, saas..." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
+            </div>
+
+            <div>
+              <label htmlFor="contact-language" className="text-xs font-medium text-muted-foreground mb-1 block">{t("crm.contactLanguage")}</label>
+              <select id="contact-language" value={form.language} onChange={e => setForm(f => ({ ...f, language: e.target.value }))} aria-describedby="contact-language-hint"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <option value="">{t("crm.contactLanguageDefault")}</option>
+                {LOCALES.map(l => <option key={l} value={l} lang={l}>{LOCALE_LABELS[l]}</option>)}
+              </select>
+              <p id="contact-language-hint" className="mt-1 text-xs text-muted-foreground">{t("crm.contactLanguageHint")}</p>
             </div>
 
             <div>

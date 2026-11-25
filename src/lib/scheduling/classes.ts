@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { createInvoice } from "@/lib/money/invoices";
@@ -8,7 +8,7 @@ import { appOrigin } from "@/lib/share-tokens";
 import { orgSlugFor } from "@/lib/memberships/plans";
 import { getBookingType, orgTimezone, upsertBookingContact, type BookingTypeRow } from "@/lib/calendar/booking";
 import { loadTypeConfig, releaseAllocations, resourceConflicts, setAllocations, staffConflicts } from "./availability";
-import { consumeCredit, refundCredit } from "./packs";
+import { REFUND_CREDIT_SQL, consumeCredit, refundCredit } from "./packs";
 import { WAITLIST_OFFER_MINUTES, planPromotions, type SeatStatus, type SessionStatus, type WaitlistStatus } from "./pure";
 import { RECURRENCE_FREQS, generateOccurrences, validateRule, type RecurrenceRule } from "./recurrence";
 
@@ -292,7 +292,12 @@ export interface BookedSeat {
 }
 
 async function releaseSeatCount(dataId: string, sessionId: string): Promise<void> {
-  await query(`UPDATE class_sessions SET booked_count = GREATEST(booked_count - 1, 0), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, sessionId]);
+  await withRetry(() => query(`UPDATE class_sessions SET booked_count = GREATEST(booked_count - 1, 0), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, sessionId]));
+}
+
+async function assertContact(dataId: string, contactId: string): Promise<void> {
+  const c = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, contactId]);
+  if (!c) throw new ClassError("not_found", "Contact not found", 404);
 }
 
 /**
@@ -306,6 +311,7 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
   const session = await getSession(dataId, sessionId);
   if (!session) throw new ClassError("not_found", "Session not found", 404);
   if (session.status !== "scheduled") throw new ClassError("closed", "This session is not open for booking.", 409);
+  if (input.contactId && !opts.heldByOffer) await assertContact(dataId, input.contactId);
   const email = input.email?.trim().toLowerCase() || null;
   if (email) {
     const dup = await queryOne<{ id: string }>(`SELECT id FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND LOWER(email) = $3 AND status IN ('booked','attended')`, [dataId, sessionId, email]);
@@ -313,7 +319,7 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
   }
 
   // The seat: decided inside one statement. Live waitlist offers hold their seats unless this booking claims one.
-  const claimed = await query<{ id: string }>(
+  const claimed = await withRetry(() => query<{ id: string }>(
     opts.heldByOffer
       ? `UPDATE class_sessions SET booked_count = booked_count + 1, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'scheduled' AND booked_count < capacity RETURNING id`
       : `UPDATE class_sessions SET booked_count = booked_count + 1, updated_at = NOW()
@@ -321,9 +327,10 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
             AND booked_count + (SELECT COUNT(*) FROM waitlist_entries w WHERE w.user_id = $1 AND w.session_id = $2 AND w.status = 'offered' AND w.offer_expires_at > NOW()) < capacity
         RETURNING id`,
     [dataId, sessionId]
-  );
+  ));
   if (!claimed[0]) throw new ClassError("full", "This session is full.", 409);
 
+  let seated = false;
   try {
     const upserted = input.contactId ? null : await upsertBookingContact(dataId, { name, email, phone: input.phone ?? null });
     const contactId = input.contactId ?? upserted?.id ?? null;
@@ -339,9 +346,16 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
          VALUES ($1, $2, $3, $4, $5, $6, $7, 'booked', $8, $9, $10, NOW(), NOW())`,
         [id, dataId, sessionId, contactId, name.slice(0, 200), email?.slice(0, 320) ?? null, input.phone?.trim().slice(0, 40) || null, packId, sha(cancelToken), input.source]
       );
+      seated = true;
     } catch (err) {
       if (packId) await refundCredit(dataId, packId).catch(() => undefined);
       throw err;
+    }
+    // The session was cancelled between the claim and the insert: its attendees were already told and refunded.
+    const still = await getSession(dataId, sessionId);
+    if (still?.status === "cancelled") {
+      await cancelSeat(dataId, id, "Session cancelled");
+      throw new ClassError("closed", "This session is not open for booking.", 409);
     }
     const seat = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE id = $1`, [id]);
     if (!seat) throw new Error("seat insert failed");
@@ -361,18 +375,29 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source } });
     return { seat, cancelToken, packId, contactCreated: upserted?.created ?? false };
   } catch (err) {
-    await releaseSeatCount(dataId, sessionId).catch(() => undefined);
+    // Once the seat row exists it owns the count (and its credit): a failed email or event must not free it.
+    if (!seated) await releaseSeatCount(dataId, sessionId).catch(() => undefined);
     throw err;
   }
 }
 
 /** Cancel a seat (refunds its credit) and offer the freed seat to the waitlist. */
 export async function cancelSeat(dataId: string, seatId: string, reason?: string | null): Promise<SeatRow | null> {
-  const rows = await query<SeatRow>(`UPDATE class_bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'booked' RETURNING ${SEAT_COLS}`, [dataId, seatId]);
-  const seat = rows[0];
+  // Seat, count and credit move together, so a cancelled seat always gives its credit back, exactly once.
+  let freed: SeatRow | null = null;
+  await withRetry(() =>
+    transaction(async (client) => {
+      freed = null;
+      const r = await client.query<SeatRow>(`UPDATE class_bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'booked' RETURNING ${SEAT_COLS}`, [dataId, seatId]);
+      const row = r.rows[0];
+      if (!row) return;
+      await client.query(`UPDATE class_sessions SET booked_count = GREATEST(booked_count - 1, 0), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, row.session_id]);
+      if (row.pack_id) await client.query(REFUND_CREDIT_SQL, [dataId, row.pack_id]);
+      freed = row;
+    })
+  );
+  const seat = freed as SeatRow | null;
   if (!seat) return queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND id = $2`, [dataId, seatId]);
-  await releaseSeatCount(dataId, seat.session_id);
-  if (seat.pack_id) await refundCredit(dataId, seat.pack_id).catch(() => undefined);
   await emitEvent(dataId, { type: "class.cancelled", entity: "class_booking", entityId: seat.id, data: { sessionId: seat.session_id, name: seat.name, reason: reason ?? null } });
   await promoteWaitlist(dataId, seat.session_id).catch((err) => console.error("[classes] waitlist promotion failed:", err));
   return seat;
@@ -389,13 +414,19 @@ export async function cancelSession(dataId: string, sessionId: string, reason?: 
   const session = rows[0];
   if (!session) return getSession(dataId, sessionId);
   await releaseAllocations(dataId, { kind: "session", id: sessionId });
-  const seats = await query<SeatRow>(`UPDATE class_bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND session_id = $2 AND status = 'booked' RETURNING ${SEAT_COLS}`, [dataId, sessionId]);
+  let seats: SeatRow[] = [];
+  await withRetry(() =>
+    transaction(async (client) => {
+      const r = await client.query<SeatRow>(`UPDATE class_bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND session_id = $2 AND status = 'booked' RETURNING ${SEAT_COLS}`, [dataId, sessionId]);
+      seats = r.rows;
+      for (const seat of seats) if (seat.pack_id) await client.query(REFUND_CREDIT_SQL, [dataId, seat.pack_id]);
+    })
+  );
   await query(`UPDATE waitlist_entries SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND session_id = $2 AND status IN ('waiting','offered')`, [dataId, sessionId]);
   await query(`UPDATE class_sessions SET booked_count = 0, waitlist_count = 0 WHERE user_id = $1 AND id = $2`, [dataId, sessionId]);
   const type = await getBookingType(dataId, session.booking_type_id);
   const when = fmtWhen(session.starts_at, type ? await calendarTimezone(dataId, type) : "UTC");
   for (const seat of seats) {
-    if (seat.pack_id) await refundCredit(dataId, seat.pack_id).catch(() => undefined);
     if (seat.email) {
       await enqueueNotification(dataId, {
         channel: "email",
@@ -451,6 +482,7 @@ export async function joinWaitlist(dataId: string, input: WaitlistInput): Promis
   } else if (!(await getBookingType(dataId, typeId))) {
     throw new ClassError("not_found", "Booking type not found", 404);
   }
+  if (input.contactId) await assertContact(dataId, input.contactId);
   const upserted = input.contactId ? null : await upsertBookingContact(dataId, { name, email, phone });
   const id = randomUUID();
   // Position is computed in the INSERT so concurrent joins cannot both read the same tail.

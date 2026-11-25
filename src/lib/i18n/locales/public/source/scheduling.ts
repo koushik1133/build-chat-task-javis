@@ -59,4 +59,6 @@ export const scheduling = {
   "public.crew.jobs.call": "Call {name}",
   "public.crew.jobs.directions": "Directions",
   "public.crew.jobs.requiredOpen": "Finish the required checklist items first.",
+  "public.crew.jobs.photos.one": "{count} photo",
+  "public.crew.jobs.photos.other": "{count} photos",
 } as const;

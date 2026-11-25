@@ -8,10 +8,10 @@
  */
 import { headers } from "next/headers";
 import { resolvePublicDataId } from "@/lib/branding";
-import { getOrgSettings } from "@/lib/org-settings";
 import { htmlLangProps, type Dir, type Locale } from "./core";
-import { getPublicLocale } from "./public-server";
-import { getI18n, type I18nBundle } from "./public";
+import { getPublicLocale, getPublicT } from "./public-server";
+import type { I18nBundle } from "./public";
+import { publicRecipient } from "./public-recipient";
 
 const PUBLIC_PREFIXES = ["/p/", "/book/", "/help/", "/shop/", "/join/", "/track/", "/s/", "/u/", "/m/", "/reviews/", "/invite/", "/learn/", "/give/", "/events/", "/tickets/", "/checkin/", "/careers/"];
 
@@ -40,14 +40,14 @@ export async function getDocumentLangProps(): Promise<{ lang: string; dir: Dir }
 }
 
 /**
- * Bundle for a public route-group layout: resolves the org from the URL (or
- * takes `dataId` when the layout already knows it) and the visitor's locale.
+ * Bundle for a public layout, page or not-found: resolves the org and the
+ * link's recipient from the URL and the visitor's locale
+ * (`?lang=` → switcher → recipient → org → browser). Pass `dataId` when the
+ * caller already knows the org.
  */
 export async function getLayoutI18n(dataId?: string | null): Promise<I18nBundle> {
-  const id = dataId === undefined ? await resolvePublicDataId(await currentPath()).catch(() => null) : dataId;
-  const [locale, settings] = await Promise.all([
-    getPublicLocale({ dataId: id }),
-    id ? getOrgSettings(id).catch(() => null) : null,
-  ]);
-  return getI18n(locale, { scope: "public", currency: settings?.currency, timezone: settings?.timezone });
+  const path = await currentPath();
+  const who = path ? await publicRecipient(path) : null;
+  const id = dataId ?? who?.dataId ?? null;
+  return getPublicT({ dataId: id, contactId: who?.contactId, contactLanguage: who?.contactLanguage });
 }

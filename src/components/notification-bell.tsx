@@ -191,7 +191,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
       {toast && (
         <div
           className={cn(
-            "fixed right-4 z-[60] w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-card shadow-2xl animate-in slide-in-from-top-2 fade-in duration-300",
+            "fixed end-4 z-[60] w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-card shadow-2xl animate-in slide-in-from-top-2 fade-in duration-300",
             isFixed ? "top-14 lg:top-16" : "top-20 lg:top-4"
           )}
         >
@@ -220,7 +220,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
         ref={panelRef}
         className={cn(
           "relative",
-          isFixed && "fixed right-6 top-16 z-50 lg:right-8"
+          isFixed && "fixed end-6 top-16 z-50 lg:end-8"
         )}
       >
         <button
@@ -249,7 +249,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
           aria-label="Notifications"
         >
           {unread > 0 && (
-            <span className="absolute -right-0.5 -top-0.5 flex h-2 w-2">
+            <span className="absolute -end-0.5 -top-0.5 flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
             </span>
@@ -258,7 +258,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
         </button>
 
         {showNotifs && (
-          <div className="absolute right-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-card shadow-2xl max-h-[min(24rem,70vh)] overflow-hidden flex flex-col animate-in fade-in slide-in-from-top-2 duration-150">
+          <div className="absolute end-0 top-full z-50 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-card shadow-2xl max-h-[min(24rem,70vh)] overflow-hidden flex flex-col animate-in fade-in slide-in-from-top-2 duration-150">
             <div className="flex items-center justify-between px-3 py-2.5 border-b border-border shrink-0">
               <span className="text-sm font-semibold">Notifications</span>
               {unread > 0 && (
@@ -279,7 +279,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
                     key={n.id}
                     onClick={() => handleNotifClick(n)}
                     className={cn(
-                      "w-full text-left px-3 py-2.5 border-b border-border/50 last:border-0 hover:bg-secondary/40 transition-colors block",
+                      "w-full text-start px-3 py-2.5 border-b border-border/50 last:border-0 hover:bg-secondary/40 transition-colors block",
                       !n.read && "bg-primary/5 font-medium"
                     )}
                   >

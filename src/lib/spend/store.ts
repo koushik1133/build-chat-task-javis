@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { fxFactor, listFxRates } from "@/lib/money/fx";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -422,6 +422,16 @@ async function fxFor(dataId: string, from: string, to: string): Promise<number |
   return fxFactor(from.toUpperCase(), to.toUpperCase(), rates);
 }
 
+/** Claim-currency amounts → policy currency (limits and approval thresholds). Without a rate the amount is compared as it is. */
+async function policyConverter(dataId: string, policyCurrency: string, currencies: readonly string[]): Promise<(amountMinor: number, currency: string) => number> {
+  const to = policyCurrency.toUpperCase();
+  const need = [...new Set(currencies.map((c) => c.toUpperCase()))].filter((c) => c !== to);
+  if (need.length === 0) return (n) => n;
+  const rates = await listFxRates(dataId).catch(() => []);
+  const factors = new Map(need.map((c) => [c, fxFactor(c, to, rates)]));
+  return (n, c) => convertAmount(n, c, to, factors.get(c.toUpperCase()) ?? null)?.amount_minor ?? n;
+}
+
 async function assertReceipt(dataId: string, claimId: string, attachmentId: string | null | undefined): Promise<void> {
   if (!attachmentId) return;
   const row = await queryOne<{ ok: number }>(
@@ -517,8 +527,8 @@ export async function evaluateClaimItems(dataId: string, claim: ClaimDTO, items:
   const keys = [...new Set(items.map((i) => toEngine(i).dup_key).filter((k): k is string => Boolean(k)))];
   const [history, dups] = await Promise.all([
     months.length && (claim.staff_id || claim.claimant_user_id)
-      ? query<{ category: string; spent_on: string | Date; amount_minor: string | number }>(
-          `SELECT i.category, i.spent_on, i.amount_minor FROM expense_claim_items i
+      ? query<{ category: string; spent_on: string | Date; amount_minor: string | number; currency: string }>(
+          `SELECT i.category, i.spent_on, i.amount_minor, c.currency FROM expense_claim_items i JOIN expense_claims c ON c.id = i.claim_id AND c.user_id = i.user_id
             WHERE i.user_id = $1 AND i.claim_id <> $2 AND i.status <> 'rejected' AND to_char(i.spent_on, 'YYYY-MM') = ANY($3::text[])
               AND i.claim_id IN (SELECT id FROM expense_claims WHERE user_id = $1 AND status <> 'rejected' AND ${claim.staff_id ? "staff_id = $4" : "claimant_user_id = $4"})
             LIMIT 5000`,
@@ -533,8 +543,10 @@ export async function evaluateClaimItems(dataId: string, claim: ClaimDTO, items:
         )
       : Promise.resolve([]),
   ]);
-  return evaluateClaim(cfg, items.map(toEngine), {
-    otherItems: history.map((h) => ({ category: h.category, spent_on: ymd(h.spent_on) as string, amount_minor: Number(h.amount_minor) })),
+  // Limits are set in the policy currency: compare like with like.
+  const toPolicy = await policyConverter(dataId, cfg.currency, [claim.currency, ...history.map((h) => h.currency)]);
+  return evaluateClaim(cfg, items.map(toEngine).map((i) => ({ ...i, amount_minor: toPolicy(i.amount_minor, claim.currency) })), {
+    otherItems: history.map((h) => ({ category: h.category, spent_on: ymd(h.spent_on) as string, amount_minor: toPolicy(Number(h.amount_minor), h.currency) })),
     duplicateKeys: new Set(dups.map((d) => d.dup_key)),
   });
 }
@@ -581,7 +593,8 @@ export async function submitClaim(dataId: string, claimId: string, actorId: stri
     throw new SpendError(400, "Some items break the expense policy and must be fixed first.", { violations: items.filter((i) => i.violations.some((v) => v.severity === "block")).map((i) => ({ item_id: i.id, violations: i.violations })) });
   }
   const policy = (await getPolicy(dataId)).config;
-  const chain = approvalChain(policy, { amount_minor: claim.total_minor, managerUserIds: await managerUserIds(dataId, claim.staff_id), claimantUserId: claim.claimant_user_id });
+  const toPolicy = await policyConverter(dataId, policy.currency, [claim.currency]);
+  const chain = approvalChain(policy, { amount_minor: toPolicy(claim.total_minor, claim.currency), managerUserIds: await managerUserIds(dataId, claim.staff_id), claimantUserId: claim.claimant_user_id });
   const first = chain[0];
   const rows = await withRetry(() =>
     query<{ id: string }>(
@@ -638,45 +651,57 @@ export async function decideClaim(dataId: string, claimId: string, input: Decisi
   if (input.decision === "reject" || allRejected) result = "rejected";
   else {
     const policy = (await getPolicy(dataId)).config;
-    const chain = approvalChain(policy, { amount_minor: t.approved_minor, managerUserIds: await managerUserIds(dataId, claim.staff_id), claimantUserId: claim.claimant_user_id });
+    const toPolicy = await policyConverter(dataId, policy.currency, [claim.currency]);
+    const chain = approvalChain(policy, { amount_minor: toPolicy(t.approved_minor, claim.currency), managerUserIds: await managerUserIds(dataId, claim.staff_id), claimantUserId: claim.claimant_user_id });
     next = nextStep(chain, current);
     result = next ? "advanced" : "approved";
   }
 
-  const rows = await withRetry(() =>
+  // The step claim and the line decisions commit together: a crash in between must not leave a rejected line payable.
+  const rejectedIds = input.decision === "reject" ? [] : [...reasons];
+  let claimedStep = false;
+  await withRetry(() =>
+    transaction(async (client) => {
+      const res =
     result === "rejected"
-      ? query<{ id: string }>(
+      ? await client.query(
           `UPDATE expense_claims SET status = 'rejected', rejected_at = NOW(), approval_stage = NULL, approver_user_ids = NULL, updated_at = NOW()
             WHERE user_id = $1 AND id = $2 AND status = 'submitted' AND approval_stage = $3 AND approval_level = $4 RETURNING id`,
           [dataId, claimId, current.stage, current.level]
         )
       : result === "advanced"
-        ? query<{ id: string }>(
+        ? await client.query(
             `UPDATE expense_claims SET approval_stage = $5, approval_level = $6, approver_user_ids = $7, stage_entered_at = NOW(), escalated_at = NULL,
                 total_minor = $8, approved_minor = $9, reimbursable_minor = $10, tax_minor = $11, updated_at = NOW()
               WHERE user_id = $1 AND id = $2 AND status = 'submitted' AND approval_stage = $3 AND approval_level = $4 RETURNING id`,
             [dataId, claimId, current.stage, current.level, next?.stage, next?.level ?? 0, JSON.stringify(next?.approvers ?? []), t.total_minor, t.approved_minor, t.reimbursable_minor, t.tax_minor]
           )
-        : query<{ id: string }>(
+        : await client.query(
             `UPDATE expense_claims SET status = 'approved', approved_at = NOW(), approval_stage = NULL, approver_user_ids = NULL,
                 total_minor = $5, approved_minor = $6, reimbursable_minor = $7, tax_minor = $8, updated_at = NOW()
               WHERE user_id = $1 AND id = $2 AND status = 'submitted' AND approval_stage = $3 AND approval_level = $4 RETURNING id`,
             [dataId, claimId, current.stage, current.level, t.total_minor, t.approved_minor, t.reimbursable_minor, t.tax_minor]
-          )
+          );
+      claimedStep = (res.rowCount ?? 0) > 0;
+      if (!claimedStep) return;
+      for (const [id, reason] of rejectedIds) {
+        await client.query(`UPDATE expense_claim_items SET status = 'rejected', rejection_reason = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id, reason.slice(0, 500)]);
+      }
+      if (result === "approved") await client.query(`UPDATE expense_claim_items SET status = 'approved', updated_at = NOW() WHERE user_id = $1 AND claim_id = $2 AND status = 'pending'`, [dataId, claimId]);
+    })
   );
-  if (rows.length === 0) throw new SpendError(409, "Someone else decided this step first. Reload the claim.");
+  if (!claimedStep) throw new SpendError(409, "Someone else decided this step first. Reload the claim.");
 
-  for (const [id, reason] of reasons) {
-    if (input.decision === "reject") break;
-    await query(`UPDATE expense_claim_items SET status = 'rejected', rejection_reason = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id, reason.slice(0, 500)]);
-  }
   const decision = result === "rejected" ? "rejected" : reasons.size > 0 ? "partial" : "approved";
   await insertApproval(dataId, claimId, current, opts.agent ? null : actor.userId, decision, comment, [...reasons.keys()], result === "rejected" ? 0 : t.approved_minor);
 
   let created = 0;
   if (result === "approved") {
-    await query(`UPDATE expense_claim_items SET status = 'approved', updated_at = NOW() WHERE user_id = $1 AND claim_id = $2 AND status = 'pending'`, [dataId, claimId]);
-    created = await postClaimExpenses(dataId, claimId, opts.agent ? null : actor.userId);
+    // The approval stands even if posting fails: the spend cron posts whatever is left (idempotent per line).
+    created = await postClaimExpenses(dataId, claimId, opts.agent ? null : actor.userId).catch((err: unknown) => {
+      console.error(`[spend] posting claim ${claimId} failed:`, err);
+      return 0;
+    });
   }
   // Recompute flags/totals now that item statuses changed.
   const { claim: out } = await refreshClaim(dataId, claimId);

@@ -381,7 +381,12 @@ export const hi: Messages = {
   "books.acct.exp_meals": "भोजन और मनोरंजन",
   "books.acct.exp_fees": "बैंक और सेवा शुल्क",
   "books.acct.payroll_expense": "वेतन और मजदूरी",
+  "books.acct.accumulated_depreciation": "संचित मूल्यह्रास",
+  "books.acct.exp_depreciation": "मूल्यह्रास",
   "books.acct.promotions": "प्रचार और लॉयल्टी",
   "books.acct.fx_gain_loss": "विदेशी मुद्रा लाभ/हानि",
   "books.acct.rounding": "राउंडिंग",
+  "crm.contactLanguage": "भाषा",
+  "crm.contactLanguageDefault": "कार्यस्थान की डिफ़ॉल्ट भाषा",
+  "crm.contactLanguageHint": "इस संपर्क को मिलने वाले ईमेल, संदेशों और सार्वजनिक पृष्ठों में इस्तेमाल होती है।",
 };

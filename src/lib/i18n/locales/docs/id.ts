@@ -3,4 +3,6 @@ import { emailId } from "./source/email";
 import { notifyId } from "./source/notify";
 import { pdfId } from "./source/pdf";
 
-export const id: Partial<DocsMessages> = { ...pdfId, ...notifyId, ...emailId };
+export const id: Partial<DocsMessages> = { ...pdfId, ...notifyId, ...emailId,
+  "email.ticketReply.subject": "Re: {subject} [{number}]",
+};

@@ -54,7 +54,7 @@ Soft deletes (`src/lib/soft-delete.ts`), audit trail (`src/lib/audit.ts` → `re
 
 ## UI
 
-Server-first pages under `src/app/(app)`; the shared kit in `src/components/ui` (dialog, feedback, pill, tabs, field, table-scroller, hooks) and `PageContainer`; navigation and i18n (`en`, `es`, `hi`) in `src/lib/app-nav.ts` + `src/lib/i18n`. Client components never import modules that import `@/lib/dsql`.
+Server-first pages under `src/app/(app)`; the shared kit in `src/components/ui` (dialog, feedback, pill, tabs, field, table-scroller, hooks) and `PageContainer`; navigation and i18n (ten locales, see `docs/I18N.md`) in `src/lib/app-nav.ts` + `src/lib/i18n`. Client components never import modules that import `@/lib/dsql`.
 
 ## Testing strategy
 

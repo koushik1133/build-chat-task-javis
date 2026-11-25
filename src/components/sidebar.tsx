@@ -177,7 +177,7 @@ export function Sidebar({
             >
               <span
                 className={cn(
-                  "absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary transition-opacity duration-150",
+                  "absolute start-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary transition-opacity duration-150",
                   active ? "opacity-100" : "opacity-0 group-hover:opacity-40"
                 )}
                 aria-hidden
@@ -201,8 +201,8 @@ export function Sidebar({
   return (
     <aside
       className={cn(
-        "fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[min(17.5rem,88vw)] flex-col border-r border-border bg-card shadow-xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:w-60 lg:translate-x-0 lg:shadow-none",
-        mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        "fixed inset-y-0 start-0 z-50 flex h-[100dvh] w-[min(17.5rem,88vw)] flex-col border-e border-border bg-card shadow-xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:w-60 lg:translate-x-0 lg:shadow-none",
+        mobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full lg:translate-x-0 rtl:lg:translate-x-0"
       )}
     >
       <div className="border-b border-border px-4 py-4">
@@ -238,7 +238,7 @@ export function Sidebar({
               value={activeOrgId ?? ""}
               disabled={switchingOrg}
               onChange={(e) => void switchOrg(e.target.value)}
-              className="min-w-0 flex-1 appearance-none truncate rounded bg-transparent pr-5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 [&>optgroup]:bg-card [&>option]:bg-card"
+              className="min-w-0 flex-1 appearance-none truncate rounded bg-transparent pe-5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 [&>optgroup]:bg-card [&>option]:bg-card"
               aria-label="Switch workspace"
               aria-busy={switchingOrg || undefined}
             >
@@ -262,7 +262,7 @@ export function Sidebar({
                 </optgroup>
               )}
             </select>
-            <ChevronsUpDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+            <ChevronsUpDown className="pointer-events-none absolute end-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
           </label>
         </div>
       )}

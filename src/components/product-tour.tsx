@@ -99,7 +99,7 @@ export function ProductTour() {
           setCurrentStep(0);
           setIsOpen(true);
         }}
-        className="fixed right-4 z-50 flex min-h-11 touch-manipulation items-center gap-1.5 rounded-full bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground shadow-lg transition-all hover:scale-105 hover:bg-primary/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:scale-100 [bottom:max(1rem,env(safe-area-inset-bottom))]"
+        className="fixed end-4 z-50 flex min-h-11 touch-manipulation items-center gap-1.5 rounded-full bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground shadow-lg transition-all hover:scale-105 hover:bg-primary/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:scale-100 [bottom:max(1rem,env(safe-area-inset-bottom))]"
         aria-label="Start product tour"
       >
         <HelpCircle className="h-4 w-4" aria-hidden />
@@ -149,7 +149,7 @@ function TourDialog({ step: currentStep, onStep, onClose }: { step: number; onSt
           data-dialog-close=""
           onClick={onClose}
           aria-label="Close tour"
-          className="absolute right-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none sm:right-3 sm:top-3 sm:h-9 sm:w-9"
+          className="absolute end-2 top-2 inline-flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none sm:end-3 sm:top-3 sm:h-9 sm:w-9"
         >
           <X className="h-4 w-4" aria-hidden />
         </button>
@@ -160,7 +160,7 @@ function TourDialog({ step: currentStep, onStep, onClose }: { step: number; onSt
           ))}
         </div>
 
-        <div className="mb-4 flex items-center justify-between gap-2 pr-10">
+        <div className="mb-4 flex items-center justify-between gap-2 pe-10">
           <span className="inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">{step.badge}</span>
           <span className="text-xs font-medium text-muted-foreground" aria-live="polite">
             Step {currentStep + 1} of {TOUR_STEPS.length}

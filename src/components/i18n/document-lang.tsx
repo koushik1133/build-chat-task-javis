@@ -16,3 +16,28 @@ export function DocumentLang({ lang, dir }: { lang: string; dir: "ltr" | "rtl" }
   }, [lang, dir]);
   return null;
 }
+
+/**
+ * Same for customer-facing pages, where a page's `<PublicI18n>` may nest inside
+ * the layout's. Every instance applies the innermost wrapper, so the order the
+ * effects run in does not matter.
+ */
+export function PublicDocumentLang({ lang, dir }: { lang: string; dir: "ltr" | "rtl" }) {
+  useEffect(() => {
+    const apply = () => {
+      const all = document.querySelectorAll<HTMLElement>("[data-locale]");
+      const inner = all[all.length - 1];
+      document.documentElement.lang = inner?.lang || lang;
+      document.documentElement.dir = inner?.dir || dir;
+    };
+    apply();
+    return () => {
+      // The wrapper is detached by now: fall back to whichever one is left (client navigation away).
+      if (!document.querySelector("[data-locale]")) {
+        document.documentElement.lang = "en";
+        document.documentElement.dir = "";
+      } else apply();
+    };
+  }, [lang, dir]);
+  return null;
+}

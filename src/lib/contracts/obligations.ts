@@ -160,12 +160,12 @@ export interface ReminderResult {
  */
 export async function sendObligationReminders(limit = 200, now: Date = new Date()): Promise<ReminderResult> {
   const today = todayIso(now);
-  // Candidates: due within the longest possible lead window (365 days); exact window checked per row.
+  // Only rows whose own window is open, so reminders that are not due yet never fill the batch.
   const rows = await query<DueRow>(
     `SELECT o.id, o.user_id, o.contract_id, o.kind, o.title, o.detail, o.due_date, o.remind_days_before, o.status, o.source, o.owner_user_id, o.reminded_at, o.task_id, o.created_at,
             c.number AS c_number, c.title AS c_title, c.status AS c_status, c.owner_user_id AS c_owner, c.end_date AS c_end
        FROM contract_obligations o JOIN contracts c ON c.id = o.contract_id AND c.user_id = o.user_id
-      WHERE o.status = 'open' AND o.reminded_at IS NULL AND o.due_date IS NOT NULL AND o.due_date <= ($1::date + 365)
+      WHERE o.status = 'open' AND o.reminded_at IS NULL AND o.due_date IS NOT NULL AND o.due_date <= ($1::date + GREATEST(o.remind_days_before, 0))
         AND c.status = ANY($2::text[])
       ORDER BY o.due_date ASC LIMIT $3`,
     [today, ["signed", "active", "renewed"], Math.min(Math.max(limit, 1), 1000)]

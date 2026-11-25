@@ -9,6 +9,7 @@ import { createTask } from "@/lib/tasks/store";
 import { createTicket } from "@/lib/helpdesk/tickets";
 import { MfgError } from "@/lib/manufacturing/errors";
 import {
+  addMonths,
   ASSET_STATUSES,
   bookValueAt,
   DEPRECIATION_METHODS,
@@ -263,7 +264,16 @@ async function nextAssetCode(dataId: string): Promise<string> {
   return `AST-${String(Number(r?.n ?? 0) + 1).padStart(5, "0")}`;
 }
 
+/** Linked ids come from the request body: each must belong to this workspace. */
+async function assertLinks(dataId: string, input: { location_id?: string | null; assigned_staff_id?: string | null; supplier_bill_id?: string | null }): Promise<void> {
+  const checks = [["locations", "Location", input.location_id], ["staff_profiles", "Staff member", input.assigned_staff_id], ["supplier_bills", "Supplier bill", input.supplier_bill_id]] as const;
+  for (const [table, label, id] of checks) {
+    if (id && !(await queryOne<{ id: string }>(`SELECT id FROM ${table} WHERE user_id = $1 AND id = $2`, [dataId, id]))) throw new MfgError("invalid", `${label} not found`);
+  }
+}
+
 export async function createAsset(dataId: string, input: AssetInput, actorId?: string | null): Promise<AssetDTO> {
+  await assertLinks(dataId, input);
   const id = randomUUID();
   await withRetry(async () => {
     const code = input.code ?? (await nextAssetCode(dataId));
@@ -287,6 +297,7 @@ export async function createAsset(dataId: string, input: AssetInput, actorId?: s
 export async function updateAsset(dataId: string, id: string, patch: AssetPatch): Promise<AssetDTO> {
   const a = await mustGet(dataId, id);
   if (a.status === "disposed") throw new MfgError("bad_state", "Disposed assets are read-only");
+  await assertLinks(dataId, patch);
   const n = { ...a, ...patch };
   if (n.salvage_minor > a.cost_minor) throw new MfgError("invalid", "Salvage value cannot exceed cost");
   await query(
@@ -339,13 +350,15 @@ export interface DepreciationPosting {
  * scheduled amount in `periodKey`. Idempotent: a unique (asset, period) index
  * means a re-run inserts nothing and emits nothing.
  */
-export async function runDepreciation(dataId: string, periodKey: string = previousPeriodKey()): Promise<{ period_key: string; posted: DepreciationPosting[]; skipped: number }> {
+export async function runDepreciation(dataId: string, periodKey: string = previousPeriodKey(), opts: { registeredBy?: string | null } = {}): Promise<{ period_key: string; posted: DepreciationPosting[]; skipped: number }> {
   if (!isPeriodKey(periodKey)) throw new MfgError("invalid", "period_key must be YYYY-MM");
   const assets = await query<AssetRow>(
     `SELECT a.* FROM assets a WHERE a.user_id = $1 AND a.purchase_date IS NOT NULL AND a.cost_minor > a.salvage_minor
         AND (a.status <> 'disposed' OR a.disposed_at >= to_date($2, 'YYYY-MM'))
+        AND ($3::text IS NULL OR a.created_at < to_date($3, 'YYYY-MM'))
+        AND NOT EXISTS (SELECT 1 FROM asset_depreciation d WHERE d.user_id = a.user_id AND d.asset_id = a.id AND d.period_key = $2)
       ORDER BY a.created_at ASC LIMIT 2000`,
-    [dataId, periodKey]
+    [dataId, periodKey, opts.registeredBy ?? null]
   );
   const posted: DepreciationPosting[] = [];
   let skipped = 0;
@@ -372,18 +385,45 @@ export async function runDepreciation(dataId: string, periodKey: string = previo
   return { period_key: periodKey, posted, skipped };
 }
 
-/** Cron hook: post `periodKey` (default: last month) for every org that has assets (bounded). */
+/** Months the cron looks back for missed runs. */
+const CATCH_UP_MONTHS = 12;
+
+/**
+ * Cron hook: post `periodKey` (default: last month) for every org with something
+ * left to post, plus months a scheduler outage missed. The look-back never goes
+ * further than the month before the asset was registered: earlier depreciation is
+ * the opening balance the org already has in its books. Orgs already posted drop
+ * out of the query, so the per-run bound never starves the rest.
+ */
 export async function runDepreciationAll(periodKey: string = previousPeriodKey()): Promise<{ orgs: number; posted: number }> {
-  const orgs = await query<{ user_id: string }>(`SELECT DISTINCT user_id FROM assets ORDER BY user_id LIMIT 500`).catch(() => []);
+  const seen = new Set<string>();
   let posted = 0;
-  for (const o of orgs) {
-    try {
-      posted += (await runDepreciation(o.user_id, periodKey)).posted.length;
-    } catch (err) {
-      console.error(`[assets] depreciation failed for ${o.user_id}:`, err);
+  for (let back = CATCH_UP_MONTHS - 1; back >= 0; back--) {
+    const key = addMonths(periodKey, -back);
+    const orgs = await query<{ user_id: string }>(
+      `SELECT DISTINCT a.user_id FROM assets a
+        WHERE a.purchase_date IS NOT NULL AND a.cost_minor > a.salvage_minor
+          AND (a.status <> 'disposed' OR a.disposed_at >= to_date($1, 'YYYY-MM'))
+          AND a.purchase_date < to_date($1, 'YYYY-MM') + INTERVAL '1 month'
+          AND a.purchase_date + (a.useful_life_months + 1) * INTERVAL '1 month' >= to_date($1, 'YYYY-MM')
+          AND ($2::boolean OR a.created_at < to_date($1, 'YYYY-MM') + INTERVAL '2 months')
+          AND NOT EXISTS (SELECT 1 FROM asset_depreciation d WHERE d.user_id = a.user_id AND d.asset_id = a.id AND d.period_key = $1)
+        ORDER BY a.user_id LIMIT 500`,
+      [key, back === 0]
+    ).catch((err: unknown) => {
+      console.error("[assets] depreciation scan failed:", err);
+      return [];
+    });
+    for (const o of orgs) {
+      seen.add(o.user_id);
+      try {
+        posted += (await runDepreciation(o.user_id, key, { registeredBy: back === 0 ? null : addMonths(key, 2) })).posted.length;
+      } catch (err) {
+        console.error(`[assets] depreciation failed for ${o.user_id}:`, err);
+      }
     }
   }
-  return { orgs: orgs.length, posted };
+  return { orgs: seen.size, posted };
 }
 
 /* ── maintenance ────────────────────────────────────────────────────────── */

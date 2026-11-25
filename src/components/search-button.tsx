@@ -35,7 +35,7 @@ export function SearchButton({ className }: { className?: string }) {
       <span className="hidden text-sm sm:inline">{t("search.placeholder")}</span>
       <kbd
         aria-hidden
-        className="ml-2 hidden rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline"
+        className="ms-2 hidden rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline"
       >
         ⌘K
       </kbd>

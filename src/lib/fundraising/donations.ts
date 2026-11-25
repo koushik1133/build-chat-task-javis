@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { getProvider } from "@/lib/payments";
 import { logger } from "@/lib/log/logger";
@@ -121,10 +121,12 @@ export async function applyMatches(dataId: string, d: Pick<DonationRow, "id" | "
     if (plan.length === 0) break;
     let raced = false;
     for (const p of plan) {
-      const moved = await query<{ matched_minor: string; cap_minor: string }>(
-        `UPDATE fund_matches SET matched_minor = matched_minor + $3, status = CASE WHEN matched_minor + $3 >= cap_minor THEN 'exhausted' ELSE status END, updated_at = NOW()
-          WHERE id = $1 AND user_id = $2 AND status = 'active' AND matched_minor + $3 <= cap_minor RETURNING matched_minor, cap_minor`,
-        [p.id, dataId, p.amount_minor]
+      const moved = await withRetry(() =>
+        query<{ matched_minor: string; cap_minor: string }>(
+          `UPDATE fund_matches SET matched_minor = matched_minor + $3, status = CASE WHEN matched_minor + $3 >= cap_minor THEN 'exhausted' ELSE status END, updated_at = NOW()
+            WHERE id = $1 AND user_id = $2 AND status = 'active' AND matched_minor + $3 <= cap_minor RETURNING matched_minor, cap_minor`,
+          [p.id, dataId, p.amount_minor]
+        )
       );
       if (moved.length === 0) {
         raced = true; // another gift moved the total first: re-plan with fresh numbers
@@ -242,13 +244,24 @@ export async function refundDonation(dataId: string, id: string, reason: string 
   if (!d) throw new FundError("not_found", "Donation not found", 404);
   if (d.status !== "succeeded") throw new FundError("not_refundable", "Only completed gifts can be refunded", 409);
   if (d.gift_aid_claim_id) throw new FundError("gift_aid_claimed", "Gift Aid was already claimed on this gift; adjust the claim with HMRC first", 409);
+  // Claim the refund before the provider is called so two clicks cannot pay the gift back twice.
+  const claimed = await queryOne<{ id: string }>(
+    `UPDATE fund_donations SET status = 'refunded', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'succeeded' AND gift_aid_claim_id IS NULL RETURNING id`,
+    [id, dataId]
+  );
+  if (!claimed) throw new FundError("not_refundable", "This gift changed while refunding; reload and try again", 409);
   let refundRef: string | null = null;
   if ((d.method === "card" || d.method === "simulated") && d.provider && d.provider_ref) {
-    const res = await getProvider(d.provider).refund({ providerRef: d.provider_ref, amountMinor: Number(d.total_minor), currency: d.currency, invoiceId: d.id, reason });
-    refundRef = res.refundRef;
+    try {
+      const res = await getProvider(d.provider).refund({ providerRef: d.provider_ref, amountMinor: Number(d.total_minor), currency: d.currency, invoiceId: d.id, reason });
+      refundRef = res.refundRef;
+    } catch (err) {
+      await query(`UPDATE fund_donations SET status = 'succeeded', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded' AND refunded_at IS NULL`, [id, dataId]);
+      throw err;
+    }
   }
   const row = await queryOne<DonationRow>(
-    `UPDATE fund_donations SET status = 'refunded', refunded_at = NOW(), refund_ref = $3, error = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'succeeded' RETURNING ${DONATION_COLS}`,
+    `UPDATE fund_donations SET status = 'refunded', refunded_at = NOW(), refund_ref = $3, error = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded' RETURNING ${DONATION_COLS}`,
     [id, dataId, refundRef, reason ? `refund: ${reason.slice(0, 300)}` : null]
   );
   if (!row) throw new FundError("not_refundable", "This gift changed while refunding; reload and try again", 409);

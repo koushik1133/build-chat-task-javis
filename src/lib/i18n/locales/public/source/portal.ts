@@ -396,4 +396,15 @@ export const portal = {
   "public.portal.returns.storeCredit": "Store credit",
   "public.portal.returns.cancel": "Cancel",
   "public.portal.returns.submit": "Submit return",
+
+  /* ── Contracts ─────────────────────────────────────────────────────────── */
+  "public.portal.contracts.title": "Your contracts",
+  "public.portal.contracts.ongoing": "ongoing",
+  "public.portal.contracts.renewsUnless": "renews unless notice by {date}",
+  "public.portal.contracts.signedCopy": "Signed copy",
+  "public.portal.contracts.status.signed": "Signed",
+  "public.portal.contracts.status.active": "Active",
+  "public.portal.contracts.status.renewed": "Renewed",
+  "public.portal.contracts.status.expired": "Expired",
+  "public.portal.contracts.status.terminated": "Terminated",
 } as const;

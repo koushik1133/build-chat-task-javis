@@ -34,7 +34,7 @@ export async function remindStaleDrafts(now = new Date(), limit = 200): Promise<
   const rows = await query<{ id: string; user_id: string; title: string; item_count: number; updated_at: string | Date; last_reminded_at: string | Date | null }>(
     `SELECT id, user_id, title, item_count, updated_at, last_reminded_at FROM expense_claims
       WHERE status = 'draft' AND item_count > 0 AND updated_at < $1 AND (last_reminded_at IS NULL OR last_reminded_at < $1)
-      ORDER BY updated_at ASC LIMIT $2`,
+      ORDER BY COALESCE(last_reminded_at, updated_at) ASC LIMIT $2`,
     [new Date(now.getTime() - DAY).toISOString(), Math.min(Math.max(limit, 1), 1000)]
   );
   const policy = await policyCache();
@@ -92,8 +92,33 @@ export async function escalateStaleApprovals(now = new Date(), limit = 200): Pro
   return { scanned: rows.length, escalated };
 }
 
+/** Approved claims whose lines never became expenses (the posting failed or the request died after the approval). */
+export async function postPendingClaims(now = new Date(), limit = 50): Promise<{ posted: number }> {
+  if (!(await tableExists("expense_claims"))) return { posted: 0 };
+  const rows = await query<{ id: string; user_id: string }>(
+    `SELECT c.id, c.user_id FROM expense_claims c WHERE c.status IN ('approved', 'paid') AND c.posted_at IS NULL AND c.approved_at < $1
+        AND EXISTS (SELECT 1 FROM expense_claim_items i WHERE i.user_id = c.user_id AND i.claim_id = c.id AND i.status = 'approved' AND i.expense_id IS NULL)
+      ORDER BY c.approved_at ASC LIMIT $2`,
+    [new Date(now.getTime() - 5 * 60_000).toISOString(), limit]
+  );
+  const { postClaimExpenses } = await import("./store");
+  let posted = 0;
+  for (const r of rows) {
+    try {
+      posted += await postClaimExpenses(r.user_id, r.id, null);
+    } catch (err) {
+      console.error(`[spend] posting claim ${r.id} failed:`, err);
+    }
+  }
+  return { posted };
+}
+
 /** Cron entry point: `await runSpendCron()` from the hourly block of /api/cron/agents. */
-export async function runSpendCron(now = new Date()): Promise<{ reminders: number; escalations: number }> {
-  const [r, e] = await Promise.all([remindStaleDrafts(now).catch(() => ({ reminded: 0 })), escalateStaleApprovals(now).catch(() => ({ escalated: 0 }))]);
-  return { reminders: r.reminded, escalations: e.escalated };
+export async function runSpendCron(now = new Date()): Promise<{ reminders: number; escalations: number; expenses_posted: number }> {
+  const [r, e, p] = await Promise.all([
+    remindStaleDrafts(now).catch(() => ({ reminded: 0 })),
+    escalateStaleApprovals(now).catch(() => ({ escalated: 0 })),
+    postPendingClaims(now).catch(() => ({ posted: 0 })),
+  ]);
+  return { reminders: r.reminded, escalations: e.escalated, expenses_posted: p.posted };
 }

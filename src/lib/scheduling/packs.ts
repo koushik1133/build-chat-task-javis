@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { query, queryOne, withRetry } from "@/lib/dsql";
 import { createInvoice } from "@/lib/money/invoices";
 import { usablePacks } from "./pure";
 
@@ -97,18 +97,23 @@ export async function listPacks(dataId: string, opts: { contactId?: string | nul
 export async function consumeCredit(dataId: string, contactId: string, bookingTypeId: string | null, now = new Date()): Promise<string | null> {
   const packs = await query<SessionPackRow>(`SELECT ${COLS} FROM session_packs WHERE user_id = $1 AND contact_id = $2 AND remaining > 0`, [dataId, contactId]);
   for (const p of usablePacks(packs, bookingTypeId, now)) {
-    const hit = await query<{ id: string }>(
-      `UPDATE session_packs SET remaining = remaining - 1, updated_at = NOW()
-        WHERE user_id = $1 AND id = $2 AND remaining > 0 AND (expires_at IS NULL OR expires_at > $3) RETURNING id`,
-      [dataId, p.id, now.toISOString()]
+    const hit = await withRetry(() =>
+      query<{ id: string }>(
+        `UPDATE session_packs SET remaining = remaining - 1, updated_at = NOW()
+          WHERE user_id = $1 AND id = $2 AND remaining > 0 AND (expires_at IS NULL OR expires_at > $3) RETURNING id`,
+        [dataId, p.id, now.toISOString()]
+      )
     );
     if (hit[0]) return p.id;
   }
   return null;
 }
 
+/** One credit back to pack $2 of workspace $1 (also run inside the seat-cancel transaction). */
+export const REFUND_CREDIT_SQL = `UPDATE session_packs SET remaining = remaining + 1, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND remaining < total RETURNING id`;
+
 /** Give a credit back (seat cancelled). Never exceeds the pack's total. */
 export async function refundCredit(dataId: string, packId: string): Promise<boolean> {
-  const hit = await query<{ id: string }>(`UPDATE session_packs SET remaining = remaining + 1, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND remaining < total RETURNING id`, [dataId, packId]);
+  const hit = await withRetry(() => query<{ id: string }>(REFUND_CREDIT_SQL, [dataId, packId]));
   return Boolean(hit[0]);
 }

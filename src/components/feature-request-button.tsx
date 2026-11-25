@@ -104,7 +104,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
       <button
         onClick={() => setOpen(true)}
         className={cn(
-          "fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-full bg-primary text-primary-foreground shadow-lg px-4 py-2.5 text-sm font-medium hover:bg-primary/90 transition-all hover:shadow-xl hover:scale-105 active:scale-95",
+          "fixed bottom-6 end-6 z-40 flex items-center gap-2 rounded-full bg-primary text-primary-foreground shadow-lg px-4 py-2.5 text-sm font-medium hover:bg-primary/90 transition-all hover:shadow-xl hover:scale-105 active:scale-95",
           className
         )}
         title="Request a Feature"
@@ -178,7 +178,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
                             key={key}
                             onClick={() => setCategory(key)}
                             className={cn(
-                              "rounded-lg border px-3 py-2 text-xs font-medium text-left transition-colors",
+                              "rounded-lg border px-3 py-2 text-xs font-medium text-start transition-colors",
                               category === key
                                 ? "border-primary bg-primary/10 text-primary"
                                 : "border-border bg-background hover:border-primary/40"
@@ -213,7 +213,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
                         className="w-full rounded-lg border border-border bg-background px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-primary/30 resize-none"
                         maxLength={1000}
                       />
-                      <div className="text-[10px] text-muted-foreground mt-1 text-right">{description.length}/1000</div>
+                      <div className="text-[10px] text-muted-foreground mt-1 text-end">{description.length}/1000</div>
                     </div>
 
                     {/* Domain context note */}

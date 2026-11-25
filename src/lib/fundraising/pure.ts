@@ -447,6 +447,18 @@ export function nextPledgeDue(from: Date, schedule: PledgeSchedule): Date | null
   return d;
 }
 
+/** Due date of instalment `n` (0 = the first). Counted from the start, so a pledge on the 31st comes back to the 31st after a short month. */
+export function pledgeDueAt(start: Date, schedule: PledgeSchedule, n: number): Date {
+  const months = schedule === "monthly" ? 1 : schedule === "quarterly" ? 3 : schedule === "yearly" ? 12 : 0;
+  const d = new Date(start);
+  if (months === 0 || n <= 0) return d;
+  const day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months * n);
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d;
+}
+
 /** Amount of one pledge instalment (the last one absorbs rounding). */
 export function pledgeInstalment(totalMinor: number, installments: number, fulfilledMinor: number): number {
   const n = Math.max(1, Math.floor(installments));

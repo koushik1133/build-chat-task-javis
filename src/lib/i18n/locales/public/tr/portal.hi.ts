@@ -191,4 +191,13 @@ export const portal_hi: Partial<PublicMessages> = {
   "public.portal.membership.cancelConfirm": "अवधि के अंत में रद्द करें",
   "public.portal.membership.cancelKeep": "सदस्यता रखें",
   "public.portal.membership.invoices": "इनवॉइस",
+  "public.portal.contracts.title": "आपके अनुबंध",
+  "public.portal.contracts.ongoing": "जारी",
+  "public.portal.contracts.renewsUnless": "{date} तक सूचना न देने पर नवीनीकृत हो जाएगा",
+  "public.portal.contracts.signedCopy": "हस्ताक्षरित प्रति",
+  "public.portal.contracts.status.signed": "हस्ताक्षरित",
+  "public.portal.contracts.status.active": "सक्रिय",
+  "public.portal.contracts.status.renewed": "नवीनीकृत",
+  "public.portal.contracts.status.expired": "समाप्त",
+  "public.portal.contracts.status.terminated": "समाप्त किया गया",
 };

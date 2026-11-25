@@ -23,7 +23,12 @@ export { chargeDueRecurringGifts, sendPledgeReminders };
 export async function runAnnualReceipts(now: Date = new Date(), opts: { orgLimit?: number; perOrg?: number } = {}): Promise<{ orgs: number; issued: number }> {
   const month = now.getUTCMonth();
   if (month !== 0 && month !== 3) return { orgs: 0, issued: 0 };
-  const orgs = await query<{ user_id: string }>(`SELECT user_id FROM fund_settings WHERE annual_receipts = TRUE ORDER BY updated_at ASC LIMIT $1`, [Math.min(opts.orgLimit ?? 50, 200)]);
+  const all = await query<{ user_id: string }>(`SELECT user_id FROM fund_settings WHERE annual_receipts = TRUE ORDER BY user_id ASC LIMIT 5000`);
+  // A different window each five-minute slot, so every org gets its turn during the month.
+  const size = Math.min(opts.orgLimit ?? 50, 200);
+  const windows = Math.max(1, Math.ceil(all.length / size));
+  const first = (Math.floor(now.getTime() / 300_000) % windows) * size;
+  const orgs = all.slice(first, first + size);
   let issued = 0;
   let touched = 0;
   for (const o of orgs) {

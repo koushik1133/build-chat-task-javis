@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { join, relative } from "path";
 import { describe, expect, it } from "vitest";
 import allowlist from "@/lib/i18n/rtl-allowlist.json";
@@ -17,6 +17,9 @@ export const RTL_CHECKED_DIRS = [
   "src/components/shop",
   "src/components/engage",
   "src/components/branding",
+  "src/components/fundraising",
+  "src/components/learning",
+  "src/components/spend",
   "src/app/p",
   "src/app/book",
   "src/app/help",
@@ -27,8 +30,33 @@ export const RTL_CHECKED_DIRS = [
   "src/app/track",
   "src/app/join",
   "src/app/reviews",
+  "src/app/learn",
+  "src/app/give",
+  "src/app/events",
+  "src/app/tickets",
+  "src/app/checkin",
+  "src/app/careers",
   "src/app/invite",
   "src/app/offline",
+];
+
+/** Single files: the app shell, and public components whose folder is shared with app-only screens. */
+export const RTL_CHECKED_FILES = [
+  "src/components/sidebar.tsx",
+  "src/components/app-shell.tsx",
+  "src/components/pinned-nav.tsx",
+  "src/components/search-button.tsx",
+  "src/components/global-notification-bell.tsx",
+  "src/components/notification-bell.tsx",
+  "src/components/copilot-drawer.tsx",
+  "src/components/command-palette.tsx",
+  "src/components/command-palette-body.tsx",
+  "src/components/global-shortcuts.tsx",
+  "src/components/shortcuts-dialog.tsx",
+  "src/components/feature-request-button.tsx",
+  "src/components/page-container.tsx",
+  "src/components/product-tour.tsx",
+  "src/components/events/public-shell.tsx",
 ];
 
 /** Physical-direction utilities (any variant prefix, optional negative). */
@@ -63,15 +91,14 @@ function classTokens(src: string): string[] {
 export function rtlViolations(): Array<{ file: string; token: string }> {
   const allow = allowlist as unknown as Record<string, Record<string, string> | string>;
   const out: Array<{ file: string; token: string }> = [];
-  for (const d of RTL_CHECKED_DIRS) {
-    for (const f of walk(join(ROOT, d))) {
-      const rel = relative(ROOT, f);
-      const allowed = typeof allow[rel] === "object" ? Object.keys(allow[rel] as Record<string, string>) : [];
-      for (const token of classTokens(readFileSync(f, "utf8"))) {
-        const bare = token.replace(/^(?:[a-z0-9-]+:)*-?/, "");
-        if (allowed.includes(token) || allowed.includes(bare)) continue;
-        out.push({ file: rel, token });
-      }
+  const files = new Set([...RTL_CHECKED_DIRS.flatMap((d) => walk(join(ROOT, d))), ...RTL_CHECKED_FILES.map((f) => join(ROOT, f))]);
+  for (const f of files) {
+    const rel = relative(ROOT, f);
+    const allowed = typeof allow[rel] === "object" ? Object.keys(allow[rel] as Record<string, string>) : [];
+    for (const token of classTokens(readFileSync(f, "utf8"))) {
+      const bare = token.replace(/^(?:[a-z0-9-]+:)*-?/, "");
+      if (allowed.includes(token) || allowed.includes(bare)) continue;
+      out.push({ file: rel, token });
     }
   }
   return out;
@@ -83,6 +110,19 @@ describe("RTL static check", () => {
     expect(toks).toEqual(["ml-2", "sm:pr-4", "-mr-1.5", "text-left", "rounded-l-md", "border-r", "left-3"]);
     expect(classTokens(`const b = "space-x-2 mx-auto px-4 inset-x-0 border-l-transparent";`)).toEqual(["border-l-transparent"]);
     expect(classTokens(`// ml-2 in a comment\nconst c = "rtl:rotate-180";`)).toEqual([]);
+  });
+
+  it("every listed path exists, and arrow icons that mean back/forward mirror", () => {
+    for (const p of [...RTL_CHECKED_DIRS, ...RTL_CHECKED_FILES]) expect(existsSync(join(ROOT, p)), p).toBe(true);
+    const unmirrored: string[] = [];
+    for (const d of RTL_CHECKED_DIRS.filter((x) => x.startsWith("src/app/") || /learning|portal|shop|engage/.test(x))) {
+      for (const f of walk(join(ROOT, d))) {
+        for (const m of readFileSync(f, "utf8").matchAll(/<(?:Arrow|Chevron)(?:Left|Right)\b[^>]*>/g)) {
+          if (!m[0].includes("rtl:")) unmirrored.push(`${relative(ROOT, f)}: ${m[0]}`);
+        }
+      }
+    }
+    expect(unmirrored).toEqual([]);
   });
 
   it("UI kit and public surfaces use logical utilities only", () => {

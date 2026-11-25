@@ -83,11 +83,11 @@ describe("buildQuoteView", () => {
     expect(expired.outcome?.text).toContain("Acme Studio");
   });
 
-  it("falls back to English for a locale without translations", () => {
+  it("renders German for a German contact", () => {
     const view = buildQuoteView(quote, getI18n("de"));
     expect(view.lang).toBe("de-DE");
-    expect(view.title).toBe("Quote Q-1001");
-    expect(view.table.totals[0].label).toBe("Subtotal");
+    expect(view.title).toBe("Angebot Q-1001");
+    expect(view.table.totals[0].label).toBe("Zwischensumme");
   });
 });
 

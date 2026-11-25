@@ -1,10 +1,12 @@
 import type { Branding } from "@/lib/branding";
+import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 
 /* eslint-disable @next/next/no-img-element -- logo hosts are org-supplied; next/image needs an allow-list */
 
 /**
- * Slim header for public, unauthenticated surfaces (/p/*, /book/*).
- * Server component: receives resolved branding, renders no client JS.
+ * Slim header for public, unauthenticated surfaces (/p/*, /book/*), with the
+ * language switcher. Render it inside `<PublicI18n>` so the switcher knows the
+ * page's language.
  */
 export function PublicBrandHeader({ branding, subtitle, wide = false }: { branding: Branding; subtitle?: string; /** Match a wider page (storefront catalog grid). */ wide?: boolean }) {
   return (
@@ -30,14 +32,17 @@ export function PublicBrandHeader({ branding, subtitle, wide = false }: { brandi
           <p className="truncate text-sm font-semibold tracking-tight">{branding.brand_name}</p>
           {subtitle && <p className="truncate text-xs text-muted-foreground">{subtitle}</p>}
         </div>
-        {branding.support_email && (
-          <a
-            href={`mailto:${branding.support_email}`}
-            className="ms-auto hidden truncate text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:block"
-          >
-            {branding.support_email}
-          </a>
-        )}
+        <div className="ms-auto flex min-w-0 shrink-0 items-center gap-3">
+          {branding.support_email && (
+            <a
+              href={`mailto:${branding.support_email}`}
+              className="hidden max-w-[16rem] truncate text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:block"
+            >
+              {branding.support_email}
+            </a>
+          )}
+          <LanguageSwitcher />
+        </div>
       </div>
     </header>
   );

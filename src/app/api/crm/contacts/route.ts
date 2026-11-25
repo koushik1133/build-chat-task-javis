@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { planGate } from "@/lib/plans/http";
 import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
+import { parseContactLanguage } from "@/lib/crm/contact-language";
 import { emitEvent } from "@/lib/events/bus";
 import { keysetClause, keysetOrder, normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
@@ -92,16 +93,17 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       full_name, email = null, phone = null, company = null, role = null,
-      tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general"
+      tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general", language = null
     } = body;
+    if (language && !parseContactLanguage(language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
 
     if (!full_name?.trim()) return NextResponse.json({ error: "full_name required" }, { status: 400 });
 
     const rows = await query(
-      `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value, language)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING *`,
-      [scope.dataId, domain, full_name.trim(), email, phone, company, role, JSON.stringify(normaliseTags(tags)), lifecycle, notes, deal_value]
+      [scope.dataId, domain, full_name.trim(), email, phone, company, role, JSON.stringify(normaliseTags(tags)), lifecycle, notes, deal_value, parseContactLanguage(language)]
     );
     if (rows[0]) void emitEvent(scope.dataId, { type: "crm.contact.created", entity: "crm_contact", entityId: String((rows[0] as { id: string }).id), data: { lifecycle } });
     return NextResponse.json({ contact: rows[0] }, { status: 201 });
@@ -125,14 +127,15 @@ export async function PATCH(req: NextRequest) {
     const { id, ...updates } = body;
     if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
-    const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out"];
+    const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out", "language"];
+    if (updates.language && !parseContactLanguage(updates.language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
     const fields: string[] = [];
     const values: unknown[] = [];
 
     for (const [k, v] of Object.entries(updates)) {
       if (allowed.includes(k)) {
         fields.push(`${k} = $${values.length + 1}`);
-        values.push(k === "tags" ? JSON.stringify(normaliseTags(v)) : k === "billing_address" && v && typeof v === "object" ? JSON.stringify(v) : v);
+        values.push(k === "language" ? parseContactLanguage(v) : k === "tags" ? JSON.stringify(normaliseTags(v)) : k === "billing_address" && v && typeof v === "object" ? JSON.stringify(v) : v);
       }
     }
 

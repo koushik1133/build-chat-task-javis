@@ -19,7 +19,9 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const { id } = await ctx.params;
     const course = await mustGetCourse(scope.dataId, id);
     const [sections, quizzes, cohorts, problems] = await Promise.all([courseSections(scope.dataId, id), quizzesForCourse(scope.dataId, id), cohortsFor(scope.dataId, id), publishProblems(scope.dataId, id)]);
-    return NextResponse.json({ course, sections, quizzes, cohorts, publish_problems: problems, org_slug: scope.orgSlug });
+    // Answers are for course editors: a view-only member may be a learner on this very course.
+    const shown = scope.can("knowledge", true) ? quizzes : quizzes.map((z) => ({ ...z, questions: z.questions.map((q) => ({ ...q, correct: [], explanation: null })) }));
+    return NextResponse.json({ course, sections, quizzes: shown, cohorts, publish_problems: problems, org_slug: scope.orgSlug });
   } catch (err) {
     return learningErrorResponse(err, "learning.course.GET");
   }

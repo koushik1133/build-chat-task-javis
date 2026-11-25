@@ -432,7 +432,7 @@ export default function CommandPaletteBody() {
                     role="presentation"
                     onMouseEnter={() => setSelected(i)}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-1 pr-2 text-sm transition-colors motion-reduce:transition-none",
+                      "flex min-h-11 w-full items-center gap-1 pe-2 text-sm transition-colors motion-reduce:transition-none",
                       active ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
@@ -443,7 +443,7 @@ export default function CommandPaletteBody() {
                       aria-selected={active}
                       tabIndex={-1}
                       onClick={() => void go(item)}
-                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left"
+                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start"
                     >
                       <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
                       <span className="min-w-0 flex-1">

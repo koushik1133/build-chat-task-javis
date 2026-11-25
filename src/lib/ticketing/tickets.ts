@@ -171,14 +171,17 @@ export async function resolveTicketAccess(token: string): Promise<TicketAccess |
   const order = await resolveShareToken("ticket_order", token);
   if (!order) return null;
   const [tickets, line, o] = await Promise.all([
-    listOrderTickets(order.user_id, order.entity_id),
+    listOrderTickets(order.user_id, order.entity_id, { includeClosed: true }),
     queryOne<{ event_id: string }>(`SELECT event_id FROM ticket_order_lines WHERE user_id = $1 AND order_id = $2 LIMIT 1`, [order.user_id, order.entity_id]),
     queryOne<{ status: string }>(`SELECT status FROM orders WHERE id = $1 AND user_id = $2`, [order.entity_id, order.user_id]),
   ]);
   const eventId = tickets[0]?.event_id ?? line?.event_id;
   if (!eventId) return null;
   const event = await getEvent(order.user_id, eventId);
-  return event ? { dataId: order.user_id, kind: "ticket_order", event, tickets, orderId: order.entity_id, orderStatus: o?.status ?? null } : null;
+  // A transferred seat belongs to its new holder: the buyer sees their own closed row ("transferred", no QR),
+  // never the re-issued ticket's code or email, and cannot transfer it back.
+  const held = tickets.filter((t) => t.transfer_count === 0);
+  return event ? { dataId: order.user_id, kind: "ticket_order", event, tickets: held, orderId: order.entity_id, orderStatus: o?.status ?? null } : null;
 }
 
 /* ── issuance ───────────────────────────────────────────────────────────── */
@@ -383,7 +386,13 @@ export async function ticketRefundAmount(dataId: string, t: TicketDTO): Promise<
   const lines = await query<{ qty: number; unit_minor: string | number }>(`SELECT qty, unit_minor FROM ticket_order_lines WHERE user_id = $1 AND order_id = $2`, [dataId, t.order_id]);
   const gross = lines.reduce((s, l) => s + Number(l.qty) * Number(l.unit_minor), 0);
   if (!o || gross <= 0) return 0;
-  return Math.max(0, Math.round((Number(o.total_minor) * t.price_minor) / gross) - t.refunded_minor);
+  // Rounded shares can add up to a cent or two more than the order: never ask for more than is left to refund.
+  const left = await queryOne<{ n: string | null }>(
+    `SELECT SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)) AS n FROM invoice_payments p JOIN orders o ON o.invoice_id = p.invoice_id WHERE o.id = $1 AND o.user_id = $2 AND p.status = 'succeeded'`,
+    [t.order_id, dataId]
+  );
+  const share = Math.max(0, Math.round((Number(o.total_minor) * t.price_minor) / gross) - t.refunded_minor);
+  return left?.n === null || left?.n === undefined ? share : Math.max(0, Math.min(share, Number(left.n)));
 }
 
 /**
@@ -395,15 +404,23 @@ export async function refundTicket(dataId: string, ticketId: string, opts: { rea
   if (!t) throw new TicketingError("not_found", "Ticket not found", 404);
   if (t.status !== "valid" && t.status !== "checked_in") throw new TicketingError("not_refundable", `A ${t.status.replace("_", " ")} ticket cannot be refunded`, 409);
   const amount = await ticketRefundAmount(dataId, t);
+  // Claim the seat before any money moves: two staff refunding it at once must not pay it back twice.
+  const claimed = await withRetry(() => query<{ id: string }>(`UPDATE event_tickets SET status = 'refunded', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = $3 RETURNING id`, [ticketId, dataId, t.status]));
+  if (claimed.length === 0) throw new TicketingError("conflict", "The ticket changed; reload and try again", 409);
   let refunded = 0;
-  const { getOrder, refundOrder } = await import("@/lib/storefront/orders");
-  const order = await getOrder(dataId, t.order_id);
-  if (amount > 0 && order?.invoice_id && (order.status === "paid" || order.status === "fulfilled")) {
-    refunded = await refundOrder(dataId, order, { amount_minor: amount, reason: opts.reason ?? `Ticket ${formatTicketCode(t.code)} refunded` });
+  try {
+    const { getOrder, refundOrder } = await import("@/lib/storefront/orders");
+    const order = await getOrder(dataId, t.order_id);
+    if (amount > 0 && order?.invoice_id && (order.status === "paid" || order.status === "fulfilled")) {
+      refunded = await refundOrder(dataId, order, { amount_minor: amount, reason: opts.reason ?? `Ticket ${formatTicketCode(t.code)} refunded` });
+    }
+  } catch (err) {
+    await query(`UPDATE event_tickets SET status = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded'`, [ticketId, dataId, t.status]).catch((e) => console.error("[ticketing] refund claim release failed:", e));
+    throw err;
   }
   const to: TicketStatus = refunded > 0 || amount === 0 ? "refunded" : "void";
-  const moved = await withRetry(() => query<{ id: string }>(`UPDATE event_tickets SET status = $3, refunded_minor = refunded_minor + $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('valid', 'checked_in') RETURNING id`, [ticketId, dataId, to, refunded]));
-  if (moved.length > 0) await releaseSeat(dataId, t.event_id, t.ticket_type_id);
+  await withRetry(() => query(`UPDATE event_tickets SET status = $3, refunded_minor = refunded_minor + $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [ticketId, dataId, to, refunded]));
+  await releaseSeat(dataId, t.event_id, t.ticket_type_id);
   await revokeShareTokens("ticket", ticketId).catch(() => undefined);
   return { ticket: (await getTicket(dataId, ticketId)) as TicketDTO, refunded_minor: refunded };
 }

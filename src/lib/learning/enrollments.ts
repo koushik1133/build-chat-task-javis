@@ -207,6 +207,9 @@ export async function enroll(dataId: string, input: EnrollInput): Promise<Enroll
         [dataId, existing.id, input.source, input.sourceRef ?? null]
       );
       reactivated = back.length > 0;
+    } else if (input.source === "purchase" || input.source === "manual") {
+      // Bought (or granted) while holding it through a membership: access must outlive the membership from now on.
+      await query(`UPDATE course_enrollments SET source = $3, source_ref = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND source = 'membership' AND status <> 'revoked'`, [dataId, existing.id, input.source, input.sourceRef ?? null]);
     }
   }
   const dto = await getEnrollment(dataId, enrollmentId);

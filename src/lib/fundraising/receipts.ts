@@ -248,29 +248,33 @@ export function taxYearBounds(year: number, country: ReceiptCountry): { start: D
   return { start: new Date(Date.UTC(year, 0, 1)), end: new Date(Date.UTC(year + 1, 0, 1)) };
 }
 
+/** Every gift an annual receipt covers (still succeeded: refunded gifts drop out). */
+async function annualGifts(dataId: string, contactId: string, currency: string, year: number, country: ReceiptCountry): Promise<Array<DonationRow & { campaign_title: string | null }>> {
+  const { start, end } = taxYearBounds(year, country);
+  return query<DonationRow & { campaign_title: string | null }>(
+    `SELECT ${DONATION_COLS.split(", ").map((c) => `d.${c}`).join(", ")}, c.title AS campaign_title FROM fund_donations d LEFT JOIN fund_campaigns c ON c.id = d.campaign_id AND c.user_id = d.user_id
+      WHERE d.user_id = $1 AND d.contact_id = $2 AND d.currency = $3 AND d.status = 'succeeded' AND d.received_at >= $4 AND d.received_at < $5 ORDER BY d.received_at ASC, d.id ASC LIMIT 5000`,
+    [dataId, contactId, currency, start.toISOString(), end.toISOString()]
+  );
+}
+
 /** Consolidated receipt per (donor, currency) for a tax year. Idempotent; bounded per call. */
 export async function issueAnnualReceipts(dataId: string, year: number, opts: { limit?: number; email?: boolean } = {}): Promise<{ issued: number; existing: number }> {
   const s = await getFundSettings(dataId);
   const { start, end } = taxYearBounds(year, s.receipt_country);
   const groups = await query<{ contact_id: string; currency: string; total: string; n: string }>(
-    `SELECT contact_id, currency, SUM(total_minor) AS total, COUNT(*) AS n FROM fund_donations
-      WHERE user_id = $1 AND status = 'succeeded' AND contact_id IS NOT NULL AND received_at >= $2 AND received_at < $3
-      GROUP BY contact_id, currency ORDER BY contact_id ASC LIMIT $4`,
-    [dataId, start.toISOString(), end.toISOString(), Math.min(Math.max(opts.limit ?? 200, 1), 1000)]
+    `SELECT d.contact_id, d.currency, SUM(d.total_minor) AS total, COUNT(*) AS n FROM fund_donations d
+      WHERE d.user_id = $1 AND d.status = 'succeeded' AND d.contact_id IS NOT NULL AND d.received_at >= $2 AND d.received_at < $3
+        AND NOT EXISTS (SELECT 1 FROM fund_receipts r WHERE r.user_id = d.user_id AND r.issue_key = 'annual:' || d.contact_id || ':' || $5::text || ':' || d.currency)
+      GROUP BY d.contact_id, d.currency ORDER BY d.contact_id ASC, d.currency ASC LIMIT $4`,
+    [dataId, start.toISOString(), end.toISOString(), Math.min(Math.max(opts.limit ?? 200, 1), 1000), String(year)]
   );
   let issued = 0;
-  let existing = 0;
+  // Donors already receipted are filtered out in SQL, so the per-call limit always reaches new ones.
+  let existing = Number((await queryOne<{ n: string }>(`SELECT COUNT(*) AS n FROM fund_receipts WHERE user_id = $1 AND kind = 'annual' AND tax_year = $2 AND issue_key LIKE 'annual:%'`, [dataId, year]))?.n ?? 0);
   for (const g of groups) {
     const key = `annual:${g.contact_id}:${year}:${g.currency}`;
-    if (await queryOne(`SELECT id FROM fund_receipts WHERE user_id = $1 AND issue_key = $2`, [dataId, key])) {
-      existing++;
-      continue;
-    }
-    const gifts = await query<DonationRow & { campaign_title: string | null }>(
-      `SELECT ${DONATION_COLS.split(", ").map((c) => `d.${c}`).join(", ")}, c.title AS campaign_title FROM fund_donations d LEFT JOIN fund_campaigns c ON c.id = d.campaign_id AND c.user_id = d.user_id
-        WHERE d.user_id = $1 AND d.contact_id = $2 AND d.currency = $3 AND d.status = 'succeeded' AND d.received_at >= $4 AND d.received_at < $5 ORDER BY d.received_at ASC LIMIT 400`,
-      [dataId, g.contact_id, g.currency, start.toISOString(), end.toISOString()]
-    );
+    const gifts = await annualGifts(dataId, g.contact_id, g.currency, year, s.receipt_country);
     if (gifts.length === 0) continue;
     const last = gifts[gifts.length - 1];
     const out = await insertReceipt(dataId, {
@@ -347,6 +351,12 @@ export async function reissueReceipt(dataId: string, id: string, reason: string)
     gifts = [giftLine(d, d.campaign_title)];
     amount = Number(d.total_minor);
     donor = { name: d.donor_name ?? snap.name, email: d.donor_email ?? snap.email, address: donorAddress(d) ?? snap.address, tax_id: d.donor_tax_id ?? snap.tax_id };
+  } else if (old.kind === "annual" && old.contact_id) {
+    // The corrected annual receipt covers the gifts that still stand, not the ones refunded since.
+    const rows = await annualGifts(dataId, old.contact_id, old.currency, Number(old.tax_year), old.country as ReceiptCountry);
+    if (rows.length === 0) throw new FundError("not_receiptable", "No completed gifts are left for that year, so it cannot be re-issued", 409);
+    gifts = rows.map((d) => giftLine(d, d.campaign_title));
+    amount = rows.reduce((a, d) => a + Number(d.total_minor), 0);
   }
   const out = await insertReceipt(dataId, {
     kind: old.kind === "annual" ? "annual" : "single",

@@ -27,6 +27,10 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!r) return NextResponse.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
     const body = await parseBody(req, HoldRequestSchema, 16_000);
     if (!body.ok) return body.res;
+    if (body.data.access_code) {
+      const guess = await ticketingRateLimit(req, "code", 20);
+      if (guess) return guess;
+    }
     const { token, hold } = await createHold(r.dataId, r.event, body.data);
     const subtotal = hold.lines.reduce((s, l) => s + l.qty * l.unit_minor, 0);
     return NextResponse.json(

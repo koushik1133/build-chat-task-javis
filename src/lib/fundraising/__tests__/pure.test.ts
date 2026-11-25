@@ -10,6 +10,7 @@ import {
   isUkPostcode,
   matchFor,
   nextPledgeDue,
+  pledgeDueAt,
   planMatches,
   pledgeInstalment,
   processingFee,
@@ -221,6 +222,8 @@ describe("templates, progress, pledges", () => {
     expect(nextPledgeDue(new Date("2026-01-31T00:00:00Z"), "monthly")?.toISOString().slice(0, 10)).toBe("2026-02-28");
     expect(nextPledgeDue(new Date("2026-01-15T00:00:00Z"), "quarterly")?.toISOString().slice(0, 10)).toBe("2026-04-15");
     expect(nextPledgeDue(new Date("2026-01-15T00:00:00Z"), "one_time")).toBeNull();
+    // Counted from the start: the 31st comes back after February.
+    expect([1, 2].map((n) => pledgeDueAt(new Date("2026-01-31T00:00:00Z"), "monthly", n).toISOString().slice(0, 10))).toEqual(["2026-02-28", "2026-03-31"]);
     expect(pledgeInstalment(10000, 3, 0)).toBe(3334);
     expect(pledgeInstalment(10000, 3, 6668)).toBe(3332);
   });

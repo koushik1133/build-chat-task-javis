@@ -34,7 +34,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const [candidate, posting, timeline, interviews, scorecards, offers, files] = await Promise.all([
       getCandidate(d, app.candidate_id),
       requirePosting(d, app.posting_id),
-      access.canManage || s.scope.can("team", false) ? listTimeline(d, id) : Promise.resolve([]),
+      access.canManage || s.scope.can("team", false) ? listTimeline(d, id, { blind: !access.seeAllScorecards }) : Promise.resolve([]),
       listInterviews(d, id),
       listScorecardView(d, id, { userId: s.scope.userId, seeAll: access.seeAllScorecards }),
       s.scope.can("team", false) ? listOffers(d, id) : Promise.resolve([]),

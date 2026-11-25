@@ -1,6 +1,8 @@
 "use client";
 
 import { AlertTriangle, Ban, Copy, CalendarX, Receipt, TrendingUp } from "lucide-react";
+import { useT } from "@/components/i18n/provider";
+import type { MessageKey } from "@/lib/i18n";
 import { Pill, type Tone } from "@/components/ui/pill";
 import type { ClaimStatus, Violation } from "@/lib/spend/types";
 
@@ -19,27 +21,28 @@ const VIOLATION_ICON: Record<Violation["code"], typeof AlertTriangle> = {
   duplicate: Copy,
   disallowed_category: Ban,
 };
-const VIOLATION_SHORT: Record<Violation["code"], string> = {
-  over_limit_claim: "Over claim limit",
-  over_limit_day: "Over daily limit",
-  over_limit_month: "Over monthly limit",
-  missing_receipt: "No receipt",
-  weekend: "Weekend",
-  duplicate: "Possible duplicate",
-  disallowed_category: "Not allowed",
+const VIOLATION_SHORT: Record<Violation["code"], MessageKey> = {
+  over_limit_claim: "public.expenses.flag.over_limit_claim",
+  over_limit_day: "public.expenses.flag.over_limit_day",
+  over_limit_month: "public.expenses.flag.over_limit_month",
+  missing_receipt: "public.expenses.flag.missing_receipt",
+  weekend: "public.expenses.flag.weekend",
+  duplicate: "public.expenses.flag.duplicate",
+  disallowed_category: "public.expenses.flag.disallowed_category",
 };
 
 export function ViolationPills({ violations, className }: { violations: Violation[]; className?: string }) {
+  const t = useT();
   if (violations.length === 0) return null;
   return (
-    <ul className={className ?? "mt-1 flex flex-wrap gap-1"} aria-label="Policy flags">
+    <ul className={className ?? "mt-1 flex flex-wrap gap-1"} aria-label={t("public.expenses.flags")}>
       {violations.map((v) => {
         const Icon = VIOLATION_ICON[v.code] ?? AlertTriangle;
         return (
           <li key={v.code}>
             <Pill tone={v.severity === "block" ? "danger" : "warning"} title={v.message}>
               <Icon className="h-3 w-3" aria-hidden />
-              {VIOLATION_SHORT[v.code] ?? v.code}
+              {VIOLATION_SHORT[v.code] ? t(VIOLATION_SHORT[v.code]) : v.code}
               <span className="sr-only">: {v.message}</span>
             </Pill>
           </li>

@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Award, CheckCircle2, Circle, Download, FileText, Lock, PlayCircle, Upload } from "lucide-react";
+import { useFormat, useLocale, useT, useTn } from "@/components/i18n/provider";
+import { LocalizedError, localizedMessage, publicErrorText } from "@/components/i18n/public-error";
+import type { Locale, TVars } from "@/lib/i18n/core";
+import type { MessageKey } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Textarea } from "@/components/ui/input";
 import { Markdown } from "@/components/markdown";
 import { cn } from "@/lib/utils";
-import { LESSON_KIND_LABEL } from "@/lib/learning/pure";
 import type { LearnerLesson, LearnerOutline } from "@/lib/learning/learner";
 
 /**
@@ -20,21 +23,35 @@ import type { LearnerLesson, LearnerOutline } from "@/lib/learning/learner";
 
 type Answers = Record<string, string[] | string>;
 
-async function call<T>(url: string, init?: RequestInit): Promise<T> {
+const ERRORS: Partial<Record<string, MessageKey>> = {
+  not_found: "public.learn.player.linkExpired",
+  membership_inactive: "public.learn.player.membershipInactive",
+  no_access: "public.learn.player.noAccess",
+  lesson_locked: "public.learn.player.err.lessonLocked",
+  quiz_required: "public.learn.player.err.quizRequired",
+  assignment_required: "public.learn.player.err.assignmentRequired",
+  no_attempts_left: "public.learn.player.err.noAttempts",
+  empty_submission: "public.learn.player.err.emptySubmission",
+  already_passed: "public.learn.player.err.alreadyPassed",
+  awaiting_review: "public.learn.player.err.awaitingReview",
+};
+
+interface Tr {
+  t: (key: MessageKey, vars?: TVars) => string;
+  locale: Locale;
+}
+
+async function call<T>({ t, locale }: Tr, fallback: MessageKey, url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   const data = (await res.json().catch(() => null)) as (T & { error?: string; detail?: unknown }) | null;
-  if (!res.ok) {
-    const detail = data && typeof data.detail === "string" ? data.detail : null;
-    throw new Error(detail ?? (res.status === 404 ? "This link has expired or the course is no longer available." : data?.error ?? "Something went wrong"));
-  }
+  if (!res.ok) throw new LocalizedError(publicErrorText(t, locale, res.status, data, ERRORS, res.status === 404 ? "public.learn.player.linkExpired" : fallback));
   return data as T;
 }
 
-function fmtDate(iso: string): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(iso));
-}
-
 export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: string; backHref: string; backLabel: string }) {
+  const t = useT();
+  const f = useFormat();
+  const locale = useLocale();
   const [outline, setOutline] = useState<LearnerOutline | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [lessonId, setLessonId] = useState<string | null>(null);
@@ -46,14 +63,14 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
 
   const loadOutline = useCallback(async () => {
     try {
-      const r = await call<{ outline: LearnerOutline }>(apiBase);
+      const r = await call<{ outline: LearnerOutline }>({ t, locale }, "public.learn.player.loadFailed", apiBase);
       setOutline(r.outline);
       return r.outline;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load the course");
+      setError(localizedMessage(e, t("public.learn.player.loadFailed")));
       return null;
     }
-  }, [apiBase]);
+  }, [apiBase, t, locale]);
 
   const openLesson = useCallback(
     async (id: string) => {
@@ -62,14 +79,14 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
       setLessonError(null);
       setNotice(null);
       try {
-        const r = await call<{ lesson: LearnerLesson }>(`${apiBase}?lesson=${encodeURIComponent(id)}`);
+        const r = await call<{ lesson: LearnerLesson }>({ t, locale }, "public.learn.player.lessonFailed", `${apiBase}?lesson=${encodeURIComponent(id)}`);
         setLesson(r.lesson);
         requestAnimationFrame(() => headingRef.current?.focus());
       } catch (e) {
-        setLessonError(e instanceof Error ? e.message : "Could not open this lesson");
+        setLessonError(localizedMessage(e, t("public.learn.player.lessonFailed")));
       }
     },
-    [apiBase]
+    [apiBase, t, locale]
   );
 
   useEffect(() => {
@@ -85,11 +102,11 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
     setBusy(true);
     setNotice(null);
     try {
-      const r = await call<{ outline: LearnerOutline; quiz?: { score_pct: number; passed: boolean; attempts_remaining: number | null } }>(apiBase, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const r = await call<{ outline: LearnerOutline; quiz?: { score_pct: number; passed: boolean; attempts_remaining: number | null } }>({ t, locale }, "public.learn.player.saveFailed", apiBase, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       setOutline(r.outline);
       return r;
     } catch (e) {
-      setNotice({ tone: "error", text: e instanceof Error ? e.message : "Could not save" });
+      setNotice({ tone: "error", text: localizedMessage(e, t("public.learn.player.saveFailed")) });
       return null;
     } finally {
       setBusy(false);
@@ -105,25 +122,25 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
     const r = await act({ action: "complete", lesson_id: lesson.id });
     if (r) {
       setLesson({ ...lesson, completed: true });
-      setNotice({ tone: "success", text: "Lesson complete." });
+      setNotice({ tone: "success", text: t("public.learn.player.lessonComplete") });
     }
   }
 
   if (error) {
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
-        <h1 className="sr-only">Course unavailable</h1>
+        <h1 className="sr-only">{t("public.learn.player.unavailable")}</h1>
         <ErrorState message={error} />
         <Link href={backHref} className="mt-4 inline-flex min-h-11 items-center gap-1 text-sm text-primary underline-offset-4 hover:underline">{backLabel}</Link>
       </div>
     );
   }
-  if (!outline) return <Loading label="Loading course…" className="py-16" />;
+  if (!outline) return <Loading label={t("public.learn.player.loading")} className="py-16" />;
 
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:py-8">
       <Link href={backHref} className="inline-flex min-h-11 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> {backLabel}
+        <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden /> {backLabel}
       </Link>
       <header className="mt-3 flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
@@ -131,26 +148,26 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
           {outline.course.summary && <p className="mt-1 text-sm text-muted-foreground">{outline.course.summary}</p>}
         </div>
         <div className="w-full sm:w-64">
-          <div className="flex justify-between text-xs text-muted-foreground"><span>Progress</span><span className="tabular-nums">{outline.progress.completed}/{outline.progress.total} · {outline.progress.pct}%</span></div>
-          <div className="mt-1 h-2 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label="Course progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={outline.progress.pct}>
+          <div className="flex justify-between text-xs text-muted-foreground"><span>{t("public.learn.player.progress")}</span><span className="tabular-nums">{t("public.learn.player.progressValue", { done: f.number(outline.progress.completed), total: f.number(outline.progress.total), percent: f.number(outline.progress.pct) })}</span></div>
+          <div className="mt-1 h-2 overflow-hidden rounded-full bg-secondary" role="progressbar" aria-label={t("public.learn.player.courseProgress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={outline.progress.pct}>
             <div className="h-full rounded-full bg-primary transition-[width] motion-reduce:transition-none" style={{ width: `${outline.progress.pct}%` }} />
           </div>
         </div>
       </header>
 
-      {!outline.access.ok && <Banner tone="warn" className="mt-4">{outline.access.reason === "membership_inactive" ? "Your membership is not active, so lessons are locked. Renew it to continue." : "You no longer have access to this course."}</Banner>}
+      {!outline.access.ok && <Banner tone="warn" className="mt-4">{outline.access.reason === "membership_inactive" ? t("public.learn.player.membershipInactive") : t("public.learn.player.noAccess")}</Banner>}
       {outline.certificate && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-4">
-          <p className="flex items-center gap-2 text-sm"><Award className="h-5 w-5 text-primary" aria-hidden /> Certificate {outline.certificate.number}{outline.certificate.revoked ? " (revoked)" : ""} · issued {fmtDate(outline.certificate.issued_at)}</p>
+          <p className="flex items-center gap-2 text-sm"><Award className="h-5 w-5 text-primary" aria-hidden /> {t(outline.certificate.revoked ? "public.learn.player.certificateRevoked" : "public.learn.player.certificateIssued", { number: outline.certificate.number, date: f.date(outline.certificate.issued_at) })}</p>
           <div className="flex flex-wrap gap-2">
-            <Button asChild size="sm" touch><a href={`${apiBase}/certificate`} target="_blank" rel="noopener noreferrer"><Download className="h-4 w-4" aria-hidden /> Download PDF</a></Button>
-            <Button asChild size="sm" variant="outline" touch><a href={outline.certificate.verify_url} target="_blank" rel="noopener noreferrer">Verification page</a></Button>
+            <Button asChild size="sm" touch><a href={`${apiBase}/certificate`} target="_blank" rel="noopener noreferrer"><Download className="h-4 w-4" aria-hidden /> {t("public.common.downloadPdf")}</a></Button>
+            <Button asChild size="sm" variant="outline" touch><a href={outline.certificate.verify_url} target="_blank" rel="noopener noreferrer">{t("public.learn.player.verificationPage")}</a></Button>
           </div>
         </div>
       )}
 
       <div className="mt-6 grid gap-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-        <nav aria-label="Lessons" className="lg:sticky lg:top-4 lg:self-start">
+        <nav aria-label={t("public.learn.player.lessonsLabel")} className="lg:sticky lg:top-4 lg:self-start">
           <ol className="space-y-4">
             {outline.sections.map((s) => (
               <li key={s.id}>
@@ -170,8 +187,8 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
                       >
                         {l.completed ? <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden /> : l.unlocked ? <Circle className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden /> : <Lock className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />}
                         <span className="min-w-0 flex-1 truncate">{l.title}</span>
-                        <span className="sr-only">{l.completed ? "(completed)" : l.unlocked ? "" : `(unlocks ${fmtDate(l.unlock_at)})`}</span>
-                        {!l.unlocked && <span className="shrink-0 text-[11px] text-muted-foreground" aria-hidden>{fmtDate(l.unlock_at)}</span>}
+                        <span className="sr-only">{l.completed ? t("public.learn.player.completedSr") : l.unlocked ? "" : t("public.learn.player.unlocksSr", { date: f.date(l.unlock_at) })}</span>
+                        {!l.unlocked && <span className="shrink-0 text-[11px] text-muted-foreground" aria-hidden>{f.date(l.unlock_at)}</span>}
                       </button>
                     </li>
                   ))}
@@ -183,33 +200,33 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
 
         <section aria-live="polite" className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
           {lessonError && <ErrorState message={lessonError} />}
-          {!lessonError && !lesson && (lessonId ? <Loading label="Opening lesson…" /> : <p className="text-sm text-muted-foreground">Choose a lesson to begin.</p>)}
+          {!lessonError && !lesson && (lessonId ? <Loading label={t("public.learn.player.openingLesson")} /> : <p className="text-sm text-muted-foreground">{t("public.learn.player.chooseLesson")}</p>)}
           {lesson && (
             <article>
-              <p className="text-xs uppercase tracking-wide text-muted-foreground">{LESSON_KIND_LABEL[lesson.kind]}{lesson.duration_min > 0 ? ` · ${lesson.duration_min} min` : ""}</p>
+              <p className="text-xs uppercase tracking-wide text-muted-foreground">{t(`public.learn.kind.${lesson.kind}`)}{lesson.duration_min > 0 ? ` · ${t("public.learn.minutesShort", { count: f.number(lesson.duration_min) })}` : ""}</p>
               <h2 ref={headingRef} tabIndex={-1} className="mt-1 text-xl font-semibold focus:outline-none">{lesson.title}</h2>
               {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mt-3">{notice.text}</Banner>}
               {lesson.video && <VideoFrame video={lesson.video} title={lesson.title} />}
               {lesson.body_md && <div className="mt-4"><Markdown>{lesson.body_md}</Markdown></div>}
               {lesson.file && (
                 <Button asChild variant="outline" className="mt-4" touch>
-                  <a href={`${apiBase}/file?lesson=${encodeURIComponent(lesson.id)}`}><FileText className="h-4 w-4" aria-hidden /> Download {lesson.file.file_name}</a>
+                  <a href={`${apiBase}/file?lesson=${encodeURIComponent(lesson.id)}`}><FileText className="h-4 w-4" aria-hidden /> {t("public.learn.player.downloadFile", { file: lesson.file.file_name })}</a>
                 </Button>
               )}
               {lesson.quiz && <QuizForm key={`${lesson.id}:${lesson.quiz.attempts_used}`} lesson={lesson} busy={busy} onSubmit={async (answers) => {
                 const r = await act({ action: "submit_quiz", lesson_id: lesson.id, answers });
                 if (r?.quiz) {
-                  setNotice({ tone: r.quiz.passed ? "success" : "error", text: r.quiz.passed ? `Passed with ${r.quiz.score_pct}%.` : `Scored ${r.quiz.score_pct}% — the pass mark is ${lesson.quiz?.pass_pct}%.${r.quiz.attempts_remaining === 0 ? " No attempts left." : ""}` });
+                  setNotice({ tone: r.quiz.passed ? "success" : "error", text: r.quiz.passed ? t("public.learn.player.quizPassed", { score: r.quiz.score_pct }) : t(r.quiz.attempts_remaining === 0 ? "public.learn.player.quizFailedLast" : "public.learn.player.quizFailed", { score: r.quiz.score_pct, pass: lesson.quiz?.pass_pct ?? 0 }) });
                   void openLesson(lesson.id);
                 }
               }} />}
               {lesson.kind === "assignment" && <AssignmentForm apiBase={apiBase} lesson={lesson} onDone={() => { void loadOutline(); void openLesson(lesson.id); }} />}
               <div className="mt-6 flex flex-wrap items-center gap-2 border-t border-border pt-4">
                 {(lesson.kind === "text" || lesson.kind === "video_url" || lesson.kind === "file") && (
-                  lesson.completed ? <p className="inline-flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-4 w-4" aria-hidden /> Completed</p>
-                  : <Button touch onClick={() => void complete()} disabled={busy || !outline.access.ok}>Mark complete</Button>
+                  lesson.completed ? <p className="inline-flex items-center gap-1.5 text-sm text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="h-4 w-4" aria-hidden /> {t("public.learn.player.completed")}</p>
+                  : <Button touch onClick={() => void complete()} disabled={busy || !outline.access.ok}>{t("public.learn.player.markComplete")}</Button>
                 )}
-                {next && <Button variant="outline" touch onClick={() => void openLesson(next.id)}>Next: {next.title.length > 40 ? `${next.title.slice(0, 40)}…` : next.title}</Button>}
+                {next && <Button variant="outline" touch onClick={() => void openLesson(next.id)}>{t("public.learn.player.next", { title: next.title.length > 40 ? `${next.title.slice(0, 40)}…` : next.title })}</Button>}
               </div>
             </article>
           )}
@@ -232,6 +249,8 @@ function VideoFrame({ video, title }: { video: NonNullable<LearnerLesson["video"
 }
 
 function QuizForm({ lesson, busy, onSubmit }: { lesson: LearnerLesson; busy: boolean; onSubmit: (a: Answers) => Promise<void> }) {
+  const t = useT();
+  const tn = useTn();
   const quiz = lesson.quiz;
   const [answers, setAnswers] = useState<Answers>({});
   if (!quiz) return null;
@@ -247,15 +266,15 @@ function QuizForm({ lesson, busy, onSubmit }: { lesson: LearnerLesson; busy: boo
       }}
     >
       <p className="text-sm text-muted-foreground">
-        Pass mark {quiz.pass_pct}% · {quiz.attempts_remaining === null ? "unlimited attempts" : `${quiz.attempts_remaining} attempt${quiz.attempts_remaining === 1 ? "" : "s"} left`}
-        {quiz.last_attempt ? ` · last score ${quiz.last_attempt.score_pct}%` : ""}
+        {t("public.learn.player.passMark", { percent: quiz.pass_pct })} · {quiz.attempts_remaining === null ? t("public.learn.player.unlimitedAttempts") : tn("public.learn.player.attemptsLeft", quiz.attempts_remaining)}
+        {quiz.last_attempt ? ` · ${t("public.learn.player.lastScore", { percent: quiz.last_attempt.score_pct })}` : ""}
       </p>
-      {quiz.passed && <Banner tone="success">You passed this quiz.</Banner>}
+      {quiz.passed && <Banner tone="success">{t("public.learn.player.youPassed")}</Banner>}
       {quiz.questions.map((q, i) => (
         <fieldset key={q.id} className="space-y-2 rounded-lg border border-border p-3" disabled={locked || busy}>
-          <legend className="px-1 text-sm font-medium">{i + 1}. {q.prompt} <span className="font-normal text-muted-foreground">({q.points} pt{q.points === 1 ? "" : "s"})</span></legend>
+          <legend className="px-1 text-sm font-medium">{i + 1}. {q.prompt} <span className="font-normal text-muted-foreground">{tn("public.learn.player.points", q.points)}</span></legend>
           {q.kind === "short" ? (
-            <Input aria-label={`Answer to question ${i + 1}`} value={typeof answers[q.id] === "string" ? (answers[q.id] as string) : ""} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} maxLength={500} />
+            <Input aria-label={t("public.learn.player.answerTo", { number: i + 1 })} value={typeof answers[q.id] === "string" ? (answers[q.id] as string) : ""} onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })} maxLength={500} />
           ) : q.kind === "multi" ? (
             q.options.map((o) => {
               const cur = Array.isArray(answers[q.id]) ? (answers[q.id] as string[]) : [];
@@ -269,15 +288,18 @@ function QuizForm({ lesson, busy, onSubmit }: { lesson: LearnerLesson; busy: boo
               </label>
             ))
           )}
-          {wrong.has(q.id) && !locked && <p className="text-xs text-destructive">Last attempt: incorrect.{explain.get(q.id) ? ` ${explain.get(q.id)}` : ""}</p>}
+          {wrong.has(q.id) && !locked && <p className="text-xs text-destructive">{t("public.learn.player.lastIncorrect")}{explain.get(q.id) ? ` ${explain.get(q.id)}` : ""}</p>}
         </fieldset>
       ))}
-      {!locked && <Button type="submit" touch disabled={busy}>{busy ? "Submitting…" : "Submit answers"}</Button>}
+      {!locked && <Button type="submit" touch disabled={busy}>{busy ? t("public.common.submitting") : t("public.learn.player.submitAnswers")}</Button>}
     </form>
   );
 }
 
 function AssignmentForm({ apiBase, lesson, onDone }: { apiBase: string; lesson: LearnerLesson; onDone: () => void }) {
+  const t = useT();
+  const f = useFormat();
+  const locale = useLocale();
   const [text, setText] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -295,12 +317,12 @@ function AssignmentForm({ apiBase, lesson, onDone }: { apiBase: string; lesson: 
       if (file) fd.set("file", file);
       const res = await fetch(`${apiBase}/submission`, { method: "POST", body: fd });
       const data = (await res.json().catch(() => null)) as { detail?: unknown; error?: string } | null;
-      if (!res.ok) throw new Error(typeof data?.detail === "string" ? data.detail : data?.error ?? "Upload failed");
+      if (!res.ok) throw new LocalizedError(publicErrorText(t, locale, res.status, data, ERRORS, "public.learn.player.uploadFailed"));
       setText("");
       setFile(null);
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      setError(localizedMessage(err, t("public.learn.player.uploadFailed")));
     } finally {
       setBusy(false);
     }
@@ -309,22 +331,22 @@ function AssignmentForm({ apiBase, lesson, onDone }: { apiBase: string; lesson: 
     <div className="mt-5 space-y-3">
       {s && (
         <div className="rounded-lg border border-border p-3 text-sm">
-          <p className="font-medium">{s.status === "passed" ? "Approved" : s.status === "needs_revision" ? "Needs revision" : "Submitted — waiting for review"}{s.grade_pct !== null ? ` · ${s.grade_pct}%` : ""}</p>
-          <p className="text-xs text-muted-foreground">Submitted {fmtDate(s.submitted_at)}{s.has_file ? " · file attached" : ""}</p>
+          <p className="font-medium">{s.status === "passed" ? t("public.learn.player.approved") : s.status === "needs_revision" ? t("public.learn.player.needsRevision") : t("public.learn.player.waitingReview")}{s.grade_pct !== null ? ` · ${s.grade_pct}%` : ""}</p>
+          <p className="text-xs text-muted-foreground">{t("public.learn.player.submittedOn", { date: f.date(s.submitted_at) })}{s.has_file ? ` · ${t("public.learn.player.fileAttached")}` : ""}</p>
           {s.feedback && <p className="mt-2 whitespace-pre-wrap">{s.feedback}</p>}
         </div>
       )}
       {canSubmit && (
         <form onSubmit={submit} className="space-y-3">
           {error && <Banner tone="error">{error}</Banner>}
-          <Field label="Your answer"><Textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} maxLength={20_000} /></Field>
-          <Field label="Attach a file" hint="PDF, Word, Excel, CSV, text or image · up to 20 MB">
+          <Field label={t("public.learn.player.yourAnswer")}><Textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} maxLength={20_000} /></Field>
+          <Field label={t("public.learn.player.attachFile")} hint={t("public.learn.player.attachHint")}>
             <Input type="file" accept=".pdf,.doc,.docx,.xlsx,.csv,.txt,.png,.jpg,.jpeg,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </Field>
-          <Button type="submit" touch disabled={busy || (!text.trim() && !file)}><Upload className="h-4 w-4" aria-hidden /> {busy ? "Uploading…" : "Submit assignment"}</Button>
+          <Button type="submit" touch disabled={busy || (!text.trim() && !file)}><Upload className="h-4 w-4" aria-hidden /> {busy ? t("public.learn.player.uploading") : t("public.learn.player.submitAssignment")}</Button>
         </form>
       )}
-      {!canSubmit && s?.status === "submitted" && <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><PlayCircle className="h-4 w-4" aria-hidden /> You will get an email when it has been reviewed.</p>}
+      {!canSubmit && s?.status === "submitted" && <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><PlayCircle className="h-4 w-4" aria-hidden /> {t("public.learn.player.reviewEmail")}</p>}
     </div>
   );
 }

@@ -187,4 +187,13 @@ export const portal_ja: Partial<PublicMessages> = {
   "public.portal.membership.cancelConfirm": "期間終了時に解約",
   "public.portal.membership.cancelKeep": "メンバーシップを継続",
   "public.portal.membership.invoices": "請求書",
+  "public.portal.contracts.title": "ご契約一覧",
+  "public.portal.contracts.ongoing": "継続中",
+  "public.portal.contracts.renewsUnless": "{date} までに解約のお申し出がない限り自動更新",
+  "public.portal.contracts.signedCopy": "署名済みの写し",
+  "public.portal.contracts.status.signed": "署名済み",
+  "public.portal.contracts.status.active": "有効",
+  "public.portal.contracts.status.renewed": "更新済み",
+  "public.portal.contracts.status.expired": "期限切れ",
+  "public.portal.contracts.status.terminated": "解約済み",
 };

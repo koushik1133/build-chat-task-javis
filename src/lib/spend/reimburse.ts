@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { toCsv } from "@/lib/export/csv";
 import { SpendError } from "./errors";
@@ -78,22 +78,34 @@ export async function createBatch(dataId: string, input: { claim_ids: string[]; 
 /** Mark a batch paid: every claim in it becomes `paid` and emits claim.paid. Idempotent per batch. */
 export async function markBatchPaid(dataId: string, id: string, input: { reference?: string | null; paid_at?: string | null }): Promise<ReimbursementDTO & { claims: ClaimDTO[] }> {
   const paidAt = input.paid_at ?? new Date().toISOString();
-  const rows = await withRetry(() =>
-    query<{ id: string; method: string }>(
-      `UPDATE expense_reimbursements SET status = 'paid', paid_at = $3, reference = COALESCE($4, reference), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'scheduled' RETURNING id, method`,
-      [dataId, id, paidAt, input.reference ?? null]
-    )
+  type PaidClaim = { id: string; title: string; staff_id: string | null; reimbursable_minor: string | number; currency: string };
+  let method: string | null = null;
+  let paid: PaidClaim[] = [];
+  // Batch and claims flip together: a paid batch can never hold claims that still look unpaid.
+  await withRetry(() =>
+    transaction(async (client) => {
+      method = null;
+      paid = [];
+      const b = await client.query<{ method: string }>(
+        `UPDATE expense_reimbursements SET status = 'paid', paid_at = $3, reference = COALESCE($4, reference), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'scheduled' RETURNING method`,
+        [dataId, id, paidAt, input.reference ?? null]
+      );
+      if (b.rows.length === 0) return;
+      method = b.rows[0].method;
+      paid = (
+        await client.query<PaidClaim>(
+          `UPDATE expense_claims SET status = 'paid', paid_at = $3, updated_at = NOW() WHERE user_id = $1 AND reimbursement_id = $2 AND status = 'approved' RETURNING id, title, staff_id, reimbursable_minor, currency`,
+          [dataId, id, paidAt]
+        )
+      ).rows;
+    })
   );
-  if (rows.length === 0) {
+  if (method === null) {
     if (await queryOne(`SELECT 1 FROM expense_reimbursements WHERE user_id = $1 AND id = $2`, [dataId, id])) throw new SpendError(409, "This batch is already paid.");
     throw new SpendError(404, "Batch not found.");
   }
-  const paid = await query<{ id: string; title: string; staff_id: string | null; reimbursable_minor: string | number; currency: string }>(
-    `UPDATE expense_claims SET status = 'paid', paid_at = $3, updated_at = NOW() WHERE user_id = $1 AND reimbursement_id = $2 AND status = 'approved' RETURNING id, title, staff_id, reimbursable_minor, currency`,
-    [dataId, id, paidAt]
-  );
   for (const c of paid) {
-    void emitEvent(dataId, { type: "claim.paid", entity: "expense_claim", entityId: c.id, data: { title: c.title, staff_id: c.staff_id, amount_minor: Number(c.reimbursable_minor), currency: c.currency, method: rows[0].method, reimbursement_id: id } });
+    void emitEvent(dataId, { type: "claim.paid", entity: "expense_claim", entityId: c.id, data: { title: c.title, staff_id: c.staff_id, amount_minor: Number(c.reimbursable_minor), currency: c.currency, method, reimbursement_id: id } });
   }
   const out = await getBatch(dataId, id);
   if (!out) throw new Error("batch vanished");

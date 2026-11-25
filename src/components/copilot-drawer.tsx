@@ -173,7 +173,7 @@ export function CopilotDrawer() {
           onClick={() => setOpen(true)}
           aria-label="Open copilot (Cmd/Ctrl+J)"
           title="Ask copilot (⌘J)"
-          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 z-40 inline-flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none"
+          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] end-5 z-40 inline-flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none"
         >
           <Sparkles className="h-5 w-5" aria-hidden />
         </button>
@@ -322,7 +322,7 @@ function CopilotPanel({ label, onClose, children }: { label: string; onClose: ()
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className="flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-2xl outline-none"
+        className="flex h-full w-full max-w-md flex-col border-s border-border bg-card shadow-2xl outline-none"
       >
         {children}
       </aside>

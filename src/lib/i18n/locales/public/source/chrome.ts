@@ -14,4 +14,5 @@ export const chrome = {
   "public.chrome.reviews": "Reviews",
   "public.chrome.unsubscribeTitle": "Unsubscribe",
   "public.chrome.crewTitle": "Crew",
+  "public.chrome.trackTitle": "Track your parcel",
 } as const;

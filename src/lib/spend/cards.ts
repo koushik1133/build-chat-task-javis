@@ -123,6 +123,9 @@ export async function matchTxn(dataId: string, txnId: string, itemId: string, sc
   const item = await queryOne<{ claim_id: string; status: string; kind: string; expense_id: string | null }>(`SELECT claim_id, status, kind, expense_id FROM expense_claim_items WHERE user_id = $1 AND id = $2`, [dataId, itemId]);
   if (!item) throw new SpendError(404, "Claim item not found.");
   if (item.kind !== "expense" || item.status === "rejected") throw new SpendError(400, "Only live receipt lines can be matched to a card transaction.");
+  // Once the claim is in a payout batch its figures are final: matching now would leave a batch that pays more than the claim says.
+  const claim = await queryOne<{ status: string; reimbursement_id: string | null }>(`SELECT status, reimbursement_id FROM expense_claims WHERE user_id = $1 AND id = $2`, [dataId, item.claim_id]);
+  if (claim?.reimbursement_id || claim?.status === "paid") throw new SpendError(409, "That claim is already in a reimbursement batch.");
   const claimed = await withRetry(() =>
     query<{ id: string }>(`UPDATE expense_card_transactions SET status = 'matched', matched_item_id = $3, match_score = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'unmatched' RETURNING id`, [dataId, txnId, itemId, score])
   );

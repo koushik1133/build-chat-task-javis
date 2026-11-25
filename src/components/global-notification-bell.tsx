@@ -41,7 +41,7 @@ function ApprovalsBadge() {
     >
       <CheckSquare className="h-5 w-5" />
       {n > 0 && (
-        <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
+        <span className="absolute -end-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {n > 99 ? "99+" : n}
         </span>
       )}
@@ -60,7 +60,7 @@ export function GlobalNotificationBell() {
   }
   return (
     <>
-      <div className="fixed right-[4.25rem] top-16 z-50 lg:right-[4.75rem]">
+      <div className="fixed end-[4.25rem] top-16 z-50 lg:end-[4.75rem]">
         <ApprovalsBadge />
       </div>
       <NotificationBell variant="fixed" />

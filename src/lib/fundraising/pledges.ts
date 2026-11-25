@@ -4,7 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { FundError } from "./http";
 import { money, sendDonorEmail } from "./notify";
-import { DAY_MS, PLEDGE_SCHEDULES, PLEDGE_STATUSES, nextPledgeDue, pledgeInstalment, type PledgeSchedule, type PledgeStatus } from "./pure";
+import { DAY_MS, PLEDGE_SCHEDULES, PLEDGE_STATUSES, pledgeDueAt, pledgeInstalment, type PledgeSchedule, type PledgeStatus } from "./pure";
 
 /** Pledges: a promise to give over time; gifts linked to the pledge fulfil it. */
 
@@ -151,9 +151,8 @@ export async function refreshPledge(dataId: string, pledgeId: string): Promise<v
   if (status !== "fulfilled") {
     const per = Math.ceil(total / Math.max(1, Number(p.installments)));
     const covered = Math.floor(fulfilled / Math.max(1, per));
-    next = new Date(p.start_date);
-    for (let i = 0; i < covered && next; i++) next = nextPledgeDue(next, schedule) ?? next;
-    if (next && next.getTime() > Date.now()) status = "open";
+    next = pledgeDueAt(new Date(p.start_date), schedule, covered);
+    if (next.getTime() > Date.now()) status = "open";
   }
   await query(`UPDATE fund_pledges SET fulfilled_minor = $3, status = $4, next_due_at = $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status <> 'cancelled'`, [pledgeId, dataId, fulfilled, status, next ? next.toISOString() : null]);
 }

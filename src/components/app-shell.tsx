@@ -78,7 +78,7 @@ export function AppShell({
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
           <span className="truncate text-sm font-semibold tracking-tight">{KERNELHUB_NAME}</span>
-          <SearchButton className="ml-auto" />
+          <SearchButton className="ms-auto" />
         </header>
 
         <main className={cn("min-h-0 min-w-0 flex-1 overflow-hidden bg-background")}>

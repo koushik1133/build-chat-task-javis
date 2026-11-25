@@ -222,6 +222,33 @@ export async function convertHold(dataId: string, holdId: string): Promise<"conv
   return outcome;
 }
 
+/**
+ * A lapsed hold whose payment arrived late, taken back only when the seats are still free
+ * (same guards as a new hold). False when they are not, or the hold is in another state.
+ */
+export async function retakeLapsedHold(dataId: string, holdId: string): Promise<boolean> {
+  let taken = false;
+  try {
+    await withRetry(() =>
+      transaction(async (client) => {
+        taken = false;
+        const r = await client.query<{ event_id: string; lines: string; seats: number }>(
+          `UPDATE ticket_holds SET status = 'converted', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('expired', 'released') RETURNING event_id, lines, seats`,
+          [holdId, dataId]
+        );
+        const row = r.rows[0];
+        if (!row) return;
+        await takeSeats(client, dataId, row.event_id, parseHoldLines(row.lines), Number(row.seats));
+        taken = true;
+      })
+    );
+  } catch (err) {
+    if (err instanceof TicketingError) return false;
+    throw err;
+  }
+  return taken;
+}
+
 /** Give one seat back (refunded / voided ticket of a converted hold). */
 export async function releaseSeat(dataId: string, eventId: string, ticketTypeId: string): Promise<void> {
   await withRetry(() =>

@@ -14,8 +14,13 @@ import { shop } from "./source/shop";
 import { crew } from "./source/crew";
 import { widget } from "./source/widget";
 import { scheduling } from "./source/scheduling";
+import { events } from "./source/events";
+import { learn } from "./source/learn";
+import { give } from "./source/give";
+import { careers } from "./source/careers";
+import { expenses } from "./source/expenses";
 
-export const en = { ...common, ...chrome, ...documents, ...portal, ...booking, ...engage, ...shop, ...crew, ...widget, ...scheduling } as const;
+export const en = { ...common, ...chrome, ...documents, ...portal, ...booking, ...engage, ...shop, ...crew, ...widget, ...scheduling, ...events, ...learn, ...give, ...careers, ...expenses } as const;
 
 type Key = keyof typeof en;
 /** Extra CLDR plural forms a locale may define for any `<base>.other` key (ar uses zero/two/few/many). */

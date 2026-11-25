@@ -6,11 +6,12 @@ import { enqueueNotification } from "@/lib/notifications/outbox";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { createInvoice, type InvoiceDTO } from "@/lib/money/invoices";
 import type { LineItem } from "@/lib/money/items";
+import { consumeLots, trackingFor } from "@/lib/manufacturing/lots";
 import { getProductsByIds } from "@/lib/inventory/products";
 import { issueAtLocation } from "@/lib/inventory/stock";
 import { findDefaultLocationId } from "@/lib/inventory/locations";
 import { createTimeEntry } from "@/lib/finance/time";
-import { uploadAttachment, listAttachments } from "@/lib/attachments/store";
+import { entityExists, uploadAttachment, listAttachments } from "@/lib/attachments/store";
 import { getBranding } from "@/lib/branding";
 import { orgTimezone } from "@/lib/calendar/booking";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -304,10 +305,19 @@ async function assertStaff(dataId: string, ids: readonly string[]): Promise<void
   if (found.length !== new Set(ids).size) throw new JobError("invalid", "Unknown or inactive staff member");
 }
 
+/** Every linked id must belong to this workspace (ids come from the request body). */
+async function assertLinks(dataId: string, input: Pick<JobPatch, "contact_id" | "record_id" | "project_id" | "booking_id" | "quote_id" | "ticket_id">): Promise<void> {
+  const checks = [["contact", "Contact", input.contact_id], ["record", "Record", input.record_id], ["project", "Project", input.project_id], ["booking", "Booking", input.booking_id], ["quote", "Quote", input.quote_id], ["ticket", "Ticket", input.ticket_id]] as const;
+  for (const [kind, label, id] of checks) {
+    if (id && !(await entityExists(dataId, kind, id))) throw new JobError("not_found", `${label} not found`, 404);
+  }
+}
+
 export async function createJob(dataId: string, input: JobInput, actor: string | null = null): Promise<JobDTO> {
-  if (input.contact_id) {
-    const c = await queryOne(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, input.contact_id]);
-    if (!c) throw new JobError("not_found", "Contact not found", 404);
+  await assertLinks(dataId, input);
+  if (input.parts?.length) {
+    const products = await getProductsByIds(dataId, input.parts.map((p) => p.product_id));
+    if (input.parts.some((p) => !products.has(p.product_id))) throw new JobError("not_found", "Unknown product", 404);
   }
   let checklist: ChecklistItem[] = checklistFromTemplate(input.checklist ?? []);
   if (input.checklist_template_id) {
@@ -390,6 +400,7 @@ export async function createJobFrom(dataId: string, kind: JobSourceKind, sourceI
 export async function updateJob(dataId: string, id: string, patch: JobPatch, actor: string | null = null): Promise<JobDTO> {
   const job = await requireJob(dataId, id);
   if (job.status === "invoiced") throw new JobError("locked", "An invoiced job can no longer be edited.", 409);
+  await assertLinks(dataId, patch);
   const sets: string[] = [];
   const params: unknown[] = [dataId, id];
   const set = (col: string, v: unknown) => {
@@ -621,6 +632,7 @@ async function consumeParts(dataId: string, job: JobRow, actor: string | null, w
   for (const a of already) done.set(a.product_id, (done.get(a.product_id) ?? 0) + Number(a.qty));
   const products = await getProductsByIds(dataId, parts.map((p) => p.product_id));
   const locationId = await stockLocationFor(dataId, job);
+  const lots = await trackingFor(dataId, parts.map((p) => p.product_id)).catch(() => new Map<string, unknown>());
   const out: Array<{ product_id: string; qty: number }> = [];
   for (const p of parts) {
     const prod = products.get(p.product_id);
@@ -629,6 +641,7 @@ async function consumeParts(dataId: string, job: JobRow, actor: string | null, w
     if (qty <= 0) continue;
     try {
       await issueAtLocation(dataId, p.product_id, qty, locationId, 0, { kind: "service_job", id: job.id, note: `Job ${job.number}`, actorId: actor });
+      if (lots.has(p.product_id)) await consumeLots(dataId, p.product_id, locationId, qty, { kind: "service_job", id: job.id }).catch((err) => console.error(`[jobs] lot pick failed for ${p.product_id}:`, err));
       out.push({ product_id: p.product_id, qty });
     } catch (err) {
       warnings.push(`Could not consume ${qty} × ${prod.name}: ${err instanceof Error ? err.message : "stock error"}`);

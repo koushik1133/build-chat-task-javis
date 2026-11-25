@@ -249,6 +249,14 @@ export async function reconcileOffers(limit = 200): Promise<{ checked: number; a
     const o = await syncOffer(r.user_id, r.id).catch(() => null);
     if (o?.status === "accepted") accepted++;
   }
+  // Accepted but not hired (the request died in between, or a fixable error): try again for a day. The hire itself happens once.
+  const stuck = await query<{ id: string; user_id: string; application_id: string; start_date: string | null; invite_role: string | null }>(
+    `SELECT o.id, o.user_id, o.application_id, o.start_date::text AS start_date, o.invite_role FROM job_offers o JOIN job_applications a ON a.id = o.application_id AND a.user_id = o.user_id
+      WHERE o.status = 'accepted' AND o.hired_staff_id IS NULL AND a.status = 'active' AND o.accepted_at < NOW() - INTERVAL '5 minutes' AND o.accepted_at > NOW() - INTERVAL '1 day' ORDER BY o.accepted_at ASC LIMIT 20`
+  ).catch(() => []);
+  for (const s of stuck) {
+    await hireApplication(s.user_id, s.application_id, { start_date: s.start_date, invite_role: s.invite_role as HireInput["invite_role"], offer_id: s.id, create_checklist: true }, { actorId: null }).catch((err) => console.error("[recruiting] hire retry failed", err));
+  }
   return { checked: rows.length, accepted };
 }
 

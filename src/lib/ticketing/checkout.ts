@@ -6,7 +6,7 @@ import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import type { LineItem } from "@/lib/money/items";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { deleteUnfinishedOrder, getOrder, insertOrder, linkOrderInvoice, type OrderDTO } from "@/lib/storefront/orders";
-import { claimHoldForOrder, convertHold, getHoldByToken, getHoldForOrder, releaseHold, unclaimHold } from "./holds";
+import { claimHoldForOrder, convertHold, getHoldByToken, getHoldForOrder, releaseHold, retakeLapsedHold, unclaimHold } from "./holds";
 import { attendeeTag, missingAnswers, PAYMENT_HOLD_MINUTES, seatHolders, type EventDTO, type TicketCheckoutInput } from "./pure";
 import { TicketingError } from "./store";
 import { issueOrderTicketsLink, issueTicketsForOrder, tagContact } from "./tickets";
@@ -125,13 +125,17 @@ export async function checkoutHold(dataId: string, event: EventDTO, input: Ticke
 
   let invoiceId: string | null = null;
   if (totals.total_minor > 0) {
+    let createdInvoice: string | null = null;
     try {
       const inv = await createInvoice(dataId, { contact_id: contact?.id ?? null, currency: event.currency, items: lines, due_at: new Date().toISOString(), terms_days: 0, notes: `Tickets: ${event.title} (order ${order.number})` });
+      createdInvoice = inv.id;
       await query(`UPDATE invoices SET status = 'sent', sent_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'draft'`, [inv.id, dataId]);
       invoiceId = inv.id;
       if (inv.total_minor !== totals.total_minor) await query(`UPDATE orders SET total_minor = $3, tax_minor = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending_payment'`, [order.id, dataId, inv.total_minor, inv.tax_minor]);
       await linkOrderInvoice(dataId, order.id, inv.id);
     } catch (err) {
+      // No order points at it any more: an issued invoice left behind would sit in receivables for ever.
+      if (createdInvoice) await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('draft', 'sent')`, [createdInvoice, dataId]).catch(() => undefined);
       await rollback();
       throw err;
     }
@@ -190,7 +194,69 @@ export async function onPaidForTicketing(dataId: string, invoiceId: string): Pro
   if (!(await import("@/lib/table-exists").then((m) => m.tableExists("ticket_order_lines")))) return;
   const order = await queryOne<{ id: string; status: string; channel: string | null }>(`SELECT id, status, channel FROM orders WHERE user_id = $1 AND invoice_id = $2 ORDER BY created_at DESC LIMIT 1`, [dataId, invoiceId]).catch(() => null);
   if (!order || order.channel !== EVENTS_CHANNEL) return;
+  if (order.status === "cancelled") {
+    await settleLatePayment(dataId, order.id, invoiceId);
+    return;
+  }
   if (order.status !== "pending_payment" && order.status !== "paid") return;
   const pay = await queryOne<{ provider_ref: string | null }>(`SELECT provider_ref FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' ORDER BY created_at DESC LIMIT 1`, [invoiceId]).catch(() => null);
   await markEventOrderPaid(dataId, order.id, pay?.provider_ref ?? null);
+}
+
+/**
+ * The buyer paid a checkout link after the reservation lapsed (the order was cancelled and its
+ * invoice voided). Re-open the invoice so the payment can be recorded; `settleLatePayment` then
+ * either fulfils the order or sends the money back. False for anything that is not an events order.
+ */
+export async function reopenLapsedInvoice(dataId: string, invoiceId: string): Promise<boolean> {
+  const order = await queryOne<{ id: string }>(`SELECT id FROM orders WHERE user_id = $1 AND invoice_id = $2 AND channel = $3 AND status = 'cancelled' LIMIT 1`, [dataId, invoiceId, EVENTS_CHANNEL]).catch(() => null);
+  if (!order) return false;
+  const rows = await withRetry(() => query<{ id: string }>(`UPDATE invoices SET status = 'sent', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'void' RETURNING id`, [invoiceId, dataId]));
+  return rows.length > 0;
+}
+
+/** Late money on a cancelled order: issue the tickets when the seats are still free, otherwise refund in full and tell the buyer. */
+async function settleLatePayment(dataId: string, orderId: string, invoiceId: string): Promise<void> {
+  const hold = await getHoldForOrder(dataId, orderId);
+  const event = hold ? await queryOne<{ status: string; ends_at: string | Date; title: string }>(`SELECT status, ends_at, title FROM ticketed_events WHERE id = $1 AND user_id = $2`, [hold.event_id, dataId]) : null;
+  let seats = false;
+  if (hold && event?.status === "published" && new Date(event.ends_at).getTime() > Date.now()) {
+    seats = hold.status === "ordered" ? (await convertHold(dataId, hold.id)) !== "noop" : await retakeLapsedHold(dataId, hold.id);
+  }
+  if (seats) {
+    await withRetry(() => query(`UPDATE orders SET status = 'pending_payment', cancelled_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'cancelled' AND channel = $3`, [orderId, dataId, EVENTS_CHANNEL]));
+    const pay = await queryOne<{ provider_ref: string | null }>(`SELECT provider_ref FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' ORDER BY created_at DESC LIMIT 1`, [invoiceId]).catch(() => null);
+    await markEventOrderPaid(dataId, orderId, pay?.provider_ref ?? null);
+    return;
+  }
+  const order = await getOrder(dataId, orderId);
+  const { listPayments, voidInvoice } = await import("@/lib/money/invoices");
+  const { refundPayment } = await import("@/lib/money/credit-notes");
+  let refunded = true;
+  for (const p of await listPayments(invoiceId)) {
+    const left = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
+    if (p.status !== "succeeded" || left <= 0) continue;
+    try {
+      await refundPayment(dataId, invoiceId, { paymentId: p.id, amount_minor: left, reason: "Tickets were no longer available" });
+    } catch (err) {
+      refunded = false;
+      console.error(`[ticketing] late payment ${p.id} on ${orderId} could not be refunded:`, err);
+    }
+  }
+  if (refunded) await voidInvoice(dataId, invoiceId).catch((err) => console.error(`[ticketing] void after late payment failed for ${orderId}:`, err));
+  await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [
+    dataId,
+    `Late ticket payment: ${order?.number ?? orderId}`,
+    refunded ? `A payment for ${event?.title ?? "an event"} arrived after the reservation lapsed and the seats were gone. It was refunded.` : `A payment for ${event?.title ?? "an event"} arrived after the reservation lapsed and could not be refunded automatically. Refund it by hand.`,
+  ]).catch(() => undefined);
+  if (refunded && order?.customer_email) {
+    const { enqueueNotification } = await import("@/lib/notifications/outbox");
+    await enqueueNotification(dataId, {
+      channel: "email",
+      recipient: order.customer_email,
+      subject: `Your payment for ${event?.title ?? "your tickets"} was refunded`,
+      body: `Hi ${order.customer_name},\n\nYour payment arrived after your reservation had expired and the tickets were no longer available, so we refunded it in full to your original payment method.\n\nOrder ${order.number}`,
+      data: { kind: "event_late_payment", category: "orders", order_id: orderId },
+    }).catch(() => undefined);
+  }
 }

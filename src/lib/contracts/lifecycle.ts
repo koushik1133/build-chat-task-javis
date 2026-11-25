@@ -122,7 +122,7 @@ export async function sendContract(dataId: string, contractId: string, opts: { m
     if (def.length === 0) throw new ContractError("Add a counterparty email or signers before sending");
     await replaceSigners(dataId, doc.id, def);
   }
-  const out = await sendForSignature(dataId, doc.id, { message: opts.message ?? null, expires_in_days: opts.expires_in_days ?? null }, actorId);
+  const out = await sendForSignature(dataId, doc.id, { message: opts.message ?? null, expires_in_days: opts.expires_in_days ?? null }, actorId, { fromContract: true });
   const moved = await moveStatus(dataId, contractId, ["approved"], "sent");
   if (!moved) throw new ContractError("Contract changed while sending; reload", 409, "conflict");
   await recordVersion(dataId, moved, "sent", out.document.body_md, actorId);

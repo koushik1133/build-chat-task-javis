@@ -116,7 +116,8 @@ registerTool<ExtractInputT>({
   async run(ctx, input) {
     if (!input.text?.trim() && !input.attachment_id) return fail("Provide text or attachment_id");
     try {
-      const out = await extractTerms(ctx.userId, input);
+      // A contract tool reads CRM-area files only: never employee documents, CVs or expense receipts.
+      const out = await extractTerms(ctx.userId, input, (area) => area === "crm");
       return { ok: true, summary: `Extracted ${Object.keys(out.fields).length} fields, ${out.obligations.length} obligations, ${out.clauses.length} clauses (needs human confirmation)`, data: out };
     } catch (err) {
       return fail(errMsg(err));

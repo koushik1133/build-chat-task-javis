@@ -179,4 +179,13 @@ export const portal_ar: Partial<PublicMessages> = {
   "public.portal.orders.none": "لا توجد طلبات بعد.",
   "public.portal.orders.track": "تتبّع الطلب",
   "public.portal.orders.shipment": "تتبّع الشحنة",
+  "public.portal.contracts.title": "عقودك",
+  "public.portal.contracts.ongoing": "مستمر",
+  "public.portal.contracts.renewsUnless": "يُجدَّد تلقائيًا ما لم يُرسَل إشعار قبل {date}",
+  "public.portal.contracts.signedCopy": "النسخة الموقّعة",
+  "public.portal.contracts.status.signed": "موقّع",
+  "public.portal.contracts.status.active": "نشط",
+  "public.portal.contracts.status.renewed": "مُجدَّد",
+  "public.portal.contracts.status.expired": "منتهي",
+  "public.portal.contracts.status.terminated": "مُنهى",
 };

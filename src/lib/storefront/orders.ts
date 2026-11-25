@@ -7,7 +7,7 @@ import { appOrigin, issueShareToken, resolveShareToken } from "@/lib/share-token
 import { tableExists } from "@/lib/table-exists";
 import { formatMoney, parseItems, type LineItem } from "@/lib/money/items";
 import { parseBreakdown, type TaxBreakdownRow } from "@/lib/money/tax";
-import { getInvoice, listPayments, voidInvoice, type PaymentRow } from "@/lib/money/invoices";
+import { getInvoice, listPayments, recomputeInvoiceStatus, voidInvoice, type PaymentRow } from "@/lib/money/invoices";
 import { refundPayment } from "@/lib/money/credit-notes";
 import { consumeForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -451,8 +451,16 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
         for (const p of gc) {
           if (!p.provider_ref) continue;
           const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [p.provider_ref, dataId]);
-          if (led) await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` }).catch((err) => console.error(`[orders] gift card restore failed for ${id}:`, err));
+          if (!led) continue;
+          try {
+            await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` });
+            // The payment row must say the money went back, or the invoice and the books keep treating it as received.
+            await query(`UPDATE invoice_payments SET refunded_minor = amount_minor, refunded_at = NOW() WHERE invoice_id = $1 AND provider = 'gift_card' AND provider_ref = $2 AND status = 'succeeded'`, [invId, p.provider_ref]);
+          } catch (err) {
+            console.error(`[orders] gift card restore failed for ${id}:`, err);
+          }
         }
+        if (gc.length > 0) await recomputeInvoiceStatus(invId).catch(() => undefined);
       })();
     }
     if (order.invoice_id) await voidInvoice(dataId, order.invoice_id).catch((err) => console.error(`[orders] void invoice failed for ${id}:`, err));

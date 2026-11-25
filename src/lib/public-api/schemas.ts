@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AREAS } from "@/lib/auth/roles";
 import { EVENT_TYPES } from "@/lib/events/bus";
+import { LOCALES } from "@/lib/i18n/core";
 import { LineItemSchema } from "@/lib/money/items";
 import { TransferCreateSchema } from "@/lib/inventory/transfers";
 import { LOCATION_KINDS } from "@/lib/inventory/locations-pure";
@@ -51,6 +52,7 @@ export const Contact = z.object({
   deal_value: z.number(),
   domain: z.string(),
   last_contact: IsoOrNull,
+  language: z.string().nullable().describe("Preferred language (locale code); null = workspace default"),
   created_at: Iso,
   updated_at: Iso,
 });
@@ -66,6 +68,7 @@ export const ContactCreate = z
     notes: z.string().max(10_000).nullable().optional(),
     deal_value: z.number().min(0).max(1_000_000_000).optional(),
     domain: z.string().trim().min(1).max(40).optional(),
+    language: z.enum(LOCALES).nullable().optional().describe("Language of emails, texts, PDFs and public pages sent to this contact; null = workspace default"),
   })
   .strict();
 export const ContactPatch = ContactCreate.partial().strict();

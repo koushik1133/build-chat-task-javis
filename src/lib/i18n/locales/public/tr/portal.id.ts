@@ -146,4 +146,13 @@ export const portal_id: Partial<PublicMessages> = {
   "public.portal.orders.none": "Belum ada pesanan.",
   "public.portal.orders.track": "Lacak pesanan",
   "public.portal.orders.shipment": "Pelacakan pengiriman",
+  "public.portal.contracts.title": "Kontrak Anda",
+  "public.portal.contracts.ongoing": "berjalan",
+  "public.portal.contracts.renewsUnless": "diperpanjang otomatis kecuali ada pemberitahuan sebelum {date}",
+  "public.portal.contracts.signedCopy": "Salinan bertanda tangan",
+  "public.portal.contracts.status.signed": "Ditandatangani",
+  "public.portal.contracts.status.active": "Aktif",
+  "public.portal.contracts.status.renewed": "Diperpanjang",
+  "public.portal.contracts.status.expired": "Kedaluwarsa",
+  "public.portal.contracts.status.terminated": "Diakhiri",
 };

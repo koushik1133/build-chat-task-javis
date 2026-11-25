@@ -199,4 +199,13 @@ export const portal_pt: Partial<PublicMessages> = {
   "public.portal.membership.cancelConfirm": "Cancelar no fim do período",
   "public.portal.membership.cancelKeep": "Manter assinatura",
   "public.portal.membership.invoices": "Faturas",
+  "public.portal.contracts.title": "Seus contratos",
+  "public.portal.contracts.ongoing": "em andamento",
+  "public.portal.contracts.renewsUnless": "renova automaticamente, salvo aviso até {date}",
+  "public.portal.contracts.signedCopy": "Cópia assinada",
+  "public.portal.contracts.status.signed": "Assinado",
+  "public.portal.contracts.status.active": "Ativo",
+  "public.portal.contracts.status.renewed": "Renovado",
+  "public.portal.contracts.status.expired": "Expirado",
+  "public.portal.contracts.status.terminated": "Rescindido",
 };

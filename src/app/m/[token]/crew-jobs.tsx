@@ -191,6 +191,7 @@ function JobCard({
   onPhoto: (job: CrewJob, itemId: string, file: File) => Promise<void>;
 }) {
   const t = useT();
+  const tn = useTn();
   const [partId, setPartId] = useState("");
   const [qty, setQty] = useState("1");
   const done = job.status === "completed";
@@ -279,7 +280,7 @@ function JobCard({
                   <span>
                     {item.label}
                     {item.required ? " *" : ""}
-                    {item.photo_ids.length > 0 ? ` · ${item.photo_ids.length} photo${item.photo_ids.length === 1 ? "" : "s"}` : ""}
+                    {item.photo_ids.length > 0 ? ` · ${tn("public.crew.jobs.photos", item.photo_ids.length)}` : ""}
                   </span>
                 </button>
                 {!done && (

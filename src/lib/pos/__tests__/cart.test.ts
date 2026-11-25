@@ -175,6 +175,12 @@ describe("refunds", () => {
     expect(a[0].tax_minor + b[0].tax_minor + c[0].tax_minor).toBe(91);
     expect(c[0].amount_minor).toBe(334);
   });
+  it("treats a line listed twice as one request (never refunds it twice)", () => {
+    expect(() => refundAmounts(lines, [{ line: 1, qty: 1 }, { line: 1, qty: 1 }])).toThrow(/Only 1/);
+    const merged = refundAmounts(lines, [{ line: 0, qty: 1 }, { line: 0, qty: 1 }]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({ qty: 2, amount_minor: 666 });
+  });
   it("refuses more than was sold", () => {
     expect(() => refundAmounts(lines, [{ line: 0, qty: 2 }], [2])).toThrow(/Only 1/);
     expect(() => refundAmounts(lines, [{ line: 5, qty: 1 }])).toThrow(/does not exist/);

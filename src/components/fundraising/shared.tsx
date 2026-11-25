@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
+import { useFormat, useT } from "@/components/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedValue } from "@/components/ui/hooks";
 import type { Tone } from "@/components/ui/pill";
-import { fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
 
 /** Shared client bits for the fundraising page (no server imports). */
@@ -24,12 +24,14 @@ export const label = (s: string) => s.replace(/_/g, " ").replace(/^./, (c) => c.
 
 /** Accessible progress bar with the raised / goal text beside it. */
 export function ProgressBar({ total, goal, currency, pct, className, compact = false }: { total: number; goal: number; currency: string; pct: number | null; className?: string; compact?: boolean }) {
+  const t = useT();
+  const { money } = useFormat();
   const width = pct === null ? 0 : Math.max(2, Math.min(100, pct));
   return (
     <div className={cn("space-y-1", className)}>
       <div
         role="progressbar"
-        aria-label={goal > 0 ? `${fmtMoney(total, currency)} raised of ${fmtMoney(goal, currency)}` : `${fmtMoney(total, currency)} raised`}
+        aria-label={goal > 0 ? t("public.give.raisedOf", { amount: money(total, currency), goal: money(goal, currency) }) : t("public.give.raised", { amount: money(total, currency) })}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={pct ?? 0}
@@ -38,8 +40,8 @@ export function ProgressBar({ total, goal, currency, pct, className, compact = f
         <div className="h-full rounded-full bg-emerald-600 transition-[width] motion-reduce:transition-none" style={{ width: `${width}%` }} />
       </div>
       <p className="flex flex-wrap justify-between gap-x-2 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground tabular-nums">{fmtMoney(total, currency)}</span>
-        {goal > 0 && <span className="tabular-nums">{pct ?? 0}% of {fmtMoney(goal, currency)}</span>}
+        <span className="font-medium text-foreground tabular-nums">{money(total, currency)}</span>
+        {goal > 0 && <span className="tabular-nums">{t("public.give.percentOf", { percent: pct ?? 0, goal: money(goal, currency) })}</span>}
       </p>
     </div>
   );
