@@ -12,6 +12,11 @@ import { getInvoice, listPayments } from "@/lib/money/invoices";
 import { formatMoney } from "@/lib/money/items";
 import { getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
 import { getStorefront } from "@/lib/storefront/settings";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { formatNumber } from "@/lib/i18n/format";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import type { I18nBundle } from "@/lib/i18n/public";
+import type { TVars } from "@/lib/i18n/core";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { DEFAULT_RETURN_WINDOW_DAYS, cappedRefund, returnLinesValue, withinReturnWindow } from "./rules";
 import { insertReturnShipment, issueTrackingLink, listShipments, type ShipmentDTO, type ShipmentItem } from "./shipments";
@@ -151,12 +156,23 @@ export async function normalizeReturnLines(dataId: string, order: OrderDTO, line
   return out;
 }
 
-async function mail(dataId: string, order: OrderDTO, subject: string, text: string, kind: string, extra: Record<string, unknown> = {}): Promise<void> {
+type ReturnTemplate = "returnRequested" | "returnApproved" | "returnRejected" | "returnLabel" | "returnRefunded";
+type MailLocale = Pick<I18nBundle, "locale" | "tag">;
+
+/** Amount inside a customer email: the legacy formatter for English, else the recipient's locale (same minor-unit maths). */
+function moneyFor(minor: number, currency: string, l: MailLocale): string {
+  return l.locale === "en" ? formatMoney(minor, currency) : formatNumber(minor / 100, l.tag, { style: "currency", currency });
+}
+
+/** Email the order's customer in their language (`vars` may use the resolved locale for fragments/amounts). */
+async function mail(dataId: string, order: OrderDTO, template: ReturnTemplate, vars: (l: MailLocale) => TVars, kind: string, extra: Record<string, unknown> = {}): Promise<void> {
   try {
+    const i18n = await getRecipientI18n(dataId, { contactId: order.contact_id, email: order.customer_email });
     const sf = await getStorefront(dataId);
     const b = await getBranding(dataId).catch(() => null);
-    const from = sf.title ?? b?.brand_name ?? "Our shop";
-    await enqueueNotification(dataId, { channel: "email", recipient: order.customer_email, subject: `${subject} — ${from}`, body: `Hi ${order.customer_name},\n\n${text}\n\n${from}`, data: { kind, category: "orders", order_id: order.id, number: order.number, ...extra } });
+    const from = sf.title ?? b?.brand_name ?? emailText("email.notify.shopFallback", i18n.locale);
+    const msg = renderEmail(template, i18n.locale, { ...vars(i18n), number: order.number, shop: from, name: order.customer_name });
+    await enqueueNotification(dataId, { channel: "email", recipient: order.customer_email, subject: msg.subject, body: msg.body, data: { kind, category: "orders", order_id: order.id, number: order.number, ...extra, locale: i18n.locale } });
   } catch (err) {
     console.error(`[returns] ${kind} email failed:`, err);
   }
@@ -175,7 +191,7 @@ export async function createReturnRequest(dataId: string, orderId: string, input
   await query(`INSERT INTO return_requests (id, user_id, order_id, contact_id, status, reason, items, resolution) VALUES ($1,$2,$3,$4,'requested',$5,$6,$7)`, [id, dataId, orderId, order.contact_id, input.reason, JSON.stringify(lines), input.resolution ?? "refund"]);
   void emitEvent(dataId, { type: "return.requested", entity: "return", entityId: id, data: { order_id: orderId, number: order.number, customer_email: order.customer_email, contact_id: order.contact_id, lines: lines.length, source: opts.source } });
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.requested", entity: "return", entityId: id, after: { order_id: orderId, source: opts.source } });
-  await mail(dataId, order, `We received your return request for ${order.number}`, "We have received your return request and will review it shortly. You will get another email when it is approved.", "return_requested", { return_id: id });
+  await mail(dataId, order, "returnRequested", () => ({}), "return_requested", { return_id: id });
   return (await getReturn(dataId, id)) as ReturnDTO;
 }
 
@@ -207,9 +223,10 @@ export async function decideReturn(dataId: string, id: string, decision: "approv
   if (!(await move(dataId, id, ["requested"], to, { notes: appendNote(ret.notes, opts.notes), resolution: opts.resolution }))) throw new ShippingError("conflict", `Return is ${ret.status}; only requested returns can be ${to}`, 409);
   if (decision === "approve") {
     void emitEvent(dataId, { type: "return.approved", entity: "return", entityId: id, data: { order_id: order.id, number: order.number, customer_email: order.customer_email, contact_id: order.contact_id } });
-    await mail(dataId, order, `Your return for ${order.number} is approved`, "Your return has been approved. We will send you a prepaid label or return instructions shortly.", "return_approved", { return_id: id });
+    await mail(dataId, order, "returnApproved", () => ({}), "return_approved", { return_id: id });
   } else {
-    await mail(dataId, order, `Update on your return for ${order.number}`, `We are unable to accept this return.${opts.notes?.trim() ? `\n\n${opts.notes.trim()}` : ""}`, "return_rejected", { return_id: id });
+    const notes = opts.notes?.trim() ? `\n\n${opts.notes.trim()}` : "";
+    await mail(dataId, order, "returnRejected", () => ({ notes }), "return_rejected", { return_id: id });
   }
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: `return.${to}`, entity: "return", entityId: id, after: { notes: opts.notes ?? null } });
   return (await getReturn(dataId, id)) as ReturnDTO;
@@ -220,17 +237,23 @@ export async function sendReturnLabel(dataId: string, id: string, opts: { provid
   const { ret, order } = await load(dataId, id);
   if (ret.status !== "approved" && ret.status !== "label_sent") throw new ShippingError("conflict", `Return is ${ret.status}; approve it first`, 409);
   let shipment: ShipmentDTO | null = null;
-  let body: string;
+  let details: (l: MailLocale) => string;
   if (opts.instructions?.trim() && !opts.manual && !opts.provider) {
-    body = `Your return is approved. Please follow these instructions:\n\n${opts.instructions.trim()}`;
+    const instructions = opts.instructions.trim();
+    details = (l) => emailText("email.returnLabel.instructions", l.locale, { instructions });
   } else {
     const items: ShipmentItem[] = ret.items.map((l) => ({ product_id: l.product_id ?? null, description: l.description, qty: l.qty }));
-    shipment = await insertReturnShipment(dataId, id, order, { provider: opts.provider, manual: opts.manual, items, actorId: opts.actorId });
-    const link = await issueTrackingLink(dataId, shipment.id, order.customer_email, 60);
-    body = `Your return is approved. Print your return label here:\n${link.url}\n\n${shipment.carrier ? `Carrier: ${shipment.carrier}${shipment.tracking_number ? ` (tracking ${shipment.tracking_number})` : ""}\n` : ""}${opts.instructions?.trim() ?? ""}`.trim();
+    const sh = await insertReturnShipment(dataId, id, order, { provider: opts.provider, manual: opts.manual, items, actorId: opts.actorId });
+    shipment = sh;
+    const link = await issueTrackingLink(dataId, sh.id, order.customer_email, 60);
+    details = (l) => {
+      const tracking = sh.tracking_number ? emailText("email.returnLabel.tracking", l.locale, { trackingNumber: sh.tracking_number }) : "";
+      const carrierLine = sh.carrier ? emailText("email.returnLabel.carrierLine", l.locale, { carrier: sh.carrier, tracking }) : "";
+      return emailText("email.returnLabel.printLabel", l.locale, { url: link.url, carrierLine, instructions: opts.instructions?.trim() ?? "" }).trim();
+    };
   }
   await move(dataId, id, ["approved", "label_sent"], "label_sent", { notes: appendNote(ret.notes, opts.instructions) });
-  await mail(dataId, order, `Return label for ${order.number}`, body, "return_label", { return_id: id });
+  await mail(dataId, order, "returnLabel", (l) => ({ details: details(l) }), "return_label", { return_id: id });
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.label_sent", entity: "return", entityId: id, after: { shipment_id: shipment?.id ?? null } });
   return { ret: (await getReturn(dataId, id)) as ReturnDTO, shipment };
 }
@@ -306,7 +329,7 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
   const fresh = (await getReturn(dataId, id)) as ReturnDTO;
   if (resolution !== "exchange") {
     void emitEvent(dataId, { type: "return.refunded", entity: "return", entityId: id, data: { order_id: order.id, number: order.number, resolution, refund_minor: fresh.refund_minor, currency: order.currency, customer_email: order.customer_email, contact_id: order.contact_id } });
-    await mail(dataId, order, `Your return for ${order.number} is complete`, resolution === "refund" ? `We have refunded ${formatMoney(fresh.refund_minor, order.currency)} to your original payment method.` : `We have issued store credit of ${formatMoney(fresh.refund_minor, order.currency)} as a gift card; the code is in a separate email.`, "return_refunded", { return_id: id });
+    await mail(dataId, order, "returnRefunded", (l) => ({ outcome: emailText(resolution === "refund" ? "email.returnRefunded.refund" : "email.returnRefunded.storeCredit", l.locale, { amount: moneyFor(fresh.refund_minor, order.currency, l) }) }), "return_refunded", { return_id: id });
   }
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.refunded", entity: "return", entityId: id, after: { resolution, refund_minor: fresh.refund_minor } });
   return { ret: fresh, refunded_minor: fresh.refund_minor };

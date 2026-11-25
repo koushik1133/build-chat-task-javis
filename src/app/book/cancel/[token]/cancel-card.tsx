@@ -1,0 +1,63 @@
+"use client";
+
+import { useState } from "react";
+import { Check, Loader2, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { useT } from "@/components/i18n/provider";
+
+export function CancelBookingCard({ token }: { token: string }) {
+  const t = useT();
+  const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function cancel() {
+    setState("busy");
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/book/cancel/${encodeURIComponent(token)}`, { method: "POST" });
+      if (res.status === 404) setMessage(t("public.booking.cancel.invalidLink"));
+      else if (res.status === 429) setMessage(t("public.common.tooManyRequests"));
+      else if (!res.ok) setMessage(t("public.booking.cancel.failed"));
+      else {
+        setState("done");
+        return;
+      }
+    } catch {
+      setMessage(t("public.common.networkError"));
+    }
+    setState("error");
+  }
+
+  return (
+    <main className="mx-auto max-w-md px-4 py-16">
+      <div className="rounded-2xl border border-border bg-card p-8 text-center">
+        {state === "done" ? (
+          <div role="status">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+              <Check className="h-6 w-6" aria-hidden />
+            </div>
+            <h1 className="text-xl font-semibold">{t("public.booking.cancel.doneTitle")}</h1>
+            <p className="mt-2 text-sm text-muted-foreground">{t("public.booking.cancel.doneText")}</p>
+          </div>
+        ) : (
+          <>
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-secondary text-muted-foreground">
+              <XCircle className="h-6 w-6" aria-hidden />
+            </div>
+            <h1 className="text-xl font-semibold">{t("public.booking.cancel.title")}</h1>
+            <p className="mt-2 text-sm text-muted-foreground">{t("public.booking.cancel.text")}</p>
+            {message && (
+              <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
+                {message}
+              </p>
+            )}
+            <Button variant="destructive" className="mt-6" onClick={cancel} disabled={state === "busy"}>
+              {state === "busy" && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
+              {t("public.booking.cancel.confirm")}
+            </Button>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}

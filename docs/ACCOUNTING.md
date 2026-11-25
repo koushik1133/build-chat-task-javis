@@ -80,3 +80,13 @@ counts.accounting_pull   = (await pullDue(10)).recorded;                // payme
 | `/api/accounting/simulate-payment` | POST `{connection_id,invoice_id,amount_minor?}` (simulated only) | billing edit |
 
 Agent tools: `accounting.sync_status` (read) and `accounting.push_invoice` (write, approval required).
+
+## Built-in books (Phase 12)
+
+Orgs that do not sync to an external accounting system can keep their books in KernelHub (`/books`, `src/lib/ledger`).
+
+- **Off by default.** `POST /api/ledger/settings/enable` (owner/admin) seeds the default chart (names from the org locale, tax accounts named GST / VAT / sales tax from the tax profile) and sets the base (reporting) currency and start date. `POST /api/ledger/backfill { from, cursor }` posts history in bounded, resumable, idempotent steps.
+- **Posting.** `processLedgerEvents()` (cron) reads new `events` with its own cursor (`ledger_cursors`) and sweeps rows changed since the last tick per enabled org (payments have no per-payment event). Every source is posted once per `(source_kind, source_id, source_event_id)`. Rules live in `rules.ts` (pure, unit-tested): invoices, payments (gateways → clearing, manual → bank, gift cards → liability), refunds, credit notes, expenses (bill-payment expense rows are skipped), supplier bills (stocked PO lines → goods received not invoiced) and payments, stock receipts / consumption at weighted average cost, promotional gift cards and breakage, payroll accrual, realised FX on settlement, rounding.
+- **Closed periods.** Manual posts and reversals into a closed month are rejected with `409 period_closed`. Automatic postings are never dropped: they are dated on the first day of the next open period and the memo records the original date, so a closed month stays frozen while the sub-ledgers keep tying out.
+- **Bank.** CSV import (heuristic column mapping, per-account line hash dedupe), suggestions (same amount, ±3 days, document reference in the description), auto-match, manual match / unmatch, categorise-to-account (tax-inclusive), reconcile (locks the statement's lines). Matching a gateway receipt posts a clearing → bank transfer.
+- **Known simplifications.** Deleting an expense or editing a posted invoice's lines does not re-post (void and re-issue instead); stock consumption uses the product's current average cost; membership revenue is recognised on the invoice (no deferral).

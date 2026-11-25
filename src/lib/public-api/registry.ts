@@ -2,6 +2,11 @@ import type { ZodTypeAny } from "zod";
 import type { ApiScope } from "./scopes";
 import * as S from "./schemas";
 import * as TX from "./tax-schemas";
+import * as MF from "./mfg-schemas";
+import * as LG from "./ledger-schemas";
+import * as CT from "./contract-schemas";
+import * as SC from "./scheduling-schemas";
+import * as FR from "./fundraising-schemas";
 
 /**
  * Typed route registry for /api/v1.
@@ -320,6 +325,11 @@ export const ROUTES = {
   getShipment: def({ id: "getShipment", method: "GET", path: "/shipments/{id}", summary: "Get a shipment", tag: "Shipping", scope: "read:billing", params: S.IdParams, response: S.Shipment, tools: ["shipping.track"] }),
   createShipment: def({ id: "createShipment", method: "POST", path: "/shipments", summary: "Create a shipment for a paid order", description: "Buys a carrier label (spends money on the connected carrier account) unless `manual` tracking details are supplied. Requires the Shipping plan feature for label purchases.", tag: "Shipping", scope: "write:billing", body: S.ShipmentCreate, response: S.ShipmentCreateResult, status: 201, emits: ["shipment.created"], tools: ["shipping.create_shipment"] }),
   listReturns: def({ id: "listReturns", method: "GET", path: "/returns", summary: "List return requests", tag: "Shipping", scope: "read:billing", query: S.ReturnListQuery, response: S.ReturnRequestObj, list: true, tools: ["shipping.returns"] }),
+  /* ── Phase 12 lane B: point of sale ─────────────────────────────────── */
+  listPosRegisters: def({ id: "listPosRegisters", method: "GET", path: "/pos/registers", summary: "List POS registers", tag: "Point of sale", scope: "read:billing", query: S.PosRegisterListQuery, response: S.PosRegister, list: true, tools: ["pos.session_status"] }),
+  listPosSessions: def({ id: "listPosSessions", method: "GET", path: "/pos/sessions", summary: "List POS cash sessions", tag: "Point of sale", scope: "read:billing", query: S.PosSessionListQuery, response: S.PosSession, list: true, tools: ["pos.session_status"] }),
+  listPosSales: def({ id: "listPosSales", method: "GET", path: "/pos/sales", summary: "List POS sales", description: "Parked carts are excluded unless `status=parked`.", tag: "Point of sale", scope: "read:billing", query: S.PosSaleListQuery, response: S.PosSale, list: true, tools: ["pos.sales_summary"] }),
+  getPosSale: def({ id: "getPosSale", method: "GET", path: "/pos/sales/{id}", summary: "Get a POS sale with its tenders and refunds", tag: "Point of sale", scope: "read:billing", params: S.IdParams, response: S.PosSale }),
   getReturn: def({ id: "getReturn", method: "GET", path: "/returns/{id}", summary: "Get a return request", tag: "Shipping", scope: "read:billing", params: S.IdParams, response: S.ReturnRequestObj, tools: ["shipping.returns"] }),
   /* ── Phase 11 lane B: memberships ───────────────────────────────────── */
   listMembershipPlans: def({ id: "listMembershipPlans", method: "GET", path: "/membership-plans", summary: "List membership plans", tag: "Memberships", scope: "read:billing", query: S.MembershipPlanListQuery, response: S.MembershipPlan, list: true }),
@@ -327,6 +337,58 @@ export const ROUTES = {
   listSubscriptions: def({ id: "listSubscriptions", method: "GET", path: "/subscriptions", summary: "List customer subscriptions", description: "Memberships your customers hold. Filter by `status`, `plan_id` or `contact_id`.", tag: "Memberships", scope: "read:billing", query: S.SubscriptionListQuery, response: S.Subscription, list: true, tools: ["memberships.status"] }),
   getSubscription: def({ id: "getSubscription", method: "GET", path: "/subscriptions/{id}", summary: "Get a customer subscription", tag: "Memberships", scope: "read:billing", params: S.IdParams, response: S.Subscription, tools: ["memberships.status"] }),
   cancelSubscription: def({ id: "cancelSubscription", method: "POST", path: "/subscriptions/{id}/cancel", summary: "Cancel a customer subscription", description: "Ends at the close of the paid period unless `at_period_end` is false, which ends it now and voids any unpaid invoice.", tag: "Memberships", scope: "write:billing", params: S.IdParams, body: S.SubscriptionCancel, response: S.Subscription, emits: ["membership.cancelled"], tools: ["memberships.cancel"] }),
+  /* books (built-in general ledger) */
+  listLedgerAccounts: def({ id: "listLedgerAccounts", method: "GET", path: "/ledger/accounts", summary: "List ledger accounts with balances", description: "Chart of accounts with base-currency balances (debit minus credit). Requires bookkeeping to be turned on for real figures.", tag: "Books", scope: "read:billing", query: LG.LedgerAccountListQuery, response: LG.LedgerAccount, list: true, tools: ["books.account_balance"] }),
+  listJournalEntries: def({ id: "listJournalEntries", method: "GET", path: "/ledger/journal", summary: "List journal entries", description: "Newest entry number first. Filter by status, source kind, account or entry date.", tag: "Books", scope: "read:billing", query: LG.JournalEntryListQuery, response: LG.JournalEntry, list: true }),
+  getJournalEntry: def({ id: "getJournalEntry", method: "GET", path: "/ledger/journal/{id}", summary: "Get a journal entry with its lines", tag: "Books", scope: "read:billing", params: S.IdParams, response: LG.JournalEntry }),
+  getTrialBalance: def({ id: "getTrialBalance", method: "GET", path: "/ledger/reports/trial-balance", summary: "Trial balance as of a date", tag: "Books", scope: "read:billing", query: LG.AsOfQuery, response: LG.TrialBalance }),
+  getProfitAndLoss: def({ id: "getProfitAndLoss", method: "GET", path: "/ledger/reports/pnl", summary: "Profit and loss for a period", description: "Includes the previous equal period and budget totals.", tag: "Books", scope: "read:billing", query: LG.RangeQuery, response: LG.ProfitAndLoss, tools: ["books.pnl"] }),
+  getBalanceSheet: def({ id: "getBalanceSheet", method: "GET", path: "/ledger/reports/balance-sheet", summary: "Balance sheet as of a date", tag: "Books", scope: "read:billing", query: LG.AsOfQuery, response: LG.BalanceSheet, tools: ["books.balance_sheet"] }),
+
+  /* ── Phase 12 lane D: manufacturing and assets ───────────────────────── */
+  listBoms: def({ id: "listBoms", method: "GET", path: "/boms", summary: "List bills of materials", tag: "Manufacturing", scope: "read:billing", query: MF.BomListQuery, response: MF.BomObj, list: true }),
+  getBom: def({ id: "getBom", method: "GET", path: "/boms/{id}", summary: "Get a bill of materials with components and operations", tag: "Manufacturing", scope: "read:billing", params: S.IdParams, response: MF.BomObj }),
+  listProductionOrders: def({ id: "listProductionOrders", method: "GET", path: "/production-orders", summary: "List production orders", tag: "Manufacturing", scope: "read:billing", query: MF.ProductionOrderListQuery, response: MF.ProductionOrderObj, list: true, tools: ["manufacturing.availability"] }),
+  getProductionOrder: def({ id: "getProductionOrder", method: "GET", path: "/production-orders/{id}", summary: "Get a production order with component consumption", tag: "Manufacturing", scope: "read:billing", params: S.IdParams, response: MF.ProductionOrderObj, tools: ["manufacturing.availability"] }),
+  listAssets: def({ id: "listAssets", method: "GET", path: "/assets", summary: "List fixed assets", tag: "Assets", scope: "read:billing", query: MF.AssetListQuery, response: MF.AssetObj, list: true, tools: ["assets.due_maintenance"] }),
+  getAsset: def({ id: "getAsset", method: "GET", path: "/assets/{id}", summary: "Get a fixed asset (id or asset code)", tag: "Assets", scope: "read:billing", params: S.IdParams, response: MF.AssetObj }),
+  /* contracts (Phase 13) */
+  listContracts: def({ id: "listContracts", method: "GET", path: "/contracts", summary: "List contracts", description: "Contract repository. Filter by `status`, `type`, `counterparty_kind`, or `ending_within_days` for upcoming renewals.", tag: "Contracts", scope: "read:crm", query: CT.ContractListQuery, response: CT.ContractObj, list: true, tools: ["contracts.search", "contracts.upcoming_renewals"] }),
+  getContract: def({ id: "getContract", method: "GET", path: "/contracts/{id}", summary: "Get a contract", tag: "Contracts", scope: "read:crm", params: S.IdParams, response: CT.ContractObj, tools: ["contracts.search"] }),
+  listContractObligations: def({ id: "listContractObligations", method: "GET", path: "/contracts/{id}/obligations", summary: "List a contract's obligations and key dates", description: "Payment terms, SLAs, deliverables and system key dates (notice deadline, renewal / expiry).", tag: "Contracts", scope: "read:crm", params: S.IdParams, response: CT.ContractObligationObj, list: true }),
+  /* ── Phase 13 lane E: employee spend ─────────────────────────────────── */
+  listExpenseClaims: def({ id: "listExpenseClaims", method: "GET", path: "/expense-claims", summary: "List employee expense claims", description: "Claims (expense reports) filed by staff. Filter by `status` or `staff_id`.", tag: "Spend", scope: "read:billing", query: S.ExpenseClaimListQuery, response: S.ExpenseClaim, list: true, tools: ["spend.my_claims"] }),
+  getExpenseClaim: def({ id: "getExpenseClaim", method: "GET", path: "/expense-claims/{id}", summary: "Get an expense claim with its items and policy flags", tag: "Spend", scope: "read:billing", params: S.IdParams, response: S.ExpenseClaim, tools: ["spend.policy_check"] }),
+  /* ── Phase 13 lane A: learning ───────────────────────────────────────── */
+  listCourses: def({ id: "listCourses", method: "GET", path: "/courses", summary: "List courses", description: "Courses with lesson, learner and completion counts. Filter by `status`.", tag: "Learning", scope: "read:knowledge", query: S.CourseListQuery, response: S.Course, list: true, tools: ["learning.progress"] }),
+  getCourse: def({ id: "getCourse", method: "GET", path: "/courses/{id}", summary: "Get a course", tag: "Learning", scope: "read:knowledge", params: S.IdParams, response: S.Course }),
+  listCourseEnrollments: def({ id: "listCourseEnrollments", method: "GET", path: "/course-enrollments", summary: "List course enrolments", description: "Learners and their progress. Filter by `course_id`, `contact_id`, `staff_id` or `status`.", tag: "Learning", scope: "read:knowledge", query: S.CourseEnrollmentListQuery, response: S.CourseEnrollment, list: true, tools: ["learning.progress"] }),
+  getCourseEnrollment: def({ id: "getCourseEnrollment", method: "GET", path: "/course-enrollments/{id}", summary: "Get a course enrolment", tag: "Learning", scope: "read:knowledge", params: S.IdParams, response: S.CourseEnrollment, tools: ["learning.progress"] }),
+  /* ── Phase 13 lane B: recruiting ─────────────────────────────────────── */
+  listJobPostings: def({ id: "listJobPostings", method: "GET", path: "/job-postings", summary: "List job postings", description: "Postings in any status. Filter by `status`.", tag: "Recruiting", scope: "read:team", query: S.JobPostingListQuery, response: S.JobPosting, list: true, tools: ["recruiting.pipeline"] }),
+  getJobPosting: def({ id: "getJobPosting", method: "GET", path: "/job-postings/{id}", summary: "Get a job posting", tag: "Recruiting", scope: "read:team", params: S.IdParams, response: S.JobPosting }),
+  listJobApplications: def({ id: "listJobApplications", method: "GET", path: "/job-applications", summary: "List job applications", description: "Filter by `posting_id`, `stage` or `status`. CV text, answers and scorecards are never included.", tag: "Recruiting", scope: "read:team", query: S.JobApplicationListQuery, response: S.JobApplication, list: true, emits: ["application.received", "application.stage_changed", "candidate.hired"] }),
+  getJobApplication: def({ id: "getJobApplication", method: "GET", path: "/job-applications/{id}", summary: "Get a job application", tag: "Recruiting", scope: "read:team", params: S.IdParams, response: S.JobApplication, tools: ["recruiting.summarise_candidate"] }),
+  listPublicJobs: def({ id: "listPublicJobs", method: "GET", path: "/careers/{org}/jobs", summary: "Public jobs feed", description: "Open, public postings of a workspace (no authentication). Apply with a multipart POST to `apply_url`.", tag: "Recruiting", scope: null, params: S.OrgSlugParams, response: S.PublicJob, list: true }),
+  /* ── Phase 12 lane C: scheduling 2.0 + field service ─────────────────── */
+  listResources: def({ id: "listResources", method: "GET", path: "/resources", summary: "List bookable resources (rooms, equipment, vehicles)", tag: "Scheduling", scope: "read:calendar", query: SC.ResourceListQuery, response: SC.Resource, list: true }),
+  getResource: def({ id: "getResource", method: "GET", path: "/resources/{id}", summary: "Get a resource", tag: "Scheduling", scope: "read:calendar", params: S.IdParams, response: SC.Resource }),
+  listClassSessions: def({ id: "listClassSessions", method: "GET", path: "/class-sessions", summary: "List class sessions with seat counts", tag: "Scheduling", scope: "read:calendar", query: SC.ClassSessionListQuery, response: SC.ClassSession, list: true, tools: ["scheduling.find_slot"] }),
+  getClassSession: def({ id: "getClassSession", method: "GET", path: "/class-sessions/{id}", summary: "Get a class session", tag: "Scheduling", scope: "read:calendar", params: S.IdParams, response: SC.ClassSession }),
+  listServiceJobs: def({ id: "listServiceJobs", method: "GET", path: "/service-jobs", summary: "List field service jobs", tag: "Scheduling", scope: "read:calendar", query: SC.ServiceJobListQuery, response: SC.ServiceJob, list: true, tools: ["jobs.status"] }),
+  getServiceJob: def({ id: "getServiceJob", method: "GET", path: "/service-jobs/{id}", summary: "Get a field service job", tag: "Scheduling", scope: "read:calendar", params: S.IdParams, response: SC.ServiceJob, tools: ["jobs.status"] }),
+  /* ── Phase 13 lane D: fundraising ─────────────────────────────────────── */
+  listFundCampaigns: def({ id: "listFundCampaigns", method: "GET", path: "/fundraising/campaigns", summary: "List fundraising campaigns with progress", tag: "Fundraising", scope: "read:billing", query: FR.CampaignListQuery, response: FR.Campaign, list: true, emits: ["campaign.goal_reached"], tools: ["fundraising.campaign_progress"] }),
+  getFundCampaign: def({ id: "getFundCampaign", method: "GET", path: "/fundraising/campaigns/{id}", summary: "Get a fundraising campaign", tag: "Fundraising", scope: "read:billing", params: S.IdParams, response: FR.Campaign, tools: ["fundraising.campaign_progress"] }),
+  listDonations: def({ id: "listDonations", method: "GET", path: "/fundraising/donations", summary: "List donations", description: "Filter by `status`, `campaign_id`, `fund_id`, `contact_id` or `method`.", tag: "Fundraising", scope: "read:billing", query: FR.DonationListQuery, response: FR.Donation, list: true, emits: ["donation.received", "recurring_gift.failed"] }),
+  getDonation: def({ id: "getDonation", method: "GET", path: "/fundraising/donations/{id}", summary: "Get a donation", tag: "Fundraising", scope: "read:billing", params: S.IdParams, response: FR.Donation }),
+  listDonors: def({ id: "listDonors", method: "GET", path: "/fundraising/donors", summary: "List donors with giving rollups and RFM segments", tag: "Fundraising", scope: "read:billing", query: FR.DonorListQuery, response: FR.Donor, list: true, tools: ["fundraising.donor_summary"] }),
+  getDonor: def({ id: "getDonor", method: "GET", path: "/fundraising/donors/{id}", summary: "Get a donor's giving summary (by contact id)", tag: "Fundraising", scope: "read:billing", params: FR.DonorParams, response: FR.Donor, tools: ["fundraising.donor_summary"] }),
+  /* ── Phase 13 lane F: events & ticketing ─────────────────────────────── */
+  listTicketedEvents: def({ id: "listTicketedEvents", method: "GET", path: "/ticketed-events", summary: "List ticketed events", description: "Conferences, workshops, concerts, meetups and webinars you sell tickets for. Filter by `status` or `upcoming=true`.", tag: "Events & tickets", scope: "read:billing", query: S.TicketedEventListQuery, response: S.TicketedEvent, list: true, tools: ["events.sales_summary"] }),
+  getTicketedEvent: def({ id: "getTicketedEvent", method: "GET", path: "/ticketed-events/{id}", summary: "Get a ticketed event", tag: "Events & tickets", scope: "read:billing", params: S.IdParams, response: S.TicketedEvent, tools: ["events.sales_summary"] }),
+  listEventTicketTypes: def({ id: "listEventTicketTypes", method: "GET", path: "/ticketed-events/{id}/ticket-types", summary: "List an event's ticket types", description: "Prices, quantities, remaining seats, sales windows and early-bird tiers.", tag: "Events & tickets", scope: "read:billing", params: S.IdParams, response: S.TicketType, list: true }),
+  listEventAttendees: def({ id: "listEventAttendees", method: "GET", path: "/ticketed-events/{id}/attendees", summary: "List an event's attendees", description: "One row per ticket (seat). Transferred rows are omitted unless `status=transferred`.", tag: "Events & tickets", scope: "read:billing", params: S.IdParams, query: S.EventAttendeeListQuery, response: S.EventAttendee, list: true, tools: ["events.attendee_lookup"] }),
 } as const;
 
 export type RouteId = keyof typeof ROUTES;
@@ -335,6 +397,7 @@ export const ROUTE_LIST: readonly RouteDef[] = Object.values(ROUTES);
 
 export const TAGS: ReadonlyArray<{ name: string; description: string }> = [
   { name: "Meta", description: "Discovery and key information." },
+  { name: "Books", description: "Built-in double-entry general ledger: accounts, journal and financial statements." },
   { name: "Contacts", description: "CRM contacts." },
   { name: "Tasks", description: "Simple to-dos." },
   { name: "Quotes", description: "Quotes with versioned line items." },
@@ -373,6 +436,16 @@ export const TAGS: ReadonlyArray<{ name: string; description: string }> = [
   { name: "Memberships", description: "Recurring membership plans and the customer subscriptions on them." },
   { name: "Portal", description: "Customer portal conversations." },
   { name: "Shipping", description: "Shipments, tracking and customer returns." },
+  { name: "Manufacturing", description: "Bills of materials and production orders." },
+  { name: "Assets", description: "Fixed-asset register, depreciation and maintenance." },
+  { name: "Events & tickets", description: "Ticketed events, ticket types and attendees (ticket sales are orders with channel events)." },
+  { name: "Point of sale", description: "In-person registers, cash sessions and POS sales (each linked to an order with channel pos)." },
   { name: "Projects", description: "Projects, milestones and project tasks (assignees, due dates, budgets)." },
+  { name: "Contracts", description: "Contract repository, approvals, obligations and renewals." },
+  { name: "Spend", description: "Employee expense claims, mileage, per diem and reimbursements." },
+  { name: "Learning", description: "Courses, enrolments, progress and certificates." },
+  { name: "Recruiting", description: "Job postings, applications and the public careers feed." },
+  { name: "Scheduling", description: "Bookable resources, class sessions and field service jobs." },
+  { name: "Fundraising", description: "Campaigns, donations and donor giving summaries." },
 ];
 

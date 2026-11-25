@@ -1,0 +1,94 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { clientIp, rateLimitAsync } from "@/lib/request-limits";
+import { parseBody } from "@/lib/money/http";
+import { recordConsent } from "@/lib/privacy/consent";
+import { resolveOrgBySlug } from "@/lib/calendar/booking";
+import { ClassError, bookSeat, joinWaitlist, listSessions } from "@/lib/scheduling/classes";
+import { NO_STORE, schedulingError } from "@/lib/scheduling/http";
+
+export const runtime = "nodejs";
+// Seat counts are live: never cache.
+export const dynamic = "force-dynamic";
+
+type Ctx = { params: Promise<{ org: string }> };
+
+async function limited(req: NextRequest, bucket: string, n: number): Promise<NextResponse | null> {
+  const { allowed } = await rateLimitAsync(`${bucket}:${clientIp(req)}`, n, 60_000);
+  return allowed ? null : NextResponse.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "60" } });
+}
+
+/** GET /api/book/[org]/classes?from=&to= — public class timetable with seats left. */
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const block = await limited(req, "book-classes", 60);
+  if (block) return block;
+  try {
+    const org = await resolveOrgBySlug((await ctx.params).org);
+    if (!org) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    const sp = req.nextUrl.searchParams;
+    const now = new Date();
+    const from = sp.get("from") ? new Date(sp.get("from") as string) : now;
+    const to = sp.get("to") ? new Date(sp.get("to") as string) : new Date(from.getTime() + 14 * 86_400_000);
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to.getTime() - from.getTime() > 62 * 86_400_000) return NextResponse.json({ error: "invalid_range" }, { status: 400 });
+    const rows = await listSessions(org.dataId, { from: from < now ? now : from, to, status: "scheduled", limit: 300 });
+    const sessions = rows.map((s) => ({
+      id: s.id,
+      name: s.type_name,
+      startsAt: new Date(s.starts_at).toISOString(),
+      endsAt: new Date(s.ends_at).toISOString(),
+      instructor: s.staff_name,
+      room: s.resource_name,
+      capacity: s.capacity,
+      seatsLeft: Math.max(0, s.capacity - s.booked_count),
+      waitlist: s.waitlist_count,
+      priceMinor: s.price_minor,
+      currency: s.currency,
+    }));
+    return NextResponse.json({ org: { name: org.name, slug: org.slug }, sessions }, { headers: NO_STORE });
+  } catch (err) {
+    return schedulingError(err, "book.classes.GET");
+  }
+}
+
+const Body = z
+  .object({
+    session_id: z.string().min(1).max(100),
+    name: z.string().trim().min(1).max(200),
+    email: z.string().trim().email().max(320),
+    phone: z.string().trim().max(40).nullable().optional(),
+    /** Join the waitlist when the class is full (otherwise 409). */
+    waitlist: z.boolean().optional(),
+    consent: z.object({ marketing: z.boolean() }).strict().optional(),
+  })
+  .strict();
+
+/** POST /api/book/[org]/classes — book a seat (201) or join the waitlist (202). */
+export async function POST(req: NextRequest, ctx: Ctx) {
+  const block = await limited(req, "book-classes-post", 20);
+  if (block) return block;
+  try {
+    const org = await resolveOrgBySlug((await ctx.params).org);
+    if (!org) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    const body = await parseBody(req, Body, 8_192);
+    if (!body.ok) return body.res;
+    const d = body.data;
+    const evidence = { ip: clientIp(req), ua: req.headers.get("user-agent"), text_version: "booking:classes" };
+    try {
+      const booked = await bookSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, source: "public" });
+      // Consent only lands on a contact this booking created (an unverified form never flips an existing customer's choice).
+      if (d.consent && booked.contactCreated && booked.seat.contact_id) {
+        const status = d.consent.marketing ? "granted" : "withdrawn";
+        for (const purpose of ["marketing_email", "marketing_sms"] as const) void recordConsent(org.dataId, { kind: "contact", id: booked.seat.contact_id }, purpose, status, "form", evidence).catch(() => undefined);
+      }
+      return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status, usedCredit: Boolean(booked.packId) }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class` }, { status: 201 });
+    } catch (err) {
+      if (err instanceof ClassError && err.code === "full" && d.waitlist) {
+        const entry = await joinWaitlist(org.dataId, { sessionId: d.session_id, name: d.name, email: d.email, phone: d.phone ?? null });
+        return NextResponse.json({ waitlist: { id: entry.id, position: entry.position, status: entry.status } }, { status: 202 });
+      }
+      throw err;
+    }
+  } catch (err) {
+    return schedulingError(err, "book.classes.POST");
+  }
+}

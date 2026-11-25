@@ -4,6 +4,7 @@ import { useCallback, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
+import { useT } from "@/components/i18n/provider";
 
 /*
  * Promise-based confirmation, replacing window.confirm.
@@ -23,7 +24,8 @@ export interface ConfirmOptions {
   tone?: "default" | "danger";
 }
 
-export function ConfirmDialog({ title, body, confirmLabel = "Confirm", cancelLabel = "Cancel", tone = "default", onResolve }: ConfirmOptions & { onResolve: (ok: boolean) => void }) {
+export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, tone = "default", onResolve }: ConfirmOptions & { onResolve: (ok: boolean) => void }) {
+  const t = useT();
   // Capture Escape before any dialog underneath sees it, so only this one closes.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -40,10 +42,10 @@ export function ConfirmDialog({ title, body, confirmLabel = "Confirm", cancelLab
         {body ? <div className="text-sm text-muted-foreground">{body}</div> : null}
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={() => onResolve(false)}>
-            {cancelLabel}
+            {cancelLabel ?? t("ui.cancel")}
           </Button>
           <Button type="button" variant={tone === "danger" ? "destructive" : "default"} touch data-autofocus="" onClick={() => onResolve(true)}>
-            {confirmLabel}
+            {confirmLabel ?? t("ui.confirm")}
           </Button>
         </DialogFooter>
       </Dialog>

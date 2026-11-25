@@ -147,6 +147,21 @@ const SAMPLE_DATA: Record<string, Record<string, unknown>> = {
   "calsync.error": { provider: "google", error: "Calendar API returned 401" },
   "chat.delivery_failed": { integration: "Ops channel", provider: "slack", error: "HTTP 404" },
   "webhook.test": { message: "This is a test delivery from KernelHub." },
+  "production.released": { number: "MO-000042", product_id: "p_1", qty_planned: 50, location_id: "loc_1", shortage: false, reserved: [{ product_id: "p_2", qty: 100 }] },
+  "production.completed": { number: "MO-000042", product_id: "p_1", qty_good: 48, qty_scrap: 2, final: true, unit_cost_minor: 1820, absorbed_minor: 87360, currency: "USD", qty_completed: 48, qty_planned: 50, lot_ids: [] },
+  "production.shortage": { number: "MO-000042", product_id: "p_1", location_id: "loc_1", shortages: [{ product_id: "p_2", product_name: "Board", short: 10 }] },
+  "asset.depreciation_posted": { asset_id: "ast_1", period_key: "2026-10", amount_minor: 10000, currency: "USD", accumulated_minor: 30000, asset_code: "AST-00001", asset_name: "CNC router", book_value_minor: 90000, method: "straight_line" },
+  "asset.maintenance_due": { maintenance_id: "mnt_1", kind: "preventive", due_at: "2026-11-12T09:00:00.000Z", ref_kind: "task", ref_id: "t_1" },
+  "claim.submitted": { title: "Expenses November 2026", staff_id: "stf_1", total_minor: 12450, currency: "USD", flag_count: 1, stage: "manager" },
+  "claim.approved": { title: "Expenses November 2026", staff_id: "stf_1", approved_minor: 9950, reimbursable_minor: 9950, currency: "USD", rejected_items: 1 },
+  "claim.paid": { title: "Expenses November 2026", staff_id: "stf_1", amount_minor: 9950, currency: "USD", method: "bank_transfer", reimbursement_id: "rmb_1" },
+};
+
+/** Event types whose entity is not implied by their prefix. */
+const ENTITY_FOR_TYPE: Record<string, string> = {
+  "production.released": "production_order",
+  "production.completed": "production_order",
+  "production.shortage": "production_order",
 };
 
 const ENTITY_FOR_PREFIX: Record<string, string> = {
@@ -165,6 +180,7 @@ const ENTITY_FOR_PREFIX: Record<string, string> = {
   webhook: "webhook",
   calsync: "calendar_connection",
   chat: "chat_integration",
+  claim: "expense_claim",
 };
 
 /** Representative payload for docs, Zapier "perform list" and the settings page. */
@@ -174,7 +190,7 @@ export function samplePayload(eventType: string): WebhookPayload {
     id: "dlv_sample",
     type: eventType,
     created_at: new Date().toISOString(),
-    entity: ENTITY_FOR_PREFIX[prefix] ?? prefix,
+    entity: ENTITY_FOR_TYPE[eventType] ?? ENTITY_FOR_PREFIX[prefix] ?? prefix,
     entity_id: "sample_id",
     data: SAMPLE_DATA[eventType] ?? {},
   };

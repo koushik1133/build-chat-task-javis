@@ -1,0 +1,7 @@
+{
+  "$comment": "Justified physical-direction utilities in RTL-checked files. Key = repo-relative path, value = list of exact class tokens allowed there, with the reason. Keep this short: prefer logical utilities (ms/me/ps/pe/start/end/text-start/text-end/rounded-s/e/border-s/e).",
+  "src/components/ui/info-tooltip.tsx": {
+    "left-1/2": "centring idiom with -translate-x-1/2 (direction-neutral)",
+    "border-r": "rotated square forming a down-pointing caret (direction-neutral)"
+  }
+}

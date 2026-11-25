@@ -3,6 +3,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { clampBatchSize, deleteInBatches, updateInBatches } from "@/lib/db/batch";
 import { REDACTED } from "./anonymize";
+import { applyCandidateRetention } from "@/lib/recruiting/privacy";
 import { enforceRetentionFloor, RETENTION_KINDS, RETENTION_META, type RetentionAction, type RetentionKind } from "./constants";
 
 /**
@@ -125,6 +126,9 @@ export async function applyPolicy(p: RetentionPolicyRow, rawLimit: number): Prom
       return del
         ? affectedCount("audit_log", `DELETE FROM audit_log WHERE id IN (SELECT id FROM audit_log WHERE user_id = $1 AND created_at < $2 LIMIT $3)`, [u, cutoff, limit])
         : affectedCount("audit_log", `UPDATE audit_log SET ip = NULL, user_agent = NULL WHERE id IN (SELECT id FROM audit_log WHERE user_id = $1 AND created_at < $2 AND (ip IS NOT NULL OR user_agent IS NOT NULL) LIMIT $3)`, [u, cutoff, limit]);
+    case "candidates_unhired":
+      // Never-hired candidates idle past the window: CV bytes, answers, notes and identity go (see recruiting/privacy).
+      return applyCandidateRetention(u, cutoff, del, limit);
   }
 }
 

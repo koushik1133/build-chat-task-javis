@@ -3,47 +3,53 @@
 import { FileText, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/ui/pill";
+import { useT } from "@/components/i18n/provider";
 import type { PortalData } from "@/lib/portal";
-import { EmptyNote, Section, dateOnly, money } from "./portal-ui";
+import { EmptyNote, Section, usePortalFormat, useStatusLabel } from "./portal-ui";
 
 const TONE = { paid: "success", overdue: "danger", partial: "warning", partially_paid: "warning", sent: "info" } as const;
 
 /** Invoices with pay links, statement PDF and quotes. */
 export function InvoicesTab({ data, token }: { data: PortalData; token: string }) {
+  const t = useT();
+  const f = usePortalFormat();
+  const statusLabel = useStatusLabel();
   return (
     <div className="space-y-4">
-      <Section icon={Receipt} title="Invoices & payments" id="inv-list">
+      <Section icon={Receipt} title={t("public.portal.invoices.title")} id="inv-list">
         {data.statement.balances.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-sm">
             <span>
-              Balance: <span className="font-semibold tabular-nums">{data.statement.balances.map((b) => money(b.closing_minor, b.currency)).join(" · ")}</span>
+              {t("public.portal.invoices.balance")} <span className="font-semibold tabular-nums">{data.statement.balances.map((b) => f.money(b.closing_minor, b.currency)).join(" · ")}</span>
             </span>
             <Button asChild variant="outline" size="sm" touch>
               <a href={`/api/p/portal/${token}/statement?format=pdf`} target="_blank" rel="noopener">
-                Statement (PDF)<span className="sr-only">, opens in a new tab</span>
+                {t("public.portal.invoices.statementPdf")}<span className="sr-only">{t("public.portal.opensInNewTab")}</span>
               </a>
             </Button>
           </div>
         )}
         {data.invoices.length === 0 ? (
-          <EmptyNote text="No invoices yet." />
+          <EmptyNote text={t("public.portal.invoices.none")} />
         ) : (
           <ul className="divide-y divide-border/60">
             {data.invoices.map((i) => (
               <li key={i.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
                 <div className="min-w-0">
                   <div className="font-medium">
-                    {i.number} <Pill tone={TONE[i.status as keyof typeof TONE] ?? "neutral"} className="ml-2 capitalize">{i.status.replace(/_/g, " ")}</Pill>
+                    {i.number} <Pill tone={TONE[i.status as keyof typeof TONE] ?? "neutral"} className="ms-2">{statusLabel(i.status)}</Pill>
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {money(i.totalMinor, i.currency)}
-                    {i.paidMinor > 0 ? ` · paid ${money(i.paidMinor, i.currency)}` : ""}
-                    {i.dueAt ? ` · due ${dateOnly(i.dueAt)}` : ""}
+                    {[
+                      f.money(i.totalMinor, i.currency),
+                      i.paidMinor > 0 ? t("public.portal.invoices.paidAmount", { amount: f.money(i.paidMinor, i.currency) }) : null,
+                      i.dueAt ? t("public.portal.invoices.due", { date: f.dateOnly(i.dueAt) }) : null,
+                    ].filter(Boolean).join(" · ")}
                   </div>
                 </div>
                 {i.path && (
                   <Button asChild variant={i.payable ? "default" : "outline"} size="sm" touch>
-                    <a href={i.path}>{i.payable ? `Pay ${money(i.outstandingMinor, i.currency)}` : "View"}</a>
+                    <a href={i.path}>{i.payable ? t("public.portal.invoices.pay", { amount: f.money(i.outstandingMinor, i.currency) }) : t("public.portal.view")}</a>
                   </Button>
                 )}
               </li>
@@ -52,18 +58,21 @@ export function InvoicesTab({ data, token }: { data: PortalData; token: string }
         )}
       </Section>
 
-      <Section icon={FileText} title="Quotes" id="inv-quotes">
+      <Section icon={FileText} title={t("public.portal.invoices.quotesTitle")} id="inv-quotes">
         {data.quotes.length === 0 ? (
-          <EmptyNote text="No quotes yet." />
+          <EmptyNote text={t("public.portal.invoices.noQuotes")} />
         ) : (
           <ul className="divide-y divide-border/60">
             {data.quotes.map((q) => (
               <li key={q.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                 <div>
-                  <div className="font-medium">{q.number} <Pill className="ml-2 capitalize">{q.status}</Pill></div>
-                  <div className="text-xs text-muted-foreground">{money(q.totalMinor, q.currency)}{q.validUntil ? ` · valid until ${dateOnly(q.validUntil)}` : ""}</div>
+                  <div className="font-medium">{q.number} <Pill className="ms-2">{statusLabel(q.status)}</Pill></div>
+                  <div className="text-xs text-muted-foreground">
+                    {f.money(q.totalMinor, q.currency)}
+                    {q.validUntil ? ` · ${t("public.portal.invoices.validUntil", { date: f.dateOnly(q.validUntil) })}` : ""}
+                  </div>
                 </div>
-                {q.path && <Button asChild variant="outline" size="sm" touch><a href={q.path}>View</a></Button>}
+                {q.path && <Button asChild variant="outline" size="sm" touch><a href={q.path}>{t("public.portal.view")}</a></Button>}
               </li>
             ))}
           </ul>

@@ -1734,3 +1734,274 @@ export const EngagementGiftCardIssue = z.object({
 export const EngagementGiftCardIssued = z.object({ gift_card: EngagementGiftCard, code: z.string().describe("The full code. Returned once and never retrievable again.") });
 export const EngagementLoyaltyAccount = z.object({ id: Id, contact_id: Id, balance: z.number().int(), lifetime_points: z.number().int(), tier: z.string().nullable(), full_name: z.string().nullable(), email: z.string().nullable(), updated_at: MaybeIso });
 export const EngagementListQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional() });
+
+/* ─── Point of sale (Phase 12 lane B) ──────────────────────────────────── */
+const POS_SALE_STATUSES = ["parked", "completed", "voided", "refunded", "partially_refunded"] as const;
+export const PosRegister = z.object({
+  id: Id,
+  location_id: z.string().nullable(),
+  name: z.string(),
+  receipt_header: z.string().nullable(),
+  receipt_footer: z.string().nullable(),
+  default_tax_inclusive: z.boolean(),
+  currency: Currency,
+  settings: z.object({
+    quick_keys: z.array(z.string()),
+    tip_presets: z.array(z.number()),
+    rounding: z.object({ increment: z.number().int(), mode: z.enum(["nearest", "up", "down"]) }),
+    oversell: z.enum(["allow", "block"]),
+    discount_approval_pct: z.number(),
+    void_approval_minor: Money,
+    variance_alert_minor: Money,
+  }),
+  active: z.boolean(),
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+});
+export const PosRegisterListQuery = ListQuery.extend({ include_inactive: z.enum(["true", "false"]).optional() });
+export const PosSession = z.object({
+  id: Id,
+  register_id: Id,
+  status: z.enum(["open", "closed"]),
+  opened_by: z.string().nullable(),
+  opened_at: MaybeIso,
+  opening_float_minor: Money,
+  closed_by: z.string().nullable(),
+  closed_at: IsoOrNull,
+  counted_cash_minor: Money.nullable(),
+  expected_cash_minor: Money.nullable(),
+  variance_minor: Money.nullable().describe("Counted minus expected; negative = short"),
+  notes: z.string().nullable(),
+});
+export const PosSessionListQuery = ListQuery.extend({ register_id: Id.optional(), status: z.enum(["open", "closed"]).optional() });
+const PosSaleLine = z.object({
+  product_id: z.string().nullable(),
+  name: z.string(),
+  qty: z.number(),
+  unit_minor: Money,
+  list_unit_minor: Money,
+  overridden: z.boolean(),
+  gross_minor: Money,
+  line_discount_minor: Money,
+  cart_discount_minor: Money,
+  extra_discount_minor: Money,
+  net_minor: Money,
+  tax_minor: Money,
+  total_minor: Money,
+  tax_rate_bp: z.number().int(),
+  stock_consumed: z.number().int(),
+  location_id: z.string().nullable(),
+  refunded_qty: z.number(),
+  note: z.string().nullable(),
+});
+const PosPayment = z.object({ id: Id, method: z.enum(["cash", "card", "gift_card", "store_credit", "voucher", "loyalty", "external", "split"]), amount_minor: Money, tendered_minor: Money.nullable(), change_minor: Money, refunded_minor: Money, provider: z.string().nullable(), provider_ref: z.string().nullable(), status: z.string(), created_at: MaybeIso });
+export const PosSale = z.object({
+  id: Id,
+  register_id: Id,
+  session_id: z.string().nullable(),
+  number: z.string().nullable().describe("POS-000001"),
+  order_id: z.string().nullable().describe("The linked order (channel pos)"),
+  contact_id: z.string().nullable(),
+  staff_id: z.string().nullable(),
+  status: z.enum(POS_SALE_STATUSES),
+  items: z.array(PosSaleLine),
+  subtotal_minor: Money,
+  discount_minor: Money,
+  tax_minor: Money,
+  tip_minor: Money,
+  rounding_minor: Money,
+  total_minor: Money,
+  refunded_minor: Money,
+  change_minor: Money,
+  currency: Currency,
+  client_uuid: z.string(),
+  note: z.string().nullable(),
+  created_at: MaybeIso,
+  completed_at: IsoOrNull,
+  voided_at: IsoOrNull,
+  payments: z.array(PosPayment).describe("Empty on list responses; populated by getPosSale"),
+  refunds: z.array(z.object({ id: Id, amount_minor: Money, tax_minor: Money, cash_minor: Money, restock: z.boolean(), reason: z.string().nullable(), created_at: MaybeIso })),
+});
+export const PosSaleListQuery = SearchListQuery.extend({ status: z.enum(POS_SALE_STATUSES).optional(), register_id: Id.optional(), session_id: Id.optional() });
+
+/* ═══ Phase 13 lane A: learning ═══════════════════════════════════════════ */
+export const Course = z.object({
+  id: Id,
+  slug: z.string(),
+  title: z.string(),
+  summary: z.string().nullable(),
+  description_md: z.string().nullable(),
+  status: z.enum(["draft", "published", "archived"]),
+  visibility: z.enum(["public", "members", "internal"]),
+  product_id: z.string().nullable().describe("Linked product; the course is paid when set"),
+  price: z.object({ amount_minor: Money, currency: z.string() }).nullable(),
+  membership_plan_ids: z.array(z.string()).describe("Membership plans that unlock the course"),
+  certificate_enabled: z.boolean(),
+  lessons: z.number().int().optional(),
+  enrolled: z.number().int().optional(),
+  completed: z.number().int().optional(),
+  published_at: z.string().nullable(),
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+}).passthrough();
+export const CourseListQuery = ListQuery.extend({ status: z.enum(["draft", "published", "archived"]).optional() });
+export const CourseEnrollment = z.object({
+  id: Id,
+  course_id: Id,
+  course_title: z.string().nullable(),
+  contact_id: z.string().nullable(),
+  staff_id: z.string().nullable(),
+  learner_name: z.string().nullable(),
+  source: z.enum(["purchase", "membership", "manual", "invite", "self"]),
+  status: z.enum(["active", "completed", "revoked"]),
+  progress_pct: z.number().int(),
+  enrolled_at: MaybeIso,
+  started_at: z.string().nullable(),
+  completed_at: z.string().nullable(),
+  certificate: z.object({ id: Id, number: z.string(), verification_code: z.string(), issued_at: MaybeIso, revoked: z.boolean() }).nullable(),
+  created_at: MaybeIso,
+}).passthrough();
+export const CourseEnrollmentListQuery = ListQuery.extend({ course_id: Id.optional(), contact_id: Id.optional(), staff_id: Id.optional(), status: z.enum(["active", "completed", "revoked"]).optional() });
+
+/* ─── Phase 13 lane E: employee spend (expense claims) ─────────────────── */
+const SpendViolation = z.object({ code: z.string(), severity: z.enum(["block", "warn"]), message: z.string() });
+export const ExpenseClaimItem = z.object({
+  id: Id,
+  claim_id: Id,
+  kind: z.enum(["expense", "mileage", "per_diem"]),
+  spent_on: z.string().describe("YYYY-MM-DD"),
+  merchant: z.string().nullable(),
+  category: z.string(),
+  amount_minor: Money.describe("In the claim currency, incl. tax"),
+  tax_minor: Money,
+  original_amount_minor: Money,
+  original_currency: Currency,
+  fx_rate: z.string().nullable(),
+  receipt_attachment_id: z.string().nullable(),
+  billable: z.boolean(),
+  contact_id: z.string().nullable(),
+  project_id: z.string().nullable(),
+  paid_by: z.enum(["personal", "company_card"]),
+  distance: z.number().nullable(),
+  distance_unit: z.string().nullable(),
+  vehicle: z.string().nullable(),
+  destination: z.string().nullable(),
+  days: z.number().nullable(),
+  violations: z.array(SpendViolation),
+  status: z.enum(["pending", "approved", "rejected"]),
+  rejection_reason: z.string().nullable(),
+  expense_id: z.string().nullable().describe("Finance expense created on final approval"),
+});
+export const ExpenseClaim = z.object({
+  id: Id,
+  staff_id: z.string().nullable(),
+  staff_name: z.string().nullable(),
+  claimant_user_id: z.string().nullable(),
+  title: z.string(),
+  period_start: z.string().nullable(),
+  period_end: z.string().nullable(),
+  status: z.enum(["draft", "submitted", "approved", "rejected", "paid"]),
+  currency: Currency,
+  total_minor: Money,
+  approved_minor: Money,
+  reimbursable_minor: Money,
+  tax_minor: Money,
+  item_count: z.number().int(),
+  flag_count: z.number().int(),
+  approval_stage: z.enum(["manager", "escalation", "finance"]).nullable(),
+  reimbursement_id: z.string().nullable(),
+  submitted_at: MaybeIso.nullable(),
+  approved_at: MaybeIso.nullable(),
+  paid_at: MaybeIso.nullable(),
+  created_at: MaybeIso,
+  items: z.array(ExpenseClaimItem).optional().describe("Present on getExpenseClaim"),
+});
+export const ExpenseClaimListQuery = ListQuery.extend({ status: z.enum(["draft", "submitted", "approved", "rejected", "paid"]).optional(), staff_id: Id.optional() });
+
+/* ---------- recruiting (Phase 13 lane B) ---------- */
+const RecruitingStage = z.object({ key: z.string(), label: z.string() });
+const RecruitingFormField = z.object({ key: z.string(), label: z.string(), type: z.string(), required: z.boolean(), options: z.array(z.string()).optional() });
+export const JobPosting = z.object({
+  id: Id,
+  slug: z.string(),
+  title: z.string(),
+  department: z.string().nullable(),
+  location: z.string().nullable(),
+  employment_type: z.enum(["full_time", "part_time", "contract", "temporary", "internship"]),
+  remote: z.boolean(),
+  salary_min_minor: z.number().int().nullable(),
+  salary_max_minor: z.number().int().nullable(),
+  salary_currency: z.string().nullable(),
+  salary_period: z.enum(["year", "month", "hour"]).nullable(),
+  description_md: z.string(),
+  status: z.enum(["draft", "open", "closed"]),
+  is_public: z.boolean(),
+  form_fields: z.array(RecruitingFormField),
+  stages: z.array(RecruitingStage),
+  opened_at: MaybeIso.nullable(),
+  closed_at: MaybeIso.nullable(),
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+});
+export const JobPostingListQuery = ListQuery.extend({ status: z.enum(["draft", "open", "closed"]).optional() });
+export const JobApplication = z.object({
+  id: Id,
+  posting_id: Id,
+  posting_title: z.string().nullable(),
+  candidate_id: Id,
+  candidate_name: z.string(),
+  candidate_email: z.string(),
+  stage: z.string(),
+  status: z.enum(["active", "rejected", "hired", "withdrawn"]),
+  rejection_reason: z.string().nullable(),
+  source: z.string(),
+  stage_changed_at: MaybeIso,
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+});
+export const JobApplicationListQuery = ListQuery.extend({ posting_id: Id.optional(), stage: z.string().max(40).optional(), status: z.enum(["active", "rejected", "hired", "withdrawn"]).optional() });
+export const PublicJob = z.object({
+  slug: z.string(),
+  title: z.string(),
+  department: z.string().nullable(),
+  location: z.string().nullable(),
+  employment_type: z.string(),
+  remote: z.boolean(),
+  salary_min_minor: z.number().int().nullable(),
+  salary_max_minor: z.number().int().nullable(),
+  salary_currency: z.string().nullable(),
+  salary_period: z.string().nullable(),
+  description_md: z.string(),
+  url: z.string().describe("Public job page"),
+  apply_url: z.string().describe("Multipart POST endpoint for applications"),
+  opened_at: MaybeIso.nullable(),
+});
+export const OrgSlugParams = z.object({ org: z.string().min(1).max(80).describe("Workspace public slug") });
+
+/* ═══ Phase 13 lane F: events & ticketing ═════════════════════════════════ */
+const TICKETED_EVENT_STATUSES = ["draft", "published", "cancelled", "completed"] as const;
+const EVENT_TICKET_STATUSES = ["valid", "checked_in", "refunded", "transferred", "void"] as const;
+export const TicketedEvent = z.object({
+  id: Id, slug: z.string(), title: z.string(), summary: z.string().nullable(), description_md: z.string().nullable(),
+  kind: z.enum(["conference", "workshop", "concert", "meetup", "webinar", "other"]), cover_url: z.string().nullable(),
+  location_kind: z.enum(["venue", "online", "hybrid"]), venue_name: z.string().nullable(), venue_address: z.string().nullable(), map_url: z.string().nullable(),
+  online_url: z.string().nullable().describe("Join link (shown to ticket holders only on public pages)"),
+  timezone: z.string(), starts_at: MaybeIso, ends_at: MaybeIso, status: z.enum(TICKETED_EVENT_STATUSES), visibility: z.enum(["public", "unlisted"]),
+  capacity: z.number().int().nullable(), seats_taken: z.number().int().describe("Held + sold seats"), currency: Currency,
+  organiser_name: z.string().nullable(), organiser_email: z.string().nullable(), organiser_phone: z.string().nullable(), refund_policy: z.string().nullable(),
+  agenda: z.array(z.object({ title: z.string(), starts_at: z.string().nullable().optional(), ends_at: z.string().nullable().optional(), speaker: z.string().nullable().optional() }).passthrough()),
+  questions: z.array(z.object({ id: z.string(), label: z.string(), type: z.string(), required: z.boolean() }).passthrough()),
+  published_at: IsoOrNull, cancelled_at: IsoOrNull, completed_at: IsoOrNull, created_at: MaybeIso, updated_at: MaybeIso,
+}).passthrough();
+export const TicketedEventListQuery = SearchListQuery.extend({ status: z.enum(TICKETED_EVENT_STATUSES).optional(), upcoming: z.enum(["true", "false"]).optional() });
+export const TicketType = z.object({
+  id: Id, event_id: Id, name: z.string(), description: z.string().nullable(), pricing: z.enum(["fixed", "pwyw"]), price_minor: Money, min_price_minor: Money.nullable(), currency: Currency,
+  quantity: z.number().int().nullable(), remaining: z.number().int().nullable(), sold: z.number().int(), sales_start: IsoOrNull, sales_end: IsoOrNull,
+  min_per_order: z.number().int(), max_per_order: z.number().int(), hidden: z.boolean(), has_access_code: z.boolean(), tier_group: z.string().nullable(), tier_rank: z.number().int(), active: z.boolean(),
+}).passthrough();
+export const EventAttendee = z.object({
+  id: Id, event_id: Id, ticket_type_id: Id, ticket_type_name: z.string().nullable(), order_id: Id, seat_no: z.number().int(), code: z.string(),
+  holder_name: z.string(), holder_email: z.string(), answers: z.record(z.union([z.string(), z.boolean()])), contact_id: Id.nullable(), status: z.enum(EVENT_TICKET_STATUSES),
+  price_minor: Money, currency: Currency, refunded_minor: Money, checked_in_at: IsoOrNull, checked_in_gate: z.string().nullable(), transfer_count: z.number().int(), created_at: MaybeIso,
+});
+export const EventAttendeeListQuery = SearchListQuery.extend({ status: z.enum(EVENT_TICKET_STATUSES).optional(), ticket_type_id: Id.optional() });

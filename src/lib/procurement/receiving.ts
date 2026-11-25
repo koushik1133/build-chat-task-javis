@@ -5,6 +5,8 @@ import { emitEvent } from "@/lib/events/bus";
 import { adjustStock } from "@/lib/inventory/stock";
 import { getProductsByIds } from "@/lib/inventory/products";
 import { getPurchaseOrder, listReceipts, type PurchaseOrderDTO, type ReceiptDTO, toReceiptDTO, type ReceiptRow } from "./purchase-orders";
+import { addLotsIfTracked } from "@/lib/manufacturing/lots";
+import { findDefaultLocationId } from "@/lib/inventory/locations";
 import { orderedByProduct, overReceipts, receiptProgress, receiveStatus, receivedByProduct, weightedAverageCost } from "./pure";
 
 /**
@@ -19,7 +21,20 @@ import { orderedByProduct, overReceipts, receiptProgress, receiveStatus, receive
 
 export const ReceiveLinesSchema = z
   .object({
-    lines: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000) }).strict()).min(1).max(200),
+    lines: z
+      .array(
+        z
+          .object({
+            product_id: z.string().min(1).max(100),
+            qty: z.number().int().min(1).max(1_000_000),
+            /** Lot/serial tracked products only: supplier batch code and expiry (auto-coded when omitted). */
+            lot_code: z.string().trim().min(1).max(80).optional(),
+            expires_at: z.string().datetime({ offset: true }).optional(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(200),
     note: z.string().trim().max(1000).nullable().optional(),
     received_at: z.string().datetime({ offset: true }).optional(),
     /** Stock location to receive into (default location when omitted). */
@@ -134,6 +149,19 @@ async function receiveOnce(dataId: string, poId: string, input: ReceiveLinesInpu
     const unitCost = costByProduct.get(l.product_id) ?? 0;
     const next = await recostProduct(dataId, l.product_id, l.qty, unitCost);
     if (next !== null) recosted[l.product_id] = next;
+    // Lot/serial tracked products get a lot for what just arrived (no-op for everything else).
+    await addLotsIfTracked(dataId, {
+      product_id: l.product_id,
+      location_id: input.location_id ?? (await findDefaultLocationId(dataId)),
+      qty: l.qty,
+      cost_minor: unitCost,
+      lot_code: l.lot_code ?? null,
+      expires_at: l.expires_at ?? null,
+      received_at: input.received_at ?? null,
+      source: { kind: "purchase_order", id: po.id },
+      move: "receive",
+      codeHint: po.number,
+    }).catch((err) => console.error(`[receiving] lot assignment failed for ${l.product_id}:`, err));
   }
 
   const all = await listReceipts(dataId, po.id);

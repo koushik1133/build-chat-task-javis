@@ -10,6 +10,8 @@ import { leadFollowUp } from "./lead-follow-up";
 import { socialGap } from "./social-gap";
 import { ticketAutoResolve } from "./ticket-auto-resolve";
 import { understaffedDay } from "./understaffed-day";
+import { productionShortage } from "./production-shortage";
+import { unassignedJobTomorrow } from "./unassigned-job-tomorrow";
 
 export type { PlaybookDef } from "./types";
 
@@ -20,7 +22,7 @@ export type { PlaybookDef } from "./types";
  * `runPlaybook` is also reachable from the UI ("Run now"). Dedupe lives in
  * `playbook_runs`; per-user opt-out lives in `playbook_settings`.
  */
-export const PLAYBOOKS: PlaybookDef[] = [stalledDeal, unansweredInbound, overdueCard, leadFollowUp, socialGap, ticketAutoResolve, understaffedDay];
+export const PLAYBOOKS: PlaybookDef[] = [stalledDeal, unansweredInbound, overdueCard, leadFollowUp, socialGap, ticketAutoResolve, understaffedDay, productionShortage, unassignedJobTomorrow];
 
 export function getPlaybook(id: string): PlaybookDef | undefined {
   return PLAYBOOKS.find((p) => p.id === id);
@@ -132,6 +134,7 @@ async function candidateUsers(): Promise<string[]> {
   // applied where this code runs. Guard it: a missing relation would fail the
   // whole UNION (swallowed below) and silently switch off every playbook.
   const withTickets = await tableExists("tickets");
+  const withProduction = await tableExists("production_orders");
   const rows = await query<{ user_id: string }>(
     `SELECT user_id FROM (
        SELECT user_id FROM crm_contacts
@@ -140,6 +143,7 @@ async function candidateUsers(): Promise<string[]> {
        UNION SELECT user_id FROM site_leads WHERE user_id IS NOT NULL
        UNION SELECT user_id FROM social_brands
        ${withTickets ? "UNION SELECT user_id FROM tickets" : ""}
+       ${withProduction ? "UNION SELECT user_id FROM production_orders WHERE status IN ('draft', 'released', 'in_progress')" : ""}
      ) u WHERE user_id IS NOT NULL ORDER BY user_id LIMIT $1`,
     [MAX_USERS]
   ).catch(() => []);

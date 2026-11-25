@@ -7,6 +7,8 @@ import { appOrigin, issueShareToken, resolveShareTokenDetailed, revokeShareToken
 import { rateLimitAsync } from "@/lib/request-limits";
 import { businessName } from "@/lib/money/quotes";
 import { assertRecipientMatches, OTP_MAX_ATTEMPTS, OTP_TTL_MS } from "@/lib/money/acceptance";
+import { emailDate, recipientI18n } from "@/lib/money/email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { CONSENT_TEXT } from "@/lib/pdf/quote-document";
 import { uploadAttachment } from "@/lib/attachments/store";
 import type { AttachmentEntityKind } from "@/lib/attachments/types";
@@ -63,16 +65,20 @@ async function notifySigner(dataId: string, doc: DocumentDTO, signer: SignerRow,
   await revokeShareTokens("sign", signer.id);
   const link = await issueShareToken(dataId, "sign", signer.id, ttlDays(doc), { recipient: signer.email });
   const from = await businessName(dataId);
+  const i18n = await recipientI18n(dataId, { email: signer.email });
+  const mail = renderEmail("documentSign", i18n.locale, {
+    message: message?.trim() ? message.trim() + "\n\n" : "",
+    from,
+    title: doc.title,
+    url: link.url,
+    signByLine: doc.expires_at ? emailText("email.documentSign.signByLine", i18n.locale, { date: emailDate(i18n, doc.expires_at) }) : "",
+  });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: signer.email,
-    subject: `Please sign: ${doc.title}`,
-    body:
-      `${message?.trim() ? message.trim() + "\n\n" : ""}` +
-      `${from} has sent you "${doc.title}" to review and sign electronically.\n\n` +
-      `Open and sign it here: ${link.url}\n\n` +
-      (doc.expires_at ? `Please sign by ${new Date(doc.expires_at).toDateString()}.\n` : ""),
-    data: { kind: "document_sign", document_id: doc.id, signer_id: signer.id, url: link.url },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "document_sign", document_id: doc.id, signer_id: signer.id, url: link.url, locale: i18n.locale },
   });
   return { url: link.url };
 }
@@ -230,12 +236,15 @@ export async function requestSignOtp(token: string, email: string, purpose: Sign
     [signer.id, hashSignOtp(signer.id, email, otp, purpose), expiresAt, share.user_id]
   );
   const from = await businessName(share.user_id);
+  const { locale } = await recipientI18n(share.user_id, { email });
+  const action = emailText(purpose === "decline" ? "email.documentOtp.actionDecline" : "email.documentOtp.actionSign", locale);
+  const mail = renderEmail("documentOtp", locale, { action, title: doc.title, from, code: otp });
   await enqueueNotification(share.user_id, {
     channel: "email",
     recipient: email,
-    subject: `Your verification code for "${doc.title}"`,
-    body: `Your one-time code to ${purpose} "${doc.title}" from ${from} is: ${otp}\n\nIt expires in 10 minutes. If you did not request this, ignore this email.`,
-    data: { kind: "document_otp", document_id: doc.id, signer_id: signer.id, purpose },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "document_otp", document_id: doc.id, signer_id: signer.id, purpose, locale },
   });
   return { ok: true, expiresAt };
 }
@@ -390,15 +399,21 @@ async function notifyCompletion(dataId: string, doc: DocumentDTO, signerCopyHash
     if (s.status !== "signed") continue;
     const link = await issueShareToken(dataId, "sign", s.id, COMPLETION_LINK_TTL_DAYS, { recipient: s.email });
     const download = `${appOrigin()}/api/p/sign/${link.token}/pdf`;
+    const { locale } = await recipientI18n(dataId, { email: s.email });
+    const mail = renderEmail("documentSigned", locale, {
+      title: doc.title,
+      reference: referenceFor(doc),
+      from,
+      days: COMPLETION_LINK_TTL_DAYS,
+      url: download,
+      hash: signerCopyHash,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: s.email,
-      subject: `Signed: ${doc.title}`,
-      body:
-        `Everyone has signed "${doc.title}" (${referenceFor(doc)}) from ${from}.\n\n` +
-        `Download your signed copy here (link valid for ${COMPLETION_LINK_TTL_DAYS} days): ${download}\n\n` +
-        `SHA-256 of your signed copy: ${signerCopyHash}`,
-      data: { kind: "document_completed", document_id: doc.id, signer_id: s.id, url: download, page_url: link.url },
+      subject: mail.subject,
+      body: mail.body,
+      data: { kind: "document_completed", document_id: doc.id, signer_id: s.id, url: download, page_url: link.url, locale },
     }).catch(() => undefined);
   }
 }

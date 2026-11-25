@@ -9,8 +9,12 @@ import { tableExists } from "@/lib/table-exists";
 import { uploadAttachment } from "@/lib/attachments/store";
 import { getBranding } from "@/lib/branding";
 import { renderPackingSlipPdf } from "@/lib/pdf/billing-documents";
+import { recipientPdfLocale } from "@/lib/pdf/locale";
 import { fulfillOrder, getOrder, type OrderDTO } from "@/lib/storefront/orders";
 import { getStorefront } from "@/lib/storefront/settings";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import type { Locale } from "@/lib/i18n/core";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { credsFor, getProvider, resolveShipping } from "./index";
 import { renderShippingLabelPdf } from "./labels";
@@ -189,11 +193,11 @@ export function orderToAddress(o: OrderDTO): Address | null {
   return { name: o.customer_name, line1: a.line1, line2: a.line2, city: a.city, region: a.region, postal_code: a.postal_code, country: a.country, phone: o.customer_phone ?? undefined, email: o.customer_email };
 }
 
-async function brandName(dataId: string): Promise<string> {
+async function brandName(dataId: string, locale: Locale = "en"): Promise<string> {
   const sf = await getStorefront(dataId);
   if (sf.title) return sf.title;
   const b = await getBranding(dataId).catch(() => null);
-  return b?.brand_name ?? "Our shop";
+  return b?.brand_name ?? emailText("email.notify.shopFallback", locale);
 }
 
 /** Link the customer opens: /track/<token> (recipient-bound to the order email). */
@@ -450,24 +454,27 @@ export async function insertReturnShipment(dataId: string, returnId: string, ord
 
 type Notice = "shipped" | "out_for_delivery" | "delivered";
 
-const NOTICE_COPY: Record<Notice, (from: string, number: string, url: string, carrierLine: string) => { subject: string; text: string }> = {
-  shipped: (from, number, url, c) => ({ subject: `Your order ${number} has shipped — ${from}`, text: `Good news: your order is on its way${c}.\n\nTrack your package: ${url}` }),
-  out_for_delivery: (from, number, url) => ({ subject: `Order ${number} is out for delivery — ${from}`, text: `Your package is out for delivery today.\n\nTrack your package: ${url}` }),
-  delivered: (from, number, url) => ({ subject: `Order ${number} was delivered — ${from}`, text: `Your package has been delivered.\n\nDelivery details: ${url}\n\nIf something is not right, you can start a return from your order page.` }),
+/** Customer email template per notice (`email.<template>.*` in the docs catalog). */
+const NOTICE_TEMPLATE: Record<Notice, "shipmentShipped" | "shipmentOutForDelivery" | "shipmentDelivered"> = {
+  shipped: "shipmentShipped",
+  out_for_delivery: "shipmentOutForDelivery",
+  delivered: "shipmentDelivered",
 };
 
 async function notifyCustomer(dataId: string, s: ShipmentDTO, order: OrderDTO, kind: Notice): Promise<void> {
   try {
-    const from = await brandName(dataId);
+    const i18n = await getRecipientI18n(dataId, { contactId: order.contact_id, email: order.customer_email });
+    const from = await brandName(dataId, i18n.locale);
     const link = await issueTrackingLink(dataId, s.id, order.customer_email);
-    const carrierLine = s.carrier ? ` with ${s.carrier}${s.tracking_number ? ` (tracking ${s.tracking_number})` : ""}` : "";
-    const c = NOTICE_COPY[kind](from, order.number, link.url, carrierLine);
+    const tracking = s.tracking_number ? emailText("email.shipmentShipped.tracking", i18n.locale, { trackingNumber: s.tracking_number }) : "";
+    const carrierLine = s.carrier ? emailText("email.shipmentShipped.carrierLine", i18n.locale, { carrier: s.carrier, tracking }) : "";
+    const msg = renderEmail(NOTICE_TEMPLATE[kind], i18n.locale, { number: order.number, shop: from, name: order.customer_name, url: link.url, carrierLine });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: order.customer_email,
-      subject: c.subject,
-      body: `Hi ${order.customer_name},\n\n${c.text}\n\n${from}`,
-      data: { kind: `shipment_${kind}`, category: "orders", shipment_id: s.id, order_id: order.id, number: order.number, url: link.url },
+      subject: msg.subject,
+      body: msg.body,
+      data: { kind: `shipment_${kind}`, category: "orders", shipment_id: s.id, order_id: order.id, number: order.number, url: link.url, locale: i18n.locale },
     });
   } catch (err) {
     console.error(`[shipping] ${kind} email failed for ${s.id}:`, err);
@@ -595,10 +602,13 @@ export async function renderPackingSlipFor(dataId: string, shipmentId: string): 
   if (!s) throw new ShippingError("not_found", "Shipment not found", 404);
   const order = s.order_id ? await getOrder(dataId, s.order_id) : null;
   const branding = await getBranding(dataId).catch(() => null);
+  // The slip travels in the customer's box: their language → org default → en.
+  const locale = await recipientPdfLocale(dataId, { contactId: order?.contact_id ?? null, email: order?.customer_email ?? null });
   const number = order?.number ?? s.id.slice(0, 8);
   const bytes = renderPackingSlipPdf(
     { order_number: number, created_at: order?.created_at ?? s.created_at, customer_name: order?.customer_name ?? s.to_address?.name ?? "", ship_to: formatAddressLines(s.to_address).slice(1), carrier: s.carrier, service: s.service, tracking_number: s.tracking_number, items: s.items.map((i) => ({ description: i.description, qty: i.qty })), notes: order?.notes ?? null },
-    { brand_name: branding?.brand_name ?? null, primary_color: branding?.primary_color ?? null, support_email: branding?.support_email ?? null } as Parameters<typeof renderPackingSlipPdf>[1]
+    { brand_name: branding?.brand_name ?? null, primary_color: branding?.primary_color ?? null, support_email: branding?.support_email ?? null } as Parameters<typeof renderPackingSlipPdf>[1],
+    { locale }
   );
   return { bytes, fileName: `packing-slip-${number}.pdf` };
 }

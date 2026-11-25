@@ -8,10 +8,13 @@ import { revokeShareTokens } from "@/lib/share-tokens";
 import { tableExists } from "@/lib/table-exists";
 import { runBatchedStatement } from "@/lib/db/batch";
 import { anonymizeRow, ERASED_CUSTOMER_LABEL, ERASED_NAME, REDACTED, stripInternalKeys, tombstonesFor } from "./anonymize";
-import { computeDueAt, DSR_REMINDER_DAYS, type DsrKind, type DsrStatus, type DsrSubjectKind } from "./constants";
+import { computeDueAt, DSR_REMINDER_DAYS, isDsrKind, type DsrKind, type DsrStatus, type DsrSubjectKind } from "./constants";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { listForSubject, writeTombstones } from "./consent";
 import { getPrivacySettings } from "./settings";
 import { attachmentsForSubject, eraseAttachmentsForSubject } from "@/lib/attachments/store";
+import { eraseCandidate, exportCandidate, resolveCandidateIdentity, type CandidateExport } from "@/lib/recruiting/privacy";
 
 /**
  * Data subject requests: intake, verification (email OTP, same pattern as
@@ -68,6 +71,7 @@ interface SubjectIdentity {
 
 /** Resolve the display identity of a subject (contact or lead). */
 export async function resolveSubject(dataId: string, subject: Subject): Promise<SubjectIdentity | null> {
+  if (subject.kind === "candidate") return resolveCandidateIdentity(dataId, subject.id);
   if (subject.kind === "contact") {
     const c = await queryOne<{ full_name: string; email: string | null; phone: string | null }>(
       `SELECT full_name, email, phone FROM crm_contacts WHERE user_id = $1 AND id = $2`,
@@ -159,12 +163,15 @@ export async function sendVerification(dataId: string, requestId: string): Promi
   const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
   await query(`UPDATE dsr_requests SET export_token_hash = $2, otp_expires_at = $3, otp_attempts = 0, status = 'verifying' WHERE id = $1 AND user_id = $4`, [requestId, hashOtp(requestId, otp), expiresAt, dataId]);
+  const { locale } = await getRecipientI18n(dataId, { contactId: r.subject_kind === "contact" ? r.subject_id : null, email: r.subject_email });
+  const kindKey = `email.dsrVerification.kind.${r.kind}` as const;
+  const msg = renderEmail("dsrVerification", locale, { kind: isDsrKind(r.kind) ? emailText(kindKey, locale) : r.kind, code: otp });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: r.subject_email,
-    subject: "Your verification code",
-    body: `We received a ${r.kind} request about your personal data. Your one-time verification code is: ${otp}\n\nIt expires in 10 minutes. If you did not make this request, ignore this email.`,
-    data: { kind: "dsr_otp", request_id: requestId },
+    subject: msg.subject,
+    body: msg.body,
+    data: { kind: "dsr_otp", request_id: requestId, locale },
   });
   return { expiresAt };
 }
@@ -266,6 +273,8 @@ export interface SubjectExport {
   /** Files attached to the subject's entities — metadata only (name, type, size, hash), never bytes. */
   attachments: Array<Record<string, unknown>>;
   documents: Array<Record<string, unknown>>;
+  /** Candidate subjects only: applications, interviews, submitted scorecards, offers and CV file metadata. */
+  recruiting?: CandidateExport;
 }
 
 /** Column whitelists — never SELECT *; never staff ids. */
@@ -328,6 +337,8 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
   const profile =
     subject.kind === "contact"
       ? expandJson(await safeRows("crm_contacts", `SELECT ${W.contact} FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id]), ["tags"])[0] ?? null
+      : subject.kind === "candidate"
+      ? null // the candidate profile lives in `recruiting.profile`
       : expandJson(await safeRows("site_leads", `SELECT ${W.lead} FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]), ["data"])[0] ?? null;
 
   const byContactOrEmail = (col = "contact_id", emailCol = "email") =>
@@ -373,6 +384,7 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     requests: requests.map((r) => ({ id: r.id, kind: r.kind, status: r.status, requested_at: r.requested_at, due_at: r.due_at, completed_at: r.completed_at })),
     attachments: attachments.map((a) => ({ id: a.id, entity_kind: a.entity_kind, entity_id: a.entity_id, file_name: a.file_name, content_type: a.content_type, size_bytes: a.size_bytes, sha256: a.sha256, visibility: a.visibility, created_at: a.created_at })),
     documents: expandJson(documents, []),
+    ...(subject.kind === "candidate" ? { recruiting: await exportCandidate(dataId, subject.id) } : {}),
   };
   return stripInternalKeys(bundle);
 }
@@ -425,6 +437,8 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
       ? await run("crm_contacts", `DELETE FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id])
       : await run("crm_contacts", `UPDATE crm_contacts SET full_name = $3, email = NULL, phone = NULL, company = NULL, role = NULL, notes = NULL, tags = '[]', deleted_at = COALESCE(deleted_at, NOW()), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, subject.id, ERASED_NAME]);
     affected.crm_activities = await run("crm_activities", `DELETE FROM crm_activities WHERE user_id = $1 AND contact_id = $2`, [dataId, subject.id]);
+  } else if (subject.kind === "candidate") {
+    Object.assign(affected, await eraseCandidate(dataId, subject.id, opts.mode));
   } else {
     affected.site_leads = del
       ? await run("site_leads", `DELETE FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id])

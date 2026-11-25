@@ -12,10 +12,18 @@ import type { CreditNoteDTO } from "@/lib/money/credit-notes";
 import type { Statement } from "@/lib/money/statements";
 import type { PurchaseOrderDTO } from "@/lib/procurement/purchase-orders";
 import type { SupplierBillDTO } from "@/lib/procurement/bills";
+import { recipientPdfLocale } from "./locale";
 
 /**
  * Server-side glue between the money tables and the pure PDF renderers:
- * loads branding, the org timezone and the acceptance record, then renders.
+ * loads branding, the org timezone, the recipient's PDF locale and the
+ * acceptance record, then renders.
+ *
+ * Locale: customer documents render in the recipient contact's language →
+ * org default → en (ar/hi/ja/zh print English labels — WinAnsi writer). An
+ * ACCEPTED quote always re-renders in the locale it was fingerprinted in
+ * (`quote_acceptances.doc_locale`, NULL = en) so the bytes reproduce the
+ * stored hashes no matter how the contact's language changes later.
  */
 
 export interface AcceptanceRow {
@@ -30,25 +38,29 @@ export interface AcceptanceRow {
   consent_terms_text: string | null;
   document_hash: string | null;
   signed_document_hash: string | null;
+  /** PDF locale the acceptance was fingerprinted in; NULL (and pre-migration rows) = en. */
+  doc_locale: string | null;
 }
 
-/** Latest completed acceptance for a quote, or null. Tolerates the pre-migration column set. */
+const ACCEPTANCE_COLS = `id, accepted_at, accepted_name, accepted_email, signature_text, ip, user_agent,
+            consent_terms_version, consent_terms_text, document_hash, signed_document_hash`;
+
+/** Latest completed acceptance for a quote, or null. Tolerates the pre-migration column sets. */
 export async function getQuoteAcceptance(quoteId: string): Promise<AcceptanceRow | null> {
-  const full = await queryOne<AcceptanceRow>(
-    `SELECT id, accepted_at, accepted_name, accepted_email, signature_text, ip, user_agent,
-            consent_terms_version, consent_terms_text, document_hash, signed_document_hash
-       FROM quote_acceptances WHERE quote_id = $1 AND accepted_at IS NOT NULL
-      ORDER BY accepted_at DESC LIMIT 1`,
-    [quoteId]
-  ).catch(() => undefined);
-  if (full !== undefined) return full;
-  const legacy = await queryOne<Omit<AcceptanceRow, "signature_text" | "document_hash" | "signed_document_hash">>(
+  const latest = (cols: string) =>
+    queryOne<AcceptanceRow>(`SELECT ${cols} FROM quote_acceptances WHERE quote_id = $1 AND accepted_at IS NOT NULL ORDER BY accepted_at DESC LIMIT 1`, [quoteId]).catch(() => undefined);
+  const withLocale = await latest(`${ACCEPTANCE_COLS}, doc_locale`);
+  if (withLocale !== undefined) return withLocale;
+  // Before the doc_locale column existed every acceptance was rendered in English.
+  const full = await latest(ACCEPTANCE_COLS);
+  if (full !== undefined) return full ? { ...full, doc_locale: null } : null;
+  const legacy = await queryOne<Omit<AcceptanceRow, "signature_text" | "document_hash" | "signed_document_hash" | "doc_locale">>(
     `SELECT id, accepted_at, accepted_name, accepted_email, ip, user_agent, consent_terms_version, consent_terms_text
        FROM quote_acceptances WHERE quote_id = $1 AND accepted_at IS NOT NULL
       ORDER BY accepted_at DESC LIMIT 1`,
     [quoteId]
   ).catch(() => null);
-  return legacy ? { ...legacy, signature_text: null, document_hash: null, signed_document_hash: null } : null;
+  return legacy ? { ...legacy, signature_text: null, document_hash: null, signed_document_hash: null, doc_locale: null } : null;
 }
 
 /** Timezone from organizations.settings JSON, falling back to UTC. */
@@ -137,33 +149,35 @@ export interface BuiltPdf {
 export async function buildQuotePdf(dataId: string, quote: QuoteDTO, opts: { redactEvidence?: boolean } = {}): Promise<BuiltPdf> {
   const [{ branding, timezone, business }, acceptance, parties] = await Promise.all([docContext(dataId), getQuoteAcceptance(quote.id), docParties(dataId, quote.contact_id)]);
   const input = { ...quote, parties };
-  const unsigned = renderQuotePdf(input, null, branding, { business, timezone });
+  // Accepted: the fingerprinted locale, never the contact's current language (the bytes must reproduce the stored hash).
+  const locale = acceptance ? (acceptance.doc_locale ?? "en") : await recipientPdfLocale(dataId, { contactId: quote.contact_id });
+  const unsigned = renderQuotePdf(input, null, branding, { business, timezone, locale });
   if (!acceptance) return { bytes: unsigned, filename: `Quote-${quote.number}.pdf`, hash: documentHash(unsigned), signed: false };
   // The fingerprint is always of the unsigned document, so redaction never changes what was signed.
-  const stamped = renderQuotePdf(input, toStamp(acceptance, documentHash(unsigned)), branding, { business, timezone, redactEvidence: opts.redactEvidence });
+  const stamped = renderQuotePdf(input, toStamp(acceptance, documentHash(unsigned)), branding, { business, timezone, locale, redactEvidence: opts.redactEvidence });
   return { bytes: stamped, filename: `Quote-${quote.number}-signed.pdf`, hash: documentHash(stamped), signed: true };
 }
 
 export async function buildInvoicePdf(dataId: string, invoice: InvoiceDTO): Promise<BuiltPdf> {
-  const [{ branding, timezone, business }, parties] = await Promise.all([docContext(dataId), docParties(dataId, invoice.contact_id, invoice.items)]);
+  const [{ branding, timezone, business }, parties, locale] = await Promise.all([docContext(dataId), docParties(dataId, invoice.contact_id, invoice.items), recipientPdfLocale(dataId, { contactId: invoice.contact_id })]);
   let quote_number: string | null = null;
   if (invoice.quote_id) {
     const q = await queryOne<{ number: string }>(`SELECT number FROM quotes WHERE id = $1`, [invoice.quote_id]).catch(() => null);
     quote_number = q?.number ?? null;
   }
-  const bytes = renderInvoicePdf({ ...invoice, quote_number, parties }, branding, { business, timezone });
+  const bytes = renderInvoicePdf({ ...invoice, quote_number, parties }, branding, { business, timezone, locale });
   return { bytes, filename: `Invoice-${invoice.number}.pdf`, hash: documentHash(bytes), signed: false };
 }
 
 export async function buildCreditNotePdf(dataId: string, note: CreditNoteDTO): Promise<BuiltPdf> {
-  const [{ branding, timezone, business }, parties] = await Promise.all([docContext(dataId), docParties(dataId, note.contact_id)]);
-  const bytes = renderCreditNotePdf({ ...note, parties }, branding, { business, timezone });
+  const [{ branding, timezone, business }, parties, locale] = await Promise.all([docContext(dataId), docParties(dataId, note.contact_id), recipientPdfLocale(dataId, { contactId: note.contact_id })]);
+  const bytes = renderCreditNotePdf({ ...note, parties }, branding, { business, timezone, locale });
   return { bytes, filename: `CreditNote-${note.number}.pdf`, hash: documentHash(bytes), signed: false };
 }
 
 export async function buildStatementPdf(dataId: string, statement: Statement): Promise<BuiltPdf> {
-  const [{ branding, timezone, business }, parties] = await Promise.all([docContext(dataId), docParties(dataId, null)]);
-  const bytes = renderStatementPdf({ ...statement, parties }, branding, { business, timezone });
+  const [{ branding, timezone, business }, parties, locale] = await Promise.all([docContext(dataId), docParties(dataId, null), recipientPdfLocale(dataId, { contactId: statement.contact.id })]);
+  const bytes = renderStatementPdf({ ...statement, parties }, branding, { business, timezone, locale });
   const safe = statement.contact.name.replace(/[^A-Za-z0-9]+/g, "-").slice(0, 40);
   return { bytes, filename: `Statement-${safe}-${statement.to.slice(0, 10)}.pdf`, hash: documentHash(bytes), signed: false };
 }
@@ -177,9 +191,10 @@ async function supplierParties(dataId: string, supplierId: string): Promise<DocP
   return { ...base, contact_tax_number: supplier?.tax_number ?? null, contact_billing_address: supplier?.address ?? null };
 }
 
+/** Purchase orders go to suppliers (no saved language): org default locale. */
 export async function buildPurchaseOrderPdf(dataId: string, po: PurchaseOrderDTO): Promise<BuiltPdf> {
-  const [{ branding, timezone, business }, parties] = await Promise.all([docContext(dataId), supplierParties(dataId, po.supplier_id)]);
-  const bytes = renderPurchaseOrderPdf({ ...po, parties }, branding, { business, timezone });
+  const [{ branding, timezone, business }, parties, locale] = await Promise.all([docContext(dataId), supplierParties(dataId, po.supplier_id), recipientPdfLocale(dataId)]);
+  const bytes = renderPurchaseOrderPdf({ ...po, parties }, branding, { business, timezone, locale });
   return { bytes, filename: `PurchaseOrder-${po.number}.pdf`, hash: documentHash(bytes), signed: false };
 }
 
@@ -195,24 +210,39 @@ export async function buildSupplierBillPdf(dataId: string, bill: SupplierBillDTO
  * both hashes (plus the typed signature) on the acceptance row.
  */
 export async function fingerprintAcceptance(dataId: string, quote: QuoteDTO, acceptanceId: string, signatureText: string | null): Promise<{ document_hash: string; signed_document_hash: string } | null> {
-  const [{ branding, timezone, business }, parties] = await Promise.all([docContext(dataId), docParties(dataId, quote.contact_id)]);
+  const [{ branding, timezone, business }, parties, locale] = await Promise.all([docContext(dataId), docParties(dataId, quote.contact_id), recipientPdfLocale(dataId, { contactId: quote.contact_id })]);
   const quoteInput = { ...quote, parties };
   const row = await queryOne<AcceptanceRow>(
     `SELECT id, accepted_at, accepted_name, accepted_email, NULL::text AS signature_text, ip, user_agent,
-            consent_terms_version, consent_terms_text, NULL::text AS document_hash, NULL::text AS signed_document_hash
+            consent_terms_version, consent_terms_text, NULL::text AS document_hash, NULL::text AS signed_document_hash,
+            NULL::text AS doc_locale
        FROM quote_acceptances WHERE id = $1`,
     [acceptanceId]
   );
   if (!row || !row.accepted_at) return null;
-  const unsigned = renderQuotePdf(quoteInput, null, branding, { business, timezone });
+  // `locale` is already the effective PDF locale (WinAnsi fallback applied), so it is what gets persisted.
+  const unsigned = renderQuotePdf(quoteInput, null, branding, { business, timezone, locale });
   const document_hash = documentHash(unsigned);
   const stamp = toStamp({ ...row, signature_text: signatureText, document_hash }, document_hash);
-  const signed = renderQuotePdf({ ...quoteInput, status: "accepted" }, stamp, branding, { business, timezone });
+  const signed = renderQuotePdf({ ...quoteInput, status: "accepted" }, stamp, branding, { business, timezone, locale });
   const signed_document_hash = documentHash(signed);
-  await query(
-    `UPDATE quote_acceptances SET signature_text = $2, document_hash = $3, signed_document_hash = $4 WHERE id = $1`,
-    [acceptanceId, signatureText, document_hash, signed_document_hash]
+  const stored = await query(
+    `UPDATE quote_acceptances SET signature_text = $2, document_hash = $3, signed_document_hash = $4, doc_locale = $5 WHERE id = $1`,
+    [acceptanceId, signatureText, document_hash, signed_document_hash, locale]
+  ).then(
+    () => true,
+    () => false
   );
+  if (!stored) {
+    // Pre-migration schema (no doc_locale column): only an English render can be reproduced later, so
+    // re-fingerprint in English rather than store hashes that a NULL (= en) re-render would never match.
+    const unsignedEn = locale === "en" ? unsigned : renderQuotePdf(quoteInput, null, branding, { business, timezone });
+    const hashEn = documentHash(unsignedEn);
+    const signedEn = locale === "en" ? signed : renderQuotePdf({ ...quoteInput, status: "accepted" }, toStamp({ ...row, signature_text: signatureText, document_hash: hashEn }, hashEn), branding, { business, timezone });
+    const signedHashEn = documentHash(signedEn);
+    await query(`UPDATE quote_acceptances SET signature_text = $2, document_hash = $3, signed_document_hash = $4 WHERE id = $1`, [acceptanceId, signatureText, hashEn, signedHashEn]);
+    return { document_hash: hashEn, signed_document_hash: signedHashEn };
+  }
   return { document_hash, signed_document_hash };
 }
 

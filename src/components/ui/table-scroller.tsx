@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { useT } from "@/components/i18n/provider";
 
 /**
  * Bounded horizontal scroll region for wide tables: the page never scrolls
@@ -10,6 +11,7 @@ import { cn } from "@/lib/utils";
 export function TableScroller({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [overflowing, setOverflowing] = useState(false);
+  const t = useT();
 
   useEffect(() => {
     const el = ref.current;
@@ -33,10 +35,10 @@ export function TableScroller({ label, children, className }: { label: string; c
       >
         {children}
       </div>
-      {overflowing && <p className="mt-1.5 text-xs text-muted-foreground">Scroll sideways to see all columns.</p>}
+      {overflowing && <p className="mt-1.5 text-xs text-muted-foreground">{t("ui.scrollHint")}</p>}
     </div>
   );
 }
 
-export const TH = "px-3 py-2 text-left font-medium";
+export const TH = "px-3 py-2 text-start font-medium";
 export const THEAD = "bg-secondary/40 text-xs uppercase tracking-wide text-muted-foreground";

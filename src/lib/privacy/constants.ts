@@ -3,7 +3,7 @@
  * "use client" pages may import this module.
  */
 
-export const CONSENT_PURPOSES = ["marketing_email", "marketing_sms", "marketing_voice", "transactional", "analytics", "portal"] as const;
+export const CONSENT_PURPOSES = ["marketing_email", "marketing_sms", "marketing_voice", "transactional", "analytics", "portal", "recruiting"] as const;
 export type ConsentPurpose = (typeof CONSENT_PURPOSES)[number];
 
 export const CONSENT_PURPOSE_LABELS: Record<ConsentPurpose, string> = {
@@ -13,12 +13,13 @@ export const CONSENT_PURPOSE_LABELS: Record<ConsentPurpose, string> = {
   transactional: "Service messages (bookings, invoices, support)",
   analytics: "Usage analytics",
   portal: "Client portal access",
+  recruiting: "Processing a job application",
 };
 
 /** Purposes a subject may toggle themselves. `transactional` runs on a service ground, not consent. */
 export const SELF_SERVICE_PURPOSES: readonly ConsentPurpose[] = ["marketing_email", "marketing_sms", "marketing_voice", "analytics"];
 
-export const CONSENT_SUBJECT_KINDS = ["contact", "lead", "member", "booking", "tombstone"] as const;
+export const CONSENT_SUBJECT_KINDS = ["contact", "lead", "member", "booking", "tombstone", "candidate"] as const;
 export type ConsentSubjectKind = (typeof CONSENT_SUBJECT_KINDS)[number];
 
 export const CONSENT_SOURCES = ["form", "portal", "import", "manual", "api"] as const;
@@ -39,7 +40,7 @@ export type DsrKind = (typeof DSR_KINDS)[number];
 export const DSR_STATUSES = ["received", "verifying", "in_progress", "completed", "rejected"] as const;
 export type DsrStatus = (typeof DSR_STATUSES)[number];
 
-export const DSR_SUBJECT_KINDS = ["contact", "lead"] as const;
+export const DSR_SUBJECT_KINDS = ["contact", "lead", "candidate"] as const;
 export type DsrSubjectKind = (typeof DSR_SUBJECT_KINDS)[number];
 
 export function isDsrKind(v: unknown): v is DsrKind {
@@ -94,7 +95,7 @@ export type IncidentStatus = (typeof INCIDENT_STATUSES)[number];
 
 /* ---------- retention ---------- */
 
-export const RETENTION_KINDS = ["tickets_closed", "mail_bodies", "leads_resolved", "voice_recordings", "outbox", "audit_log"] as const;
+export const RETENTION_KINDS = ["tickets_closed", "mail_bodies", "leads_resolved", "voice_recordings", "outbox", "audit_log", "candidates_unhired"] as const;
 export type RetentionKind = (typeof RETENTION_KINDS)[number];
 
 export const RETENTION_ACTIONS = ["anonymize", "delete", "archive"] as const;
@@ -116,6 +117,7 @@ export const RETENTION_META: Record<RetentionKind, RetentionKindMeta> = {
   voice_recordings: { label: "Call recordings & transcripts", description: "Voice campaign recording URLs and transcripts.", minDays: 7, defaultDays: 90, actions: ["anonymize"] },
   outbox: { label: "Notification outbox", description: "Sent / simulated / failed outbound notification rows.", minDays: 7, defaultDays: 90, actions: ["delete"] },
   audit_log: { label: "Audit log", description: "Who changed what. Statutory floor of one year.", minDays: 365, defaultDays: 1095, actions: ["archive", "delete"] },
+  candidates_unhired: { label: "Job candidates (not hired)", description: "Candidates never hired whose last application activity is older than this: CVs, answers, scorecards and contact details are erased.", minDays: 30, defaultDays: 180, actions: ["anonymize", "delete"] },
 };
 
 /** Entities that are never purged by retention (accounting records). */

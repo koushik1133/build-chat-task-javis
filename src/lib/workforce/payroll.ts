@@ -4,6 +4,7 @@ import { orgTimezone } from "@/lib/calendar/booking";
 import { approvedLeaveHours } from "./leave";
 import { attendedMinutesByStaffAndWeek } from "./attendance";
 import { listStaff, WorkforceError } from "./staff";
+import { payrollReimbursements } from "@/lib/spend/reimburse";
 import { addDays, isValidYmd, localMidnightUtc, payrollLine, periodWeeks, type PayrollLine } from "./pure";
 
 /**
@@ -20,6 +21,8 @@ export interface PayrollExport {
   weeks: number;
   lines: PayrollLine[];
   totals: { scheduled_hours: number; attended_hours: number; overtime_hours: number; paid_leave_hours: number; gross_by_currency: Record<string, number> };
+  /** Expense reimbursements paid through payroll (spend batches with method "payroll"), minor units per staff id. */
+  reimbursements?: Record<string, number>;
 }
 
 export async function payrollExport(dataId: string, range: { from: string; to: string }): Promise<PayrollExport> {
@@ -71,7 +74,8 @@ export async function payrollExport(dataId: string, range: { from: string; to: s
   totals.attended_hours = r2(totals.attended_hours);
   totals.overtime_hours = r2(totals.overtime_hours);
   totals.paid_leave_hours = r2(totals.paid_leave_hours);
-  return { from: range.from, to: range.to, timezone, weeks: r2(weeks), lines, totals };
+  const reimbursements = Object.fromEntries(await payrollReimbursements(dataId, fromIso, toIso).catch(() => new Map<string, number>()));
+  return { from: range.from, to: range.to, timezone, weeks: r2(weeks), lines, totals, reimbursements };
 }
 
 export const PAYROLL_CSV_COLUMNS = [
@@ -90,6 +94,7 @@ export const PAYROLL_CSV_COLUMNS = [
   { key: "regular_hours", label: "Regular hours" },
   { key: "overtime_hours", label: "Overtime hours" },
   { key: "gross", label: "Gross pay" },
+  { key: "reimbursement", label: "Expense reimbursements" },
 ];
 
 export function payrollCsv(exp: PayrollExport): string {
@@ -97,6 +102,7 @@ export function payrollCsv(exp: PayrollExport): string {
     ...l,
     hourly_rate: (l.hourly_rate_minor / 100).toFixed(2),
     gross: (l.gross_minor / 100).toFixed(2),
+    reimbursement: ((exp.reimbursements?.[l.staff_id] ?? 0) / 100).toFixed(2),
   }));
   return toCsv(rows, PAYROLL_CSV_COLUMNS, { bom: true });
 }

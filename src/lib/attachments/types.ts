@@ -6,7 +6,7 @@ import type { Area } from "@/lib/auth/roles";
  * file before uploading what the server would reject anyway.
  */
 
-export const ATTACHMENT_ENTITY_KINDS = ["contact", "lead", "quote", "invoice", "ticket", "record", "booking", "task", "product", "purchase_order", "document", "order", "project", "shipment"] as const;
+export const ATTACHMENT_ENTITY_KINDS = ["contact", "lead", "quote", "invoice", "ticket", "record", "booking", "task", "product", "purchase_order", "document", "order", "project", "shipment", "service_job", "candidate", "employee", "expense_claim", "course", "lesson", "course_submission"] as const;
 export type AttachmentEntityKind = (typeof ATTACHMENT_ENTITY_KINDS)[number];
 
 export const ATTACHMENT_VISIBILITIES = ["internal", "portal"] as const;
@@ -114,4 +114,14 @@ export const AREA_FOR_ENTITY: Record<AttachmentEntityKind, Area> = {
   order: "billing",
   project: "tasks",
   shipment: "billing",
+  service_job: "calendar",
+  // Recruiting: CVs on a candidate. Employee documents (contracts, IDs) are owner/admin-only on the generic routes.
+  candidate: "team",
+  employee: "settings",
+  // Receipts on an expense claim (spend). The generic routes need billing; /api/spend/* applies claim-level rights.
+  expense_claim: "billing",
+  // Learning: course covers and lesson files (staff), assignment submissions (learners upload via the portal).
+  course: "knowledge",
+  lesson: "knowledge",
+  course_submission: "knowledge",
 };

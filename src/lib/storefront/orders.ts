@@ -13,6 +13,11 @@ import { consumeForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { canTransition, formatAddress, ORDER_STATUS_LABEL, parseShippingAddress, type OrderStatus, type ShippingAddress } from "./pure";
 import { getStorefront } from "./settings";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { formatNumber } from "@/lib/i18n/format";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import type { I18nBundle } from "@/lib/i18n/public";
+import type { Locale } from "@/lib/i18n/core";
 
 /**
  * Storefront orders. An order is always backed by an invoice (status sent,
@@ -292,15 +297,26 @@ async function setStatus(dataId: string, id: string, from: OrderStatus, to: Orde
   return rows.length > 0;
 }
 
-async function shopName(dataId: string): Promise<string> {
+async function shopName(dataId: string, locale: Locale = "en"): Promise<string> {
   const sf = await getStorefront(dataId);
   if (sf.title) return sf.title;
   const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1`, [dataId]).catch(() => null);
-  return org?.name ?? "Our shop";
+  return org?.name ?? emailText("email.notify.shopFallback", locale);
 }
 
-function itemLines(o: OrderDTO): string {
-  return o.items.map((i) => `  ${i.qty} × ${i.description} — ${formatMoney(Math.round(i.qty * i.unit_minor), o.currency)}`).join("\n");
+/** Amount inside a customer email: the legacy formatter for English, else the recipient's locale (same minor-unit maths). */
+function moneyFor(minor: number, currency: string, i18n?: Pick<I18nBundle, "locale" | "tag">): string {
+  if (!i18n || i18n.locale === "en") return formatMoney(minor, currency);
+  return formatNumber(minor / 100, i18n.tag, { style: "currency", currency });
+}
+
+function itemLines(o: OrderDTO, i18n?: Pick<I18nBundle, "locale" | "tag">): string {
+  return o.items.map((i) => `  ${i.qty} × ${i.description} — ${moneyFor(Math.round(i.qty * i.unit_minor), o.currency, i18n)}`).join("\n");
+}
+
+/** Recipient language for an order's customer: the linked contact, else a contact with the order email. */
+function orderI18n(dataId: string, o: OrderDTO): Promise<I18nBundle> {
+  return getRecipientI18n(dataId, { contactId: o.contact_id, email: o.customer_email });
 }
 
 /**
@@ -324,18 +340,26 @@ export async function markOrderPaidForInvoice(dataId: string, invoiceId: string)
   const fresh = (await getOrder(dataId, order.id)) ?? order;
   void emitEvent(dataId, { type: "order.paid", entity: "order", entityId: order.id, data: { number: order.number, total_minor: order.total_minor, currency: order.currency, customer_email: order.customer_email, contact_id: order.contact_id, invoice_id: invoiceId } });
   try {
-    const from = await shopName(dataId);
+    const i18n = await orderI18n(dataId, fresh);
+    const from = await shopName(dataId, i18n.locale);
     const link = await issueOrderLink(dataId, fresh);
+    const msg = renderEmail("orderConfirmed", i18n.locale, {
+      number: fresh.number,
+      shop: from,
+      name: fresh.customer_name,
+      total: moneyFor(fresh.total_minor, fresh.currency, i18n),
+      items: itemLines(fresh, i18n),
+      delivery: fresh.shipping_address
+        ? emailText("email.orderConfirmed.shipping", i18n.locale, { address: formatAddress(fresh.shipping_address) })
+        : emailText("email.orderConfirmed.collection", i18n.locale),
+      url: link.url,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: fresh.customer_email,
-      subject: `Order ${fresh.number} confirmed — ${from}`,
-      body:
-        `Hi ${fresh.customer_name},\n\nThanks for your order. We have received your payment of ${formatMoney(fresh.total_minor, fresh.currency)}.\n\n` +
-        `${itemLines(fresh)}\n\n` +
-        (fresh.shipping_address ? `Shipping to: ${formatAddress(fresh.shipping_address)}\n\n` : `Collection: we will let you know when it is ready to pick up.\n\n`) +
-        `Track your order: ${link.url}\n\n${from}`,
-      data: { kind: "order_confirmation", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url },
+      subject: msg.subject,
+      body: msg.body,
+      data: { kind: "order_confirmation", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url, locale: i18n.locale },
     });
   } catch (err) {
     console.error(`[orders] confirmation email failed for ${order.id}:`, err);
@@ -354,17 +378,25 @@ export async function fulfillOrder(dataId: string, id: string, actorId?: string 
   void emitEvent(dataId, { type: "order.fulfilled", entity: "order", entityId: id, data: { number: order.number, customer_email: order.customer_email, contact_id: order.contact_id, actor: actorId ?? null } });
   if (opts.notify === false) return fresh; // shipping lane sends its own dispatch email with the tracking link
   try {
-    const from = await shopName(dataId);
+    const i18n = await orderI18n(dataId, fresh);
+    const from = await shopName(dataId, i18n.locale);
     const link = await issueOrderLink(dataId, fresh);
+    const msg = renderEmail("orderFulfilled", i18n.locale, {
+      number: fresh.number,
+      shop: from,
+      name: fresh.customer_name,
+      status: fresh.shipping_address
+        ? emailText("email.orderFulfilled.shipping", i18n.locale, { address: formatAddress(fresh.shipping_address) })
+        : emailText("email.orderFulfilled.collection", i18n.locale),
+      items: itemLines(fresh, i18n),
+      url: link.url,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: fresh.customer_email,
-      subject: `Order ${fresh.number} is on its way — ${from}`,
-      body:
-        `Hi ${fresh.customer_name},\n\n` +
-        (fresh.shipping_address ? `Your order has been dispatched to ${formatAddress(fresh.shipping_address)}.\n\n` : `Your order is ready for collection.\n\n`) +
-        `${itemLines(fresh)}\n\nOrder details: ${link.url}\n\n${from}`,
-      data: { kind: "order_fulfilled", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url },
+      subject: msg.subject,
+      body: msg.body,
+      data: { kind: "order_fulfilled", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url, locale: i18n.locale },
     });
   } catch (err) {
     console.error(`[orders] fulfilment email failed for ${id}:`, err);

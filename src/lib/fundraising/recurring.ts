@@ -1,0 +1,410 @@
+import { randomBytes, randomUUID } from "crypto";
+import { query, queryOne } from "@/lib/dsql";
+import { emitEvent } from "@/lib/events/bus";
+import { getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { appOrigin, hashToken } from "@/lib/share-tokens";
+import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { advancePeriod, dunningStep } from "@/lib/memberships/pure";
+import { logger } from "@/lib/log/logger";
+import { FundError } from "./http";
+import { completeDonation, createDonationRow, failDonation, type GiftAidDeclaration } from "./donations";
+import { refreshDonor } from "./donors";
+import { money, sendDonorEmail } from "./notify";
+import { RECURRING_INTERVALS, RECURRING_RETRY_DAYS, RECURRING_STATUSES, type RecurringInterval, type RecurringStatus } from "./pure";
+import { getFundSettings } from "./settings";
+import type { DonationRow } from "./store";
+
+/**
+ * Recurring gifts: a small idempotent charger with dunning (same retry schedule shape as memberships).
+ *
+ *  - The cron claims due gifts with a conditional UPDATE lease (30 minutes), so two workers never charge
+ *    the same gift at once.
+ *  - Each period is one donation keyed `rg:<gift>:<period date>`; the provider idempotency key is
+ *    `<donation>:<attempt>`. A re-run, a crash between steps or a second worker resumes the same
+ *    donation and never charges a period twice.
+ *  - The period only advances with a conditional UPDATE on the old `next_charge_at`.
+ *  - A decline retries on day 1, 3 and 7 after the period's first attempt, then the gift is marked
+ *    failed. Every failed attempt emits `recurring_gift.failed`.
+ */
+
+const LEASE_MS = 30 * 60_000;
+
+export interface RecurringRow {
+  id: string;
+  user_id: string;
+  contact_id: string;
+  campaign_id: string | null;
+  fund_id: string | null;
+  page_id: string | null;
+  amount_minor: string | number;
+  cover_fees: boolean;
+  currency: string;
+  interval: string;
+  anchor_day: number | null;
+  status: string;
+  provider: string | null;
+  customer_ref: string | null;
+  payment_ref: string | null;
+  next_charge_at: string | Date | null;
+  /** Start of the period being charged; stays put while a declined period is retried. */
+  period_start: string | Date | null;
+  failed_attempts: number;
+  last_failure_at: string | Date | null;
+  last_error: string | null;
+  lease_until: string | Date | null;
+  gift_aid: boolean;
+  donation_template: string | null;
+  manage_token_hash: string | null;
+  started_at: string | Date;
+  cancelled_at: string | Date | null;
+  created_at: string | Date;
+  updated_at: string | Date;
+}
+const COLS =
+  "id, user_id, contact_id, campaign_id, fund_id, page_id, amount_minor, cover_fees, currency, interval, anchor_day, status, provider, customer_ref, payment_ref, next_charge_at, period_start, failed_attempts, last_failure_at, last_error, lease_until, gift_aid, donation_template, manage_token_hash, started_at, cancelled_at, created_at, updated_at";
+
+export interface Template {
+  donor_name: string;
+  donor_email: string | null;
+  anonymous: boolean;
+  gift_aid: GiftAidDeclaration | null;
+  donor_tax_id: string | null;
+  /** Public form submit key (dedupes a replayed sign-up). */
+  web_key?: string | null;
+}
+
+export interface RecurringDTO {
+  id: string;
+  contact_id: string;
+  donor_name: string | null;
+  donor_email: string | null;
+  campaign_id: string | null;
+  campaign_title: string | null;
+  fund_id: string | null;
+  page_id: string | null;
+  amount_minor: number;
+  cover_fees: boolean;
+  currency: string;
+  interval: RecurringInterval;
+  status: RecurringStatus;
+  has_payment_method: boolean;
+  next_charge_at: string | null;
+  failed_attempts: number;
+  last_failure_at: string | null;
+  last_error: string | null;
+  started_at: string;
+  cancelled_at: string | null;
+  created_at: string;
+}
+
+const iso = (v: string | Date | null): string | null => (v ? new Date(v).toISOString() : null);
+function template(r: RecurringRow): Template {
+  try {
+    const t = r.donation_template ? (JSON.parse(r.donation_template) as Partial<Template>) : {};
+    return { donor_name: t.donor_name ?? "Donor", donor_email: t.donor_email ?? null, anonymous: Boolean(t.anonymous), gift_aid: t.gift_aid ?? null, donor_tax_id: t.donor_tax_id ?? null, web_key: t.web_key ?? null };
+  } catch {
+    return { donor_name: "Donor", donor_email: null, anonymous: false, gift_aid: null, donor_tax_id: null };
+  }
+}
+export function toRecurringDTO(r: RecurringRow & { campaign_title?: string | null }): RecurringDTO {
+  const t = template(r);
+  return {
+    id: r.id,
+    contact_id: r.contact_id,
+    donor_name: t.donor_name,
+    donor_email: t.donor_email,
+    campaign_id: r.campaign_id,
+    campaign_title: r.campaign_title ?? null,
+    fund_id: r.fund_id,
+    page_id: r.page_id,
+    amount_minor: Number(r.amount_minor),
+    cover_fees: Boolean(r.cover_fees),
+    currency: r.currency,
+    interval: (RECURRING_INTERVALS as readonly string[]).includes(r.interval) ? (r.interval as RecurringInterval) : "month",
+    status: (RECURRING_STATUSES as readonly string[]).includes(r.status) ? (r.status as RecurringStatus) : "active",
+    has_payment_method: Boolean(r.payment_ref),
+    next_charge_at: iso(r.next_charge_at),
+    failed_attempts: Number(r.failed_attempts),
+    last_failure_at: iso(r.last_failure_at),
+    last_error: r.last_error,
+    started_at: iso(r.started_at) ?? "",
+    cancelled_at: iso(r.cancelled_at),
+    created_at: iso(r.created_at) ?? "",
+  };
+}
+
+export interface NewRecurring {
+  contactId: string;
+  campaignId: string | null;
+  fundId: string | null;
+  pageId: string | null;
+  amountMinor: number;
+  coverFees: boolean;
+  currency: string;
+  interval: RecurringInterval;
+  provider: string;
+  customerRef: string | null;
+  paymentRef: string;
+  template: Template;
+  startAt?: Date;
+}
+
+/** Create the schedule (first charge due now). Returns the raw manage token once. */
+export async function createRecurringGift(dataId: string, i: NewRecurring): Promise<{ gift: RecurringRow; manageToken: string }> {
+  const start = i.startAt ?? new Date();
+  const token = randomBytes(24).toString("base64url");
+  const row = await queryOne<RecurringRow>(
+    `INSERT INTO fund_recurring_gifts (id, user_id, contact_id, campaign_id, fund_id, page_id, amount_minor, cover_fees, currency, interval, anchor_day, status, provider, customer_ref, payment_ref,
+       next_charge_at, period_start, failed_attempts, gift_aid, donation_template, manage_token_hash, started_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12, $13, $14, $15, $15, 0, $16, $17, $18, $15) RETURNING ${COLS}`,
+    [randomUUID(), dataId, i.contactId, i.campaignId, i.fundId, i.pageId, i.amountMinor, i.coverFees, i.currency, i.interval, start.getUTCDate(), i.provider, i.customerRef, i.paymentRef, start.toISOString(), Boolean(i.template.gift_aid), JSON.stringify(i.template), hashToken(token)]
+  );
+  if (!row) throw new Error("recurring insert returned no row");
+  return { gift: row, manageToken: token };
+}
+
+export function manageUrl(orgSlug: string, token: string): string {
+  return `${appOrigin()}/give/${orgSlug}/manage/${token}`;
+}
+
+export type ChargeOutcome =
+  | { outcome: "succeeded"; donation: DonationRow }
+  | { outcome: "retry"; at: Date; donation: DonationRow | null; error: string }
+  | { outcome: "failed"; donation: DonationRow | null; error: string }
+  | { outcome: "skipped" };
+
+async function claim(dataId: string, giftId: string, now: Date): Promise<RecurringRow | null> {
+  return queryOne<RecurringRow>(
+    `UPDATE fund_recurring_gifts SET lease_until = $3 WHERE id = $1 AND user_id = $2 AND status IN ('active', 'past_due') AND next_charge_at IS NOT NULL AND next_charge_at <= $4
+       AND (lease_until IS NULL OR lease_until < $4) RETURNING ${COLS}`,
+    [giftId, dataId, new Date(now.getTime() + LEASE_MS).toISOString(), now.toISOString()]
+  );
+}
+
+async function release(dataId: string, giftId: string): Promise<void> {
+  await query(`UPDATE fund_recurring_gifts SET lease_until = NULL WHERE id = $1 AND user_id = $2`, [giftId, dataId]);
+}
+
+/** Advance to the next period, only from the period we charged (a second runner's advance is a no-op). */
+async function advance(dataId: string, g: RecurringRow, periodStart: Date): Promise<void> {
+  const interval = g.interval === "year" ? "year" : "month";
+  const next = advancePeriod(periodStart, interval, 1, g.anchor_day ?? periodStart.getUTCDate());
+  await query(
+    `UPDATE fund_recurring_gifts SET next_charge_at = $3, period_start = $3, status = 'active', failed_attempts = 0, last_error = NULL, lease_until = NULL, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND COALESCE(period_start, next_charge_at) = $4`,
+    [g.id, dataId, next.toISOString(), periodStart.toISOString()]
+  );
+}
+
+/** The period being charged: fixed while a declined period is retried (retry dates move next_charge_at only). */
+function periodOf(g: RecurringRow): Date | null {
+  const p = g.period_start ?? g.next_charge_at;
+  return p ? new Date(p) : null;
+}
+
+/**
+ * Charge one claimed gift for its current period. `extra.manageUrl` is passed to the first thank-you.
+ * The caller must hold the lease (see `chargeGiftNow` / `chargeDueRecurringGifts`).
+ */
+async function chargeClaimed(
+  dataId: string,
+  g: RecurringRow,
+  now: Date,
+  extra: { manageUrl?: string | null; tribute?: Parameters<typeof createDonationRow>[1]["tribute"]; message?: string | null; first?: boolean } = {}
+): Promise<ChargeOutcome> {
+  const periodStart = periodOf(g);
+  if (!g.next_charge_at || !periodStart) return { outcome: "skipped" };
+  const t = template(g);
+  const settings = await getFundSettings(dataId);
+  const { row } = await createDonationRow(
+    dataId,
+    {
+      campaignId: g.campaign_id,
+      fundId: g.fund_id,
+      pageId: g.page_id,
+      recurringGiftId: g.id,
+      contactId: g.contact_id,
+      donorName: t.donor_name,
+      donorEmail: t.donor_email,
+      amountMinor: Number(g.amount_minor),
+      coverFees: Boolean(g.cover_fees),
+      currency: g.currency,
+      method: g.provider === "simulated" ? "simulated" : "card",
+      provider: g.provider,
+      source: "recurring",
+      anonymous: t.anonymous,
+      message: extra.message ?? null,
+      tribute: extra.tribute ?? null,
+      giftAid: t.gift_aid,
+      donorTaxId: t.donor_tax_id,
+      idempotencyKey: `rg:${g.id}:${periodStart.toISOString().slice(0, 10)}`,
+    },
+    settings
+  );
+  if (row.status === "succeeded") {
+    // Charged earlier (crash before the period moved on): finish the bookkeeping only.
+    await completeDonation(dataId, row.id);
+    await advance(dataId, g, periodStart);
+    return { outcome: "succeeded", donation: row };
+  }
+  if (row.status !== "pending") {
+    await release(dataId, g.id);
+    return { outcome: "skipped" };
+  }
+  const attempt = Number(row.attempt) + 1;
+  let res: { status: "succeeded" | "failed"; providerRef: string; error?: string | null };
+  if (!g.payment_ref || !g.provider) res = { status: "failed", providerRef: "", error: "no_payment_method" };
+  else {
+    const provider = getProvider(g.provider);
+    if (provider.id === "simulated" && !simulatedPaymentsAllowed()) res = { status: "failed", providerRef: "", error: "simulated_payments_disabled" };
+    else {
+      try {
+        res = await provider.chargeSaved({ paymentRef: g.payment_ref, amountMinor: Number(row.total_minor), currency: g.currency, invoiceId: row.id, description: "Recurring donation", idempotencyKey: `${row.id}:${attempt}` });
+      } catch (err) {
+        res = { status: "failed", providerRef: "", error: err instanceof Error ? err.message.slice(0, 200) : "charge_error" };
+      }
+    }
+  }
+  await query(`UPDATE fund_donations SET attempt = $3, provider_ref = COALESCE(NULLIF($4, ''), provider_ref), error = $5, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [row.id, dataId, attempt, res.providerRef, res.error ?? null]);
+
+  if (res.status === "succeeded") {
+    const done = await completeDonation(dataId, row.id, { providerRef: res.providerRef || null, manageUrl: extra.manageUrl ?? null });
+    await advance(dataId, g, periodStart);
+    return { outcome: "succeeded", donation: done };
+  }
+
+  const failed = Number(g.failed_attempts) + 1;
+  const step = dunningStep(failed, periodStart, RECURRING_RETRY_DAYS);
+  const reason = res.error ?? "declined";
+  const amount = money(Number(row.total_minor), g.currency);
+  if (extra.first) {
+    // Sign-up payment declined while the donor is on the page: end the schedule, no dunning emails.
+    await query(`UPDATE fund_recurring_gifts SET status = 'failed', next_charge_at = NULL, failed_attempts = 1, last_failure_at = $3, last_error = $4, lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [g.id, dataId, now.toISOString(), reason.slice(0, 300)]);
+    await failDonation(dataId, row.id, reason, res.providerRef || null);
+    return { outcome: "failed", donation: row, error: reason };
+  }
+  if (step.action === "expire") {
+    await query(
+      `UPDATE fund_recurring_gifts SET status = 'failed', next_charge_at = NULL, failed_attempts = $3, last_failure_at = $4, last_error = $5, lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
+      [g.id, dataId, failed, now.toISOString(), reason.slice(0, 300)]
+    );
+    await failDonation(dataId, row.id, reason, res.providerRef || null);
+    await refreshDonor(dataId, g.contact_id).catch(() => undefined);
+    await emitEvent(dataId, { type: "recurring_gift.failed", entity: "fund_recurring_gift", entityId: g.id, data: { contact_id: g.contact_id, donation_id: row.id, attempt: failed, final: true, reason, amount_minor: Number(row.total_minor), currency: g.currency, to: t.donor_email, name: t.donor_name } });
+    await sendDonorEmail(dataId, t.donor_email, { subject: "Your regular gift to {{org}} has stopped", body: "Dear {{donor_name}},\n\nWe could not collect your regular gift of {{amount}} after several tries, so it has stopped. You are welcome to set it up again at any time.\n\nThank you for your support,\n{{org}}" }, { donor_name: t.donor_name, amount }, { kind: "fundraising_recurring_stopped", recurring_gift_id: g.id });
+    return { outcome: "failed", donation: row, error: reason };
+  }
+  const at = step.at.getTime() > now.getTime() ? step.at : new Date(now.getTime() + 3_600_000);
+  await query(
+    `UPDATE fund_recurring_gifts SET status = 'past_due', failed_attempts = $3, last_failure_at = $4, last_error = $5, next_charge_at = $6, lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
+    [g.id, dataId, failed, now.toISOString(), reason.slice(0, 300), at.toISOString()]
+  );
+  // The donation keeps its period key and stays pending: the retry reuses it.
+  await emitEvent(dataId, { type: "recurring_gift.failed", entity: "fund_recurring_gift", entityId: g.id, data: { contact_id: g.contact_id, donation_id: row.id, attempt: failed, final: false, next_retry_at: at.toISOString(), reason, amount_minor: Number(row.total_minor), currency: g.currency, to: t.donor_email, name: t.donor_name } });
+  await sendDonorEmail(dataId, t.donor_email, { subject: "We could not collect your gift to {{org}}", body: "Dear {{donor_name}},\n\nYour regular gift of {{amount}} did not go through. We will try again on " + at.toDateString() + ".\n\nIf your card has changed, reply to this email and we will help.\n\n{{org}}" }, { donor_name: t.donor_name, amount }, { kind: "fundraising_recurring_failed", recurring_gift_id: g.id });
+  return { outcome: "retry", at, donation: row, error: reason };
+}
+
+/**
+ * Claim and charge an existing gift now (the period it is due for: first period at sign-up, or a
+ * retry the donor asked for). Retrying a period keeps the same donation, so the period's
+ * idempotency key still holds.
+ */
+export async function chargeGiftNow(dataId: string, giftId: string, now: Date = new Date(), extra: Parameters<typeof chargeClaimed>[3] = {}): Promise<ChargeOutcome> {
+  const g = await claim(dataId, giftId, now);
+  if (!g) return { outcome: "skipped" };
+  try {
+    return await chargeClaimed(dataId, g, now, extra);
+  } catch (err) {
+    await release(dataId, giftId).catch(() => undefined);
+    throw err;
+  }
+}
+
+export interface RecurringRunResult {
+  scanned: number;
+  charged: number;
+  retrying: number;
+  failed: number;
+  errors: number;
+}
+
+/** Cron: charge every due gift (bounded). Safe to run concurrently and repeatedly. */
+export async function chargeDueRecurringGifts(limit = 100, now: Date = new Date()): Promise<RecurringRunResult> {
+  const due = await query<{ id: string; user_id: string }>(
+    `SELECT id, user_id FROM fund_recurring_gifts WHERE status IN ('active', 'past_due') AND next_charge_at IS NOT NULL AND next_charge_at <= $1 AND (lease_until IS NULL OR lease_until < $1)
+      ORDER BY next_charge_at ASC LIMIT $2`,
+    [now.toISOString(), Math.min(Math.max(limit, 1), 500)]
+  );
+  const out: RecurringRunResult = { scanned: due.length, charged: 0, retrying: 0, failed: 0, errors: 0 };
+  for (const d of due) {
+    try {
+      const r = await chargeGiftNow(d.user_id, d.id, now);
+      if (r.outcome === "succeeded") out.charged++;
+      else if (r.outcome === "retry") out.retrying++;
+      else if (r.outcome === "failed") out.failed++;
+    } catch (err) {
+      out.errors++;
+      logger.error("recurring gift charge failed", { gift: d.id, err: err instanceof Error ? err.message : String(err) });
+    }
+  }
+  return out;
+}
+
+/* ─── Management ─────────────────────────────────────────────────────── */
+
+export async function getRecurringRow(dataId: string, id: string): Promise<RecurringRow | null> {
+  return queryOne<RecurringRow>(`SELECT ${COLS} FROM fund_recurring_gifts WHERE id = $1 AND user_id = $2`, [id, dataId]);
+}
+
+export async function recurringByToken(token: string): Promise<RecurringRow | null> {
+  if (!token || token.length > 100 || !/^[A-Za-z0-9_-]+$/.test(token)) return null;
+  return queryOne<RecurringRow>(`SELECT ${COLS} FROM fund_recurring_gifts WHERE manage_token_hash = $1`, [hashToken(token)]);
+}
+
+export type RecurringAction = "cancel" | "pause" | "resume" | "retry";
+
+export async function actOnRecurring(dataId: string, id: string, action: RecurringAction, now: Date = new Date()): Promise<RecurringDTO> {
+  const g = await getRecurringRow(dataId, id);
+  if (!g) throw new FundError("not_found", "Recurring gift not found", 404);
+  let res: { id: string }[] = [];
+  if (action === "cancel") {
+    res = await query(`UPDATE fund_recurring_gifts SET status = 'cancelled', cancelled_at = NOW(), next_charge_at = NULL, lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('active', 'past_due', 'paused') RETURNING id`, [id, dataId]);
+    if (res.length) {
+      // An open retry for the current period will never be charged now.
+      await query(`UPDATE fund_donations SET status = 'failed', error = 'recurring gift cancelled', updated_at = NOW() WHERE user_id = $1 AND recurring_gift_id = $2 AND status = 'pending'`, [dataId, id]);
+    }
+  } else if (action === "pause") {
+    res = await query(`UPDATE fund_recurring_gifts SET status = 'paused', lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('active', 'past_due') RETURNING id`, [id, dataId]);
+  } else if (action === "resume") {
+    // A paused gift picks up at its next scheduled date; a long pause skips the missed periods (a period
+    // that was mid-retry when paused is dropped rather than charged late).
+    const next = g.next_charge_at && new Date(g.next_charge_at).getTime() > now.getTime() && g.status === "paused" && Number(g.failed_attempts) === 0 ? new Date(g.next_charge_at) : now;
+    res = await query(`UPDATE fund_recurring_gifts SET status = 'active', next_charge_at = $3, period_start = $3, failed_attempts = 0, last_error = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'paused' RETURNING id`, [id, dataId, next.toISOString()]);
+    if (res.length) await query(`UPDATE fund_donations SET status = 'failed', error = 'period skipped (gift paused)', updated_at = NOW() WHERE user_id = $1 AND recurring_gift_id = $2 AND status = 'pending'`, [dataId, id]);
+  } else if (action === "retry") {
+    res = await query(`UPDATE fund_recurring_gifts SET next_charge_at = LEAST(next_charge_at, $3), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'past_due' RETURNING id`, [id, dataId, now.toISOString()]);
+    if (res.length) await chargeGiftNow(dataId, id, now);
+  }
+  if (res.length === 0) throw new FundError("invalid_state", `Cannot ${action} a gift that is ${g.status.replace("_", " ")}`, 409);
+  await refreshDonor(dataId, g.contact_id).catch(() => undefined);
+  return toRecurringDTO((await getRecurringRow(dataId, id)) as RecurringRow);
+}
+
+export async function listRecurringGifts(dataId: string, opts: { status?: RecurringStatus | null; failing?: boolean; contactId?: string | null; cursor?: Cursor | null; limit?: number } = {}): Promise<RecurringDTO[]> {
+  const params: unknown[] = [dataId];
+  let sql = `SELECT ${COLS.split(", ").map((c) => `g.${c}`).join(", ")}, c.title AS campaign_title FROM fund_recurring_gifts g LEFT JOIN fund_campaigns c ON c.id = g.campaign_id AND c.user_id = g.user_id WHERE g.user_id = $1`;
+  if (opts.status) {
+    params.push(opts.status);
+    sql += ` AND g.status = $${params.length}`;
+  }
+  if (opts.failing) sql += ` AND (g.status IN ('past_due', 'failed') OR g.failed_attempts > 0)`;
+  if (opts.contactId) {
+    params.push(opts.contactId);
+    sql += ` AND g.contact_id = $${params.length}`;
+  }
+  sql += keysetClause(opts.cursor, params, { alias: "g." });
+  params.push(Math.min(Math.max(opts.limit ?? 50, 1), 201));
+  sql += ` ORDER BY ${keysetOrder("g.")} LIMIT $${params.length}`;
+  return (await query<RecurringRow & { campaign_title: string | null }>(sql, params)).map(toRecurringDTO);
+}

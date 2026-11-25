@@ -8,6 +8,8 @@ import { requestLeave } from "@/lib/workforce/leave";
 import { WorkforceError } from "@/lib/workforce/staff";
 import { isValidYmd, LEAVE_KINDS, type LeaveKind } from "@/lib/workforce/pure";
 import { rateLimitAsync } from "@/lib/request-limits";
+import { JobError, getJobRow, setJobParts, setJobStatus, signJob, toJobDTO, updateChecklistItem, type JobRow } from "@/lib/scheduling/jobs";
+import { formatAddress, parseAddress, parseChecklist, parseParts, parseStringArray, type ChecklistItem, type JobPart, type JobStatus } from "@/lib/scheduling/pure";
 
 /** Crew clock-ins are ordinary time_entries rows keyed by ref_kind/ref_id = crew/<token id>. */
 export const CREW_REF_KIND = "crew";
@@ -45,6 +47,32 @@ export interface CrewShift {
   status: string;
 }
 
+/** A service job as shown to field crew (no customer email; name, phone and site only). */
+export interface CrewJob {
+  id: string;
+  number: string;
+  title: string;
+  description: string | null;
+  status: JobStatus;
+  priority: string;
+  scheduled_start: string | null;
+  scheduled_end: string | null;
+  route_order: number | null;
+  address: string;
+  lat: number | null;
+  lng: number | null;
+  customer: { name: string | null; phone: string | null } | null;
+  checklist: ChecklistItem[];
+  parts: JobPart[];
+  signed: boolean;
+}
+
+export interface CrewProduct {
+  id: string;
+  name: string;
+  sku: string | null;
+}
+
 export interface CrewDay {
   workspace: string;
   label: string;
@@ -61,6 +89,57 @@ export interface CrewDay {
   upcomingShifts: CrewShift[];
   /** Pending leave requests for the linked staff member. */
   pendingLeave: number;
+  /** Today's service jobs: the linked person's own, or every job of the day for an unlinked crew link. */
+  jobs: CrewJob[];
+  /** Stocked products for the parts-used picker. */
+  products: CrewProduct[];
+}
+
+const CREW_JOB_COLS =
+  "id, user_id, number, contact_id, site_address, lat, lng, record_id, project_id, booking_id, quote_id, ticket_id, title, description, priority, status, scheduled_start, scheduled_end, assigned_staff_ids, resource_id, route_order, checklist, parts, labour_minutes, customer_signature, en_route_at, on_site_at, completed_at, cancelled_at, invoice_id, report_attachment_id, created_by, created_at, updated_at";
+
+async function crewJobs(dataId: string, staffId: string | null, start: Date, end: Date): Promise<CrewJob[]> {
+  const rows = await query<JobRow>(
+    `SELECT ${CREW_JOB_COLS} FROM service_jobs WHERE user_id = $1 AND scheduled_start >= $2 AND scheduled_start < $3 AND status IN ('scheduled','en_route','on_site','completed')
+      ORDER BY route_order ASC NULLS LAST, scheduled_start ASC LIMIT 100`,
+    [dataId, start.toISOString(), end.toISOString()]
+  ).catch(() => [] as JobRow[]);
+  const mine = staffId ? rows.filter((r) => parseStringArray(r.assigned_staff_ids).includes(staffId)) : rows;
+  const contactIds = [...new Set(mine.map((r) => r.contact_id).filter((v): v is string => Boolean(v)))];
+  const contacts = contactIds.length
+    ? await query<{ id: string; full_name: string | null; phone: string | null }>(`SELECT id, full_name, phone FROM crm_contacts WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, contactIds]).catch(() => [])
+    : [];
+  const byId = new Map(contacts.map((c) => [c.id, c]));
+  return mine.map((r) => {
+    const d = toJobDTO(r);
+    const c = r.contact_id ? byId.get(r.contact_id) : undefined;
+    return {
+      id: d.id,
+      number: d.number,
+      title: d.title,
+      description: d.description,
+      status: d.status,
+      priority: d.priority,
+      scheduled_start: d.scheduled_start,
+      scheduled_end: d.scheduled_end,
+      route_order: d.route_order,
+      address: formatAddress(parseAddress(r.site_address)),
+      lat: d.lat,
+      lng: d.lng,
+      customer: c ? { name: c.full_name, phone: c.phone } : null,
+      checklist: parseChecklist(r.checklist),
+      parts: parseParts(r.parts),
+      signed: Boolean(d.customer_signature),
+    };
+  });
+}
+
+/** The crew link may only touch today's-ish jobs it can see: the linked person's own, or any job of the workspace for an unlinked link. */
+export async function crewJobFor(t: CrewToken, jobId: string): Promise<JobRow> {
+  const job = await getJobRow(t.user_id, jobId).catch(() => null);
+  if (!job) throw new CrewActionError(404, "Job not found.");
+  if (t.staff_id && !parseStringArray(job.assigned_staff_ids).includes(t.staff_id)) throw new CrewActionError(403, "This job is not assigned to you.");
+  return job;
 }
 
 export function isValidTimeZone(tz: string | null | undefined): tz is string {
@@ -160,7 +239,14 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
     }
   }
 
+  const [jobs, products] = await Promise.all([
+    crewJobs(dataId, staff?.id ?? null, start, end),
+    query<CrewProduct>(`SELECT id, name, sku FROM products WHERE user_id = $1 AND deleted_at IS NULL AND active = TRUE AND kind <> 'service' ORDER BY name ASC LIMIT 200`, [dataId]).catch(() => [] as CrewProduct[]),
+  ]);
+
   return {
+    jobs,
+    products,
     workspace: org?.name ?? "Workspace",
     label: t.label ?? "Crew",
     timezone,
@@ -181,7 +267,11 @@ export type CrewAction =
   | { action: "add_note"; note: string; bookingId?: string | null }
   | { action: "clock_in" }
   | { action: "clock_out" }
-  | { action: "request_leave"; kind: LeaveKind; starts_on: string; ends_on: string; note?: string | null };
+  | { action: "request_leave"; kind: LeaveKind; starts_on: string; ends_on: string; note?: string | null }
+  | { action: "job_status"; jobId: string; status: "en_route" | "on_site" | "completed"; note?: string | null }
+  | { action: "job_checklist"; jobId: string; itemId: string; done?: boolean; notes?: string | null }
+  | { action: "job_parts"; jobId: string; parts: Array<{ product_id: string; qty: number }> }
+  | { action: "job_signature"; jobId: string; name: string; svg_path?: string | null; typed_confirm?: boolean; ip?: string | null };
 
 export class CrewActionError extends Error {
   constructor(public readonly status: number, message: string) {
@@ -238,10 +328,52 @@ async function crewTimeEntry(dataId: string, t: CrewToken, who: string, action: 
   return { entryId: rows[0].id, startedAt, endedAt };
 }
 
+function crewJobError(err: unknown): never {
+  if (err instanceof JobError) throw new CrewActionError(err.status, err.message);
+  throw err;
+}
+
 export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record<string, unknown>> {
   const dataId = t.user_id;
   const who = t.label ?? "Crew";
+  const actor = `crew:${t.id}`;
   switch (a.action) {
+    case "job_status": {
+      const job = await crewJobFor(t, a.jobId);
+      // Offline queues may replay a tap: an already-applied status is a no-op, not an error.
+      if (job.status === a.status) return { job: toJobDTO(job), replayed: true };
+      try {
+        // Crew completion never raises the invoice: the office reviews and bills from the dispatch board.
+        const r = await setJobStatus(dataId, job.id, a.status, { note: a.note ?? null, actor, skipInvoice: true });
+        return { job: r.job, warnings: r.completion?.warnings ?? [] };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
+    case "job_checklist": {
+      await crewJobFor(t, a.jobId);
+      try {
+        return { job: await updateChecklistItem(dataId, a.jobId, { item_id: a.itemId, done: a.done, notes: a.notes }, actor) };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
+    case "job_parts": {
+      await crewJobFor(t, a.jobId);
+      try {
+        return { job: await setJobParts(dataId, a.jobId, a.parts, actor) };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
+    case "job_signature": {
+      await crewJobFor(t, a.jobId);
+      try {
+        return { job: await signJob(dataId, a.jobId, { name: a.name, svg_path: a.svg_path ?? null, typed_confirm: a.typed_confirm }, a.ip ?? null, actor) };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
     case "complete_task": {
       const rows = await query<{ id: string; done: boolean }>(
         `UPDATE tasks SET done = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id, done`,

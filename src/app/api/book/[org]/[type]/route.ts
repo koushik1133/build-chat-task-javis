@@ -11,6 +11,11 @@ import {
   resolveOrgBySlug,
 } from "@/lib/calendar/booking";
 import { groupSlotsByDay } from "@/lib/calendar/slots";
+import { localeFromAcceptLanguage } from "@/lib/i18n/core";
+import { z } from "zod";
+
+/** POST body field `language` (the route validates the rest by hand). */
+const BookingLanguage = z.string().max(35).optional();
 
 export const runtime = "nodejs";
 // Slot availability is time-sensitive and public: never cache at any layer.
@@ -85,7 +90,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!r) return NextResponse.json({ error: "not_found" }, { status: 404 });
     const raw = await readCappedText(req, 8_192);
     if (raw === null) return NextResponse.json({ error: "payload too large" }, { status: 413 });
-    let body: { name?: unknown; email?: unknown; phone?: unknown; startsAt?: unknown; notes?: unknown; consent?: unknown } = {};
+    let body: { name?: unknown; email?: unknown; phone?: unknown; startsAt?: unknown; notes?: unknown; consent?: unknown; language?: unknown } = {};
     try {
       body = JSON.parse(raw || "{}");
     } catch {
@@ -96,6 +101,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!name) return NextResponse.json({ error: "name is required" }, { status: 400 });
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return NextResponse.json({ error: "a valid email is required" }, { status: 400 });
     if (typeof body.startsAt !== "string") return NextResponse.json({ error: "startsAt is required" }, { status: 400 });
+    // Optional visitor browser language (navigator.language, BCP-47).
+    if (!BookingLanguage.safeParse(body.language).success) return NextResponse.json({ error: "invalid language" }, { status: 400 });
 
     const created = await createBooking(r.org.dataId, {
       bookingTypeId: r.type.id,
@@ -105,6 +112,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       startsAt: body.startsAt,
       notes: typeof body.notes === "string" ? body.notes : null,
       source: "public",
+      language: (typeof body.language === "string" && body.language) || localeFromAcceptLanguage(req.headers.get("accept-language")),
     });
     const { booking, cancelToken } = created;
     // Optional `consent: { marketing: boolean }` → ledger row on the contact this booking created, else on the booking.

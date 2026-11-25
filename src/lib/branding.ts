@@ -208,8 +208,8 @@ export function cssVarsToStyleString(vars: Record<string, string>): string {
  *   /p/q|i|pay|c|sign/<token> → share_tokens (quote|invoice|pay|portal|sign)
  * Any failure (bad token, missing table) yields the defaults.
  */
-export async function resolvePublicBranding(pathname: string | null | undefined): Promise<Branding> {
-  if (!pathname) return DEFAULT_BRANDING;
+async function loadPublicDataId(pathname: string | null | undefined): Promise<string | null> {
+  if (!pathname) return null;
   const parts = pathname.split("?")[0].split("/").filter(Boolean);
   try {
     if (parts[0] === "book" && parts[1]) {
@@ -218,47 +218,61 @@ export async function resolvePublicBranding(pathname: string | null | undefined)
         const row = await queryOne<{ user_id: string }>(`SELECT user_id FROM bookings WHERE cancel_token_hash = $1`, [
           hashToken(parts[2]),
         ]);
-        return row ? getBranding(row.user_id) : DEFAULT_BRANDING;
+        return row ? row.user_id : null;
       }
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE slug = $1`, [
         parts[1],
       ]);
-      return org ? getBranding(org.owner_user_id) : DEFAULT_BRANDING;
+      return org ? org.owner_user_id : null;
     }
     if (parts[0] === "shop" && parts[1]) {
       // A storefront may carry its own slug (storefronts.slug); fall back to the org slug like resolveStorefrontBySlug.
       const sf = await queryOne<{ user_id: string }>(`SELECT user_id FROM storefronts WHERE slug = $1`, [parts[1]]).catch(() => null);
-      if (sf) return getBranding(sf.user_id);
+      if (sf) return sf.user_id;
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE slug = $1`, [parts[1]]);
-      return org ? getBranding(org.owner_user_id) : DEFAULT_BRANDING;
+      return org ? org.owner_user_id : null;
     }
-    if ((parts[0] === "help" || parts[0] === "join") && parts[1]) {
+    if (parts[0] === "learn" && parts[1] === "verify" && parts[2]) {
+      // Certificate verification: brand as the issuing org (codes are unique across orgs).
+      const cert = await queryOne<{ user_id: string }>(`SELECT user_id FROM course_certificates WHERE verification_code = $1`, [parts[2].toUpperCase().slice(0, 20)]).catch(() => null);
+      return cert ? cert.user_id : null;
+    }
+    if ((parts[0] === "help" || parts[0] === "join" || parts[0] === "learn") && parts[1]) {
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE slug = $1`, [
         parts[1],
       ]);
-      return org ? getBranding(org.owner_user_id) : DEFAULT_BRANDING;
+      return org ? org.owner_user_id : null;
     }
     if (parts[0] === "m" && parts[1]) {
       const { resolveShareToken } = await import("@/lib/share-tokens");
       const row = await resolveShareToken("crew", parts[1]);
-      return row ? getBranding(row.user_id) : DEFAULT_BRANDING;
+      return row ? row.user_id : null;
     }
     if (parts[0] === "p" && parts[1] === "c" && parts[2] === "lookup" && parts[3]) {
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE slug = $1`, [parts[3]]);
-      return org ? getBranding(org.owner_user_id) : DEFAULT_BRANDING;
+      return org ? org.owner_user_id : null;
     }
     if (parts[0] === "p" && parts[1] && parts[2]) {
       const kinds: Record<string, "quote" | "invoice" | "pay" | "portal" | "sign"> = { q: "quote", i: "invoice", pay: "pay", c: "portal", sign: "sign" };
       const kind = kinds[parts[1]];
-      if (!kind) return DEFAULT_BRANDING;
+      if (!kind) return null;
       const { resolveShareToken } = await import("@/lib/share-tokens");
       const row = await resolveShareToken(kind, parts[2]);
-      return row ? getBranding(row.user_id) : DEFAULT_BRANDING;
+      return row ? row.user_id : null;
     }
   } catch {
     // fall through to defaults
   }
-  return DEFAULT_BRANDING;
+  return null;
+}
+
+/** Org data id that owns a public path, or null. Per-request memoised (layouts and pages both ask). */
+export const resolvePublicDataId: (pathname: string | null | undefined) => Promise<string | null> = requestMemo(loadPublicDataId);
+
+/** Branding for a public path (see `loadPublicDataId` for the path → org rules). */
+export async function resolvePublicBranding(pathname: string | null | undefined): Promise<Branding> {
+  const dataId = await resolvePublicDataId(pathname);
+  return dataId ? getBranding(dataId) : DEFAULT_BRANDING;
 }
 
 // ── Email ───────────────────────────────────────────────────────────────────

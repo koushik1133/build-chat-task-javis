@@ -1,7 +1,8 @@
 import { query } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { voidInvoice } from "@/lib/money/invoices";
-import { formatMoney } from "@/lib/money/items";
+import { emailDate, emailMoney } from "@/lib/money/email-locale";
+import { emailText } from "@/lib/i18n/email";
 import { logger } from "@/lib/log/logger";
 import { contactEmail, notifyMember, payUrlFor } from "./notify";
 import { dunningStep, statusAfterFailure } from "./pure";
@@ -41,7 +42,6 @@ export async function recordFailure(i: FailureInput): Promise<FailureOutcome> {
   await query(`UPDATE subscription_charges SET attempt = $2, error = $3, status = 'pending' WHERE id = $1`, [i.charge.id, failed, i.reason.slice(0, 500)]);
 
   const payUrl = await payUrlFor(i.dataId, i.charge.invoice_id);
-  const amount = formatMoney(Number(i.charge.amount_minor), i.currency);
   // The first unpaid pay link is just the invoice; tell the member only once it is actually overdue.
   if (i.savedMethod || failed >= 2) {
     const who = await contactEmail(i.dataId, i.sub.contact_id);
@@ -54,11 +54,13 @@ export async function recordFailure(i: FailureInput): Promise<FailureOutcome> {
     await notifyMember(i.dataId, i.sub.contact_id, {
       kind: "membership_payment_failed",
       subscriptionId: i.sub.id,
-      subject: "Your membership payment did not go through",
-      body:
-        `We could not collect ${amount} for your membership${i.savedMethod ? " from the card on file" : ""}. We will try again on ${at.toDateString()}.\n\n` +
-        (payUrl ? `Pay now or update how you pay: ${payUrl}\n\n` : "") +
-        `If this is not resolved your membership will end.`,
+      template: "membershipPaymentFailed",
+      vars: (t) => ({
+        amount: emailMoney(t, Number(i.charge.amount_minor), i.currency),
+        cardOnFile: i.savedMethod ? emailText("email.membershipPaymentFailed.cardOnFile", t.locale) : "",
+        date: emailDate(t, at),
+        payLine: payUrl ? emailText("email.membershipPaymentFailed.payLine", t.locale, { url: payUrl }) : "",
+      }),
       extra: { pay_url: payUrl },
     });
   }
@@ -81,7 +83,6 @@ export async function expireSubscription(dataId: string, sub: SubRow, charge: Ch
   await notifyMember(dataId, sub.contact_id, {
     kind: "membership_expired",
     subscriptionId: sub.id,
-    subject: "Your membership has ended",
-    body: "Your membership has ended because we could not collect payment. You are welcome to join again at any time.",
+    template: "membershipExpired",
   });
 }

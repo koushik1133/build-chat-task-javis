@@ -1,0 +1,1020 @@
+import { randomUUID } from "crypto";
+import { z } from "zod";
+import { query, queryOne, withRetry } from "@/lib/dsql";
+import { nextDocNumber } from "@/lib/docs/numbering";
+import { emitEvent } from "@/lib/events/bus";
+import { recordAudit } from "@/lib/audit";
+import { adjustStock, isInsufficientStock, resolveLocation } from "@/lib/inventory/stock";
+import { getProductsByIds, type ProductDTO } from "@/lib/inventory/products";
+import { getLocation } from "@/lib/inventory/locations";
+import { listTaxRates } from "@/lib/money/tax-rates";
+import { getBillingSettings } from "@/lib/money/settings";
+import type { LineItem } from "@/lib/money/items";
+import { parseBreakdown, type TaxBreakdownRow, type TaxRateLike } from "@/lib/money/tax";
+import { activeProviderId, getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { insertOrder } from "@/lib/storefront/orders";
+import { tableExists } from "@/lib/table-exists";
+import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import {
+  allocateRefund,
+  approvalsNeeded,
+  priceCart,
+  refundAmounts,
+  settleTenders,
+  TENDER_METHODS,
+  type ApprovalReason,
+  type CartLine,
+  type CartTotals,
+  type ExtraDiscount,
+  type PricedLine,
+  type SettledPayment,
+} from "./cart";
+import { PinError, requireManager, resolveStaffToken, type PosStaff } from "./pins";
+import { getRegister, PosError, posAvailable, type RegisterDTO } from "./registers";
+import { currentSession } from "./sessions";
+
+/**
+ * POS sales.
+ *
+ * A completed sale is one `pos_sales` row linked to an `orders` row with
+ * channel 'pos' (already fulfilled), its tenders in `pos_payments`, and the
+ * stock consumed at the register's location. Completion is idempotent on
+ * `client_uuid` (unique per workspace): the row is claimed in `processing`
+ * first, every side effect is undone if a later step fails, and a replay of
+ * the same uuid returns the stored sale.
+ */
+
+export type SaleStatus = "parked" | "processing" | "completed" | "voided" | "refunded" | "partially_refunded";
+export const SALE_STATUSES = ["parked", "completed", "voided", "refunded", "partially_refunded"] as const;
+
+export interface SaleLine extends PricedLine {
+  /** Units actually taken out of stock (less than qty when an oversell was allowed). */
+  stock_consumed: number;
+  location_id: string | null;
+  refunded_qty: number;
+}
+
+export interface SaleDiscounts {
+  cart_discount: { type: "percent" | "amount"; value: number } | null;
+  vouchers: Array<{ code: string; amount_minor: number }>;
+  points: { points: number; value_minor: number } | null;
+  earned_points: number;
+  approved_by: string | null;
+}
+
+export interface PaymentDTO {
+  id: string;
+  method: string;
+  amount_minor: number;
+  tendered_minor: number | null;
+  change_minor: number;
+  refunded_minor: number;
+  provider: string | null;
+  provider_ref: string | null;
+  status: string;
+  created_at: string;
+}
+
+export interface RefundDTO {
+  id: string;
+  amount_minor: number;
+  tax_minor: number;
+  cash_minor: number;
+  restock: boolean;
+  reason: string | null;
+  items: Array<{ line: number; qty: number; amount_minor: number; restocked: number }>;
+  tenders: Array<{ payment_id: string; method: string; amount_minor: number; ref: string | null }>;
+  created_at: string;
+}
+
+export interface SaleDTO {
+  id: string;
+  register_id: string;
+  session_id: string | null;
+  number: string | null;
+  order_id: string | null;
+  contact_id: string | null;
+  staff_id: string | null;
+  status: SaleStatus;
+  items: SaleLine[];
+  discounts: SaleDiscounts | null;
+  tax_breakdown: TaxBreakdownRow[];
+  subtotal_minor: number;
+  discount_minor: number;
+  tax_minor: number;
+  tip_minor: number;
+  rounding_minor: number;
+  total_minor: number;
+  refunded_minor: number;
+  change_minor: number;
+  currency: string;
+  client_uuid: string;
+  note: string | null;
+  created_at: string;
+  completed_at: string | null;
+  voided_at: string | null;
+  payments: PaymentDTO[];
+  refunds: RefundDTO[];
+}
+
+interface SaleRow {
+  id: string;
+  user_id: string;
+  register_id: string;
+  session_id: string | null;
+  number: string | null;
+  order_id: string | null;
+  contact_id: string | null;
+  staff_id: string | null;
+  status: SaleStatus;
+  items: string | null;
+  cart: string | null;
+  discounts: string | null;
+  tax_breakdown: string | null;
+  subtotal_minor: string | number;
+  discount_minor: string | number;
+  tax_minor: string | number;
+  tip_minor: string | number;
+  rounding_minor: string | number;
+  total_minor: string | number;
+  refunded_minor: string | number;
+  currency: string;
+  client_uuid: string;
+  note: string | null;
+  created_by: string | null;
+  created_at: string | Date;
+  completed_at: string | Date | null;
+  voided_at: string | Date | null;
+}
+
+const COLS =
+  "id, user_id, register_id, session_id, number, order_id, contact_id, staff_id, status, items, cart, discounts, tax_breakdown, subtotal_minor, discount_minor, tax_minor, tip_minor, rounding_minor, total_minor, refunded_minor, currency, client_uuid, note, created_by, created_at, completed_at, voided_at";
+
+const iso = (v: string | Date | null | undefined): string | null => (v ? new Date(v).toISOString() : null);
+
+function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export function parseSaleLines(raw: string | null | undefined): SaleLine[] {
+  const v = parseJson<unknown>(raw, []);
+  if (!Array.isArray(v)) return [];
+  return v
+    .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object")
+    .map((x) => ({
+      product_id: typeof x.product_id === "string" ? x.product_id : null,
+      name: String(x.name ?? "Item"),
+      qty: Number(x.qty ?? 0),
+      unit_minor: Number(x.unit_minor ?? 0),
+      list_unit_minor: Number(x.list_unit_minor ?? x.unit_minor ?? 0),
+      overridden: x.overridden === true,
+      gross_minor: Number(x.gross_minor ?? 0),
+      line_discount_minor: Number(x.line_discount_minor ?? 0),
+      cart_discount_minor: Number(x.cart_discount_minor ?? 0),
+      extra_discount_minor: Number(x.extra_discount_minor ?? 0),
+      net_minor: Number(x.net_minor ?? 0),
+      tax_minor: Number(x.tax_minor ?? 0),
+      total_minor: Number(x.total_minor ?? 0),
+      tax_rate_bp: Number(x.tax_rate_bp ?? 0),
+      tax_rate_id: typeof x.tax_rate_id === "string" ? x.tax_rate_id : null,
+      tax_rate_ids: Array.isArray(x.tax_rate_ids) ? x.tax_rate_ids.filter((t): t is string => typeof t === "string") : null,
+      note: typeof x.note === "string" ? x.note : null,
+      stock_consumed: Number(x.stock_consumed ?? 0),
+      location_id: typeof x.location_id === "string" ? x.location_id : null,
+      refunded_qty: Number(x.refunded_qty ?? 0),
+    }));
+}
+
+function toSaleDTO(r: SaleRow, payments: PaymentDTO[] = [], refunds: RefundDTO[] = []): SaleDTO {
+  return {
+    id: r.id,
+    register_id: r.register_id,
+    session_id: r.session_id,
+    number: r.number,
+    order_id: r.order_id,
+    contact_id: r.contact_id,
+    staff_id: r.staff_id,
+    status: r.status,
+    items: parseSaleLines(r.items),
+    discounts: parseJson<SaleDiscounts | null>(r.discounts, null),
+    tax_breakdown: parseBreakdown(r.tax_breakdown),
+    subtotal_minor: Number(r.subtotal_minor),
+    discount_minor: Number(r.discount_minor),
+    tax_minor: Number(r.tax_minor),
+    tip_minor: Number(r.tip_minor),
+    rounding_minor: Number(r.rounding_minor),
+    total_minor: Number(r.total_minor),
+    refunded_minor: Number(r.refunded_minor),
+    change_minor: payments.reduce((s, p) => s + p.change_minor, 0),
+    currency: r.currency,
+    client_uuid: r.client_uuid,
+    note: r.note,
+    created_at: iso(r.created_at) ?? "",
+    completed_at: iso(r.completed_at),
+    voided_at: iso(r.voided_at),
+    payments,
+    refunds,
+  };
+}
+
+/* ── input ───────────────────────────────────────────────────────────────── */
+
+const DiscountSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("percent"), value: z.number().min(0).max(100) }).strict(),
+  z.object({ type: z.literal("amount"), value: z.number().int().min(0).max(1_000_000_000_000) }).strict(),
+]);
+
+export const SaleLineInputSchema = z
+  .object({
+    /** Catalogue line: price and tax come from the product. */
+    product_id: z.string().min(1).max(100).optional(),
+    /** Open (custom) line: needs a name and a price. */
+    name: z.string().trim().min(1).max(200).optional(),
+    unit_minor: z.number().int().min(0).max(1_000_000_000_000).optional(),
+    tax_rate_bp: z.number().int().min(0).max(10_000).optional(),
+    qty: z.number().int().min(1).max(100_000),
+    /** Price override for a catalogue line (needs a manager). */
+    override_minor: z.number().int().min(0).max(1_000_000_000_000).nullable().optional(),
+    discount: DiscountSchema.nullable().optional(),
+    note: z.string().trim().max(300).nullable().optional(),
+  })
+  .strict();
+
+const ApprovalSchema = z.object({ staff_id: z.string().min(1).max(100), pin: z.string().min(4).max(6) }).strict();
+
+const TenderSchema = z
+  .object({
+    method: z.enum(TENDER_METHODS),
+    amount_minor: z.number().int().positive().max(1_000_000_000_000),
+    code: z.string().trim().max(40).optional(),
+    reference: z.string().trim().max(120).optional(),
+  })
+  .strict();
+
+const CartFields = {
+  register_id: z.string().min(1).max(100),
+  lines: z.array(SaleLineInputSchema).min(1).max(200),
+  cart_discount: DiscountSchema.nullable().optional(),
+  tip_minor: z.number().int().min(0).max(1_000_000_000_000).optional(),
+  contact_id: z.string().max(100).nullable().optional(),
+  voucher_codes: z.array(z.string().trim().min(1).max(40)).max(5).optional(),
+  loyalty_points: z.number().int().min(0).max(10_000_000).optional(),
+  note: z.string().trim().max(1000).nullable().optional(),
+};
+
+export const QuoteSchema = z.object(CartFields).strict();
+export type QuoteInput = z.infer<typeof QuoteSchema>;
+
+export const CompleteSaleSchema = z
+  .object({
+    ...CartFields,
+    client_uuid: z.string().uuid(),
+    parked_sale_id: z.string().max(100).optional(),
+    tenders: z.array(TenderSchema).max(8),
+    staff_token: z.string().max(300).optional(),
+    approval: ApprovalSchema.optional(),
+    /** When the sale was rung up on the device (offline queue); ignored when implausible. */
+    offline_at: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict();
+export type CompleteSaleInput = z.infer<typeof CompleteSaleSchema>;
+
+export const ParkSaleSchema = z.object({ ...CartFields, client_uuid: z.string().uuid().optional(), staff_token: z.string().max(300).optional(), label: z.string().trim().max(120).optional() }).strict();
+export type ParkSaleInput = z.infer<typeof ParkSaleSchema>;
+
+export const VoidSaleSchema = z.object({ reason: z.string().trim().max(500).optional(), staff_token: z.string().max(300).optional(), approval: ApprovalSchema.optional() }).strict();
+export const RefundSaleSchema = z
+  .object({
+    /** Lines to refund; omit to refund everything still refundable. */
+    lines: z.array(z.object({ line: z.number().int().min(0).max(199), qty: z.number().int().min(1).max(100_000) }).strict()).min(1).max(200).optional(),
+    restock: z.boolean().optional(),
+    reason: z.string().trim().max(500).optional(),
+    staff_token: z.string().max(300).optional(),
+    approval: ApprovalSchema.optional(),
+  })
+  .strict();
+
+export interface PosActor {
+  userId: string | null;
+  role?: string | null;
+  /** Trusted client ip, for the gift-card brute-force limiter. */
+  ip?: string | null;
+}
+
+/* ── pricing ─────────────────────────────────────────────────────────────── */
+
+interface ContactLite {
+  id: string;
+  full_name: string | null;
+  email: string | null;
+  phone: string | null;
+}
+
+async function loadContact(dataId: string, id: string | null | undefined): Promise<ContactLite | null> {
+  if (!id) return null;
+  const c = await queryOne<ContactLite>(`SELECT id, full_name, email, phone FROM crm_contacts WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [id, dataId]);
+  if (!c) throw new PosError(400, "invalid_contact", "Customer not found");
+  return c;
+}
+
+type DiscountResult = Awaited<ReturnType<typeof import("@/lib/engagement/discounts").applyDiscounts>>;
+
+export interface PricedSale {
+  totals: CartTotals;
+  products: Map<string, ProductDTO>;
+  discount: DiscountResult | null;
+  approvals: ApprovalReason[];
+  contact: ContactLite | null;
+}
+
+/** Catalogue tax context: rates, rounding preference and (when the org has a tax profile) regime rates at the register's location. */
+async function taxContext(dataId: string, register: RegisterDTO, lines: CartLine[], contactId: string | null): Promise<{ lines: CartLine[]; rates: TaxRateLike[]; rounding: "per_line" | "per_total" }> {
+  const [catalogue, settings] = await Promise.all([listTaxRates(dataId, { includeInactive: true }).catch(() => [] as TaxRateLike[]), getBillingSettings(dataId).catch(() => null)]);
+  const rounding = settings?.tax_rounding === "per_total" ? "per_total" : "per_line";
+  if (await tableExists("tax_profiles")) {
+    try {
+      const { resolveDocumentTax } = await import("@/lib/tax-compliance/document");
+      const loc = register.location_id ? await getLocation(dataId, register.location_id).catch(() => null) : null;
+      const addr = (loc?.address ?? null) as { country?: string | null; region?: string | null; postal_code?: string | null } | null;
+      const items: LineItem[] = lines.map((l) => ({ description: l.name, qty: l.qty, unit_minor: l.override_minor ?? l.unit_minor, tax_rate_bp: l.tax_rate_bp ?? 0, ...(l.product_id ? { product_id: l.product_id } : {}) }));
+      const r = await resolveDocumentTax(dataId, items, { contactId, shipTo: addr ? { country: addr.country ?? null, state: addr.region ?? null, postal_code: addr.postal_code ?? null } : null });
+      if (r && r.items.length === lines.length) {
+        return { lines: lines.map((l, i) => ({ ...l, tax_rate_bp: r.items[i].tax_rate_bp ?? l.tax_rate_bp ?? 0, tax_rate_id: r.items[i].tax_rate_id ?? null, tax_rate_ids: r.items[i].tax_rate_ids ?? null })), rates: r.rates, rounding };
+      }
+    } catch {
+      /* compliance is best-effort: fall through to the plain engine */
+    }
+  }
+  return { lines, rates: catalogue, rounding };
+}
+
+/**
+ * Price a cart on the server: catalogue prices and tax, manual discounts,
+ * vouchers and loyalty points through the engagement libs, then the shared
+ * tax engine. Nothing is written.
+ */
+export async function priceSale(dataId: string, register: RegisterDTO, input: QuoteInput): Promise<PricedSale> {
+  const ids = [...new Set(input.lines.map((l) => l.product_id).filter((x): x is string => Boolean(x)))];
+  const products = ids.length > 0 ? await getProductsByIds(dataId, ids) : new Map<string, ProductDTO>();
+  const raw: CartLine[] = input.lines.map((l, i) => {
+    if (l.product_id) {
+      const p = products.get(l.product_id);
+      if (!p || !p.active) throw new PosError(409, "unavailable", `Line ${i + 1}: this product is no longer available`, { product_id: l.product_id });
+      if (p.currency.toUpperCase() !== register.currency.toUpperCase()) throw new PosError(400, "currency_mismatch", `"${p.name}" is priced in ${p.currency}, this register sells in ${register.currency}`, { product_id: p.id });
+      return { product_id: p.id, name: p.name, qty: l.qty, unit_minor: p.unit_price_minor, override_minor: l.override_minor ?? null, discount: l.discount ?? null, tax_rate_bp: p.tax_rate_bp, note: l.note ?? null };
+    }
+    if (!l.name || l.unit_minor === undefined) throw new PosError(400, "invalid_line", `Line ${i + 1}: a custom item needs a name and a price`);
+    return { product_id: null, name: l.name, qty: l.qty, unit_minor: l.unit_minor, override_minor: null, discount: l.discount ?? null, tax_rate_bp: l.tax_rate_bp ?? 0, note: l.note ?? null };
+  });
+  const contact = await loadContact(dataId, input.contact_id);
+  const tax = await taxContext(dataId, register, raw, contact?.id ?? null);
+  const opts = { inclusive: register.default_tax_inclusive, rounding: tax.rounding, rates: tax.rates };
+  const cart = { lines: tax.lines, cart_discount: input.cart_discount ?? null, tip_minor: input.tip_minor ?? 0 };
+
+  let discount: DiscountResult | null = null;
+  const extra: ExtraDiscount[] = [];
+  const wantsCodes = (input.voucher_codes?.length ?? 0) > 0;
+  const wantsPoints = (input.loyalty_points ?? 0) > 0;
+  if (wantsCodes || wantsPoints) {
+    if (!(await tableExists("vouchers"))) throw new PosError(400, "discount_invalid", "Vouchers and loyalty are not set up for this workspace");
+    const base = priceCart(cart, opts);
+    // What is left of each line after the cashier's own discounts is what a voucher or points can reduce.
+    const goods: LineItem[] = base.lines.map((l) => ({ description: l.name, qty: 1, unit_minor: l.gross_minor - l.line_discount_minor - l.cart_discount_minor, tax_rate_bp: l.tax_rate_bp, ...(l.product_id ? { product_id: l.product_id } : {}) }));
+    const { applyDiscounts } = await import("@/lib/engagement/discounts");
+    discount = await applyDiscounts(dataId, { currency: register.currency, items: goods, contactId: contact?.id ?? null, voucherCodes: input.voucher_codes, loyaltyPoints: input.loyalty_points });
+    if (discount.problems.length > 0) throw new PosError(400, "discount_invalid", discount.problems[0].message, { problems: discount.problems });
+    for (const v of discount.vouchers) if (v.discountMinor > 0) extra.push({ label: v.voucher.code_upper, amount_minor: v.discountMinor });
+    if (discount.points && discount.points.valueMinor > 0) extra.push({ label: `Loyalty points (${discount.points.points})`, amount_minor: discount.points.valueMinor });
+  }
+  const totals = priceCart({ ...cart, extra_discounts: extra }, opts);
+  return { totals, products, discount, approvals: approvalsNeeded(totals, register.settings), contact };
+}
+
+/* ── reads ───────────────────────────────────────────────────────────────── */
+
+async function saleRow(dataId: string, id: string): Promise<SaleRow | null> {
+  return queryOne<SaleRow>(`SELECT ${COLS} FROM pos_sales WHERE id = $1 AND user_id = $2`, [id, dataId]);
+}
+
+interface PaymentRow {
+  id: string;
+  method: string;
+  amount_minor: string | number;
+  tendered_minor: string | number | null;
+  change_minor: string | number;
+  refunded_minor: string | number;
+  provider: string | null;
+  provider_ref: string | null;
+  status: string;
+  created_at: string | Date;
+}
+
+async function loadPayments(dataId: string, saleId: string): Promise<PaymentDTO[]> {
+  const rows = await query<PaymentRow>(
+    `SELECT id, method, amount_minor, tendered_minor, change_minor, refunded_minor, provider, provider_ref, status, created_at FROM pos_payments WHERE user_id = $1 AND sale_id = $2 ORDER BY created_at ASC, id ASC`,
+    [dataId, saleId]
+  );
+  return rows.map((p) => ({
+    id: p.id,
+    method: p.method,
+    amount_minor: Number(p.amount_minor),
+    tendered_minor: p.tendered_minor === null ? null : Number(p.tendered_minor),
+    change_minor: Number(p.change_minor),
+    refunded_minor: Number(p.refunded_minor),
+    provider: p.provider,
+    provider_ref: p.provider_ref,
+    status: p.status,
+    created_at: iso(p.created_at) ?? "",
+  }));
+}
+
+async function loadRefunds(dataId: string, saleId: string): Promise<RefundDTO[]> {
+  const rows = await query<{ id: string; amount_minor: string | number; tax_minor: string | number; cash_minor: string | number; restock: boolean; reason: string | null; items: string | null; tenders: string | null; created_at: string | Date }>(
+    `SELECT id, amount_minor, tax_minor, cash_minor, restock, reason, items, tenders, created_at FROM pos_refunds WHERE user_id = $1 AND sale_id = $2 ORDER BY created_at ASC`,
+    [dataId, saleId]
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    amount_minor: Number(r.amount_minor),
+    tax_minor: Number(r.tax_minor),
+    cash_minor: Number(r.cash_minor),
+    restock: Boolean(r.restock),
+    reason: r.reason,
+    items: parseJson<RefundDTO["items"]>(r.items, []),
+    tenders: parseJson<RefundDTO["tenders"]>(r.tenders, []),
+    created_at: iso(r.created_at) ?? "",
+  }));
+}
+
+export async function getSale(dataId: string, id: string): Promise<SaleDTO | null> {
+  const r = await saleRow(dataId, id);
+  if (!r || r.status === "processing") return null;
+  const [payments, refunds] = await Promise.all([loadPayments(dataId, id), loadRefunds(dataId, id)]);
+  return toSaleDTO(r, payments, refunds);
+}
+
+export interface ListSalesOpts {
+  status?: (typeof SALE_STATUSES)[number] | null;
+  registerId?: string | null;
+  sessionId?: string | null;
+  q?: string | null;
+  limit?: number;
+  cursor?: Cursor | null;
+}
+
+/** Newest first. Payments and refunds are not loaded (use getSale). */
+export async function listSales(dataId: string, opts: ListSalesOpts = {}): Promise<SaleDTO[]> {
+  if (!(await posAvailable())) return [];
+  const params: unknown[] = [dataId];
+  let sql = `SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND status <> 'processing'`;
+  if (opts.status) {
+    params.push(opts.status);
+    sql += ` AND status = $${params.length}`;
+  } else sql += ` AND status <> 'parked'`;
+  if (opts.registerId) {
+    params.push(opts.registerId);
+    sql += ` AND register_id = $${params.length}`;
+  }
+  if (opts.sessionId) {
+    params.push(opts.sessionId);
+    sql += ` AND session_id = $${params.length}`;
+  }
+  if (opts.q?.trim()) {
+    params.push(`%${opts.q.trim().toLowerCase().replace(/[%_\\]/g, "\\$&").slice(0, 60)}%`);
+    sql += ` AND lower(COALESCE(number, '')) LIKE $${params.length}`;
+  }
+  sql += keysetClause(opts.cursor, params);
+  params.push(Math.min(Math.max(opts.limit ?? 50, 1), 201));
+  sql += ` ORDER BY ${keysetOrder()} LIMIT $${params.length}`;
+  return (await query<SaleRow>(sql, params)).map((r) => toSaleDTO(r));
+}
+
+/* ── park / resume ───────────────────────────────────────────────────────── */
+
+export interface ParkedSale {
+  id: string;
+  register_id: string;
+  label: string | null;
+  contact_id: string | null;
+  staff_id: string | null;
+  total_minor: number;
+  currency: string;
+  lines: number;
+  cart: Omit<ParkSaleInput, "staff_token" | "client_uuid" | "label"> | null;
+  created_at: string;
+}
+
+function toParked(r: SaleRow): ParkedSale {
+  const cart = parseJson<ParkedSale["cart"]>(r.cart, null);
+  return { id: r.id, register_id: r.register_id, label: r.note, contact_id: r.contact_id, staff_id: r.staff_id, total_minor: Number(r.total_minor), currency: r.currency, lines: cart?.lines.length ?? 0, cart, created_at: iso(r.created_at) ?? "" };
+}
+
+/** Put a cart aside (no stock moves, no payment). Returns the parked sale. */
+export async function parkSale(dataId: string, actor: PosActor, input: ParkSaleInput): Promise<ParkedSale> {
+  const register = await getRegister(dataId, input.register_id);
+  if (!register || !register.active) throw new PosError(404, "not_found", "Register not found");
+  const { staff_token, client_uuid, label, ...cart } = input;
+  const staff = await resolveStaffToken(dataId, staff_token);
+  // Priced without vouchers/points: those are validated again when the sale is completed.
+  const priced = await priceSale(dataId, register, { ...cart, voucher_codes: undefined, loyalty_points: undefined });
+  const session = await currentSession(dataId, register.id);
+  const id = randomUUID();
+  const rows = await query<{ id: string }>(
+    `INSERT INTO pos_sales (id, user_id, register_id, session_id, contact_id, staff_id, status, items, cart, subtotal_minor, discount_minor, tax_minor, tip_minor, total_minor, currency, client_uuid, note, created_by)
+     VALUES ($1, $2, $3, $4, $5, $6, 'parked', '[]', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+     ON CONFLICT (user_id, client_uuid) DO NOTHING RETURNING id`,
+    [id, dataId, register.id, session?.id ?? null, priced.contact?.id ?? null, staff?.id ?? null, JSON.stringify(cart), priced.totals.subtotal_minor, priced.totals.discount_minor, priced.totals.tax_minor, priced.totals.tip_minor, priced.totals.total_minor, register.currency, client_uuid ?? randomUUID(), label ?? input.note ?? null, actor.userId]
+  );
+  const r = rows.length > 0 ? await saleRow(dataId, id) : client_uuid ? await queryOne<SaleRow>(`SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND client_uuid = $2`, [dataId, client_uuid]) : null;
+  if (!r) throw new Error("Parked sale vanished after insert");
+  if (r.status !== "parked") throw new PosError(409, "already_completed", "This sale has already been completed");
+  return toParked(r);
+}
+
+export async function listParkedSales(dataId: string, registerId?: string | null): Promise<ParkedSale[]> {
+  if (!(await posAvailable())) return [];
+  const params: unknown[] = [dataId];
+  let sql = `SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND status = 'parked'`;
+  if (registerId) {
+    params.push(registerId);
+    sql += ` AND register_id = $${params.length}`;
+  }
+  sql += ` ORDER BY created_at DESC LIMIT 100`;
+  return (await query<SaleRow>(sql, params)).map(toParked);
+}
+
+/** The parked cart, ready to load back into the till. The row stays parked until it is completed or discarded. */
+export async function resumeSale(dataId: string, id: string): Promise<ParkedSale> {
+  const r = await saleRow(dataId, id);
+  if (!r) throw new PosError(404, "not_found", "Parked sale not found");
+  if (r.status !== "parked") throw new PosError(409, "not_parked", "This sale is no longer parked");
+  return toParked(r);
+}
+
+export async function discardParkedSale(dataId: string, id: string): Promise<boolean> {
+  const rows = await query<{ id: string }>(`DELETE FROM pos_sales WHERE id = $1 AND user_id = $2 AND status = 'parked' RETURNING id`, [id, dataId]);
+  return rows.length > 0;
+}
+
+/* ── complete ────────────────────────────────────────────────────────────── */
+
+function approvalError(err: unknown, reasons: string[]): never {
+  if (err instanceof PinError) {
+    if (err.code === "not_manager") throw new PosError(403, "approval_required", "A manager needs to approve this", { reasons });
+    throw new PosError(err.code === "locked" || err.code === "rate_limited" ? 429 : 403, err.code, err.message, { reasons, retry_after: err.retryAfterSec });
+  }
+  throw err;
+}
+
+async function staffFromToken(dataId: string, token: string | undefined): Promise<PosStaff | null> {
+  if (!token) return null;
+  const staff = await resolveStaffToken(dataId, token);
+  if (!staff) throw new PosError(401, "staff_token_invalid", "Cashier sign-in has expired. Enter your PIN again.");
+  return staff;
+}
+
+interface GiftTender {
+  payment: SettledPayment;
+  cardId: string;
+}
+
+/** Order lines for the unified `orders` row: goods at the charged price, one discount line, the tip. */
+function orderItems(totals: CartTotals): LineItem[] {
+  const out: LineItem[] = totals.lines.map((l) => ({ description: l.name, qty: l.qty, unit_minor: l.unit_minor, tax_rate_bp: l.tax_rate_bp, ...(l.tax_rate_id ? { tax_rate_id: l.tax_rate_id } : {}), ...(l.tax_rate_ids ? { tax_rate_ids: l.tax_rate_ids } : {}), ...(l.product_id ? { product_id: l.product_id } : {}) }));
+  if (totals.discount_minor > 0) out.push({ description: "Discount", qty: 1, unit_minor: -totals.discount_minor, tax_rate_bp: 0 });
+  if (totals.tip_minor > 0) out.push({ description: "Tip", qty: 1, unit_minor: totals.tip_minor, tax_rate_bp: 0 });
+  return out;
+}
+
+function plausibleOfflineAt(raw: string | undefined, now = new Date()): string | null {
+  if (!raw) return null;
+  const t = new Date(raw).getTime();
+  if (!Number.isFinite(t)) return null;
+  if (t > now.getTime() + 5 * 60_000 || t < now.getTime() - 14 * 86_400_000) return null;
+  return new Date(t).toISOString();
+}
+
+export interface CompleteResult {
+  sale: SaleDTO;
+  /** True when this client_uuid had already been completed and the stored sale is returned. */
+  duplicate: boolean;
+}
+
+export async function completeSale(dataId: string, actor: PosActor, input: CompleteSaleInput): Promise<CompleteResult> {
+  // 1. Idempotency: a uuid that already produced a sale returns it untouched.
+  const prior = await queryOne<SaleRow>(`SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND client_uuid = $2`, [dataId, input.client_uuid]);
+  if (prior && prior.status === "processing") throw new PosError(409, "in_progress", "This sale is still being completed. Try again in a moment.");
+  if (prior && prior.status !== "parked") {
+    const sale = await getSale(dataId, prior.id);
+    if (!sale) throw new Error("Sale vanished");
+    return { sale, duplicate: true };
+  }
+  const parkedId = prior?.id ?? input.parked_sale_id ?? null;
+
+  const register = await getRegister(dataId, input.register_id);
+  if (!register || !register.active) throw new PosError(404, "not_found", "Register not found");
+  const session = await currentSession(dataId, register.id);
+  if (!session) throw new PosError(409, "no_session", "Open a session on this register before selling");
+  const staff = await staffFromToken(dataId, input.staff_token);
+
+  // 2. Price everything on the server and check what needs a manager.
+  const { tenders, client_uuid, parked_sale_id: _parked, staff_token: _token, approval, offline_at, ...cartInput } = input;
+  void _parked;
+  void _token;
+  const priced = await priceSale(dataId, register, cartInput);
+  const { totals, products, discount, contact } = priced;
+  let approvedBy: string | null = null;
+  if (priced.approvals.length > 0) {
+    try {
+      approvedBy = (await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, approval)).by;
+    } catch (err) {
+      approvalError(err, priced.approvals);
+    }
+  }
+
+  // 3. Tenders: split validation, cash rounding and change.
+  const settled = settleTenders(totals.total_minor, tenders, register.settings.rounding);
+  if (!settled.ok) throw new PosError(400, settled.code, settled.message, { remaining_minor: settled.remaining_minor, total_minor: totals.total_minor });
+  const cardProvider = activeProviderId();
+  if (settled.payments.some((p) => p.method === "card")) {
+    if (cardProvider !== "simulated") throw new PosError(400, "card_unavailable", "Card-present payments are taken on your terminal: record them as an external terminal payment");
+    if (!simulatedPaymentsAllowed()) throw new PosError(400, "card_unavailable", "Simulated card payments are disabled in production. Use the external terminal tender.");
+  }
+  const giftTenders: GiftTender[] = [];
+  const giftPayments = settled.payments.filter((p) => p.method === "gift_card" || p.method === "store_credit");
+  if (giftPayments.length > 0) {
+    const gc = await import("@/lib/engagement/giftcards");
+    if (!(await gc.giftCardAttemptAllowed(`pos:${dataId}:${actor.ip ?? actor.userId ?? "device"}`))) throw new PosError(429, "rate_limited", "Too many gift card attempts. Wait a minute and try again.");
+    for (const p of giftPayments) {
+      const card = p.code ? await gc.findUsableCard(dataId, p.code) : null;
+      if (!card || card.currency.toUpperCase() !== register.currency.toUpperCase()) throw new PosError(400, "gift_card_invalid", "That gift card could not be used");
+      if (giftTenders.some((g) => g.cardId === card.id)) throw new PosError(400, "gift_card_invalid", "The same gift card was entered twice");
+      if (card.balance_minor < p.amount_minor) throw new PosError(400, "gift_card_balance", `That card only has ${card.balance_minor} left`, { balance_minor: card.balance_minor });
+      giftTenders.push({ payment: p, cardId: card.id });
+    }
+  }
+
+  // 4. Claim the row. From here on every step registers how to undo itself.
+  const at = plausibleOfflineAt(offline_at) ?? new Date().toISOString();
+  let saleId: string;
+  if (parkedId) {
+    const claimed = await withRetry(() =>
+      query<{ id: string }>(`UPDATE pos_sales SET status = 'processing', client_uuid = $3, session_id = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'parked' RETURNING id`, [parkedId, dataId, client_uuid, session.id])
+    ).catch((err: unknown) => {
+      if ((err as { code?: string }).code === "23505") return [] as Array<{ id: string }>;
+      throw err;
+    });
+    if (claimed.length === 0) return replay(dataId, client_uuid);
+    saleId = parkedId;
+  } else {
+    saleId = randomUUID();
+    const claimed = await withRetry(() =>
+      query<{ id: string }>(
+        `INSERT INTO pos_sales (id, user_id, register_id, session_id, status, currency, client_uuid, created_by, created_at) VALUES ($1, $2, $3, $4, 'processing', $5, $6, $7, $8)
+         ON CONFLICT (user_id, client_uuid) DO NOTHING RETURNING id`,
+        [saleId, dataId, register.id, session.id, register.currency, client_uuid, actor.userId, at]
+      )
+    );
+    if (claimed.length === 0) return replay(dataId, client_uuid);
+  }
+
+  const undo: Array<() => Promise<unknown>> = [];
+  try {
+    // 5. Stock at the register's location. Conditional updates; the oversell policy decides what a shortage means.
+    const loc = await resolveLocation(dataId, register.location_id);
+    const lines: SaleLine[] = totals.lines.map((l) => ({ ...l, stock_consumed: 0, location_id: loc, refunded_qty: 0 }));
+    for (const line of lines) {
+      const p = line.product_id ? products.get(line.product_id) : null;
+      if (!p || !p.track_stock) continue;
+      const take = async (qty: number): Promise<void> => {
+        await adjustStock(dataId, p.id, { kind: "consume", qty, ref_kind: "pos_sale", ref_id: saleId, note: "POS sale", location_id: loc }, actor.userId);
+        line.stock_consumed += qty;
+        undo.push(() => adjustStock(dataId, p.id, { kind: "receive", qty, ref_kind: "pos_sale", ref_id: saleId, note: "POS sale rolled back", location_id: loc }, actor.userId));
+      };
+      try {
+        await take(line.qty);
+      } catch (err) {
+        if (!isInsufficientStock(err)) throw err;
+        if (register.settings.oversell === "block") throw new PosError(409, "insufficient_stock", `Only ${Math.max(0, err.available)} of "${p.name}" left at this location`, { product_id: p.id, available: Math.max(0, err.available) });
+        // Oversell allowed: take what the shelf has; the shortfall stays visible on the line (qty − stock_consumed).
+        const have = Math.min(line.qty, Math.max(0, Math.trunc(err.available)));
+        if (have > 0) await take(have).catch((e) => { if (!isInsufficientStock(e)) throw e; });
+      }
+    }
+
+    // 6. The unified order (channel 'pos', paid and fulfilled on the spot).
+    const total = settled.total_minor;
+    const order = await insertOrder(dataId, {
+      customer_name: contact?.full_name?.trim() || "Walk-in customer",
+      customer_email: contact?.email?.trim() || "",
+      customer_phone: contact?.phone ?? null,
+      shipping_address: null,
+      items: orderItems(totals),
+      subtotal_minor: totals.net_minor,
+      tax_minor: totals.tax_minor,
+      shipping_minor: 0,
+      total_minor: total,
+      currency: register.currency,
+      tax_breakdown: totals.breakdown,
+      contact_id: contact?.id ?? null,
+      cart_id: null,
+      consent_marketing: false,
+      notes: input.note ?? `Point of sale: ${register.name}`,
+    });
+    undo.push(() => query(`DELETE FROM orders WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [order.id, dataId]));
+    await query(`UPDATE orders SET channel = 'pos', status = 'fulfilled', paid_at = $3, fulfilled_at = $3, payment_ref = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [order.id, dataId, at, `pos:${saleId}`]);
+
+    // 7. Vouchers and loyalty points through the engagement libs (idempotent per order).
+    if (discount && (discount.vouchers.length > 0 || discount.points)) {
+      const eng = await import("@/lib/engagement/discounts");
+      undo.push(() => eng.rollbackDiscounts(dataId, { kind: "order", id: order.id }, contact?.id ?? null, discount.points?.points ?? 0));
+      await eng.commitDiscounts(dataId, discount, { kind: "order", id: order.id }, contact?.id ?? null);
+    }
+
+    // 8. Tenders.
+    const paymentRows: Array<{ id: string; p: SettledPayment; provider: string | null; ref: string | null }> = [];
+    for (const [i, p] of settled.payments.entries()) {
+      let provider: string | null = null;
+      let ref: string | null = null;
+      if (p.method === "card") {
+        // Simulated provider: no money moves; the reference lets a refund go back through the same provider.
+        provider = cardProvider;
+        ref = `simpos_${saleId.replace(/-/g, "").slice(0, 16)}_${i}`;
+      } else if (p.method === "external") {
+        provider = "external";
+        ref = p.reference;
+      } else if (p.method === "gift_card" || p.method === "store_credit") {
+        const g = giftTenders.find((x) => x.payment === p);
+        if (!g) throw new Error("Gift card tender lost");
+        const gc = await import("@/lib/engagement/giftcards");
+        const res = await gc.redeemGiftCard(dataId, g.cardId, p.amount_minor, { refKind: "pos_sale", refId: `${saleId}:${g.cardId}` });
+        undo.push(() => gc.refundToGiftCard(dataId, g.cardId, res.applied, { refKind: "pos_sale_rollback", refId: `${saleId}:${g.cardId}` }));
+        if (res.applied !== p.amount_minor) throw new PosError(409, "gift_card_balance", "The gift card balance changed. Check the balance and try again.");
+        provider = "gift_card";
+        ref = g.cardId;
+      }
+      paymentRows.push({ id: randomUUID(), p, provider, ref });
+    }
+    undo.push(() => query(`DELETE FROM pos_payments WHERE user_id = $1 AND sale_id = $2`, [dataId, saleId]));
+    for (const [i, r] of paymentRows.entries()) {
+      // One millisecond apart so tenders always list in the order they were taken.
+      const takenAt = new Date(Date.parse(at) + i).toISOString();
+      await query(
+        `INSERT INTO pos_payments (id, user_id, sale_id, session_id, method, amount_minor, tendered_minor, change_minor, provider, provider_ref, status, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'succeeded', $11)`,
+        [r.id, dataId, saleId, session.id, r.p.method, r.p.amount_minor, r.p.tendered_minor, r.p.change_minor, r.provider, r.ref, takenAt]
+      );
+    }
+
+    // 9. Finalise. The number is taken last so a failed sale does not leave a gap.
+    const number = await nextDocNumber(dataId, "pos_sale");
+    const discounts: SaleDiscounts = {
+      cart_discount: input.cart_discount ?? null,
+      vouchers: (discount?.vouchers ?? []).map((v) => ({ code: v.voucher.code_upper, amount_minor: v.discountMinor })),
+      points: discount?.points ? { points: discount.points.points, value_minor: discount.points.valueMinor } : null,
+      earned_points: 0,
+      approved_by: approvedBy,
+    };
+    const done = await withRetry(() =>
+      query<{ id: string }>(
+        `UPDATE pos_sales SET status = 'completed', number = $3, order_id = $4, contact_id = $5, staff_id = $6, items = $7, cart = NULL, discounts = $8, tax_breakdown = $9,
+                subtotal_minor = $10, discount_minor = $11, tax_minor = $12, tip_minor = $13, rounding_minor = $14, total_minor = $15, note = $16, completed_at = $17, updated_at = NOW()
+          WHERE id = $1 AND user_id = $2 AND status = 'processing' RETURNING id`,
+        [saleId, dataId, number, order.id, contact?.id ?? null, staff?.id ?? null, JSON.stringify(lines), JSON.stringify(discounts), JSON.stringify(totals.breakdown), totals.subtotal_minor, totals.discount_minor, totals.tax_minor, totals.tip_minor, settled.rounding_minor, total, input.note ?? null, at]
+      )
+    );
+    if (done.length === 0) throw new Error("Sale was changed while completing");
+
+    // 10. After the fact (never fails the sale): loyalty earn, events, audit.
+    let earned = 0;
+    if (contact && totals.net_minor > 0 && (await tableExists("loyalty_accounts"))) {
+      try {
+        const { earnPoints } = await import("@/lib/engagement/loyalty");
+        earned = (await earnPoints(dataId, contact.id, { amountMinor: totals.net_minor, refKind: "pos_sale", refId: saleId, note: `POS sale ${number}` }))?.points ?? 0;
+        if (earned > 0) await query(`UPDATE pos_sales SET discounts = $3 WHERE id = $1 AND user_id = $2`, [saleId, dataId, JSON.stringify({ ...discounts, earned_points: earned })]);
+      } catch (err) {
+        console.error("[pos] loyalty earn failed:", err);
+      }
+    }
+    const data = { number, order_number: order.number, order_id: order.id, sale_id: saleId, channel: "pos", register_id: register.id, session_id: session.id, staff_id: staff?.id ?? null, total_minor: total, tax_minor: totals.tax_minor, currency: register.currency, contact_id: contact?.id ?? null, customer_email: contact?.email ?? null, lines: lines.length };
+    void emitEvent(dataId, { type: "order.created", entity: "order", entityId: order.id, data: { ...data, number: order.number } });
+    void emitEvent(dataId, { type: "order.paid", entity: "order", entityId: order.id, data: { ...data, number: order.number, tenders: settled.payments.map((p) => ({ method: p.method, amount_minor: p.amount_minor })) } });
+    void emitEvent(dataId, { type: "order.fulfilled", entity: "order", entityId: order.id, data: { number: order.number, channel: "pos", customer_email: contact?.email ?? null, contact_id: contact?.id ?? null, actor: actor.userId } });
+    void emitEvent(dataId, { type: "pos.sale_completed", entity: "pos_sale", entityId: saleId, data: { ...data, discount_minor: totals.discount_minor, tip_minor: totals.tip_minor, earned_points: earned, tenders: settled.payments.map((p) => ({ method: p.method, amount_minor: p.amount_minor })) } });
+    void recordAudit({ dataId, userId: actor.userId }, { action: "pos.sale.completed", entity: "pos_sale", entityId: saleId, after: { number, total_minor: total, order_id: order.id, staff_id: staff?.id ?? null, approved_by: approvedBy } });
+  } catch (err) {
+    for (const u of undo.reverse()) await u().catch((e) => console.error("[pos] rollback step failed:", e));
+    if (parkedId) await query(`UPDATE pos_sales SET status = 'parked', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'processing'`, [saleId, dataId]).catch(() => undefined);
+    else await query(`DELETE FROM pos_sales WHERE id = $1 AND user_id = $2 AND status = 'processing'`, [saleId, dataId]).catch(() => undefined);
+    throw err;
+  }
+  const sale = await getSale(dataId, saleId);
+  if (!sale) throw new Error("Sale vanished after completion");
+  return { sale, duplicate: false };
+}
+
+/** The sale another request created for this uuid (lost race or replay). */
+async function replay(dataId: string, clientUuid: string): Promise<CompleteResult> {
+  const r = await queryOne<SaleRow>(`SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND client_uuid = $2`, [dataId, clientUuid]);
+  if (!r) throw new PosError(409, "not_parked", "This sale is no longer parked");
+  if (r.status === "processing" || r.status === "parked") throw new PosError(409, "in_progress", "This sale is still being completed. Try again in a moment.");
+  const sale = await getSale(dataId, r.id);
+  if (!sale) throw new Error("Sale vanished");
+  return { sale, duplicate: true };
+}
+
+/* ── void ────────────────────────────────────────────────────────────────── */
+
+async function returnTender(dataId: string, saleId: string, p: PaymentDTO, amount: number, currency: string, tag: string): Promise<string | null> {
+  if (amount <= 0) return null;
+  if ((p.method === "gift_card" || p.method === "store_credit") && p.provider_ref) {
+    const gc = await import("@/lib/engagement/giftcards");
+    return (await gc.refundToGiftCard(dataId, p.provider_ref, amount, { refKind: "pos_refund", refId: `${saleId}:${p.id}:${tag}` })).id;
+  }
+  if (p.method === "card" && p.provider_ref && p.provider === "simulated") {
+    return (await getProvider("simulated").refund({ providerRef: p.provider_ref, amountMinor: amount, currency, invoiceId: saleId, reason: "POS refund" })).refundRef;
+  }
+  // cash: out of the drawer. external: the cashier reverses it on the terminal; we only record it.
+  return null;
+}
+
+async function clawbackPoints(dataId: string, contactId: string | null, points: number, note: string, actorId: string | null): Promise<void> {
+  if (!contactId || points <= 0) return;
+  try {
+    const { adjustPoints } = await import("@/lib/engagement/loyalty");
+    await adjustPoints(dataId, contactId, -points, note, actorId ?? "pos");
+  } catch (err) {
+    console.error("[pos] loyalty clawback failed:", err);
+  }
+}
+
+/**
+ * Void a completed sale while its session is still open: stock goes back to
+ * the location it came from, every tender is reversed, vouchers and points
+ * are released and the order is cancelled. After the session closes a sale
+ * can only be refunded.
+ */
+export async function voidSale(dataId: string, actor: PosActor, id: string, input: z.infer<typeof VoidSaleSchema> = {}): Promise<SaleDTO> {
+  const sale = await getSale(dataId, id);
+  if (!sale) throw new PosError(404, "not_found", "Sale not found");
+  if (sale.status === "voided") return sale;
+  if (sale.status !== "completed") throw new PosError(409, "not_voidable", sale.status === "parked" ? "A parked sale is discarded, not voided" : "A refunded sale cannot be voided");
+  const session = sale.session_id ? await queryOne<{ status: string }>(`SELECT status FROM pos_sessions WHERE id = $1 AND user_id = $2`, [sale.session_id, dataId]) : null;
+  if (!session || session.status !== "open") throw new PosError(409, "session_closed", "The session for this sale is closed. Refund it instead.");
+  const register = await getRegister(dataId, sale.register_id);
+  const staff = await staffFromToken(dataId, input.staff_token);
+  let approvedBy: string | null = null;
+  if (sale.total_minor > (register?.settings.void_approval_minor ?? 0)) {
+    try {
+      approvedBy = (await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, input.approval)).by;
+    } catch (err) {
+      approvalError(err, ["void_over_threshold"]);
+    }
+  }
+  const claimed = await withRetry(() => query<{ id: string }>(`UPDATE pos_sales SET status = 'voided', voided_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'completed' AND refunded_minor = 0 RETURNING id`, [id, dataId]));
+  if (claimed.length === 0) throw new PosError(409, "conflict", "This sale changed. Reload and try again.");
+
+  for (const line of sale.items) {
+    if (!line.product_id || line.stock_consumed <= 0) continue;
+    await adjustStock(dataId, line.product_id, { kind: "receive", qty: line.stock_consumed, ref_kind: "pos_sale", ref_id: id, note: `POS sale ${sale.number ?? ""} voided`, location_id: line.location_id }, actor.userId).catch((err) => console.error(`[pos] void restock failed for ${id}:`, err));
+  }
+  for (const p of sale.payments) {
+    await returnTender(dataId, id, p, p.amount_minor - p.refunded_minor, sale.currency, "void").catch((err) => console.error(`[pos] void tender reversal failed for ${id}:`, err));
+  }
+  await query(`UPDATE pos_payments SET status = 'voided' WHERE user_id = $1 AND sale_id = $2`, [dataId, id]);
+  if (sale.order_id) {
+    await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, sale.order_id as string, sale.contact_id)).catch(() => undefined);
+    await query(`UPDATE orders SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [sale.order_id, dataId]);
+    void emitEvent(dataId, { type: "order.cancelled", entity: "order", entityId: sale.order_id, data: { channel: "pos", sale_id: id, previous_status: "fulfilled", refunded_minor: sale.total_minor, reason: input.reason ?? "POS sale voided", contact_id: sale.contact_id } });
+  }
+  await clawbackPoints(dataId, sale.contact_id, sale.discounts?.earned_points ?? 0, `POS sale ${sale.number ?? ""} voided`, actor.userId);
+  void recordAudit({ dataId, userId: actor.userId }, { action: "pos.sale.voided", entity: "pos_sale", entityId: id, after: { number: sale.number, total_minor: sale.total_minor, reason: input.reason ?? null, approved_by: approvedBy, staff_id: staff?.id ?? null } });
+  const fresh = await getSale(dataId, id);
+  if (!fresh) throw new Error("Sale vanished after void");
+  return fresh;
+}
+
+/* ── refund ──────────────────────────────────────────────────────────────── */
+
+export interface RefundResult {
+  sale: SaleDTO;
+  refund: RefundDTO;
+}
+
+/**
+ * Refund all or some lines. Money goes back to the original tenders (non-cash
+ * first, cash last, which comes out of the open drawer on this register);
+ * `restock` puts the units back at the location they were sold from.
+ */
+export async function refundSale(dataId: string, actor: PosActor, id: string, input: z.infer<typeof RefundSaleSchema> = {}): Promise<RefundResult> {
+  const sale = await getSale(dataId, id);
+  if (!sale) throw new PosError(404, "not_found", "Sale not found");
+  if (sale.status !== "completed" && sale.status !== "partially_refunded") throw new PosError(409, "not_refundable", `This sale is ${sale.status.replace("_", " ")} and cannot be refunded`);
+  const refundedQty = sale.items.map((l) => l.refunded_qty);
+  const requests = input.lines ?? sale.items.map((l, i) => ({ line: i, qty: l.qty - l.refunded_qty })).filter((r) => r.qty > 0);
+  if (requests.length === 0) throw new PosError(409, "not_refundable", "Nothing is left to refund on this sale");
+  let parts;
+  try {
+    parts = refundAmounts(sale.items, requests, refundedQty);
+  } catch (err) {
+    throw new PosError(400, "invalid_refund", err instanceof Error ? err.message : "Invalid refund");
+  }
+  const items = sale.items.map((l) => ({ ...l }));
+  for (const p of parts) items[p.line].refunded_qty += p.qty;
+  const full = items.every((l) => l.refunded_qty >= l.qty);
+  // A full refund also returns the tip and any cash rounding, so the sale nets to exactly zero.
+  const amount = full ? sale.total_minor - sale.refunded_minor : Math.min(parts.reduce((s, p) => s + p.amount_minor, 0), sale.total_minor - sale.refunded_minor);
+  const tax = parts.reduce((s, p) => s + p.tax_minor, 0);
+  if (amount < 0) throw new PosError(409, "not_refundable", "Nothing is left to refund on this sale");
+
+  const register = await getRegister(dataId, sale.register_id);
+  const staff = await staffFromToken(dataId, input.staff_token);
+  let approvedBy: string | null = null;
+  if (amount > (register?.settings.void_approval_minor ?? 0)) {
+    try {
+      approvedBy = (await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, input.approval)).by;
+    } catch (err) {
+      approvalError(err, ["refund_over_threshold"]);
+    }
+  }
+  let plan;
+  try {
+    plan = allocateRefund(amount, sale.payments);
+  } catch (err) {
+    throw new PosError(409, "not_refundable", err instanceof Error ? err.message : "Refund is more than was paid");
+  }
+  const cash = plan.filter((t) => t.method === "cash").reduce((s, t) => s + t.amount_minor, 0);
+  const session = await currentSession(dataId, sale.register_id);
+  if (cash > 0 && !session) throw new PosError(409, "no_session", "Open a session on this register to refund cash from the drawer");
+
+  // Claim: the refunded total only moves from the value we read, so two refunds can never both win.
+  const status: SaleStatus = full ? "refunded" : "partially_refunded";
+  const claimed = await withRetry(() =>
+    query<{ id: string }>(
+      `UPDATE pos_sales SET refunded_minor = refunded_minor + $3, items = $4, status = $5, updated_at = NOW()
+        WHERE id = $1 AND user_id = $2 AND refunded_minor = $6 AND status = ANY($7) RETURNING id`,
+      [id, dataId, amount, JSON.stringify(items), status, sale.refunded_minor, ["completed", "partially_refunded"]]
+    )
+  );
+  if (claimed.length === 0) throw new PosError(409, "conflict", "This sale changed. Reload and try again.");
+
+  const refundId = randomUUID();
+  const tenders: RefundDTO["tenders"] = [];
+  for (const t of plan) {
+    const p = sale.payments.find((x) => x.id === t.payment_id);
+    if (!p) continue;
+    let ref: string | null = null;
+    try {
+      ref = await returnTender(dataId, id, p, t.amount_minor, sale.currency, refundId);
+    } catch (err) {
+      console.error(`[pos] refund tender failed for ${id}:`, err);
+    }
+    await query(
+      `UPDATE pos_payments SET refunded_minor = refunded_minor + $3, status = CASE WHEN refunded_minor + $3 >= amount_minor THEN 'refunded' ELSE 'partially_refunded' END WHERE id = $1 AND user_id = $2`,
+      [p.id, dataId, t.amount_minor]
+    );
+    tenders.push({ payment_id: p.id, method: p.method, amount_minor: t.amount_minor, ref });
+  }
+
+  const refundItems: RefundDTO["items"] = [];
+  for (const part of parts) {
+    const line = sale.items[part.line];
+    let restocked = 0;
+    if (input.restock && line.product_id) {
+      // Only units that actually left stock can come back (an allowed oversell consumed fewer than were sold).
+      const alreadyBack = Math.min(line.refunded_qty, line.stock_consumed);
+      const qty = Math.max(0, Math.min(part.qty, line.stock_consumed - alreadyBack));
+      if (qty > 0) {
+        try {
+          await adjustStock(dataId, line.product_id, { kind: "receive", qty, ref_kind: "pos_refund", ref_id: refundId, note: `POS refund ${sale.number ?? ""}`, location_id: line.location_id }, actor.userId);
+          restocked = qty;
+        } catch (err) {
+          console.error(`[pos] refund restock failed for ${id}:`, err);
+        }
+      }
+    }
+    refundItems.push({ line: part.line, qty: part.qty, amount_minor: part.amount_minor, restocked });
+  }
+
+  await query(
+    `INSERT INTO pos_refunds (id, user_id, sale_id, session_id, items, tenders, amount_minor, tax_minor, cash_minor, restock, reason, staff_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [refundId, dataId, id, session?.id ?? null, JSON.stringify(refundItems), JSON.stringify(tenders), amount, tax, cash, input.restock === true, input.reason ?? null, staff?.id ?? null, actor.userId]
+  );
+
+  const earned = sale.discounts?.earned_points ?? 0;
+  if (earned > 0 && sale.total_minor > 0) await clawbackPoints(dataId, sale.contact_id, full ? Math.max(0, earned - Math.floor((earned * sale.refunded_minor) / sale.total_minor)) : Math.floor((earned * amount) / sale.total_minor), `POS refund ${sale.number ?? ""}`, actor.userId);
+  if (full && sale.order_id) {
+    await query(`UPDATE orders SET status = 'refunded', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [sale.order_id, dataId]);
+    void emitEvent(dataId, { type: "order.cancelled", entity: "order", entityId: sale.order_id, data: { channel: "pos", sale_id: id, previous_status: "fulfilled", refunded_minor: sale.refunded_minor + amount, reason: input.reason ?? "POS refund", contact_id: sale.contact_id } });
+  }
+  void recordAudit({ dataId, userId: actor.userId }, { action: "pos.sale.refunded", entity: "pos_sale", entityId: id, after: { number: sale.number, refund_id: refundId, amount_minor: amount, cash_minor: cash, restock: input.restock === true, reason: input.reason ?? null, approved_by: approvedBy, staff_id: staff?.id ?? null } });
+
+  const fresh = await getSale(dataId, id);
+  const refund = fresh?.refunds.find((r) => r.id === refundId);
+  if (!fresh || !refund) throw new Error("Refund vanished after insert");
+  return { sale: fresh, refund };
+}

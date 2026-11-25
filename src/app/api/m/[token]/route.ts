@@ -45,18 +45,23 @@ const ActionBody = z.discriminatedUnion("action", [
       note: z.string().max(2000).nullable().optional(),
     })
     .strict(),
+  z.object({ action: z.literal("job_status"), jobId: z.string().min(1).max(64), status: z.enum(["en_route", "on_site", "completed"]), note: z.string().max(2000).nullable().optional() }).strict(),
+  z.object({ action: z.literal("job_checklist"), jobId: z.string().min(1).max(64), itemId: z.string().min(1).max(100), done: z.boolean().optional(), notes: z.string().max(2000).nullable().optional() }).strict(),
+  z.object({ action: z.literal("job_parts"), jobId: z.string().min(1).max(64), parts: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(0).max(10_000) }).strict()).max(100) }).strict(),
+  z.object({ action: z.literal("job_signature"), jobId: z.string().min(1).max(64), name: z.string().trim().min(1).max(200), svg_path: z.string().max(20_000).nullable().optional(), typed_confirm: z.boolean().optional() }).strict(),
 ]);
 
-/** POST /api/m/[token] — {action: complete_task|add_note|clock_in|clock_out|request_leave} */
+/** POST /api/m/[token] — {action: complete_task|add_note|clock_in|clock_out|request_leave|job_status|job_checklist|job_parts|job_signature} */
 export async function POST(req: NextRequest, ctx: Ctx) {
   if (!(await rateLimitAsync(`crew:${ip(req)}`, 120, 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   const { token } = await ctx.params;
   const t = await resolveCrewToken(token).catch(() => null);
   if (!t) return NextResponse.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
-  const parsed = await parseBody(req, ActionBody, 8_192);
+  const parsed = await parseBody(req, ActionBody, 32_768);
   if (!parsed.ok) return parsed.res;
   try {
-    const result = await runCrewAction(t, parsed.data);
+    const action = parsed.data.action === "job_signature" ? { ...parsed.data, ip: ip(req) } : parsed.data;
+    const result = await runCrewAction(t, action);
     return NextResponse.json({ ok: true, ...result }, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof CrewActionError) return NextResponse.json({ error: err.message }, { status: err.status });

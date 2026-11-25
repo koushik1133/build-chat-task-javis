@@ -4,7 +4,8 @@ import { emitEvent } from "@/lib/events/bus";
 import { createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
 import { getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
 import { logger } from "@/lib/log/logger";
-import { formatMoney } from "@/lib/money/items";
+import { emailDate, emailMoney } from "@/lib/money/email-locale";
+import { emailText } from "@/lib/i18n/email";
 import { expireSubscription, recordFailure } from "./dunning";
 import { contactEmail, notifyMember, payUrlFor } from "./notify";
 import { getPlanRowById as getPlanById, type PlanRow as PlanRowLite } from "./plans";
@@ -153,8 +154,12 @@ async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, ch
   await notifyMember(dataId, sub.contact_id, {
     kind: "membership_invoice",
     subscriptionId: sub.id,
-    subject: `Your ${plan.name} membership payment is due`,
-    body: `Your payment of ${formatMoney(outstanding, inv.currency)} for ${plan.name} is due.${url ? `\n\nPay online: ${url}` : ""}\n\nTo pay automatically next time, add a payment method in your customer portal.`,
+    template: "membershipInvoice",
+    vars: (t) => ({
+      plan: plan.name,
+      amount: emailMoney(t, outstanding, inv.currency),
+      payLine: url ? emailText("email.membershipInvoice.payLine", t.locale, { url }) : "",
+    }),
     extra: { pay_url: url },
   });
   await query(`UPDATE subscription_charges SET attempt = $2 WHERE id = $1`, [charge.id, attempt]);
@@ -223,7 +228,7 @@ async function processClaimed(sub: SubRow, now: Date, tally: Tally): Promise<voi
     if (done.length > 0) {
       tally.cancelled++;
       await emitEvent(dataId, { type: "membership.cancelled", entity: "subscription", entityId: sub.id, data: { contact_id: sub.contact_id, reason: "period_end", by: "customer" } });
-      await notifyMember(dataId, sub.contact_id, { kind: "membership_cancelled", subscriptionId: sub.id, subject: "Your membership has ended", body: `Your ${plan.name} membership has ended as requested. Thank you for being a member.` });
+      await notifyMember(dataId, sub.contact_id, { kind: "membership_cancelled", subscriptionId: sub.id, template: "membershipCancelled", vars: () => ({ plan: plan.name }) });
     }
     return;
   }
@@ -358,8 +363,12 @@ export async function onInvoicePaid(dataId: string, invoiceId: string): Promise<
     await notifyMember(dataId, sub.contact_id, {
       kind: "membership_welcome",
       subscriptionId: sub.id,
-      subject: `Welcome to ${plan?.name ?? "your membership"}`,
-      body: `Your payment was received and your ${plan?.name ?? ""} membership is active.${sub.current_period_end ? ` Your next payment is due ${toDate(sub.current_period_end).toDateString()}.` : ""}`,
+      template: "membershipWelcome",
+      vars: (t) => ({
+        title: plan?.name ?? emailText("email.membershipWelcome.planFallback", t.locale),
+        plan: plan?.name ?? "",
+        nextLine: sub.current_period_end ? emailText("email.membershipWelcome.nextLine", t.locale, { date: emailDate(t, toDate(sub.current_period_end)) }) : "",
+      }),
     });
   } else {
     await emitEvent(dataId, {
@@ -404,8 +413,15 @@ export async function sweepExpiring(limit = 100, now: Date = new Date()): Promis
     await notifyMember(t.user_id, t.contact_id, {
       kind: "membership_trial_ending",
       subscriptionId: t.id,
-      subject: `Your ${plan?.name ?? "membership"} trial ends soon`,
-      body: `Your free trial ends on ${endsAt.toDateString()}. ${plan ? `After that you will be charged ${formatMoney(Number(plan.amount_minor) * Number(t.quantity), plan.currency)}.` : ""}${t.payment_ref ? "" : " Add a payment method in your customer portal to continue without interruption."} You can cancel any time before then.`,
+      template: "membershipTrialEnding",
+      vars: (r) => ({
+        plan: plan?.name ?? emailText("email.membershipTrialEnding.planFallback", r.locale),
+        date: emailDate(r, endsAt),
+        chargeLine: plan
+          ? emailText("email.membershipTrialEnding.chargeLine", r.locale, { amount: emailMoney(r, Number(plan.amount_minor) * Number(t.quantity), plan.currency) })
+          : "",
+        addMethodLine: t.payment_ref ? "" : emailText("email.membershipTrialEnding.addMethodLine", r.locale),
+      }),
     });
   }
 

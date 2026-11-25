@@ -6,6 +6,8 @@ import { createTicket } from "@/lib/helpdesk/tickets";
 import { getBranding } from "@/lib/branding";
 import { signOpaque, trackingOrigin, unsubscribeContactUrl, unsubscribeOneClickUrl, verifySignedPayload } from "@/lib/marketing/tracking";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { emailText, renderEmail, renderSms } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { canSendMarketing, isTombstoned } from "@/lib/privacy/consent";
 import { tableExists } from "@/lib/table-exists";
 import {
@@ -123,11 +125,11 @@ export async function scheduleSurveyRequest(dataId: string, survey: SurveyDTO, e
   return { id, created: true };
 }
 
-async function orgName(dataId: string): Promise<string> {
+async function orgName(dataId: string, fallback = "us"): Promise<string> {
   const b = await getBranding(dataId).catch(() => null);
   if (b?.configured && b.brand_name) return b.brand_name;
   const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1`, [dataId]).catch(() => null);
-  return org?.name ?? b?.brand_name ?? "us";
+  return org?.name ?? b?.brand_name ?? fallback;
 }
 
 async function emailOptedOut(dataId: string, contact: { id: string; email: string | null }): Promise<boolean> {
@@ -156,23 +158,25 @@ async function dispatchRequest(r: RequestRow): Promise<"sent" | "skipped"> {
   const claimed = await query<{ id: string }>(`UPDATE survey_requests SET status = 'sent', sent_at = NOW() WHERE id = $1 AND status = 'queued' RETURNING id`, [r.id]);
   if (claimed.length === 0) return "skipped";
   const url = surveyUrl(r.id);
-  const name = await orgName(r.user_id);
-  const first = contact.full_name.split(/\s+/)[0] || "there";
+  const { locale } = await getRecipientI18n(r.user_id, { contactId: contact.id });
+  const name = await orgName(r.user_id, emailText("email.surveyInvite.fallbackOrg", locale));
+  const first = contact.full_name.split(/\s+/)[0] || emailText("email.surveyInvite.fallbackName", locale);
   let ok = false;
   if (survey.channel === "email" && contact.email && !(await emailOptedOut(r.user_id, contact))) {
     const unsub = unsubscribeContactUrl(r.user_id, contact.id, "email");
+    const msg = renderEmail("surveyInvite", locale, { org: name, first, url, unsub });
     const id = await enqueueNotification(r.user_id, {
       channel: "email",
       recipient: contact.email,
-      subject: `How did we do? ${name}`,
-      body: `Hi ${first},\n\nThanks for choosing ${name}. It takes under a minute to tell us how we did:\n\n${url}\n\nIf you would rather not receive requests like this, unsubscribe: ${unsub}`,
-      data: { kind: "survey_request", category: "customers", survey_id: survey.id, request_id: r.id, contact_id: contact.id, headers: { "List-Unsubscribe": `<${unsubscribeOneClickUrl(unsub)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } },
+      subject: msg.subject,
+      body: msg.body,
+      data: { kind: "survey_request", category: "customers", survey_id: survey.id, request_id: r.id, contact_id: contact.id, locale, headers: { "List-Unsubscribe": `<${unsubscribeOneClickUrl(unsub)}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" } },
     });
     ok = !id.startsWith("skipped:");
   } else if (survey.channel === "sms" && contact.phone) {
     const d = await canSendMarketing(r.user_id, contact.id, "sms");
     if (d.allowed) {
-      const id = await enqueueNotification(r.user_id, { channel: "sms", recipient: contact.phone, body: `${name}: how did we do? ${url} Reply STOP to opt out.`, data: { kind: "survey_request", category: "marketing", survey_id: survey.id, request_id: r.id, contact_id: contact.id } });
+      const id = await enqueueNotification(r.user_id, { channel: "sms", recipient: contact.phone, body: renderSms("surveyInvite", locale, { org: name, url }), data: { kind: "survey_request", category: "marketing", survey_id: survey.id, request_id: r.id, contact_id: contact.id, locale } });
       ok = !id.startsWith("skipped:");
     }
   }

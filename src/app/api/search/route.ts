@@ -56,6 +56,9 @@ const GROUP_KEYS: Record<SearchKind, MessageKey> = {
   voucher: "search.group.vouchers",
   gift_card: "search.group.giftCards",
   survey: "search.group.surveys",
+  production_order: "search.group.productionOrders",
+  bom: "search.group.boms",
+  asset: "search.group.assets",
 };
 
 function searchPages(scope: Scope, q: string, t: ReturnType<typeof makeT>): SearchItem[] {

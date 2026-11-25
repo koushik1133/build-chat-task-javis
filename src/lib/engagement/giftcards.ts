@@ -3,7 +3,8 @@ import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { rateLimitAsync } from "@/lib/request-limits";
-import { formatMoney } from "@/lib/money/items";
+import { emailMoney, recipientI18n } from "@/lib/money/email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { GIFT_CFG, InsufficientBalanceError, postDelta, type PostResult } from "./ledger";
 import { formatGiftCode, isWellFormedGiftCode, normalizeGiftCode } from "./pure";
 
@@ -96,12 +97,18 @@ export async function issueGiftCard(dataId: string, input: IssueInput): Promise<
   const card = toGiftCardDTO(row);
   void emitEvent(dataId, { type: "gift_card.issued", entity: "gift_card", entityId: id, data: { amount_minor: input.amountMinor, currency: card.currency, issued_via: input.issuedVia } });
   if (input.sendEmail !== false && card.recipient_email) {
+    const i18n = await recipientI18n(dataId, { email: card.recipient_email });
+    const mail = renderEmail("giftCard", i18n.locale, {
+      amount: emailMoney(i18n, card.initial_minor, card.currency),
+      messageLine: card.message ? emailText("email.giftCard.messageLine", i18n.locale, { message: card.message }) : "",
+      code,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: card.recipient_email,
-      subject: `Your gift card (${formatMoney(card.initial_minor, card.currency)})`,
-      body: `You have received a gift card worth ${formatMoney(card.initial_minor, card.currency)}.\n\n${card.message ? `"${card.message}"\n\n` : ""}Your code: ${code}\n\nEnter it at checkout to use your balance. Keep this email safe: the code cannot be shown again.`,
-      data: { kind: "gift_card", category: "orders", gift_card_id: id },
+      subject: mail.subject,
+      body: mail.body,
+      data: { kind: "gift_card", category: "orders", gift_card_id: id, locale: i18n.locale },
     }).catch((e) => console.error("[giftcards] email failed:", e));
   }
   return { card, code };

@@ -4,22 +4,27 @@ import { notFound } from "next/navigation";
 import { BookOpen, Search } from "lucide-react";
 import { getHelpCenterOrg, listPublicArticles, type PublicArticle } from "@/lib/kb/articles";
 import { searchArticles } from "@/lib/kb/search";
+import { getPublicT } from "@/lib/i18n/public-server";
+import { PublicI18n } from "@/components/i18n/public-i18n";
 
 // Rendering mode: dynamic (search params + per-org data).
 export const dynamic = "force-dynamic";
 
-type Props = { params: Promise<{ org: string }>; searchParams: Promise<{ q?: string; category?: string }> };
+type Props = { params: Promise<{ org: string }>; searchParams: Promise<{ q?: string; category?: string; lang?: string }> };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { org: slug } = await params;
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  const [{ org: slug }, sp] = await Promise.all([params, searchParams]);
   const org = await getHelpCenterOrg(slug).catch(() => null);
-  return { title: org ? `${org.name} · Help center` : "Help center" };
+  const { t } = await getPublicT({ lang: sp.lang, dataId: org?.dataId });
+  return { title: org ? t("public.help.metaTitle", { org: org.name }) : t("public.help.title") };
 }
 
 export default async function HelpCenterPage({ params, searchParams }: Props) {
   const [{ org: slug }, sp] = await Promise.all([params, searchParams]);
   const org = await getHelpCenterOrg(slug);
   if (!org) notFound();
+  const i18n = await getPublicT({ lang: sp.lang, dataId: org.dataId });
+  const { t, tn, fmt } = i18n;
 
   const q = (sp.q ?? "").trim().slice(0, 200);
   const category = (sp.category ?? "").trim().slice(0, 100) || null;
@@ -41,15 +46,16 @@ export default async function HelpCenterPage({ params, searchParams }: Props) {
   const catName = category ? categories.find((c) => c.slug === category)?.name ?? category : null;
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
+    <PublicI18n i18n={i18n} className="mx-auto max-w-4xl px-4 py-10 sm:py-14">
       <header className="mb-8 text-center">
         <p className="text-xs uppercase tracking-wide text-muted-foreground">{org.name}</p>
-        <h1 className="mt-1 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">How can we help?</h1>
+        <h1 className="mt-1 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">{t("public.help.heading")}</h1>
         <form action={`/help/${org.slug}`} method="get" role="search" className="mx-auto mt-5 flex max-w-xl gap-2">
           {category && <input type="hidden" name="category" value={category} />}
-          <label htmlFor="help-q" className="sr-only">Search articles</label>
+          {sp.lang && <input type="hidden" name="lang" value={sp.lang} />}
+          <label htmlFor="help-q" className="sr-only">{t("public.help.searchLabel")}</label>
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Search className="pointer-events-none absolute start-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
             <input
               id="help-q"
               name="q"
@@ -58,24 +64,24 @@ export default async function HelpCenterPage({ params, searchParams }: Props) {
               spellCheck={false}
               enterKeyHint="search"
               defaultValue={q}
-              placeholder="Search articles"
-              className="h-11 w-full rounded-md border border-border bg-card pl-9 pr-3 text-base placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10 sm:text-sm [&::-webkit-search-cancel-button]:appearance-none"
+              placeholder={t("public.help.searchPlaceholder")}
+              className="h-11 w-full rounded-md border border-border bg-card pe-3 ps-9 text-base placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10 sm:text-sm [&::-webkit-search-cancel-button]:appearance-none"
             />
           </div>
           <button type="submit" className="h-11 shrink-0 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-10">
-            Search
+            {t("public.help.searchButton")}
           </button>
         </form>
       </header>
 
       {categories.length > 0 && (
-        <nav aria-label="Categories" className="mb-6 flex flex-wrap justify-center gap-2">
+        <nav aria-label={t("public.help.categoriesLabel")} className="mb-6 flex flex-wrap justify-center gap-2">
           <Link
             href={`/help/${org.slug}${q ? `?q=${encodeURIComponent(q)}` : ""}`}
             aria-current={!category ? "page" : undefined}
             className={chip(!category)}
           >
-            All
+            {t("public.help.allCategories")}
           </Link>
           {categories.map((c) => (
             <Link
@@ -84,7 +90,7 @@ export default async function HelpCenterPage({ params, searchParams }: Props) {
               aria-current={category === c.slug ? "page" : undefined}
               className={chip(category === c.slug)}
             >
-              {c.name} <span className="text-muted-foreground">({c.count})</span>
+              {c.name} <span className="text-muted-foreground">{t("public.help.categoryCount", { count: fmt.number(c.count) })}</span>
             </Link>
           ))}
         </nav>
@@ -92,18 +98,18 @@ export default async function HelpCenterPage({ params, searchParams }: Props) {
 
       {failed ? (
         <div role="alert" className="rounded-xl border border-red-500/30 bg-red-500/5 p-8 text-center text-sm text-red-700 dark:text-red-300">
-          We could not load articles right now. Please try again in a moment.
+          {t("public.help.loadFailed")}
         </div>
       ) : articles.length === 0 ? (
         <div className="rounded-xl border border-dashed border-border p-12 text-center">
           <BookOpen className="mx-auto mb-3 h-8 w-8 text-muted-foreground" aria-hidden="true" />
-          <p className="text-sm font-medium">{q ? `No articles match “${q}”` : catName ? `Nothing in ${catName} yet` : "No articles yet"}</p>
-          <p className="mt-1 text-xs text-muted-foreground">{q || catName ? "Try different words or browse everything." : "Check back soon."}</p>
-          {(q || catName) && <Link href={`/help/${org.slug}`} className="mt-4 inline-flex min-h-11 items-center rounded text-xs text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Browse all articles</Link>}
+          <p className="text-sm font-medium">{q ? t("public.help.noMatches", { query: q }) : catName ? t("public.help.emptyCategory", { category: catName }) : t("public.help.empty")}</p>
+          <p className="mt-1 text-xs text-muted-foreground">{q || catName ? t("public.help.tryDifferent") : t("public.help.checkBack")}</p>
+          {(q || catName) && <Link href={`/help/${org.slug}`} className="mt-4 inline-flex min-h-11 items-center rounded text-xs text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t("public.help.browseAll")}</Link>}
         </div>
       ) : (
         <>
-          {q && <p className="mb-3 text-xs text-muted-foreground">{articles.length} result{articles.length === 1 ? "" : "s"} for “{q}”</p>}
+          {q && <p className="mb-3 text-xs text-muted-foreground">{tn("public.help.results", articles.length, { count: fmt.number(articles.length), query: q })}</p>}
           <ul className="divide-y divide-border rounded-xl border border-border bg-card">
             {articles.map((a) => (
               <li key={a.id}>
@@ -118,8 +124,8 @@ export default async function HelpCenterPage({ params, searchParams }: Props) {
         </>
       )}
 
-      <footer className="mt-12 text-center text-[11px] text-muted-foreground">{org.name} help center</footer>
-    </div>
+      <footer className="mt-12 text-center text-[11px] text-muted-foreground">{t("public.help.orgHelpCenter", { org: org.name })}</footer>
+    </PublicI18n>
   );
 }
 

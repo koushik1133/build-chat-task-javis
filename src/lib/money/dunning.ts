@@ -3,8 +3,9 @@ import { tableExists } from "@/lib/table-exists";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { emitEvent } from "@/lib/events/bus";
 import { issueShareToken } from "@/lib/share-tokens";
-import { formatMoney } from "./items";
 import { businessName } from "./quotes";
+import { emailDate, emailGreeting, emailMoney, recipientI18n } from "./email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { getBillingSettings, DEFAULT_DUNNING_SCHEDULE } from "./settings";
 
 /**
@@ -89,6 +90,7 @@ interface Candidate {
   paid_minor: string;
   currency: string;
   reminder_count: number | string | null;
+  contact_id?: string | null;
   contact_email: string | null;
   contact_name: string | null;
   opt_out: boolean | null;
@@ -99,7 +101,7 @@ export async function sendReminders(limit = 100, now = new Date()): Promise<Remi
   const out: ReminderResult = { scanned: 0, sent: 0, skipped_opt_out: 0 };
   const hasOptOut = await tableExists("crm_contacts");
   const rows = await query<Candidate>(
-    `SELECT i.id, i.user_id, i.number, i.due_at, i.total_minor, i.paid_minor, i.currency, i.reminder_count,
+    `SELECT i.id, i.user_id, i.number, i.due_at, i.total_minor, i.paid_minor, i.currency, i.reminder_count, i.contact_id,
             c.email AS contact_email, c.full_name AS contact_name${hasOptOut ? ", c.invoice_reminders_opt_out AS opt_out" : ", NULL::boolean AS opt_out"}
        FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id
       WHERE i.status IN ('sent', 'partially_paid', 'overdue') AND i.due_at IS NOT NULL
@@ -151,17 +153,28 @@ export async function sendReminders(limit = 100, now = new Date()): Promise<Remi
     const dueDate = new Date(r.due_at);
     const late = now.getTime() > dueDate.getTime();
     const days = Math.round(Math.abs(now.getTime() - dueDate.getTime()) / DAY_MS);
-    const when = late ? (days === 0 ? "is due today" : `was due ${days} day${days === 1 ? "" : "s"} ago`) : `is due in ${days} day${days === 1 ? "" : "s"}`;
+    const i18n = await recipientI18n(r.user_id, r.contact_id ? { contactId: r.contact_id } : { email: to });
+    const when = late
+      ? days === 0
+        ? emailText("email.paymentReminder.dueToday", i18n.locale)
+        : i18n.tn("email.paymentReminder.dueAgo", days)
+      : i18n.tn("email.paymentReminder.dueIn", days);
+    const mail = renderEmail("paymentReminder", i18n.locale, {
+      greeting: emailGreeting(i18n.locale, r.contact_name),
+      number: r.number,
+      amount: emailMoney(i18n, outstanding, r.currency),
+      when,
+      date: emailDate(i18n, dueDate),
+      url: link.url,
+      from,
+    });
+    const subject = late && days > 0 ? emailText("email.paymentReminder.subjectOverdue", i18n.locale, { number: r.number, from }) : mail.subject;
     await enqueueNotification(r.user_id, {
       channel: "email",
       recipient: to,
-      subject: `${late && days > 0 ? "Overdue: " : "Reminder: "}invoice ${r.number} from ${from}`,
-      body:
-        `Hello${r.contact_name ? ` ${r.contact_name}` : ""},\n\n` +
-        `Invoice ${r.number} for ${formatMoney(outstanding, r.currency)} ${when} (${dueDate.toDateString()}).\n\n` +
-        `View and pay it here: ${link.url}\n\n` +
-        `If you have already paid, thank you — please ignore this message.\n\n${from}`,
-      data: { kind: "invoice_reminder", invoice_id: r.id, number: r.number, step, url: link.url },
+      subject,
+      body: mail.body,
+      data: { kind: "invoice_reminder", invoice_id: r.id, number: r.number, step, url: link.url, locale: i18n.locale },
     });
     out.sent++;
     await emitEvent(r.user_id, {

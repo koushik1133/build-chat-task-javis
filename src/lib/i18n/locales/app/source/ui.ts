@@ -1,0 +1,20 @@
+/** English source strings — `app` catalog, `ui` fragment: the shared UI kit (src/components/ui). Also available on public pages via the client English fallback. */
+export const ui = {
+  "ui.dismiss": "Dismiss",
+  "ui.close": "Close",
+  "ui.tryAgain": "Try again",
+  "ui.loading": "Loading…",
+  "ui.loadMore": "Load more",
+  "ui.showing": "Showing {count} {noun}",
+  "ui.moreAvailable": " · more available",
+  "ui.endOfList": " · end of list",
+  "ui.couldNotLoad": "Could not load.",
+  "ui.couldNotLoadMore": "Could not load more.",
+  "ui.clearSearch": "Clear search",
+  "ui.confirm": "Confirm",
+  "ui.cancel": "Cancel",
+  "ui.scrollHint": "Scroll sideways to see all columns.",
+  "ui.pagination.previous": "Previous",
+  "ui.pagination.next": "Next",
+  "ui.pagination.page": "Page {page} of {pages}",
+} as const;

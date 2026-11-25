@@ -8,6 +8,8 @@ import { computeTotals as computeTaxTotals, rateLabel, type TaxBreakdownRow, typ
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
+import { buildItemsTableView, docStatusLabel, type ItemsTableView } from "@/lib/billing/doc-view";
+import { useDocI18n } from "./public-doc";
 
 export interface LineItem {
   description: string;
@@ -27,56 +29,60 @@ export interface TaxRateOption extends TaxRateLike {
   active: boolean;
 }
 
+/** Status chip for quotes/invoices; the label is localized (public catalog, English inside the app). */
 export function StatusPill({ status }: { status: string }) {
+  const { t } = useDocI18n();
   return (
-    <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium capitalize", STATUS_TONE[status] ?? "bg-secondary")}>
-      {status.replace(/_/g, " ")}
+    <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium", STATUS_TONE[status] ?? "bg-secondary")}>
+      {docStatusLabel(status, t)}
     </span>
   );
 }
 
-export function ItemsTable({ items, currency, totals, breakdown }: {
-  items: LineItem[];
-  currency: string;
-  totals: { subtotal_minor: number; tax_minor: number; total_minor: number };
+/** Read-only line items + totals. Pass `view` (from `buildItemsTableView`) or the raw items to build it here. */
+export function ItemsTable({ items, currency, totals, breakdown, view }: {
+  items?: LineItem[];
+  currency?: string;
+  totals?: { subtotal_minor: number; tax_minor: number; total_minor: number };
   breakdown?: TaxBreakdownRow[];
+  view?: ItemsTableView;
 }) {
+  const i18n = useDocI18n();
+  const v = view ?? buildItemsTableView(items ?? [], currency ?? "USD", totals ?? { subtotal_minor: 0, tax_minor: 0, total_minor: 0 }, i18n, breakdown);
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
-        <thead className="bg-secondary/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+        <caption className="sr-only">{v.caption}</caption>
+        <thead className="bg-secondary/40 text-start text-xs uppercase tracking-wide text-muted-foreground">
           <tr>
-            <th className="px-3 py-2">Description</th>
-            <th className="px-3 py-2 text-right">Qty</th>
-            <th className="px-3 py-2 text-right">Unit</th>
-            <th className="px-3 py-2 text-right">Tax</th>
-            <th className="px-3 py-2 text-right">Amount</th>
+            <th scope="col" className="px-3 py-2 text-start">{v.headers.description}</th>
+            <th scope="col" className="px-3 py-2 text-end">{v.headers.qty}</th>
+            <th scope="col" className="px-3 py-2 text-end">{v.headers.unit}</th>
+            <th scope="col" className="px-3 py-2 text-end">{v.headers.tax}</th>
+            <th scope="col" className="px-3 py-2 text-end">{v.headers.amount}</th>
           </tr>
         </thead>
         <tbody>
-          {items.map((it, i) => (
+          {v.rows.map((r, i) => (
             <tr key={i} className="border-t border-border">
-              <td className="px-3 py-2">{it.description}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{it.qty}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(it.unit_minor, currency)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{it.tax_rate_id ? "see below" : `${(it.tax_rate_bp / 100).toFixed(2)}%`}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(Math.floor(it.qty * it.unit_minor + 0.5), currency)}</td>
+              <td className="px-3 py-2 [overflow-wrap:anywhere]">{r.description}</td>
+              <td className="px-3 py-2 text-end tabular-nums">{r.qty}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{r.unit}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{r.tax}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{r.amount}</td>
             </tr>
           ))}
-          {items.length === 0 && (
-            <tr><td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">No line items</td></tr>
+          {v.empty && (
+            <tr><td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">{v.empty}</td></tr>
           )}
         </tbody>
         <tfoot className="border-t border-border text-sm">
-          <tr><td colSpan={4} className="px-3 py-1.5 text-right text-muted-foreground">Subtotal</td><td className="px-3 py-1.5 text-right tabular-nums">{fmtMoney(totals.subtotal_minor, currency)}</td></tr>
-          {breakdown && breakdown.length > 0 ? (
-            breakdown.map((b, i) => (
-              <tr key={i}><td colSpan={4} className="px-3 py-1.5 text-right text-muted-foreground">{rateLabel(b)}</td><td className="px-3 py-1.5 text-right tabular-nums">{fmtMoney(b.tax_minor, currency)}</td></tr>
-            ))
-          ) : (
-            <tr><td colSpan={4} className="px-3 py-1.5 text-right text-muted-foreground">Tax</td><td className="px-3 py-1.5 text-right tabular-nums">{fmtMoney(totals.tax_minor, currency)}</td></tr>
-          )}
-          <tr className="font-semibold"><td colSpan={4} className="px-3 py-2 text-right">Total</td><td className="px-3 py-2 text-right tabular-nums">{fmtMoney(totals.total_minor, currency)}</td></tr>
+          {v.totals.map((row, i) => (
+            <tr key={i} className={row.strong ? "font-semibold" : undefined}>
+              <td colSpan={4} className={cn("px-3 text-end", row.strong ? "py-2" : "py-1.5 text-muted-foreground")}>{row.label}</td>
+              <td className={cn("whitespace-nowrap px-3 text-end tabular-nums", row.strong ? "py-2" : "py-1.5")}>{row.value}</td>
+            </tr>
+          ))}
         </tfoot>
       </table>
     </div>
@@ -87,9 +93,9 @@ export function PublicShell({ children, business, title }: { children: React.Rea
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:py-12">
       <header className="mb-6 flex items-baseline justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs uppercase tracking-wide text-muted-foreground">{business ?? ""}</p>
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          <h1 className="break-words text-2xl font-semibold tracking-tight">{title}</h1>
         </div>
       </header>
       {children}

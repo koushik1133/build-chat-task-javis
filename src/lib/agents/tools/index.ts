@@ -20,6 +20,7 @@ import "./strategy";
 import "./social";
 import "./calendar";
 import "./billing";
+import "./books";
 import "./finance";
 import "./records";
 import "./helpdesk";
@@ -30,6 +31,8 @@ import "./accounting";
 import "./privacy";
 import "./memberships";
 import "./shipping";
+import "./manufacturing";
+import "./pos";
 import "./plans";
 import "./voice";
 import "./inventory";
@@ -48,6 +51,13 @@ import "./projects";
 import "./orders";
 import "./tax";
 import "./engagement";
+import "./learning";
+import "./contracts";
+import "./spend";
+import "./scheduling";
+import "./recruiting";
+import "./fundraising";
+import "./events";
 // END tool-module imports
 // ─────────────────────────────────────────────────────────────────────────────
 

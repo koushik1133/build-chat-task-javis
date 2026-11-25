@@ -6,7 +6,9 @@ import { enqueueNotification } from "@/lib/notifications/outbox";
 import { emitEvent } from "@/lib/events/bus";
 import { getProvider } from "@/lib/payments";
 import type { PaymentEvent } from "@/lib/payments/types";
-import { formatMoney, parseItems, type LineItem } from "./items";
+import { parseItems, type LineItem } from "./items";
+import { emailDate, emailMoney, recipientI18n } from "./email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { resolveDocumentTotals } from "./tax-rates";
 import { assertNonNegativeTotal } from "./totals-guard";
 import { saveComplianceMeta } from "./compliance-meta";
@@ -306,6 +308,14 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
     // per invoice inside consumeForInvoice; a failure (insufficient stock, missing
     // table) must never undo or block the payment itself.
     try {
+      // Event ticket orders (channel 'events'): mark paid, convert the hold, issue tickets.
+      // Runs before the storefront hook so the shop confirmation email is skipped for them.
+      const { onPaidForTicketing } = await import("@/lib/ticketing/checkout");
+      await onPaidForTicketing(row.user_id, id);
+    } catch (err) {
+      console.error(`[invoices] ticketing paid hook failed for ${id}:`, err);
+    }
+    try {
       // Storefront orders linked to this invoice: mark paid, consume against the order
       // reservation, send the confirmation. Dynamic import keeps orders → invoices acyclic.
       const { markOrderPaidForInvoice } = await import("@/lib/storefront/orders");
@@ -362,16 +372,22 @@ export async function sendInvoice(
   // Re-read after the UPDATE: on the first send `due_at` was just derived from the terms.
   const out = await getInvoice(dataId, id);
   const dueAt = out?.due_at ?? inv.due_at;
+  const toContact = to.toLowerCase() === (inv.contact_email ?? "").trim().toLowerCase();
+  const i18n = await recipientI18n(dataId, toContact ? { contactId: inv.contact_id } : { email: to });
+  const mail = renderEmail("invoiceSent", i18n.locale, {
+    message: opts.message?.trim() ? opts.message.trim() + "\n\n" : "",
+    from,
+    number: inv.number,
+    amount: emailMoney(i18n, inv.total_minor, inv.currency),
+    url: link.url,
+    dueLine: dueAt ? emailText("email.invoiceSent.dueLine", i18n.locale, { date: emailDate(i18n, dueAt) }) : "",
+  });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: to,
-    subject: `Invoice ${inv.number} from ${from}`,
-    body:
-      `${opts.message?.trim() ? opts.message.trim() + "\n\n" : ""}` +
-      `${from} has sent you invoice ${inv.number} for ${formatMoney(inv.total_minor, inv.currency)}.\n\n` +
-      `View and pay it here: ${link.url}\n\n` +
-      (dueAt ? `Due ${new Date(dueAt).toDateString()}.\n` : ""),
-    data: { kind: "invoice", invoice_id: id, number: inv.number, url: link.url },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "invoice", invoice_id: id, number: inv.number, url: link.url, locale: i18n.locale },
   });
   void emitEvent(dataId, { type: "invoice.sent", entity: "invoice", entityId: id, data: { number: inv.number, to, total_minor: inv.total_minor, currency: inv.currency } });
   return { invoice: out ?? inv, url: link.url, path: link.path };

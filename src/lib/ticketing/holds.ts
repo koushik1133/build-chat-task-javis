@@ -1,0 +1,240 @@
+import { randomBytes, randomUUID } from "crypto";
+import type { PoolClient } from "pg";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
+import { hashToken } from "@/lib/share-tokens";
+import { priceSelection, resolveAvailability, type EventDTO, type HoldRequest, type HoldStatus, type PricedLine } from "./pure";
+import { accessCodeHash, eventRemaining, holdMinutes, listTicketTypes, publicType, TicketingError, type TicketTypeRecord } from "./store";
+
+/**
+ * Ticket holds: a cart reservation with an expiry. Seats are taken with
+ * conditional decrements inside one transaction —
+ *   ticket_types.remaining  >= qty   (per type, NULL = unlimited)
+ *   ticketed_events.seats_taken + seats <= capacity
+ * — so two buyers racing for the last seat cannot both succeed: the second
+ * UPDATE matches no row (Postgres re-checks the predicate after the first
+ * commit; on DSQL the loser gets an OCC conflict, is retried by withRetry and
+ * then fails the predicate). Releasing a hold gives the seats back exactly once
+ * (claimed by a conditional status UPDATE).
+ */
+
+export type HoldLine = PricedLine;
+
+export interface HoldDTO {
+  id: string;
+  event_id: string;
+  status: HoldStatus;
+  lines: HoldLine[];
+  seats: number;
+  expires_at: string;
+  order_id: string | null;
+  buyer_email: string | null;
+  created_at: string;
+}
+
+interface HoldRow {
+  id: string;
+  user_id: string;
+  event_id: string;
+  status: string;
+  lines: string;
+  seats: number;
+  expires_at: string | Date;
+  order_id: string | null;
+  buyer_email: string | null;
+  created_at: string | Date;
+}
+
+const HOLD_COLS = "id, user_id, event_id, status, lines, seats, expires_at, order_id, buyer_email, created_at";
+
+export function parseHoldLines(raw: string | null): HoldLine[] {
+  try {
+    const v: unknown = JSON.parse(raw ?? "[]");
+    if (!Array.isArray(v)) return [];
+    return v.filter((l): l is HoldLine => Boolean(l) && typeof l === "object" && typeof (l as HoldLine).ticket_type_id === "string" && Number.isInteger((l as HoldLine).qty));
+  } catch {
+    return [];
+  }
+}
+
+function toHoldDTO(r: HoldRow): HoldDTO {
+  return {
+    id: r.id,
+    event_id: r.event_id,
+    status: r.status as HoldStatus,
+    lines: parseHoldLines(r.lines),
+    seats: Number(r.seats),
+    expires_at: new Date(r.expires_at).toISOString(),
+    order_id: r.order_id,
+    buyer_email: r.buyer_email,
+    created_at: new Date(r.created_at).toISOString(),
+  };
+}
+
+export async function getHold(dataId: string, id: string): Promise<HoldDTO | null> {
+  const r = await queryOne<HoldRow>(`SELECT ${HOLD_COLS} FROM ticket_holds WHERE id = $1 AND user_id = $2`, [id, dataId]);
+  return r ? toHoldDTO(r) : null;
+}
+
+export async function getHoldByToken(dataId: string, token: string): Promise<HoldDTO | null> {
+  if (!/^[A-Za-z0-9_-]{10,128}$/.test(token)) return null;
+  const r = await queryOne<HoldRow>(`SELECT ${HOLD_COLS} FROM ticket_holds WHERE token_hash = $1 AND user_id = $2`, [hashToken(token), dataId]);
+  return r ? toHoldDTO(r) : null;
+}
+
+export async function getHoldForOrder(dataId: string, orderId: string): Promise<HoldDTO | null> {
+  const r = await queryOne<HoldRow>(`SELECT ${HOLD_COLS} FROM ticket_holds WHERE user_id = $1 AND order_id = $2 ORDER BY created_at DESC LIMIT 1`, [dataId, orderId]);
+  return r ? toHoldDTO(r) : null;
+}
+
+/** Ticket types an access code unlocks (hidden types only). */
+export function unlockedBy(types: readonly TicketTypeRecord[], code: string | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!code?.trim()) return out;
+  for (const t of types) if (t.access_code_hash && t.access_code_hash === accessCodeHash(t.id, code)) out.add(t.id);
+  return out;
+}
+
+/** Take seats inside a transaction; throws TicketingError("sold_out") (rolling back) when any predicate fails. */
+async function takeSeats(client: PoolClient, dataId: string, eventId: string, lines: readonly { ticket_type_id: string; qty: number; name?: string }[], seats: number): Promise<void> {
+  // Fixed lock order (by type id) so two multi-type holds can never deadlock each other.
+  for (const l of [...lines].sort((x, y) => x.ticket_type_id.localeCompare(y.ticket_type_id))) {
+    const r = await client.query(
+      `UPDATE ticket_types SET remaining = CASE WHEN remaining IS NULL THEN NULL ELSE remaining - $3 END, updated_at = NOW()
+        WHERE id = $1 AND user_id = $2 AND active = TRUE AND (remaining IS NULL OR remaining >= $3) RETURNING id`,
+      [l.ticket_type_id, dataId, l.qty]
+    );
+    if (r.rowCount === 0) throw new TicketingError("sold_out", `${l.name ?? "That ticket"} just sold out`, 409, { ticket_type_id: l.ticket_type_id });
+  }
+  const e = await client.query(
+    `UPDATE ticketed_events SET seats_taken = seats_taken + $3, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND status = 'published' AND (capacity IS NULL OR seats_taken + $3 <= capacity) RETURNING id`,
+    [eventId, dataId, seats]
+  );
+  if (e.rowCount === 0) throw new TicketingError("sold_out", "The event just sold out", 409);
+}
+
+async function giveBackSeats(client: PoolClient, dataId: string, eventId: string, lines: readonly HoldLine[], seats: number): Promise<void> {
+  for (const l of lines) {
+    await client.query(`UPDATE ticket_types SET remaining = remaining + $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND remaining IS NOT NULL`, [l.ticket_type_id, dataId, l.qty]);
+  }
+  await client.query(`UPDATE ticketed_events SET seats_taken = GREATEST(0, seats_taken - $3), updated_at = NOW() WHERE id = $1 AND user_id = $2`, [eventId, dataId, seats]);
+}
+
+export interface CreateHoldResult {
+  token: string;
+  hold: HoldDTO;
+}
+
+/** Validate + price the selection, then atomically take the seats and record the hold. */
+export async function createHold(dataId: string, event: EventDTO, input: HoldRequest, now: Date = new Date()): Promise<CreateHoldResult> {
+  if (event.status !== "published") throw new TicketingError("not_on_sale", "Tickets are not on sale", 409);
+  if (new Date(event.ends_at).getTime() <= now.getTime()) throw new TicketingError("event_over", "This event has ended", 409);
+  const types = await listTicketTypes(dataId, event.id);
+  const avail = resolveAvailability(types, { now, eventRemaining: eventRemaining(event) });
+  const priced = priceSelection(input.lines, types.map(publicType), avail, unlockedBy(types, input.access_code));
+  if (priced.problems.length > 0) {
+    const soldOut = priced.problems.every((p) => p.code === "sold_out");
+    throw new TicketingError(soldOut ? "sold_out" : "selection_invalid", priced.problems[0].message, soldOut ? 409 : 400, { problems: priced.problems });
+  }
+  const token = randomBytes(24).toString("base64url");
+  const id = randomUUID();
+  const expiresAt = new Date(now.getTime() + holdMinutes(event) * 60_000);
+  await withRetry(() =>
+    transaction(async (client) => {
+      await takeSeats(client, dataId, event.id, priced.lines, priced.seats);
+      await client.query(
+        `INSERT INTO ticket_holds (id, user_id, event_id, token_hash, status, lines, seats, expires_at) VALUES ($1, $2, $3, $4, 'active', $5, $6, $7)`,
+        [id, dataId, event.id, hashToken(token), JSON.stringify(priced.lines), priced.seats, expiresAt.toISOString()]
+      );
+    })
+  );
+  return { token, hold: (await getHold(dataId, id)) as HoldDTO };
+}
+
+/**
+ * Release a hold (buyer abandoned, expired, order cancelled before payment).
+ * The status claim and the seat give-back commit together, so seats return once.
+ */
+export async function releaseHold(dataId: string, holdId: string, to: "released" | "expired" = "released", fromStatuses: readonly HoldStatus[] = ["active", "ordered"]): Promise<boolean> {
+  let released = false;
+  await withRetry(() =>
+    transaction(async (client) => {
+      released = false;
+      const r = await client.query<{ event_id: string; lines: string; seats: number }>(
+        `UPDATE ticket_holds SET status = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = ANY($4) RETURNING event_id, lines, seats`,
+        [holdId, dataId, to, [...fromStatuses]]
+      );
+      const row = r.rows[0];
+      if (!row) return;
+      await giveBackSeats(client, dataId, row.event_id, parseHoldLines(row.lines), Number(row.seats));
+      released = true;
+    })
+  );
+  return released;
+}
+
+/** Hold → order link once checkout created the order; extends the expiry for the payment step. */
+export async function claimHoldForOrder(dataId: string, holdId: string, orderId: string, buyerEmail: string, minutes: number): Promise<boolean> {
+  const rows = await withRetry(() =>
+    query<{ id: string }>(
+      `UPDATE ticket_holds SET status = 'ordered', order_id = $3, buyer_email = $4, expires_at = $5, updated_at = NOW()
+        WHERE id = $1 AND user_id = $2 AND status = 'active' AND expires_at > NOW() RETURNING id`,
+      [holdId, dataId, orderId, buyerEmail, new Date(Date.now() + minutes * 60_000).toISOString()]
+    )
+  );
+  return rows.length > 0;
+}
+
+/** Undo a claim when checkout fails after it (the hold goes back to active with its old expiry window). */
+export async function unclaimHold(dataId: string, holdId: string, orderId: string): Promise<void> {
+  await query(`UPDATE ticket_holds SET status = 'active', order_id = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'ordered' AND order_id = $3`, [holdId, dataId, orderId]);
+}
+
+/**
+ * Paid: the hold's seats become tickets. When the hold already lapsed (payment
+ * landed after the expiry sweep gave the seats back) the seats are taken again
+ * unconditionally — the buyer has paid, so the sale stands — and this is logged.
+ */
+export async function convertHold(dataId: string, holdId: string): Promise<"converted" | "retaken" | "noop"> {
+  let outcome: "converted" | "retaken" | "noop" = "noop";
+  await withRetry(() =>
+    transaction(async (client) => {
+      outcome = "noop";
+      const r = await client.query(`UPDATE ticket_holds SET status = 'converted', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('active', 'ordered') RETURNING id`, [holdId, dataId]);
+      if ((r.rowCount ?? 0) > 0) {
+        outcome = "converted";
+        return;
+      }
+      const lapsed = await client.query<{ event_id: string; lines: string; seats: number }>(
+        `UPDATE ticket_holds SET status = 'converted', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('expired', 'released') RETURNING event_id, lines, seats`,
+        [holdId, dataId]
+      );
+      const row = lapsed.rows[0];
+      if (!row) return;
+      for (const l of parseHoldLines(row.lines)) {
+        await client.query(`UPDATE ticket_types SET remaining = remaining - $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND remaining IS NOT NULL`, [l.ticket_type_id, dataId, l.qty]);
+      }
+      await client.query(`UPDATE ticketed_events SET seats_taken = seats_taken + $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [row.event_id, dataId, Number(row.seats)]);
+      outcome = "retaken";
+    })
+  );
+  if (outcome === "retaken") console.warn(`[ticketing] hold ${holdId} was paid after it lapsed; seats re-taken (capacity may be exceeded)`);
+  return outcome;
+}
+
+/** Give one seat back (refunded / voided ticket of a converted hold). */
+export async function releaseSeat(dataId: string, eventId: string, ticketTypeId: string): Promise<void> {
+  await withRetry(() =>
+    transaction(async (client) => {
+      await giveBackSeats(client, dataId, eventId, [{ ticket_type_id: ticketTypeId, qty: 1, name: "", unit_minor: 0, tax_rate_id: null }], 1);
+    })
+  );
+}
+
+/** Holds past their expiry (global, for the cron sweep). */
+export async function dueHolds(limit = 200, now: Date = new Date()): Promise<Array<{ id: string; user_id: string; status: HoldStatus; order_id: string | null }>> {
+  return query<{ id: string; user_id: string; status: HoldStatus; order_id: string | null }>(
+    `SELECT id, user_id, status, order_id FROM ticket_holds WHERE status IN ('active', 'ordered') AND expires_at < $1 ORDER BY expires_at ASC LIMIT $2`,
+    [now.toISOString(), Math.min(Math.max(limit, 1), 1000)]
+  );
+}

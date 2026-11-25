@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { LOCALES, LOCALE_COOKIE } from "@/lib/i18n";
+import { LOCALES, LOCALE_COOKIE } from "@/lib/i18n/core";
 
 const Body = z.object({ locale: z.enum(LOCALES) }).strict();
 

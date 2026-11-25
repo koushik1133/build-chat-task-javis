@@ -251,6 +251,13 @@ export async function entityExists(dataId: string, kind: AttachmentEntityKind, i
     project: ["projects", "id"],
     order: ["orders", "id"],
     shipment: ["shipments", "id"],
+    service_job: ["service_jobs", "id"],
+    candidate: ["candidates", "id"],
+    employee: ["staff_profiles", "id"],
+    expense_claim: ["expense_claims", "id"],
+    course: ["courses", "id"],
+    lesson: ["lessons", "id"],
+    course_submission: ["assignment_submissions", "id"],
   };
   const t = table[kind];
   if (!t) return false;

@@ -11,7 +11,7 @@ import { PageContainer } from "@/components/page-container";
 import { useT } from "@/components/i18n/provider";
 import { cn } from "@/lib/utils";
 import { readableTextOn } from "@/lib/branding-colors";
-import { LOCALE_LABELS, LOCALES, type Locale } from "@/lib/i18n";
+import { LOCALE_LABELS, LOCALES, type Locale } from "@/lib/i18n/core";
 import { CURRENCIES, formatMoney } from "@/lib/i18n/format";
 
 /* eslint-disable @next/next/no-img-element -- org-supplied logo URLs */

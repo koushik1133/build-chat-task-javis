@@ -5,7 +5,9 @@ import { Tag } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
-import { money } from "@/components/shop/shop-ui";
+import { useT } from "@/components/i18n/provider";
+import { useMoney } from "@/components/shop/shop-ui";
+import { discountProblemLabel } from "@/components/shop/labels";
 
 export interface DiscountPreview {
   discount_minor: number;
@@ -39,6 +41,8 @@ function readStore(key: string): string {
  * redeemed until the order is placed.
  */
 export function DiscountFields({ org, email, pickup, onChange }: { org: string; email: string; pickup: boolean; onChange: (sel: DiscountSelection, preview: DiscountPreview | null) => void }) {
+  const t = useT();
+  const money = useMoney();
   const [codeInput, setCodeInput] = useState("");
   const [codes, setCodes] = useState<string[]>([]);
   const [gift, setGift] = useState("");
@@ -61,7 +65,7 @@ export function DiscountFields({ org, email, pickup, onChange }: { org: string; 
         body: JSON.stringify({ voucher_codes: next.codes, points: next.points || undefined, gift_card: next.gift || undefined, portal_token: portalToken || undefined, email: email || undefined, pickup }),
       });
       const json = (await res.json().catch(() => ({}))) as DiscountPreview & { error?: string };
-      if (!res.ok) { setFailure(res.status === 429 ? "Too many attempts. Please wait a minute and try again." : "Could not check that code. Please try again."); setPreview(null); cb.current({ voucher_codes: [], points: 0, gift_card: "", portal_token: portalToken }, null); return; }
+      if (!res.ok) { setFailure(t(res.status === 429 ? "public.common.tooManyRequests" : "public.shop.discount.checkFailed")); setPreview(null); cb.current({ voucher_codes: [], points: 0, gift_card: "", portal_token: portalToken }, null); return; }
       setPreview(json);
       // Keep only what the server accepted so a rejected code never reaches checkout.
       const rejectedVoucher = json.problems.some((p) => p.field === "voucher");
@@ -72,54 +76,57 @@ export function DiscountFields({ org, email, pickup, onChange }: { org: string; 
       setGiftApplied(okGift);
       cb.current({ voucher_codes: okCodes, points: okPoints, gift_card: okGift, portal_token: portalToken }, json);
     } catch {
-      setFailure("Could not check that code. Please try again.");
+      setFailure(t("public.shop.discount.checkFailed"));
     } finally {
       setBusy(false);
     }
-  }, [org, email, pickup, portalToken]);
+  }, [org, email, pickup, portalToken, t]);
 
-  const problem = (field: "voucher" | "points" | "gift_card") => preview?.problems.find((p) => p.field === field)?.message ?? null;
+  const problem = (field: "voucher" | "points" | "gift_card") => {
+    const p = preview?.problems.find((x) => x.field === field);
+    return p ? discountProblemLabel(t, p) : null;
+  };
 
   return (
     <section className="scroll-mb-28 rounded-xl border border-border bg-card p-4 sm:p-5" aria-labelledby="co-discounts">
-      <h2 id="co-discounts" className="mb-3 flex items-center gap-2 text-sm font-semibold"><Tag className="h-4 w-4" aria-hidden /> Discounts and gift cards</h2>
+      <h2 id="co-discounts" className="mb-3 flex items-center gap-2 text-sm font-semibold"><Tag className="h-4 w-4" aria-hidden /> {t("public.shop.discount.title")}</h2>
       <div className="space-y-3">
         <div>
-          <Field label="Discount code" error={problem("voucher")}>
+          <Field label={t("public.shop.discount.code")} error={problem("voucher")}>
             <div className="flex gap-2">
-              <Input aria-label="Discount code" value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} maxLength={40} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (codeInput.trim()) { const next = [...new Set([...codes, codeInput.trim()])]; setCodeInput(""); void run({ codes: next, gift: giftApplied, points: Number(points) || 0 }); } } }} />
-              <Button type="button" variant="outline" touch disabled={busy || !codeInput.trim()} onClick={() => { const next = [...new Set([...codes, codeInput.trim()])]; setCodeInput(""); void run({ codes: next, gift: giftApplied, points: Number(points) || 0 }); }}>Apply</Button>
+              <Input aria-label={t("public.shop.discount.code")} value={codeInput} onChange={(e) => setCodeInput(e.target.value.toUpperCase())} maxLength={40} autoComplete="off" onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (codeInput.trim()) { const next = [...new Set([...codes, codeInput.trim()])]; setCodeInput(""); void run({ codes: next, gift: giftApplied, points: Number(points) || 0 }); } } }} />
+              <Button type="button" variant="outline" touch disabled={busy || !codeInput.trim()} onClick={() => { const next = [...new Set([...codes, codeInput.trim()])]; setCodeInput(""); void run({ codes: next, gift: giftApplied, points: Number(points) || 0 }); }}>{t("public.shop.discount.apply")}</Button>
             </div>
           </Field>
           {codes.length > 0 && (
-            <ul className="mt-2 flex flex-wrap gap-2" aria-label="Applied codes">
+            <ul className="mt-2 flex flex-wrap gap-2" aria-label={t("public.shop.discount.appliedCodes")}>
               {codes.map((c) => (
                 <li key={c} className="inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-1 text-xs font-medium">
                   {c}
-                  <button type="button" aria-label={`Remove code ${c}`} className="inline-flex h-11 w-8 items-center justify-center rounded hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void run({ codes: codes.filter((x) => x !== c), gift: giftApplied, points: Number(points) || 0 })}>×</button>
+                  <button type="button" aria-label={t("public.shop.discount.removeCode", { code: c })} className="inline-flex h-11 w-8 items-center justify-center rounded hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void run({ codes: codes.filter((x) => x !== c), gift: giftApplied, points: Number(points) || 0 })}>×</button>
                 </li>
               ))}
             </ul>
           )}
         </div>
-        <Field label="Gift card" error={problem("gift_card")} hint={giftApplied && preview?.gift_card ? `Card ending ${preview.gift_card.last4} applied: ${money(preview.gift_card.applied_minor, preview.currency)}` : undefined}>
+        <Field label={t("public.shop.discount.giftCard")} error={problem("gift_card")} hint={giftApplied && preview?.gift_card ? t("public.shop.discount.giftApplied", { last4: preview.gift_card.last4, amount: money(preview.gift_card.applied_minor, preview.currency) }) : undefined}>
           <div className="flex gap-2">
-            <Input aria-label="Gift card number" value={gift} onChange={(e) => setGift(e.target.value.toUpperCase())} maxLength={40} autoComplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" className="font-mono" />
-            <Button type="button" variant="outline" touch disabled={busy || !gift.trim()} onClick={() => void run({ codes, gift: gift.trim(), points: Number(points) || 0 })}>Apply</Button>
+            <Input aria-label={t("public.shop.discount.giftCardNumber")} value={gift} onChange={(e) => setGift(e.target.value.toUpperCase())} maxLength={40} autoComplete="off" placeholder="XXXX-XXXX-XXXX-XXXX" dir="ltr" className="font-mono" />
+            <Button type="button" variant="outline" touch disabled={busy || !gift.trim()} onClick={() => void run({ codes, gift: gift.trim(), points: Number(points) || 0 })}>{t("public.shop.discount.apply")}</Button>
           </div>
         </Field>
         {portalToken && (
-          <Field label="Use reward points" error={problem("points")} hint="Points from your rewards account.">
+          <Field label={t("public.shop.discount.points")} error={problem("points")} hint={t("public.shop.discount.pointsHint")}>
             <div className="flex gap-2">
-              <Input aria-label="Points to use" type="number" min={0} inputMode="numeric" value={points} onChange={(e) => setPoints(e.target.value)} />
-              <Button type="button" variant="outline" touch disabled={busy} onClick={() => void run({ codes, gift: giftApplied, points: Number(points) || 0 })}>Apply</Button>
+              <Input aria-label={t("public.shop.discount.pointsInput")} type="number" min={0} inputMode="numeric" value={points} onChange={(e) => setPoints(e.target.value)} />
+              <Button type="button" variant="outline" touch disabled={busy} onClick={() => void run({ codes, gift: giftApplied, points: Number(points) || 0 })}>{t("public.shop.discount.apply")}</Button>
             </div>
           </Field>
         )}
         {failure && <p role="alert" className="text-sm text-destructive">{failure}</p>}
         <div aria-live="polite" className="text-sm">
-          {preview && preview.discount_minor > 0 && <p className="text-emerald-700 dark:text-emerald-400">Discount applied: {money(preview.discount_minor, preview.currency)}</p>}
-          {preview?.free_shipping && <p className="text-emerald-700 dark:text-emerald-400">Free shipping applied.</p>}
+          {preview && preview.discount_minor > 0 && <p className="text-emerald-700 dark:text-emerald-400">{t("public.shop.discount.discountApplied", { amount: money(preview.discount_minor, preview.currency) })}</p>}
+          {preview?.free_shipping && <p className="text-emerald-700 dark:text-emerald-400">{t("public.shop.discount.freeShipping")}</p>}
         </div>
       </div>
     </section>

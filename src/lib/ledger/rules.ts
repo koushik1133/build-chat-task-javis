@@ -1,0 +1,431 @@
+import { expenseAccountKey } from "./chart";
+import { round, roundSigned, UnbalancedEntryError, type AccountKey, type RuleEntry, type RuleLine } from "./types";
+
+/**
+ * Posting rules (pure): business document → balanced journal lines.
+ *
+ * Every rule returns a `RuleEntry` whose lines balance in the document
+ * currency by construction (the last residual, if any, goes to the rounding
+ * account), or `null` when there is nothing to post. Account roles are
+ * resolved to real accounts by `postRuleEntry`.
+ *
+ *   invoice issued      DR receivable            CR revenue per line, CR tax payable per rate
+ *                       (gift-card product lines CR gift card liability; negative lines DR discounts / promotions)
+ *   payment received    DR bank | clearing | gift card liability      CR receivable
+ *   refund              DR receivable            CR bank | clearing | gift card liability
+ *   credit note         DR discounts & returns, DR tax payable per rate   CR receivable
+ *   expense             DR expense by category, DR input tax          CR bank
+ *   supplier bill       DR GRNI (stocked PO lines) | purchases, DR input tax   CR payable
+ *   bill payment        DR payable               CR bank
+ *   stock receipt       DR inventory             CR GRNI (PO) | inventory adjustments (manual)
+ *   stock consumption   DR cost of goods sold    CR inventory   (weighted average cost)
+ *   gift card (manual)  DR promotions            CR gift card liability; expiry releases it to other income
+ *   payroll             DR payroll expense       CR payroll payable
+ *   FX settlement       receivable relieved at the invoice rate, cash at the payment rate, difference to FX gain/loss
+ */
+
+export const sumDebit = (lines: ReadonlyArray<{ debit: number }>): number => lines.reduce((a, l) => a + l.debit, 0);
+export const sumCredit = (lines: ReadonlyArray<{ credit: number }>): number => lines.reduce((a, l) => a + l.credit, 0);
+
+export function isBalanced(lines: ReadonlyArray<{ debit: number; credit: number }>): boolean {
+  return sumDebit(lines) === sumCredit(lines);
+}
+
+/** Throws unless every amount is a non-negative integer, no line has both sides and the entry balances. */
+export function assertBalanced(lines: ReadonlyArray<{ debit: number; credit: number; base_debit?: number; base_credit?: number }>): void {
+  if (lines.length < 2) throw new UnbalancedEntryError(sumDebit(lines), sumCredit(lines));
+  for (const l of lines) {
+    if (!Number.isInteger(l.debit) || !Number.isInteger(l.credit) || l.debit < 0 || l.credit < 0) throw new UnbalancedEntryError(sumDebit(lines), sumCredit(lines));
+    if (l.debit > 0 && l.credit > 0) throw new UnbalancedEntryError(sumDebit(lines), sumCredit(lines));
+  }
+  const d = sumDebit(lines);
+  const c = sumCredit(lines);
+  if (d !== c) throw new UnbalancedEntryError(d, c);
+  if (d === 0 && !lines.some((l) => (l.base_debit ?? 0) !== 0 || (l.base_credit ?? 0) !== 0)) throw new UnbalancedEntryError(0, 0);
+}
+
+/** Signed helper: a positive amount lands on `side`, a negative one on the opposite side. Zero → null. */
+function line(account: AccountKey, side: "debit" | "credit", amount: number, extra: Partial<RuleLine> = {}): RuleLine | null {
+  if (!amount) return null;
+  const flip = amount < 0;
+  const abs = Math.abs(amount);
+  const debit = (side === "debit") !== flip ? abs : 0;
+  return { account, debit, credit: debit ? 0 : abs, ...extra };
+}
+
+function compact(lines: Array<RuleLine | null>): RuleLine[] {
+  return lines.filter((l): l is RuleLine => l !== null);
+}
+
+/** Append the rounding residual so the lines always balance. */
+function balanced(lines: RuleLine[]): RuleLine[] {
+  const diff = sumDebit(lines) - sumCredit(lines);
+  if (diff !== 0) {
+    const r = line("rounding", "credit", diff, { memo: "Rounding" });
+    if (r) lines.push(r);
+  }
+  return lines;
+}
+
+/**
+ * Scale `amounts` so they sum to `target` (integers, residual on the largest
+ * line). Used when line nets must be backed out of tax-inclusive prices.
+ */
+export function scaleTo(amounts: readonly number[], target: number): number[] {
+  const sum = amounts.reduce((a, b) => a + b, 0);
+  if (amounts.length === 0) return [];
+  if (sum === target) return [...amounts];
+  if (sum === 0) {
+    const out = amounts.map(() => 0);
+    out[0] = target;
+    return out;
+  }
+  const out = amounts.map((a) => roundSigned((a * target) / sum));
+  const residual = target - out.reduce((a, b) => a + b, 0);
+  if (residual !== 0) {
+    let idx = 0;
+    for (let i = 1; i < out.length; i++) if (Math.abs(out[i]) > Math.abs(out[idx])) idx = i;
+    out[idx] += residual;
+  }
+  return out;
+}
+
+export interface TaxPart {
+  rate_id: string | null;
+  name: string;
+  tax_minor: number;
+}
+
+/** One line per tax rate; a missing/short breakdown is topped up so the lines sum to `taxMinor`. */
+function taxLines(account: AccountKey, side: "debit" | "credit", taxMinor: number, breakdown: readonly TaxPart[]): RuleLine[] {
+  const out: RuleLine[] = [];
+  let seen = 0;
+  for (const b of breakdown) {
+    const l = line(account, side, b.tax_minor, { memo: b.name, tax_rate_id: b.rate_id });
+    if (l) out.push(l);
+    seen += b.tax_minor;
+  }
+  const rest = line(account, side, taxMinor - seen, { memo: breakdown.length ? "Tax adjustment" : "Tax" });
+  if (rest) out.push(rest);
+  return out;
+}
+
+/* ─── sales ────────────────────────────────────────────────────────────── */
+
+export type SalesLineKind = "revenue" | "gift_card" | "discount" | "loyalty";
+
+export interface InvoiceForPosting {
+  id: string;
+  number: string;
+  date: string;
+  currency: string;
+  contact_id?: string | null;
+  subtotal_minor: number;
+  tax_minor: number;
+  total_minor: number;
+  /** `amount_minor` is qty × unit price as entered (gross when prices include tax). */
+  lines: Array<{ description: string; amount_minor: number; kind?: SalesLineKind }>;
+  breakdown: TaxPart[];
+}
+
+const SALES_ACCOUNT: Record<SalesLineKind, AccountKey> = { revenue: "revenue", gift_card: "gift_card_liability", discount: "discounts", loyalty: "promotions" };
+
+/** Loyalty points redeemed against a sale are a promotion cost (no points liability is accrued when they are earned). */
+export function loyaltyRedemptionLine(valueMinor: number, memo = "Loyalty points redeemed"): RuleLine | null {
+  return line("promotions", "debit", Math.abs(valueMinor), { memo });
+}
+
+export function invoiceIssueEntry(inv: InvoiceForPosting): RuleEntry | null {
+  if (inv.total_minor === 0 && inv.subtotal_minor === 0 && inv.tax_minor === 0) return null;
+  const nets = scaleTo(inv.lines.map((l) => l.amount_minor), inv.subtotal_minor);
+  const lines: Array<RuleLine | null> = [line("ar", "debit", inv.total_minor, { memo: `Invoice ${inv.number}`, contact_id: inv.contact_id ?? null })];
+  if (inv.lines.length === 0) lines.push(line("revenue", "credit", inv.subtotal_minor, { memo: `Invoice ${inv.number}` }));
+  inv.lines.forEach((l, i) => {
+    const net = nets[i];
+    const kind: SalesLineKind = l.kind ?? (net < 0 ? "discount" : "revenue");
+    const memo = l.description.slice(0, 200);
+    if (kind === "loyalty" && net < 0) lines.push(loyaltyRedemptionLine(net, memo));
+    else lines.push(line(SALES_ACCOUNT[kind], "credit", net, { memo }));
+  });
+  lines.push(...taxLines("tax_payable", "credit", inv.tax_minor, inv.breakdown));
+  return {
+    source_kind: "invoice", source_id: inv.id, source_event_id: "issue", entry_date: inv.date, currency: inv.currency,
+    memo: `Invoice ${inv.number}`, lines: balanced(compact(lines)),
+  };
+}
+
+export interface CreditNoteForPosting {
+  id: string;
+  number: string;
+  date: string;
+  currency: string;
+  contact_id?: string | null;
+  subtotal_minor: number;
+  tax_minor: number;
+  total_minor: number;
+  breakdown: TaxPart[];
+}
+
+export function creditNoteEntry(cn: CreditNoteForPosting): RuleEntry | null {
+  if (cn.total_minor === 0) return null;
+  const lines = compact([
+    line("discounts", "debit", cn.subtotal_minor, { memo: `Credit note ${cn.number}` }),
+    ...taxLines("tax_payable", "debit", cn.tax_minor, cn.breakdown),
+    line("ar", "credit", cn.total_minor, { memo: `Credit note ${cn.number}`, contact_id: cn.contact_id ?? null }),
+  ]);
+  return { source_kind: "credit_note", source_id: cn.id, source_event_id: "issue", entry_date: cn.date, currency: cn.currency, memo: `Credit note ${cn.number}`, lines: balanced(lines) };
+}
+
+/** Where customer money lands: gift-card payments relieve the liability, manual receipts hit the bank, gateways the clearing account. */
+export function cashAccountFor(provider: string | null | undefined): AccountKey {
+  const p = (provider ?? "").toLowerCase();
+  if (p === "gift_card") return "gift_card_liability";
+  if (p === "manual" || p === "bank" || p === "cash" || p === "") return "bank";
+  return "clearing";
+}
+
+export interface FxRates {
+  /** Base units per 1 document unit when the receivable was booked. */
+  bookedRate: number;
+  /** Base units per 1 document unit today. */
+  settleRate: number;
+}
+
+/**
+ * Settlement lines with realised FX: the receivable (or payable) is relieved at
+ * the rate it was booked at, cash moves at today's rate, and the base-currency
+ * difference is a gain (credit) or loss (debit) on a base-only line.
+ */
+export function settlementLines(opts: { cash: AccountKey; party: AccountKey; amount: number; direction: "receipt" | "refund" | "pay"; fx?: FxRates | null; memo: string; contact_id?: string | null }): RuleLine[] {
+  const { amount } = opts;
+  if (amount <= 0) return [];
+  // receipt: DR cash / CR receivable. refund + supplier payment: DR party / CR cash.
+  const cashSide: "debit" | "credit" = opts.direction === "receipt" ? "debit" : "credit";
+  const partySide: "debit" | "credit" = cashSide === "debit" ? "credit" : "debit";
+  const cash: RuleLine = { account: opts.cash, debit: cashSide === "debit" ? amount : 0, credit: cashSide === "credit" ? amount : 0, memo: opts.memo };
+  const party: RuleLine = { account: opts.party, debit: partySide === "debit" ? amount : 0, credit: partySide === "credit" ? amount : 0, memo: opts.memo, contact_id: opts.contact_id ?? null };
+  const fx = opts.fx;
+  if (!fx || fx.bookedRate === fx.settleRate) return [cash, party];
+  const cashBase = round(amount * fx.settleRate);
+  const partyBase = round(amount * fx.bookedRate);
+  if (cashSide === "debit") {
+    cash.base_debit = cashBase; cash.base_credit = 0;
+    party.base_debit = 0; party.base_credit = partyBase;
+  } else {
+    cash.base_debit = 0; cash.base_credit = cashBase;
+    party.base_debit = partyBase; party.base_credit = 0;
+  }
+  const out = [cash, party];
+  const diff = (cash.base_debit - cash.base_credit) + (party.base_debit - party.base_credit); // > 0 → debits exceed → gain to credit
+  if (diff !== 0) {
+    out.push({ account: "fx_gain_loss", debit: 0, credit: 0, base_debit: diff < 0 ? -diff : 0, base_credit: diff > 0 ? diff : 0, memo: diff > 0 ? "Realised FX gain" : "Realised FX loss" });
+  }
+  return out;
+}
+
+export interface PaymentForPosting {
+  id: string;
+  invoice_number: string;
+  date: string;
+  currency: string;
+  amount_minor: number;
+  provider: string | null;
+  contact_id?: string | null;
+  fx?: FxRates | null;
+}
+
+export function paymentEntry(p: PaymentForPosting): RuleEntry | null {
+  if (p.amount_minor <= 0) return null;
+  const memo = `Payment on ${p.invoice_number}${p.provider ? ` (${p.provider})` : ""}`;
+  return {
+    source_kind: "payment", source_id: p.id, source_event_id: "", entry_date: p.date, currency: p.currency, memo,
+    lines: settlementLines({ cash: cashAccountFor(p.provider), party: "ar", amount: p.amount_minor, direction: "receipt", fx: p.fx, memo, contact_id: p.contact_id }),
+  };
+}
+
+export interface RefundForPosting extends PaymentForPosting {
+  /** Cumulative refunded total on the payment after this refund; makes the posting idempotent. */
+  cumulative_minor: number;
+}
+
+export function refundEntry(r: RefundForPosting): RuleEntry | null {
+  if (r.amount_minor <= 0) return null;
+  const memo = `Refund on ${r.invoice_number}${r.provider ? ` (${r.provider})` : ""}`;
+  return {
+    source_kind: "refund", source_id: r.id, source_event_id: `cum:${r.cumulative_minor}`, entry_date: r.date, currency: r.currency, memo,
+    lines: settlementLines({ cash: cashAccountFor(r.provider), party: "ar", amount: r.amount_minor, direction: "refund", fx: r.fx, memo, contact_id: r.contact_id }),
+  };
+}
+
+/* ─── purchases ────────────────────────────────────────────────────────── */
+
+export interface ExpenseForPosting {
+  id: string;
+  date: string;
+  currency: string;
+  category: string | null;
+  amount_minor: number;
+  tax_minor: number;
+  vendor?: string | null;
+  description?: string | null;
+}
+
+export function expenseEntry(e: ExpenseForPosting): RuleEntry | null {
+  const total = e.amount_minor + e.tax_minor;
+  if (total === 0) return null;
+  const memo = `Expense${e.vendor ? ` · ${e.vendor}` : ""}${e.description ? ` · ${e.description}` : ""}`.slice(0, 300);
+  const lines = compact([
+    line(expenseAccountKey(e.category), "debit", e.amount_minor, { memo }),
+    line("tax_receivable", "debit", e.tax_minor, { memo: "Input tax" }),
+    line("bank", "credit", total, { memo }),
+  ]);
+  return { source_kind: "expense", source_id: e.id, source_event_id: "", entry_date: e.date, currency: e.currency, memo, lines: balanced(lines) };
+}
+
+export interface BillForPosting {
+  id: string;
+  number: string;
+  date: string;
+  currency: string;
+  supplier?: string | null;
+  subtotal_minor: number;
+  tax_minor: number;
+  total_minor: number;
+  /** `stocked` lines were (or will be) received into inventory through the purchase order. */
+  lines: Array<{ description: string; amount_minor: number; stocked?: boolean }>;
+}
+
+export function billEntry(b: BillForPosting): RuleEntry | null {
+  if (b.total_minor === 0) return null;
+  const nets = scaleTo(b.lines.map((l) => l.amount_minor), b.subtotal_minor);
+  const memo = `Bill ${b.number}${b.supplier ? ` · ${b.supplier}` : ""}`;
+  const lines: Array<RuleLine | null> = [];
+  if (b.lines.length === 0) lines.push(line("purchases", "debit", b.subtotal_minor, { memo }));
+  b.lines.forEach((l, i) => lines.push(line(l.stocked ? "grni" : "purchases", "debit", nets[i], { memo: l.description.slice(0, 200) })));
+  lines.push(line("tax_receivable", "debit", b.tax_minor, { memo: "Input tax" }));
+  lines.push(line("ap", "credit", b.total_minor, { memo }));
+  return { source_kind: "bill", source_id: b.id, source_event_id: "issue", entry_date: b.date, currency: b.currency, memo, lines: balanced(compact(lines)) };
+}
+
+export function billPaymentEntry(p: { id: string; bill_number: string; date: string; currency: string; amount_minor: number; fx?: FxRates | null }): RuleEntry | null {
+  if (p.amount_minor <= 0) return null;
+  const memo = `Payment on bill ${p.bill_number}`;
+  return {
+    source_kind: "bill_payment", source_id: p.id, source_event_id: "", entry_date: p.date, currency: p.currency, memo,
+    lines: settlementLines({ cash: "bank", party: "ap", amount: p.amount_minor, direction: "pay", fx: p.fx, memo }),
+  };
+}
+
+/* ─── inventory ────────────────────────────────────────────────────────── */
+
+export interface StockMovementForPosting {
+  id: string;
+  kind: string;
+  /** Units; `adjust` is signed, `receive` / `consume` are positive. */
+  qty: number;
+  /** Weighted-average unit cost (receipts: the landed unit cost of that receipt). */
+  unit_cost_minor: number;
+  currency: string;
+  date: string;
+  ref_kind?: string | null;
+  product_name?: string | null;
+}
+
+export function stockEntry(m: StockMovementForPosting): RuleEntry | null {
+  const value = round(Math.abs(m.qty) * m.unit_cost_minor);
+  if (!value) return null;
+  const what = m.product_name ?? "stock";
+  let lines: Array<RuleLine | null>;
+  let memo: string;
+  if (m.kind === "receive") {
+    memo = `Stock received: ${what}`;
+    lines = [line("inventory", "debit", value, { memo }), line(m.ref_kind === "purchase_order" ? "grni" : "inventory_adjustment", "credit", value, { memo })];
+  } else if (m.kind === "consume") {
+    memo = `Cost of goods sold: ${what}`;
+    lines = [line("cogs", "debit", value, { memo }), line("inventory", "credit", value, { memo })];
+  } else if (m.kind === "adjust") {
+    memo = `Stock adjustment: ${what}`;
+    const signed = m.qty < 0 ? -value : value;
+    lines = [line("inventory", "debit", signed, { memo }), line("inventory_adjustment", "credit", signed, { memo })];
+  } else {
+    return null;
+  }
+  return { source_kind: "stock", source_id: m.id, source_event_id: "", entry_date: m.date, currency: m.currency, memo, lines: compact(lines) };
+}
+
+/* ─── gift cards, payroll ──────────────────────────────────────────────── */
+
+export interface GiftCardLedgerForPosting {
+  id: string;
+  kind: string;
+  /** Signed change of the card balance. */
+  amount_minor: number;
+  currency: string;
+  date: string;
+  /** Sold through an order/invoice: the sale line already credited the liability. */
+  sold: boolean;
+}
+
+export function giftCardEntry(g: GiftCardLedgerForPosting): RuleEntry | null {
+  if (!g.amount_minor) return null;
+  let lines: Array<RuleLine | null>;
+  let memo: string;
+  if (g.kind === "issue") {
+    if (g.sold) return null;
+    memo = "Gift card issued (promotional / store credit)";
+    lines = [line("promotions", "debit", g.amount_minor, { memo }), line("gift_card_liability", "credit", g.amount_minor, { memo })];
+  } else if (g.kind === "adjust") {
+    memo = "Gift card balance adjusted";
+    lines = [line("promotions", "debit", g.amount_minor, { memo }), line("gift_card_liability", "credit", g.amount_minor, { memo })];
+  } else if (g.kind === "expire") {
+    memo = "Gift card expired (breakage)";
+    const released = Math.abs(g.amount_minor);
+    lines = [line("gift_card_liability", "debit", released, { memo }), line("other_income", "credit", released, { memo })];
+  } else {
+    // redeem / refund move through invoice payments (provider gift_card) and are posted there.
+    return null;
+  }
+  return { source_kind: "gift_card", source_id: g.id, source_event_id: "", entry_date: g.date, currency: g.currency, memo, lines: compact(lines) };
+}
+
+export function payrollEntry(p: { from: string; to: string; currency: string; gross_minor: number; date?: string }): RuleEntry | null {
+  if (p.gross_minor <= 0) return null;
+  const memo = `Payroll ${p.from} to ${p.to}`;
+  return {
+    source_kind: "payroll", source_id: `${p.from}:${p.to}:${p.currency}`, source_event_id: "", entry_date: p.date ?? p.to, currency: p.currency, memo,
+    lines: compact([line("payroll_expense", "debit", p.gross_minor, { memo }), line("payroll_payable", "credit", p.gross_minor, { memo })]),
+  };
+}
+
+/* ─── generic helpers used by the journal ──────────────────────────────── */
+
+/** Mirror image of a set of lines (reversal entries). */
+export function reverseLines<T extends { debit: number; credit: number; base_debit?: number; base_credit?: number }>(lines: readonly T[]): T[] {
+  return lines.map((l) => ({ ...l, debit: l.credit, credit: l.debit, base_debit: l.base_credit, base_credit: l.base_debit }));
+}
+
+/**
+ * Base-currency amounts for each line at `rate` (explicit base amounts win).
+ * `residual` is base debits − base credits after rounding; the journal posts
+ * it to the rounding account on a base-only line so the base books balance too.
+ */
+export function computeBase<T extends { debit: number; credit: number; base_debit?: number; base_credit?: number }>(
+  lines: readonly T[],
+  rate: number
+): { lines: Array<T & { base_debit: number; base_credit: number }>; residual: number } {
+  const out = lines.map((l) => ({
+    ...l,
+    base_debit: l.base_debit ?? round(l.debit * rate),
+    base_credit: l.base_credit ?? round(l.credit * rate),
+  }));
+  const residual = out.reduce((a, l) => a + l.base_debit - l.base_credit, 0);
+  return { lines: out, residual };
+}
+
+/** Split a bank amount into net + tax for a tax-inclusive categorisation. */
+export function splitInclusive(grossMinor: number, rateBp: number): { net: number; tax: number } {
+  const gross = Math.abs(grossMinor);
+  if (!rateBp || rateBp <= 0) return { net: gross, tax: 0 };
+  const net = round((gross * 10_000) / (10_000 + rateBp));
+  return { net, tax: gross - net };
+}

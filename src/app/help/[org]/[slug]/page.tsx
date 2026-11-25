@@ -5,20 +5,24 @@ import { ArrowLeft } from "lucide-react";
 import { Markdown } from "@/components/markdown";
 import { ArticleViewBeacon } from "@/components/help/view-beacon";
 import { getHelpCenterOrg, getPublicArticle } from "@/lib/kb/articles";
+import { getPublicT } from "@/lib/i18n/public-server";
+import { PublicI18n } from "@/components/i18n/public-i18n";
 
-// Rendering mode: ISR — public articles change rarely, so the HTML is cached
-// for 60 s per (org, slug) and regenerated in the background. View counting
-// moved to a client beacon (POST /api/help/view) so a cached page still counts.
+// Rendering mode: dynamic. The help layout reads request headers (branding by
+// path) and the chrome follows the visitor's language (?lang=, cookie,
+// Accept-Language), so this page is rendered per request; `revalidate` only
+// bounds the data cache. View counting is a client beacon (POST /api/help/view).
 export const revalidate = 60;
 
-type Props = { params: Promise<{ org: string; slug: string }> };
+type Props = { params: Promise<{ org: string; slug: string }>; searchParams: Promise<{ lang?: string }> };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { org: orgSlug, slug } = await params;
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
+  const [{ org: orgSlug, slug }, sp] = await Promise.all([params, searchParams]);
   const org = await getHelpCenterOrg(orgSlug).catch(() => null);
-  if (!org) return { title: "Help center" };
+  const { t } = await getPublicT({ lang: sp.lang, dataId: org?.dataId });
+  if (!org) return { title: t("public.help.title") };
   const article = await getPublicArticle(org.dataId, slug, { countView: false }).catch(() => null);
-  if (!article) return { title: `${org.name} · Help center` };
+  if (!article) return { title: t("public.help.metaTitle", { org: org.name }) };
   return {
     title: `${article.title} · ${org.name}`,
     description: article.excerpt ?? undefined,
@@ -26,35 +30,44 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-export default async function HelpArticlePage({ params }: Props) {
-  const { org: orgSlug, slug } = await params;
+/** Split a translated sentence around one placeholder so a React node can sit inside it. */
+function around(template: string): [string, string] {
+  const i = template.indexOf("\u0000");
+  return i < 0 ? [template, ""] : [template.slice(0, i), template.slice(i + 1)];
+}
+
+export default async function HelpArticlePage({ params, searchParams }: Props) {
+  const [{ org: orgSlug, slug }, sp] = await Promise.all([params, searchParams]);
   const org = await getHelpCenterOrg(orgSlug);
   if (!org) notFound();
   const article = await getPublicArticle(org.dataId, slug, { countView: false });
   if (!article) notFound();
 
-  const updated = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(article.published_at ?? article.updated_at));
+  const i18n = await getPublicT({ lang: sp.lang, dataId: org.dataId });
+  const { t, fmt } = i18n;
+  const updatedAt = article.published_at ?? article.updated_at;
+  const [updatedPre, updatedPost] = around(t("public.help.updated", { date: "\u0000" }));
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
+    <PublicI18n i18n={i18n} className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
       <Link href={`/help/${org.slug}`} className="inline-flex min-h-11 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">
-        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> {org.name} help center
+        <ArrowLeft className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden="true" /> {t("public.help.orgHelpCenter", { org: org.name })}
       </Link>
       <article className="mt-5 rounded-xl border border-border bg-card p-5 sm:p-8">
         <header className="mb-6 border-b border-border pb-5">
           {article.category && <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{article.category.replace(/-/g, " ")}</p>}
           <h1 className="mt-1 text-balance text-2xl font-semibold tracking-tight">{article.title}</h1>
-          <p className="mt-2 text-xs text-muted-foreground">Updated <time dateTime={article.published_at ?? article.updated_at}>{updated}</time></p>
+          <p className="mt-2 text-xs text-muted-foreground">{updatedPre}<time dateTime={updatedAt}>{fmt.date(updatedAt, { dateStyle: "medium" })}</time>{updatedPost}</p>
         </header>
         <Markdown>{article.body_md}</Markdown>
         {article.tags.length > 0 && (
-          <ul aria-label="Tags" className="mt-8 flex flex-wrap gap-1.5">
+          <ul aria-label={t("public.help.tags")} className="mt-8 flex flex-wrap gap-1.5">
             {article.tags.map((t) => <li key={t} className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">{t}</li>)}
           </ul>
         )}
       </article>
-      <footer className="mt-10 text-center text-[11px] text-muted-foreground">{org.name} help center</footer>
+      <footer className="mt-10 text-center text-[11px] text-muted-foreground">{t("public.help.orgHelpCenter", { org: org.name })}</footer>
       <ArticleViewBeacon org={org.slug} slug={slug} />
-    </div>
+    </PublicI18n>
   );
 }

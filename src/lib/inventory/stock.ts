@@ -6,6 +6,8 @@ import { emitEvent } from "@/lib/events/bus";
 import { findDefaultLocationId, getLocation } from "./locations";
 import { availabilityFor, ensureLevelRow } from "./levels";
 import { planAllocation } from "./locations-pure";
+import { ledgerHints } from "@/lib/manufacturing/ledger-hooks";
+import { consumeLots } from "@/lib/manufacturing/lots";
 
 /**
  * Stock ledger. Every change to `products.stock_on_hand` / `stock_reserved`
@@ -266,6 +268,56 @@ async function unreserveOne(dataId: string, productId: string, qty: number, loca
   });
 }
 
+/* ── Generic per-location ledger operations (production orders) ─────────────
+ * Reserve / release / issue against an arbitrary reference at ONE location.
+ * Same conditional statements as the quote/order paths; the caller keeps its
+ * own record of what it holds (production_consumptions.qty_reserved).
+ */
+
+export interface LedgerRef {
+  kind: string;
+  id: string;
+  note?: string | null;
+  actorId?: string | null;
+}
+
+/** reserved += qty at the location. Throws InsufficientStockError when not available; untracked products are a no-op. */
+export async function reserveAtLocation(dataId: string, productId: string, qty: number, locationId: string | null, ref: LedgerRef): Promise<void> {
+  const q = Math.trunc(qty);
+  if (q <= 0) return;
+  await reserveOne(dataId, productId, q, locationId);
+  await logMovement(dataId, { product_id: productId, kind: "reserve", qty: q, ref_kind: ref.kind, ref_id: ref.id, note: ref.note ?? null, created_by: ref.actorId ?? null, location_id: locationId });
+}
+
+/** reserved -= qty at the location (never below zero). */
+export async function releaseAtLocation(dataId: string, productId: string, qty: number, locationId: string | null, ref: LedgerRef): Promise<void> {
+  const q = Math.trunc(qty);
+  if (q <= 0) return;
+  await unreserveOne(dataId, productId, q, locationId);
+  await logMovement(dataId, { product_id: productId, kind: "release", qty: q, ref_kind: ref.kind, ref_id: ref.id, note: ref.note ?? null, created_by: ref.actorId ?? null, location_id: locationId });
+}
+
+/**
+ * on_hand -= qty at the location, clearing `fromReservation` of the caller's
+ * own reservation in the same statement. Throws InsufficientStockError when
+ * what is available (plus that reservation) does not cover the quantity.
+ */
+export async function issueAtLocation(dataId: string, productId: string, qty: number, locationId: string | null, fromReservation: number, ref: LedgerRef): Promise<void> {
+  const q = Math.trunc(qty);
+  if (q <= 0) return;
+  const held = Math.min(Math.max(Math.trunc(fromReservation), 0), q);
+  await withRetry(async () => {
+    const ok = await moveStock(dataId, productId, locationId, { onHand: -q, reserved: -held, requireTracked: true });
+    if (!ok) {
+      const p = await getProduct(dataId, productId);
+      if (!p) throw new Error("Product not found");
+      throw new InsufficientStockError(p.id, p.name, q, (await availableFor(dataId, p, locationId)) + held, locationId);
+    }
+  });
+  await logMovement(dataId, { product_id: productId, kind: "consume", qty: q, ref_kind: ref.kind, ref_id: ref.id, note: ref.note ?? null, created_by: ref.actorId ?? null, location_id: locationId });
+  if (held > 0) await logMovement(dataId, { product_id: productId, kind: "release", qty: held, ref_kind: ref.kind, ref_id: ref.id, note: "Issued from reservation", created_by: ref.actorId ?? null, location_id: locationId });
+}
+
 export interface AdjustStockInput {
   kind: Extract<MovementKind, "receive" | "adjust" | "consume">;
   /** receive/consume: positive. adjust: signed delta. */
@@ -346,6 +398,8 @@ export async function allocateStock(
   items: ReadonlyArray<Pick<LineItem, "qty"> & { product_id?: string | null }>,
   opts: ReserveOpts = {}
 ): Promise<{ allocations: PlannedReserve[]; shortages: Array<{ product_id: string; requested: number; short: number }> }> {
+  // Kits are allocated as their components (no-op for ordinary products).
+  items = (await ledgerHints(dataId, items)).items;
   const products = await getProductsByIds(dataId, items.map((i) => i.product_id ?? "").filter(Boolean));
   const ops = planStockOps(items, products);
   const def = await findDefaultLocationId(dataId);
@@ -368,6 +422,8 @@ async function reserveForRef(dataId: string, refKind: ReservationRef, refId: str
   if (outstandingReservations(prior).size > 0) {
     return { reserved: [...outstandingReservations(prior)].map(([product_id, qty]) => ({ product_id, qty })), alreadyReserved: true };
   }
+  // Kits reserve their components instead of the kit's own stock (no-op for ordinary products).
+  items = (await ledgerHints(dataId, items)).items;
   const products = await getProductsByIds(dataId, items.map((i) => i.product_id ?? "").filter(Boolean));
   const ops = planStockOps(items, products);
   const plan = await planReservations(dataId, ops, products, opts.preferLocationId);
@@ -463,6 +519,10 @@ export async function consumeForInvoice(
   for (const r of prior) priorQty.set(r.product_id, (priorQty.get(r.product_id) ?? 0) + Number(r.qty));
   const consumed: StockOp[] = [...priorQty].map(([product_id, qty]) => ({ product_id, qty }));
 
+  // Manufacturing hook: a kit is consumed as its components, and lot/serial tracked
+  // products also draw down their lots (FEFO/FIFO). Ordinary products are untouched.
+  const hints = await ledgerHints(dataId, items);
+  items = hints.items;
   const products = await getProductsByIds(dataId, items.map((i) => i.product_id ?? "").filter(Boolean));
   const ops = planStockOps(items, products)
     .map((op) => ({ product_id: op.product_id, qty: op.qty - (priorQty.get(op.product_id) ?? 0) }))
@@ -491,6 +551,9 @@ export async function consumeForInvoice(
       }
     });
     await logMovement(dataId, { product_id: productId, kind: "consume", qty, ref_kind: "invoice", ref_id: invoiceId, note: "Invoice billed", location_id: loc });
+    if (hints.lotTracked.has(productId)) {
+      await consumeLots(dataId, productId, loc, qty, { kind: "invoice", id: invoiceId }).catch((err) => console.error(`[stock] lot pick failed for ${productId}:`, err));
+    }
     if (fromReservation > 0 && ref) {
       // Record the reservation clearing against the ref so outstandingReservations() nets to zero.
       await logMovement(dataId, { product_id: productId, kind: "release", qty: fromReservation, ref_kind: ref.kind, ref_id: ref.id, note: `Consumed by invoice ${invoiceId}`, location_id: entryLoc });

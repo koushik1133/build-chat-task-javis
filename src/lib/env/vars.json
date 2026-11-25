@@ -7,6 +7,7 @@
     { "name": "DSQL_ENDPOINT", "group": "core", "required": true, "description": "Aurora DSQL cluster host, or localhost / 127.0.0.1 for plain Postgres." },
     { "name": "CRON_SECRET", "group": "core", "required": true, "secret": true, "minLength": 16, "description": "Bearer token for /api/cron/agents. openssl rand -hex 32." },
     { "name": "MARKETING_TRACKING_SECRET", "group": "core", "secret": true, "minLength": 16, "description": "HMAC secret signing marketing open/click/unsubscribe links. Required in production. openssl rand -hex 32." },
+    { "name": "TICKETING_QR_SECRET", "group": "core", "secret": true, "minLength": 16, "description": "HMAC secret signing event-ticket QR codes (door scanners reject unsigned codes). Falls back to a key derived from CREDENTIAL_ENCRYPTION_KEY / CRON_SECRET. openssl rand -hex 32." },
     { "name": "MARKETING_TRACKING_SECRET_PREVIOUS", "group": "core", "secret": true, "minLength": 16, "description": "Previous tracking secret kept during rotation so already-sent links still verify." },
     { "name": "LOG_LEVEL", "group": "flag", "description": "Structured log threshold: debug | info | warn | error | silent.", "default": "info" },
     { "name": "LOG_FORMAT", "group": "flag", "description": "Set to json to force JSON log lines outside production (production always logs JSON).", "default": "json" },

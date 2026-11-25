@@ -9,6 +9,7 @@ import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { logger } from "@/lib/log/logger";
 import { claimCharge, issueChargeInvoice, onInvoicePaid } from "./billing";
 import { notifyMember } from "./notify";
+import { emailDate } from "@/lib/money/email-locale";
 import { MembershipError, getPlanBySlug, getPlanRowById, seatsUsed, type PlanDTO, type PlanRow } from "./plans";
 import { ACCESS_STATUSES, advancePeriod, membershipMetrics, prorate, type MembershipMetrics, type MetricRow, type PlanInterval, type SubStatus } from "./pure";
 import { SUB_COLS, getSubRow, getSubscription, type SubRow, type SubscriptionDTO } from "./store";
@@ -133,8 +134,8 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
     await notifyMember(dataId, contact.id, {
       kind: "membership_trial_started",
       subscriptionId: id,
-      subject: `Your ${plan.name} trial has started`,
-      body: `Your free trial runs until ${trialEnd?.toDateString()}. We will remind you before it ends.`,
+      template: "membershipTrialStarted",
+      vars: (t) => ({ plan: plan.name, date: trialEnd ? emailDate(t, trialEnd) : "" }),
     });
   }
   return { subscription_id: id, status, pay_url: payUrl, trial_ends_at: trialEnd ? iso(trialEnd) : null, join_token: token };

@@ -5,7 +5,9 @@ import { issueShareToken } from "@/lib/share-tokens";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { releaseForQuote } from "@/lib/inventory/stock";
 import { emitEvent } from "@/lib/events/bus";
-import { formatMoney, parseItems, type LineItem } from "./items";
+import { parseItems, type LineItem } from "./items";
+import { emailDate, emailMoney, recipientI18n } from "./email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { resolveDocumentTotals } from "./tax-rates";
 import { assertNonNegativeTotal } from "./totals-guard";
 import { saveComplianceMeta } from "./compliance-meta";
@@ -281,16 +283,22 @@ export async function sendQuote(
       WHERE id = $1 AND user_id = $2`,
     [id, dataId]
   );
+  const toContact = to.toLowerCase() === (q.contact_email ?? "").trim().toLowerCase();
+  const i18n = await recipientI18n(dataId, toContact ? { contactId: q.contact_id } : { email: to });
+  const mail = renderEmail("quoteSent", i18n.locale, {
+    message: opts.message?.trim() ? opts.message.trim() + "\n\n" : "",
+    from,
+    number: q.number,
+    amount: emailMoney(i18n, q.total_minor, q.currency),
+    url: link.url,
+    validLine: q.valid_until ? emailText("email.quoteSent.validLine", i18n.locale, { date: emailDate(i18n, q.valid_until) }) : "",
+  });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: to,
-    subject: `Quote ${q.number} from ${from}`,
-    body:
-      `${opts.message?.trim() ? opts.message.trim() + "\n\n" : ""}` +
-      `${from} has sent you quote ${q.number} for ${formatMoney(q.total_minor, q.currency)}.\n\n` +
-      `Review and accept it here: ${link.url}\n\n` +
-      (q.valid_until ? `This quote is valid until ${new Date(q.valid_until).toDateString()}.\n` : ""),
-    data: { kind: "quote", quote_id: id, number: q.number, url: link.url },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "quote", quote_id: id, number: q.number, url: link.url, locale: i18n.locale },
   });
   const out = await getQuote(dataId, id);
   void emitEvent(dataId, { type: "quote.sent", entity: "quote", entityId: id, data: { number: q.number, to, total_minor: q.total_minor, currency: q.currency } });

@@ -8,6 +8,7 @@ import type { LineItem } from "@/lib/money/items";
 import { isInsufficientStock, reserveForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { resolveShareToken } from "@/lib/share-tokens";
+import { captureContactLanguage } from "@/lib/crm/contact-language";
 import { cartToLineItems, claimCartForOrder, releaseCartClaim, setCartEmail, type CartRow } from "./cart";
 import { visibleProductsByIds } from "./catalog";
 import { deleteUnfinishedOrder, getOrder, insertOrder, issueOrderLink, linkOrderInvoice, type OrderDTO } from "./orders";
@@ -43,6 +44,8 @@ export const CheckoutSchema = z
       .optional(),
     /** Referral code captured from `?ref=CODE`. */
     ref: z.string().trim().max(12).optional(),
+    /** Shopper's language (BCP-47, e.g. navigator.language) — stored on the CRM contact when it has none. */
+    language: z.string().max(35).optional(),
   })
   .strict();
 export type CheckoutInput = z.infer<typeof CheckoutSchema>;
@@ -140,6 +143,8 @@ export async function createOrderFromCart(pub: PublicStorefront, cart: CartRow, 
   if (discount && totals.total_minor <= 0) throw new CheckoutError("discount_invalid", "Discounts cannot reduce an order to zero. Please remove a code or contact the shop.");
 
   const contact = portalContactId ? { id: portalContactId, created: false } : await matchOrCreateContact(pub.dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
+  // New contact, or an existing one without a language yet: remember how this shopper reads (order emails follow it).
+  if (contact && input.language) await captureContactLanguage(pub.dataId, contact.id, input.language);
   const consent = input.consent?.marketing === true;
 
   const order = await insertOrder(pub.dataId, {

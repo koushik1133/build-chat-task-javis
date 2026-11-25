@@ -5,6 +5,8 @@ import { businessName, declineQuote, getQuoteById, quoteIsExpired, type QuoteDTO
 import { createInvoiceFromQuote } from "./invoices";
 import { reserveForQuote } from "@/lib/inventory/stock";
 import { fingerprintAcceptance } from "@/lib/pdf/documents";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { recipientI18n } from "./email-locale";
 
 /**
  * Public quote acceptance: email OTP (6 digits, sha256-hashed, 10 min, 5
@@ -62,12 +64,15 @@ export async function requestAcceptanceOtp(quoteId: string, email: string, purpo
   const owner = await ownerOf(quoteId);
   if (!owner) throw new Error("Quote not found");
   const from = await businessName(owner);
+  const { locale } = await recipientI18n(owner, { email });
+  const action = emailText(purpose === "decline" ? "email.quoteOtp.actionDecline" : "email.quoteOtp.actionAccept", locale);
+  const mail = renderEmail("quoteOtp", locale, { action, number: q.number, from, code: otp });
   await enqueueNotification(owner, {
     channel: "email",
     recipient: email,
-    subject: `Your verification code for quote ${q.number}`,
-    body: `Your one-time code to ${purpose} quote ${q.number} from ${from} is: ${otp}\n\nIt expires in 10 minutes. If you did not request this, ignore this email.`,
-    data: { kind: "quote_otp", quote_id: quoteId, number: q.number, purpose },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "quote_otp", quote_id: quoteId, number: q.number, purpose, locale },
   });
   return { ok: true, expiresAt };
 }

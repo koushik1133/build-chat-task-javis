@@ -16,7 +16,9 @@ position: ds.position === "bottom-left"||ds.position === "bottom-right" ? ds.pos
 greeting: ds.greeting ? String(ds.greeting).slice(0, 200) : null,
 consent: ["required", "optional", "off"].indexOf(ds.consent) >= 0 ? ds.consent : null
 };
-var LS = "kh-widget:" + SITE;
+var LS = "kh-widget:" + SITE, LANG = ds.lang||"";
+function L(t) {return (cfg&&cfg.strings&&typeof t === "string"&&cfg.strings[t])||t}
+function F(t, o) {return L(t).replace(/\{(\w+)\}/g, (m, k) => {return k in o ? o[k] : m})}
 function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem(LS + ":" + k)||"null"); localStorage.setItem(LS + ":" + k, JSON.stringify(v))} catch (e) {return null} }
 var visitorId = store("visitor")||(() => { var v = "v-" + Math.random().toString(36).slice(2) + Date.now().toString(36); store("visitor", v); return v})();
 function readable(hex) {
@@ -39,8 +41,8 @@ return fetch(BASE + path, {method: o.method||"GET", headers: h, body: o.body ? J
 }
 function el(tag, attrs, children) {
 var e = document.createElement(tag);
-if (attrs) for (var k in attrs) { if (k === "text") e.textContent = attrs[k]; else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), attrs[k]); else if (attrs[k] != null) e.setAttribute(k, attrs[k])}
-(children||[]).forEach((c) => { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c)});
+if (attrs) for (var k in attrs) { if (k === "text") e.textContent = L(attrs[k]); else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), attrs[k]); else if (attrs[k] != null) e.setAttribute(k, k === "aria-label"||k === "placeholder" ? L(attrs[k]) : attrs[k])}
+(children||[]).forEach((c) => { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(L(c)) : c)});
 return e;
 }
 function inp(name, type, extra) { var a = {name: name, type: type||"text", autocomplete: { name: "name", email: "email", phone: "tel" }[name]||null }; for (var k in extra||{}) a[k] = extra[k]; return el("input", a)}
@@ -84,7 +86,7 @@ cfg = c;
 mode = ov.mode&&c.modes.indexOf(ov.mode) >= 0 ? ov.mode : c.defaultMode;
 host = el("div", {id: "kh-widget-host"});
 root = host.attachShadow ? host.attachShadow({mode: "open"}) : host;
-var wrap = el("div", {class: "kh-root " + ((ov.position||c.position) === "bottom-left" ? "left" : "right")});
+var wrap = el("div", {class: "kh-root " + ((ov.position||c.position) === "bottom-left" ? "left" : "right"), dir: c.dir||null, lang: c.locale||null});
 wrap.style.setProperty("--c", ov.color||c.color);
 wrap.style.setProperty("--cf", ov.color ? readable(ov.color) : c.colorForeground);
 root.appendChild(el("style", {text: CSS}));
@@ -119,7 +121,7 @@ else if (!e.shiftKey&&(a === last||!panel.contains(a))) { e.preventDefault(); fi
 }
 function tabKeys(e) {
 var tabs = Array.prototype.slice.call(tabsEl.querySelectorAll("[role=tab]")), i = tabs.indexOf(e.target);
-if (e.key === "ArrowRight"||e.key === "ArrowLeft") { e.preventDefault(); var n = tabs[(i + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length]; n.focus(); setMode(n.getAttribute("data-mode"))}
+if (e.key === "ArrowRight"||e.key === "ArrowLeft") { e.preventDefault(); var n = tabs[(i + ((e.key === "ArrowRight") !== (cfg.dir === "rtl") ? 1 : tabs.length - 1)) % tabs.length]; n.focus(); setMode(n.getAttribute("data-mode"))}
 }
 function setMode(m) {
 mode = m;
@@ -142,7 +144,7 @@ function consentField(f) {
 var cm = ov.consent||cfg.consentMode;
 if (cm === "off") return { value: () => {return undefined}, ok: () => {return true}, bind: () => {} };
 var cb = el("input", {type: "checkbox", name: "consent", "aria-required": cm === "required" ? "true" : null});
-f.appendChild(el("label", {class: "kh-check" }, [cb, el("span", {text: cfg.consentText + (cm === "required" ? " (required)" : "")})]));
+f.appendChild(el("label", {class: "kh-check" }, [cb, el("span", {text: cfg.consentText + (cm === "required" ? L(" (required)") : "")})]));
 return { value: () => {return { marketing: cb.checked }}, ok: () => {return cm !== "required"||cb.checked}, bind: (submit) => { var u = () => { submit.disabled = cm === "required"&&!cb.checked}; cb.addEventListener("change", u); u()} };
 }
 
@@ -178,7 +180,7 @@ session.msgs.push(m);
 if (!session.lastTs||m.ts > session.lastTs) session.lastTs = m.ts;
 var tail = body.querySelector("#kh-tail"), node = msgNode(m);
 if (tail) body.insertBefore(node, tail); else body.appendChild(node);
-if (m.role !== "user") live.textContent = "New reply: " + m.content;
+if (m.role !== "user") live.textContent = F("New reply: {text}", {text: m.content});
 scrollEnd();
 }
 function sys(t) { var n = el("div", {class: "kh-sys", text: t}); body.appendChild(n); scrollEnd(); return n}
@@ -212,13 +214,13 @@ f.appendChild(submit); f.appendChild(e); f.appendChild(link("← Back to chat", 
 consent.bind(submit);
 f.addEventListener("submit", (ev) => {
 ev.preventDefault(); e.textContent = "";
-if (!v(name)) return (e.textContent = "Please enter your name.");
-if (!v(email)&&!v(phone)) return (e.textContent = "Please give us an email or phone number.");
-if (!consent.ok()) return (e.textContent = CONSENT_MSG);
+if (!v(name)) return (e.textContent = L("Please enter your name."));
+if (!v(email)&&!v(phone)) return (e.textContent = L("Please give us an email or phone number."));
+if (!consent.ok()) return (e.textContent = L(CONSENT_MSG));
 submit.disabled = true;
 ensureSession().then(() => {return api(CH + "handoff", {method: "POST", token: session.token, body: { name: v(name), email: v(email), phone: v(phone), consent: consent.value() }})})
 .then((r) => { session.msgs = r.messages||session.msgs; if (session.msgs.length) session.lastTs = session.msgs[session.msgs.length - 1].ts; render()})
-.catch((x) => { e.textContent = x.status === 429 ? "Too many attempts — please try later." : "Could not send. Please try again."; submit.disabled = false});
+.catch((x) => { e.textContent = L(x.status === 429 ? "Too many attempts — please try later." : "Could not send. Please try again."); submit.disabled = false});
 });
 body.appendChild(f); name.focus();
 }
@@ -230,13 +232,13 @@ var consent = consentField(f), submit = primary("Send");
 f.appendChild(submit); f.appendChild(e); consent.bind(submit);
 f.addEventListener("submit", (ev) => {
 ev.preventDefault(); e.textContent = "";
-if (!v(name)||!isEmail(v(email))) return (e.textContent = NAME_MSG);
-if (!consent.ok()) return (e.textContent = CONSENT_MSG);
+if (!v(name)||!isEmail(v(email))) return (e.textContent = L(NAME_MSG));
+if (!consent.ok()) return (e.textContent = L(CONSENT_MSG));
 submit.disabled = true;
 var payload = {name: v(name), email: v(email), phone: v(phone), message: v(msg), page_url: location.href.slice(0, 500) }, c = consent.value();
 if (c) payload.consent = c;
 api("/api/leads/widget/" + SITE, {method: "POST", body: payload}).then(() => { ok("Thanks! We will be in touch soon.")})
-.catch(() => { e.textContent = "Could not send. Please try again."; submit.disabled = false});
+.catch(() => { e.textContent = L("Could not send. Please try again."); submit.disabled = false});
 });
 body.appendChild(f);
 }
@@ -254,39 +256,39 @@ var consent = consentField(f), submit = primary("Confirm booking");
 f.appendChild(submit); f.appendChild(e); body.appendChild(f); consent.bind(submit);
 function press(group, b) { each(group.children, (x) => { x.setAttribute("aria-pressed", "false")}); b.setAttribute("aria-pressed", "true")}
 function loadSlots() {
-days.textContent = "Loading…"; slots.textContent = ""; picked = null;
+days.textContent = L("Loading…"); slots.textContent = ""; picked = null;
 api(P + "booking/" + SITE + "?type=" + encodeURIComponent(sel.value)).then((r) => {
 tz = r.timezone; days.textContent = "";
 var keys = Object.keys(r.byDay||{});
 if (!keys.length) return days.appendChild(el("p", {class: "kh-mut", text: "No open times in the next 2 weeks."}));
 keys.forEach((d, i) => {
-var b = el("button", {type: "button", "aria-pressed": String(i === 0), text: new Date(d + "T12:00:00").toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"}), onclick: () => { press(days, b); showDay(r.byDay[d])}});
+var b = el("button", {type: "button", "aria-pressed": String(i === 0), text: new Date(d + "T12:00:00").toLocaleDateString(cfg.locale||[], {weekday: "short", day: "numeric", month: "short"}), onclick: () => { press(days, b); showDay(r.byDay[d])}});
 days.appendChild(b);
 });
 showDay(r.byDay[keys[0]]);
-}).catch(() => { days.textContent = ""; e.textContent = "Could not load availability."});
+}).catch(() => { days.textContent = ""; e.textContent = L("Could not load availability.")});
 }
 function showDay(list) {
 slots.textContent = ""; picked = null;
 list.forEach((iso) => {
-var b = el("button", {type: "button", "aria-pressed": "false", text: new Date(iso).toLocaleTimeString([], {hour: "numeric", minute: "2-digit", timeZone: tz||undefined}), onclick: () => { press(slots, b); picked = iso}});
+var b = el("button", {type: "button", "aria-pressed": "false", text: new Date(iso).toLocaleTimeString(cfg.locale||[], {hour: "numeric", minute: "2-digit", timeZone: tz||undefined}), onclick: () => { press(slots, b); picked = iso}});
 slots.appendChild(b);
 });
 }
 sel.addEventListener("change", loadSlots); loadSlots();
 f.addEventListener("submit", (ev) => {
 ev.preventDefault(); e.textContent = "";
-if (!picked) return (e.textContent = "Please pick a time.");
-if (!v(name)||!isEmail(v(email))) return (e.textContent = NAME_MSG);
-if (!consent.ok()) return (e.textContent = CONSENT_MSG);
+if (!picked) return (e.textContent = L("Please pick a time."));
+if (!v(name)||!isEmail(v(email))) return (e.textContent = L(NAME_MSG));
+if (!consent.ok()) return (e.textContent = L(CONSENT_MSG));
 submit.disabled = true;
 var payload = {type: sel.value, name: v(name), email: v(email), startsAt: picked }, c = consent.value();
 if (v(phone)) payload.phone = v(phone);
 if (c) payload.consent = c;
 api(P + "booking/" + SITE, {method: "POST", body: payload}).then((r) => {
-ok("Booked! " + new Date(r.booking.startsAt).toLocaleString([], {dateStyle: "full", timeStyle: "short", timeZone: tz||undefined}) + ". Confirmation sent to " + payload.email + ".");
+ok(F("Booked! {when}. Confirmation sent to {email}.", {when: new Date(r.booking.startsAt).toLocaleString(cfg.locale||[], {dateStyle: "full", timeStyle: "short", timeZone: tz||undefined}), email: payload.email}));
 body.appendChild(el("a", {class: "kh-link", href: BASE + r.cancelPath, target: "_blank", rel: "noopener", text: "Need to cancel?"}));
-}).catch((x) => { e.textContent = x.status === 409 ? "That time was just taken — please pick another." : "Booking failed. Please try again."; submit.disabled = false; if (x.status === 409) loadSlots()});
+}).catch((x) => { e.textContent = L(x.status === 409 ? "That time was just taken — please pick another." : "Booking failed. Please try again."); submit.disabled = false; if (x.status === 409) loadSlots()});
 });
 }
 
@@ -315,17 +317,17 @@ var submit = primary("Open ticket");
 f.appendChild(submit); f.appendChild(e); f.appendChild(link("← Back to help", render));
 f.addEventListener("submit", (ev) => {
 ev.preventDefault(); e.textContent = "";
-if (!v(name)||!isEmail(v(email))||!v(subject)||!v(msg)) return (e.textContent = "Please fill in every field.");
+if (!v(name)||!isEmail(v(email))||!v(subject)||!v(msg)) return (e.textContent = L("Please fill in every field."));
 submit.disabled = true;
 api("/api/helpdesk/widget/" + SITE, {method: "POST", body: { name: v(name), email: v(email), subject: v(subject), body: v(msg) }})
-.then((r) => { ok("Ticket " + (r.ticket&&r.ticket.number ? r.ticket.number : "") + " opened. We will reply by email.")})
-.catch(() => { e.textContent = "Could not send. Please try again."; submit.disabled = false});
+.then((r) => { ok(F("Ticket {number} opened. We will reply by email.", {number: r.ticket&&r.ticket.number ? r.ticket.number : ""}))})
+.catch(() => { e.textContent = L("Could not send. Please try again."); submit.disabled = false});
 });
 body.appendChild(f); name.focus();
 }
 
 function boot() {
-api(P + "config/" + SITE, {timeout: 10000}).then((c) => {
+api(P + "config/" + SITE + (LANG ? "?lang=" + encodeURIComponent(LANG) : ""), {timeout: 10000}).then((c) => {
 if (!c||!c.enabled||!c.modes||!c.modes.length) return emit("error", {status: 0, message: "Widget is disabled for this site."});
 mount(c); emit("ready", {modes: c.modes});
 if (session.token&&c.modes.indexOf("chat") >= 0) {

@@ -4,6 +4,7 @@ import { useId, useRef } from "react";
 import { X } from "lucide-react";
 import { useModal } from "@/components/ui/hooks";
 import { cn } from "@/lib/utils";
+import { useT } from "@/components/i18n/provider";
 
 /*
  * Dialog: bottom sheet on phones, centred on larger screens. Drawer: side panel.
@@ -13,15 +14,16 @@ import { cn } from "@/lib/utils";
 
 const SIZES = { sm: "sm:max-w-md", md: "sm:max-w-lg", lg: "sm:max-w-2xl", xl: "sm:max-w-4xl" } as const;
 
-export function CloseButton({ onClick, label = "Close", className }: { onClick: () => void; label?: string; className?: string }) {
+export function CloseButton({ onClick, label, className }: { onClick: () => void; label?: string; className?: string }) {
+  const t = useT();
   return (
     <button
       type="button"
       data-dialog-close=""
       onClick={onClick}
-      aria-label={label}
+      aria-label={label ?? t("ui.close")}
       className={cn(
-        "-mr-2 -mt-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:w-8",
+        "-me-2 -mt-1.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8 sm:w-8",
         className
       )}
     >
@@ -93,7 +95,7 @@ export function DialogFooter({ children, start, className }: { children: React.R
         className
       )}
     >
-      {start && <div className="mr-auto min-w-0 basis-full text-sm text-muted-foreground sm:basis-auto">{start}</div>}
+      {start && <div className="me-auto min-w-0 basis-full text-sm text-muted-foreground sm:basis-auto">{start}</div>}
       {children}
     </div>
   );
@@ -130,7 +132,7 @@ export function Drawer({
         aria-modal="true"
         aria-labelledby={labelledBy}
         tabIndex={-1}
-        className={cn("flex h-full w-full flex-col border-l border-border bg-card shadow-xl outline-none sm:max-w-xl", className)}
+        className={cn("flex h-full w-full flex-col border-s border-border bg-card shadow-xl outline-none sm:max-w-xl", className)}
       >
         <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-3">
           {header}

@@ -43,8 +43,11 @@ export function Tabs<T extends string>({
 
   function onKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, idx: number) {
     let next: number | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % tabs.length;
-    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + tabs.length) % tabs.length;
+    const rtl = typeof document !== "undefined" && (e.currentTarget as HTMLElement).closest("[dir=rtl]") !== null;
+    const fwd = rtl ? "ArrowLeft" : "ArrowRight";
+    const back = rtl ? "ArrowRight" : "ArrowLeft";
+    if (e.key === fwd || e.key === "ArrowDown") next = (idx + 1) % tabs.length;
+    else if (e.key === back || e.key === "ArrowUp") next = (idx - 1 + tabs.length) % tabs.length;
     else if (e.key === "Home") next = 0;
     else if (e.key === "End") next = tabs.length - 1;
     if (next === null) return;
@@ -80,7 +83,7 @@ export function Tabs<T extends string>({
           >
             {t.label}
             {t.count !== undefined && (
-              <span className={cn("ml-1.5 rounded-full px-1.5 text-[11px] tabular-nums", active ? "bg-primary-foreground/20" : "bg-secondary")}>{t.count}</span>
+              <span className={cn("ms-1.5 rounded-full px-1.5 text-[11px] tabular-nums", active ? "bg-primary-foreground/20" : "bg-secondary")}>{t.count}</span>
             )}
           </button>
         );

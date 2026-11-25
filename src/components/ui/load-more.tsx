@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useT } from "@/components/i18n/provider";
 
 /**
  * Infinite-scroll footer for keyset-paginated lists (`?cursor=&limit=`).
@@ -37,6 +38,7 @@ export function LoadMore({
   auto?: boolean;
 }) {
   const sentinel = useRef<HTMLDivElement | null>(null);
+  const t = useT();
   const onMoreRef = useRef(onMore);
   onMoreRef.current = onMore;
   // One request at a time: the sentinel and the button share this guard so a
@@ -69,13 +71,13 @@ export function LoadMore({
   return (
     <div className={cn("flex flex-col items-center gap-2 py-3", className)}>
       <p aria-live="polite" className="text-xs text-muted-foreground tabular-nums">
-        Showing {count} {noun}
-        {hasMore ? " · more available" : count > 0 ? " · end of list" : ""}
+        {t("ui.showing", { count, noun })}
+        {hasMore ? t("ui.moreAvailable") : count > 0 ? t("ui.endOfList") : ""}
       </p>
       {hasMore && (
         <Button variant="outline" size="sm" touch onClick={() => void request()} disabled={loading} aria-busy={loading || undefined}>
           {loading ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}
-          {loading ? "Loading…" : "Load more"}
+          {loading ? t("ui.loading") : t("ui.loadMore")}
         </Button>
       )}
       <div ref={sentinel} aria-hidden className="h-px w-full" />
@@ -102,6 +104,9 @@ export function usePagedList<T>(fetchPage: (cursor: string | null) => Promise<{ 
   more: () => Promise<void>;
   setRows: React.Dispatch<React.SetStateAction<T[]>>;
 } {
+  const t = useT();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [rows, setRows] = useState<T[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -123,7 +128,7 @@ export function usePagedList<T>(fetchPage: (cursor: string | null) => Promise<{ 
     } catch (e) {
       if (my !== gen.current) return;
       if (e instanceof DOMException && e.name === "AbortError") return;
-      setError(e instanceof Error ? e.message : "Could not load.");
+      setError(e instanceof Error ? e.message : tRef.current("ui.couldNotLoad"));
     } finally {
       if (my === gen.current) setLoading(false);
     }
@@ -145,7 +150,7 @@ export function usePagedList<T>(fetchPage: (cursor: string | null) => Promise<{ 
       setCursor(r.next_cursor);
     } catch (e) {
       if (my !== gen.current) return;
-      setError(e instanceof Error ? e.message : "Could not load more.");
+      setError(e instanceof Error ? e.message : tRef.current("ui.couldNotLoadMore"));
     } finally {
       moreInFlight.current = false;
       if (my === gen.current) setLoadingMore(false);
