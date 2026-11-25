@@ -30,10 +30,13 @@
     "@aws-sdk/client-dynamodb": "^3.1069.0",
     "@aws-sdk/lib-dynamodb": "^3.1069.0",
     "@aws/aurora-dsql-node-postgres-connector": "^0.1.9",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@octokit/rest": "^21.0.2",
+    "@paper-design/shaders-react": "0.0.82",
     "@pinecone-database/pinecone": "^7.2.0",
     "@radix-ui/react-slot": "^1.1.0",
+    "@react-three/fiber": "9.4.0",
+    "@shadergradient/react": "2.4.20",
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.46.1",
     "@types/pg": "^8.20.0",
@@ -41,22 +44,19 @@
     "clsx": "^2.1.1",
     "highlight.js": "^11.10.0",
     "lucide-react": "^0.460.0",
-    "next": "^15.5.15",
-    "nodemailer": "^9.0.1",
+    "next": "^15.5.29",
+    "nodemailer": "^10.6.1",
     "openai": "^4.73.0",
     "pdf-parse": "^1.1.1",
     "pg": "^8.21.0",
-    "pptxgenjs": "^4.0.1",
+    "pptxgenjs": "^4.0.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^9.0.1",
     "remark-gfm": "^4.0.0",
     "tailwind-merge": "^2.5.4",
-    "zod": "^3.23.8",
     "three": "0.169.0",
-    "@react-three/fiber": "9.4.0",
-    "@shadergradient/react": "2.4.20",
-    "@paper-design/shaders-react": "0.0.82"
+    "zod": "^3.23.8"
   },
   "devDependencies": {
     "@types/node": "^22.9.0",
@@ -68,8 +68,8 @@
     "@vitest/coverage-v8": "^5.0.1",
     "autoprefixer": "^10.4.20",
     "eslint": "^9.15.0",
-    "eslint-config-next": "^15.5.15",
-    "postcss": "^8.4.49",
+    "eslint-config-next": "^15.5.29",
+    "postcss": "^8.5.33",
     "tailwindcss": "^3.4.15",
     "typescript": "^5.6.3",
     "vitest": "^5.0.1"
@@ -82,6 +82,12 @@
     "its-fine": {
       "react": "$react"
     },
-    "@types/react": "^18.3.12"
+    "@types/react": "^18.3.12",
+    "ws": "^8.21.0",
+    "body-parser": "^2.4.0",
+    "form-data": "^4.0.6",
+    "source-map-js": "^1.2.2",
+    "postcss": "$postcss",
+    "sharp": "^0.35.5"
   }
 }
