@@ -1,261 +1,166 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  Sparkles,
-  FileText,
-  Github,
-  MessageSquare,
-  Wand2,
-  ListTodo,
-  ArrowRight,
-  Bot,
-  Zap,
-  Kanban,
-  Briefcase,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { createClient } from "@/lib/supabase/server";
+import { Manrope } from "next/font/google";
 import { redirect } from "next/navigation";
-import { KERNELHUB_NAME, KERNELHUB_TAGLINE } from "@/lib/brand";
+import { FAQS, MOMENTS, SIGN_UP } from "@/components/landing/content";
+import { HeroStage } from "@/components/landing/hero-stage";
+import { Journey } from "@/components/landing/journey";
+import { LiquidLogo } from "@/components/landing/liquid-logo";
+import { LandingNav } from "@/components/landing/nav";
+import { Reveal, WordReveal } from "@/components/landing/reveal";
+import { Trades } from "@/components/landing/trades";
+import { PLANS, TRIAL_DAYS } from "@/lib/plans/catalog";
+import { createClient } from "@/lib/supabase/server";
+import "@/components/landing/landing.css";
 
-const GITHUB_REPO = "https://github.com/koushik1133/build-chat-task-javis";
+const manrope = Manrope({ subsets: ["latin"], variable: "--font-landing", display: "swap" });
+
+const TITLE = "KernelHub | From first hello to paid, in one place";
+const DESCRIPTION = "Answer enquiries, book visits, send quotes, finish the work and get paid. KernelHub keeps every customer's story in one place for small business teams.";
+
+export const metadata: Metadata = {
+  title: TITLE,
+  description: DESCRIPTION,
+  openGraph: { title: TITLE, description: DESCRIPTION, type: "website" },
+  twitter: { card: "summary", title: TITLE, description: DESCRIPTION },
+};
+
+const faqJsonLd = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: FAQS.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
+}).replace(/</g, "\\u003c");
+
+const fromPrice = PLANS.starter.price.month / 100;
+
+function Trial({ className }: { className?: string }) {
+  return <Link href={SIGN_UP} className={`kh-cta ${className ?? ""}`}>Start free trial</Link>;
+}
 
 export default async function Landing() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const { data: { user } } = await supabase.auth.getUser();
   if (user) redirect("/home");
 
   return (
-    <main className="relative min-h-screen overflow-hidden">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_60%_at_50%_0%,hsl(25_95%_53%_/_0.12),transparent_70%)]" />
+    <div className={`kh-landing ${manrope.variable} min-h-screen`}>
+      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[color:var(--sheet)] focus:px-4 focus:py-2">Skip to content</a>
+      <LandingNav />
 
-      <header className="relative z-10 flex items-center justify-between px-4 py-5 sm:px-8">
-        <div className="flex items-center gap-2">
-          <div className="flex h-8 w-8 items-center justify-center rounded-md bg-primary/15">
-            <Sparkles className="h-4 w-4 text-primary" />
+      <main id="main">
+        <section className="kh-wrap pt-12 sm:pt-16">
+          <div className="grid gap-8 md:grid-cols-[1.25fr_1fr] md:items-end">
+            <h1 className="max-w-[680px] text-4xl font-semibold sm:text-6xl">From first hello<br className="hidden sm:block" /> to paid, without<br className="hidden sm:block" /> losing anyone</h1>
+            <div>
+              <p className="max-w-[520px] text-lg text-[color:var(--ink-soft)]">KernelHub answers your customers, books them in, gets the work done and collects the payment. Your whole team sees the same story.</p>
+              <Trial className="mt-6 w-full sm:w-auto" />
+              <p className="mt-3 text-sm text-[color:var(--ink-soft)]">{TRIAL_DAYS} days free. No card. Keep your data.</p>
+            </div>
           </div>
-          <span className="text-sm font-semibold">{KERNELHUB_NAME}</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <Button asChild size="sm" variant="ghost">
-            <Link href={GITHUB_REPO} target="_blank">
-              GitHub
-            </Link>
-          </Button>
-          <Button asChild size="sm">
-            <Link href="/login">Sign in</Link>
-          </Button>
-        </div>
-      </header>
+          <div className="mt-10"><HeroStage /></div>
+        </section>
 
-      <section className="relative z-10 mx-auto max-w-4xl px-4 pt-16 text-center sm:px-6 sm:pt-20">
-        <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-border bg-card/40 px-3 py-1 text-xs text-muted-foreground">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary animate-pulse" />
-          End-to-end AI workspace · Cloud Run + Aurora DSQL
-        </div>
-        <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl lg:text-6xl">
-          <span className="gradient-text">{KERNELHUB_NAME}</span>
-        </h1>
-        <p className="mx-auto mt-5 max-w-2xl text-base text-muted-foreground sm:text-lg">
-          {KERNELHUB_TAGLINE} Chat with your data, run production boards, deploy AI agents,
-          automate workflows, build strategy docs, and launch sites — all in one place.
-        </p>
-        <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
-          <Button asChild size="lg">
-            <Link href="/login">
-              Get started free <ArrowRight className="ml-1 h-4 w-4" />
-            </Link>
-          </Button>
-          <Button asChild size="lg" variant="outline">
-            <Link href={GITHUB_REPO} target="_blank">
-              View on GitHub
-            </Link>
-          </Button>
-        </div>
-      </section>
-
-      <section className="relative z-10 mt-16 flex justify-center px-4">
-        <div className="flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-border bg-card/50 px-4 py-4 backdrop-blur-sm sm:px-6">
-          <StackBadge label="Aurora DSQL" color="text-orange-400" dot />
-          <Divider />
-          <StackBadge label="Cloud Run" color="text-foreground" dot />
-          <Divider />
-          <StackBadge label="Next.js 15" color="text-foreground" dot />
-          <Divider />
-          <StackBadge label="Supabase Auth" color="text-emerald-400" dot />
-          <Divider />
-          <StackBadge label="Pinecone RAG" color="text-violet-400" dot />
-          <Divider />
-          <StackBadge label="Groq LLM" color="text-sky-400" dot />
-        </div>
-      </section>
-
-      <section className="relative z-10 mx-auto mt-16 grid max-w-5xl grid-cols-1 gap-4 px-4 sm:grid-cols-2 sm:px-6 lg:grid-cols-3">
-        <Feature
-          icon={MessageSquare}
-          title="AI Chat & RAG"
-          body="Streaming answers grounded in your uploaded files. Semantic search pulls the right context every time."
-        />
-        <Feature
-          icon={Kanban}
-          title="Production board"
-          body="Customizable Kanban with human-in-the-loop approvals, priorities, and pipeline metrics."
-        />
-        <Feature
-          icon={Bot}
-          title="AI Agents"
-          body="Deploy pre-built or custom agents with role-specific prompts and run history."
-        />
-        <Feature
-          icon={Zap}
-          title="Automations"
-          body="Scheduled and event-driven workflows — Slack, email, notifications, and task creation."
-        />
-        <Feature
-          icon={Briefcase}
-          title="Strategy Hub"
-          body="AI-generated business strategy documents tailored to your company profile."
-        />
-        <Feature
-          icon={Wand2}
-          title="AI Studio"
-          body="Generate full production websites from a prompt. Refine, version, and publish."
-        />
-        <Feature
-          icon={FileText}
-          title="File knowledge base"
-          body="Drop PDFs, code, and docs — chunked, embedded, and retrieved per query."
-        />
-        <Feature
-          icon={Github}
-          title="GitHub review"
-          body="Paste a repo URL and get an AI code review with a generated README in seconds."
-        />
-        <Feature
-          icon={ListTodo}
-          title="Tasks & analytics"
-          body="Auto-extracted tasks from chats plus live metrics across sites, agents, and production."
-        />
-      </section>
-
-      <section className="relative z-10 mx-auto mt-16 max-w-5xl px-4 sm:px-6">
-        <div className="rounded-2xl border border-border bg-card/60 p-6 backdrop-blur-sm sm:p-8">
-          <h2 className="mb-1 text-lg font-semibold">Production-ready architecture</h2>
-          <p className="mb-6 text-sm text-muted-foreground">
-            Each data layer is chosen for its workload — not convenience.
-          </p>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <ArchBlock
-              label="Aurora DSQL"
-              color="border-orange-400/40 bg-orange-400/5"
-              dot="bg-orange-400"
-              items={["Users, chats, tasks, boards", "Agents & automations metadata", "ACID relational consistency"]}
-            />
-            <ArchBlock
-              label="Supabase Auth"
-              color="border-emerald-400/40 bg-emerald-400/5"
-              dot="bg-emerald-400"
-              items={["Password & OAuth sign-in", "Magic link support", "Secure session cookies"]}
-            />
-            <ArchBlock
-              label="Pinecone"
-              color="border-violet-400/40 bg-violet-400/5"
-              dot="bg-violet-400"
-              items={["Text embeddings per user", "Namespaced vector index", "Semantic RAG retrieval"]}
-            />
+        <section className="kh-wrap py-20 sm:py-24" aria-labelledby="week">
+          <Reveal>
+            <h2 id="week" className="max-w-[680px] text-3xl font-semibold sm:text-5xl">You know this week</h2>
+            <p className="mt-4 max-w-[560px] text-lg text-[color:var(--ink-soft)]">Nothing went badly wrong. Things just fell into the gaps between your phone, your notebook and your inbox.</p>
+          </Reveal>
+          <div aria-hidden="true" className="mt-10 hidden pb-3 text-sm font-semibold md:grid md:grid-cols-[11rem_1fr_1fr] md:gap-8">
+            <span />
+            <span className="text-[color:var(--ink-soft)]">The week you know</span>
+            <span>The same week with KernelHub</span>
           </div>
-        </div>
-      </section>
+          <ol className="mt-10 divide-y md:mt-0 divide-[color:var(--line)] border-y border-[color:var(--line)]">
+            {MOMENTS.map((m) => (
+              <li key={m.time}>
+                <Reveal className="grid gap-3 py-6 md:grid-cols-[11rem_1fr_1fr] md:gap-8">
+                  <p className="text-sm font-semibold text-[color:var(--thread-ink)]">{m.time}</p>
+                  <p className="text-base text-[color:var(--ink-soft)]"><span className="sr-only">Today: </span>{m.lost}</p>
+                  <p className="text-base font-medium"><span className="sr-only">With KernelHub: </span>{m.kept}</p>
+                </Reveal>
+              </li>
+            ))}
+          </ol>
+        </section>
 
-      <section className="relative z-10 mx-auto mt-12 grid max-w-5xl grid-cols-2 gap-4 px-4 pb-16 sm:grid-cols-4 sm:px-6">
-        <Metric value="10+" label="Integrated modules" />
-        <Metric value="RAG" label="File-grounded chat" />
-        <Metric value="HITL" label="Approval workflows" />
-        <Metric value="Cloud Run" label="Deployed on" />
-      </section>
+        <section id="journey" className="scroll-mt-24 py-20 sm:py-24" aria-labelledby="journey-h">
+          <div className="kh-wrap">
+            <Reveal>
+              <h2 id="journey-h" className="max-w-[680px] text-3xl font-semibold sm:text-5xl">One customer, followed all the way</h2>
+              <p className="mt-4 max-w-[560px] text-lg text-[color:var(--ink-soft)]">Each page hands its work to the next. Step through an example visit and watch both sides.</p>
+            </Reveal>
+            <div className="mt-10"><Journey /></div>
+          </div>
+        </section>
 
-      {/* Footer */}
-      <footer className="relative z-10 border-t border-border bg-background/50 px-4 py-8 backdrop-blur-md sm:px-6 lg:px-8 mt-12 text-center text-sm text-muted-foreground">
-        <div className="mx-auto max-w-5xl flex flex-col items-center gap-4 sm:flex-row sm:justify-between">
-          <div>
-            &copy; {new Date().getFullYear()} {KERNELHUB_NAME}. All rights reserved.
+        <section className="kh-wrap flex flex-col items-start gap-10 py-24 sm:py-32 md:flex-row md:items-center md:justify-between">
+          <WordReveal lines={["Your customers remember", "how you made it easy.", "You should remember them."]} />
+          <div className="hidden md:block"><LiquidLogo size={260} /></div>
+        </section>
+
+        <section id="for-you" className="kh-wrap scroll-mt-24 py-20 sm:py-24" aria-labelledby="for-you-h">
+          <Reveal>
+            <h2 id="for-you-h" className="max-w-[680px] text-3xl font-semibold sm:text-5xl">What a day looks like for you</h2>
+            <p className="mt-4 max-w-[560px] text-lg text-[color:var(--ink-soft)]">Pick your kind of business. You only turn on the pages you need.</p>
+          </Reveal>
+          <div className="mt-10"><Trades /></div>
+        </section>
+
+        <section className="kh-wrap py-20 sm:py-24" aria-labelledby="say">
+          <Reveal className="rounded-3xl bg-[color:var(--ink)] p-6 text-[color:var(--sheet)] sm:p-12">
+            <h2 id="say" className="max-w-[680px] text-3xl font-semibold sm:text-5xl">You have the last word</h2>
+            <p className="mt-4 max-w-[560px] text-lg opacity-80">The AI does the drafting. You decide how far it goes, and you can change your mind at any time.</p>
+            <dl className="mt-10 grid gap-8 md:grid-cols-3">
+              {[
+                ["Draft only", "It prepares replies and paperwork. Nothing leaves until you press send."],
+                ["Ask me first", "It lines up the action and waits. You approve, edit or turn it down."],
+                ["Go ahead", "It handles the routine itself. Sensitive actions still stop for a person."],
+              ].map(([t, d]) => (
+                <div key={t}><dt className="text-xl font-semibold">{t}</dt><dd className="mt-2 text-base opacity-80">{d}</dd></div>
+              ))}
+            </dl>
+          </Reveal>
+        </section>
+
+        <section id="questions" className="kh-wrap grid scroll-mt-24 gap-10 py-20 sm:py-24 md:grid-cols-[20rem_1fr]" aria-labelledby="q">
+          <Reveal><h2 id="q" className="text-3xl font-semibold sm:text-5xl">Before you decide</h2></Reveal>
+          <div className="kh-faq divide-y divide-[color:var(--line)] border-y border-[color:var(--line)]">
+            {FAQS.map((f) => (
+              <details key={f.q} className="py-2">
+                <summary className="flex min-h-12 items-center justify-between gap-6 text-lg font-medium">
+                  {f.q}
+                  <span aria-hidden="true" className="kh-plus text-2xl leading-none text-[color:var(--thread-ink)]">+</span>
+                </summary>
+                <p className="max-w-[60ch] pb-4 text-base text-[color:var(--ink-soft)]">{f.a}</p>
+              </details>
+            ))}
           </div>
-          <div className="flex gap-4 sm:gap-6">
-            <Link href="/privacy" className="hover:text-foreground hover:underline underline-offset-4">Privacy Policy</Link>
-            <Link href="/terms" className="hover:text-foreground hover:underline underline-offset-4">Terms of Service</Link>
-            <a href="mailto:koushik9924@gmail.com" className="hover:text-foreground hover:underline underline-offset-4">Contact: koushik9924@gmail.com</a>
-          </div>
+        </section>
+
+        <section className="kh-wrap pb-24">
+          <Reveal className="rounded-3xl bg-[color:var(--lake-wash)] p-6 sm:p-12">
+            <h2 className="max-w-[680px] text-3xl font-semibold sm:text-5xl">Start with the next customer who writes to you</h2>
+            <p className="mt-4 max-w-[560px] text-lg text-[color:var(--ink-soft)]">Try every Growth feature for {TRIAL_DAYS} days. After that, stay on Free or choose a plan from ${fromPrice} a month.</p>
+            <div className="mt-8 flex flex-col gap-4 sm:flex-row sm:items-center">
+              <Trial />
+              <Link href="/pricing" className="flex min-h-12 items-center justify-center text-base font-semibold underline underline-offset-4">Compare plans</Link>
+            </div>
+          </Reveal>
+        </section>
+      </main>
+
+      <footer className="border-t border-[color:var(--line)]">
+        <div className="kh-wrap flex flex-col gap-4 py-8 text-sm text-[color:var(--ink-soft)] sm:flex-row sm:items-center sm:justify-between">
+          <p>&copy; {new Date().getFullYear()} KernelHub</p>
+          <nav aria-label="Legal" className="flex flex-wrap gap-x-6 gap-y-2">
+            <Link href="/pricing" className="underline-offset-4 hover:underline">Pricing</Link>
+            <Link href="/privacy" className="underline-offset-4 hover:underline">Privacy policy</Link>
+            <Link href="/terms" className="underline-offset-4 hover:underline">Terms of service</Link>
+            <a href="mailto:koushik9924@gmail.com" className="underline-offset-4 hover:underline">Contact</a>
+          </nav>
         </div>
       </footer>
-    </main>
-  );
-}
-
-function StackBadge({ label, color, dot }: { label: string; color: string; dot?: boolean }) {
-  return (
-    <span className={`flex items-center gap-1.5 text-xs font-medium ${color}`}>
-      {dot && <span className={`h-1.5 w-1.5 rounded-full ${color.replace("text-", "bg-")}`} />}
-      {label}
-    </span>
-  );
-}
-
-function Divider() {
-  return <span className="hidden h-4 w-px bg-border sm:block" />;
-}
-
-function Feature({
-  icon: Icon,
-  title,
-  body,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  body: string;
-}) {
-  return (
-    <div className="card-glow rounded-xl p-5">
-      <Icon className="mb-2 h-5 w-5 text-primary" />
-      <h3 className="text-sm font-semibold">{title}</h3>
-      <p className="mt-1 text-xs text-muted-foreground">{body}</p>
-    </div>
-  );
-}
-
-function ArchBlock({
-  label,
-  color,
-  dot,
-  items,
-}: {
-  label: string;
-  color: string;
-  dot: string;
-  items: string[];
-}) {
-  return (
-    <div className={`rounded-xl border p-4 ${color}`}>
-      <div className="mb-3 flex items-center gap-2">
-        <span className={`h-2 w-2 rounded-full ${dot}`} />
-        <span className="text-sm font-semibold">{label}</span>
-      </div>
-      <ul className="space-y-1.5">
-        {items.map((item) => (
-          <li key={item} className="text-xs text-muted-foreground">
-            · {item}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Metric({ value, label }: { value: string; label: string }) {
-  return (
-    <div className="card-glow rounded-xl p-5 text-center">
-      <div className="text-2xl font-bold">{value}</div>
-      <div className="mt-1 text-xs text-muted-foreground">{label}</div>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: faqJsonLd }} />
     </div>
   );
 }

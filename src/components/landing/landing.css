@@ -1,0 +1,65 @@
+/* Landing page only. Scoped under .kh-landing so nothing leaks into the app. */
+.kh-landing {
+  --paper: #eef2ee;
+  --sheet: #fbfcfa;
+  --ink: #12211e;
+  --ink-soft: #4a5b56;
+  --line: #cfd9d3;
+  --lake: #1f5c55;
+  --lake-wash: #d7e6e0;
+  --thread: #f26a1b;
+  --thread-ink: #a33f06;
+  --on-thread: #1b0d04;
+  --curve: cubic-bezier(0.22, 1, 0.36, 1);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-landing), ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0;
+}
+.dark .kh-landing {
+  --paper: #101a18;
+  --sheet: #172421;
+  --ink: #eef4f0;
+  --ink-soft: #a9bbb4;
+  --line: #2c3d38;
+  --lake: #8fd0c2;
+  --lake-wash: #1c322d;
+  --thread: #ff8538;
+  --thread-ink: #ffa66e;
+}
+.kh-landing h1, .kh-landing h2, .kh-landing h3 { text-wrap: balance; letter-spacing: -0.02em; }
+.kh-landing p, .kh-landing li { text-wrap: pretty; }
+.kh-landing :focus-visible { outline: 2px solid var(--thread-ink); outline-offset: 3px; }
+.kh-wrap { width: 100%; max-width: 72rem; margin-inline: auto; padding-inline: 16px; }
+@media (min-width: 640px) { .kh-wrap { padding-inline: 32px; } }
+
+.kh-cta { display: inline-flex; min-height: 48px; align-items: center; justify-content: center; border-radius: 0.75rem; background: var(--thread); color: var(--on-thread); padding: 8px 24px; font-size: 1rem; line-height: 1.5rem; font-weight: 600; transition: transform 300ms var(--curve), filter 300ms var(--curve); }
+.kh-cta:hover { filter: brightness(1.07); transform: translateY(-2px); }
+.kh-cta:active { transform: scale(0.98); }
+
+/* Liquid glass: a lens at the rim where the browser supports it, frosted glass elsewhere. */
+.kh-glass { position: relative; isolation: isolate; border-radius: 1rem; background: color-mix(in srgb, var(--sheet) 80%, transparent); -webkit-backdrop-filter: blur(14px) saturate(1.5); backdrop-filter: blur(14px) saturate(1.5); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.65), inset 0 0 0 1px rgb(255 255 255 / 0.28), 0 18px 40px -22px rgb(8 30 26 / 0.45); }
+.dark .kh-glass { box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), inset 0 0 0 1px rgb(255 255 255 / 0.1), 0 18px 40px -22px rgb(0 0 0 / 0.8); }
+
+.kh-reveal { opacity: 0; transform: translateY(32px); transition: opacity 700ms var(--curve), transform 700ms var(--curve); }
+.kh-reveal[data-seen="true"] { opacity: 1; transform: none; }
+.kh-word { opacity: 0.28; transition: opacity 500ms var(--curve); }
+.kh-word[data-on="true"] { opacity: 1; }
+.kh-swap { animation: kh-swap 500ms var(--curve) both; }
+@keyframes kh-swap { from { opacity: 0; transform: translateY(12px); } }
+.kh-faq summary { cursor: pointer; list-style: none; }
+.kh-faq summary::-webkit-details-marker { display: none; }
+.kh-faq .kh-plus { transition: transform 300ms var(--curve); }
+.kh-faq details[open] .kh-plus { transform: rotate(45deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .kh-reveal { transform: none; transition: opacity 300ms var(--curve); }
+  .kh-word { opacity: 1; transition: none; }
+  .kh-swap { animation: none; }
+  .kh-cta:hover, .kh-cta:active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .kh-glass { background: var(--sheet); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+/* Without scripting nothing may stay hidden. */
+@media (scripting: none) { .kh-reveal { opacity: 1; transform: none; } .kh-word { opacity: 1; } }
