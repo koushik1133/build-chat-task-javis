@@ -11,7 +11,7 @@ import { cn } from "@/lib/utils";
 type Notice = { tone: "ok" | "error"; text: string };
 type T = ReturnType<typeof useT>;
 
-/** Machine value for `<input type="date" min>` — not shown to the user. */
+/** Machine value for a date field's `min` attribute, not shown to the user. */
 const todayYmd = () => new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
 /** English CrewActionError messages from /api/m → catalog keys. */

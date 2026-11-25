@@ -302,6 +302,7 @@ export const en = {
   "nav.assets": "Assets",
   "search.group.productionOrders": "Production orders",
   "search.group.assets": "Assets",
+  "search.group.serviceJobs": "Service jobs",
   "search.group.boms": "Bills of materials",
   "search.group.transfers": "Stock transfers",
   "search.group.recent": "Recent",

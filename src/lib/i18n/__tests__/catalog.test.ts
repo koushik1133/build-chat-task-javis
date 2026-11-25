@@ -43,7 +43,10 @@ describe("message catalogs", () => {
 
   it("getMessages returns a complete catalog for every locale", () => {
     for (const locale of LOCALES) {
-      expect(Object.keys(getMessages(locale)).sort()).toEqual(enKeys);
+      const m = getMessages(locale) as Record<string, string>;
+      // Superset: the app catalog adds its own namespaces on top of the core keys.
+      for (const key of Object.keys(getMessages("en"))) expect(m[key]?.trim().length ?? 0, `${locale} ${key}`).toBeGreaterThan(0);
+      for (const key of enKeys) expect(m[key], `${locale} ${key}`).toBeTruthy();
     }
   });
 });
@@ -64,13 +67,15 @@ describe("locale detection", () => {
   it("coerces BCP-47 tags", () => {
     expect(toLocale("es-MX")).toBe("es");
     expect(toLocale("HI_IN")).toBe("hi");
-    expect(toLocale("fr")).toBeNull();
+    expect(toLocale("fr-CA")).toBe("fr");
+    expect(toLocale("xx")).toBeNull();
     expect(toLocale(null)).toBeNull();
   });
   it("parses Accept-Language by q-weight", () => {
-    expect(localeFromAcceptLanguage("fr-FR,fr;q=0.9,es;q=0.8,en;q=0.7")).toBe("es");
+    expect(localeFromAcceptLanguage("fr-FR,fr;q=0.9,es;q=0.8,en;q=0.7")).toBe("fr");
+    expect(localeFromAcceptLanguage("xx-XX,es;q=0.8,en;q=0.7")).toBe("es");
     expect(localeFromAcceptLanguage("hi-IN;q=0.5,en-US")).toBe("en");
-    expect(localeFromAcceptLanguage("de")).toBeNull();
+    expect(localeFromAcceptLanguage("xx")).toBeNull();
     expect(localeFromAcceptLanguage(null)).toBeNull();
   });
   it("resolves in order org → cookie → header → en", () => {

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
-import { parseBody, posError, posScope, posWriteLimit, NO_STORE } from "@/lib/pos/http";
+import { parseBody, posError, posScope, posSetupScope, posWriteLimit, NO_STORE } from "@/lib/pos/http";
 import { createRegister, listRegisters, RegisterInputSchema } from "@/lib/pos/registers";
 
 export const runtime = "nodejs";
@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
 /** POST /api/pos/registers — create a register at a stock location. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await posScope(true);
+    const scope = await posSetupScope();
     const limited = await posWriteLimit(scope, "registers", 30);
     if (limited) return limited;
     const body = await parseBody(req, RegisterInputSchema, 16_000);

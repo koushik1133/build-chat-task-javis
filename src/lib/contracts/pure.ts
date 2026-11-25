@@ -143,7 +143,7 @@ export function canTransition(from: ContractStatus, to: ContractStatus): boolean
 }
 
 export class ContractError extends Error {
-  constructor(message: string, public readonly status: 400 | 403 | 404 | 409 | 422 = 400, public readonly code = "bad_request") {
+  constructor(message: string, public readonly status: 400 | 403 | 404 | 409 | 415 | 422 | 502 = 400, public readonly code = "bad_request") {
     super(message);
     this.name = "ContractError";
   }

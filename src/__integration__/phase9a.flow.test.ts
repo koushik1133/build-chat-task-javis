@@ -1,5 +1,5 @@
 /**
- * Phase 9 lane A: agent-run principal, order unfulfil + counts, project open
+ * Phase 9: agent-run principal, order unfulfil + counts, project open
  * filter, paginated marketing lists with audience_name, sequence step sent once.
  */
 import { randomUUID } from "node:crypto";
@@ -9,7 +9,7 @@ import { api, cleanupDataIds, createTestOrg, describeDb, setScope, sql, sqlOne, 
 vi.mock("@/lib/auth/scope", () => import("./setup").then((m) => m.scopeMockFactory()));
 vi.mock("@/lib/supabase/server", () => import("./setup").then((m) => m.supabaseMockFactory()));
 
-describeDb("phase 9 lane A", () => {
+describeDb("phase 9", () => {
   let org: TestOrg;
   beforeAll(async () => {
     org = await createTestOrg("p9a");

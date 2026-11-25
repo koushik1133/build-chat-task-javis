@@ -1,5 +1,5 @@
 /**
- * Phase 7 lane C: automations v2.
+ * Phase 7: automations v2.
  *
  * install template → enable → real ticket.created via lib → fanOutEvents →
  * runQueued → task created + run done → idempotent on a second fan-out →

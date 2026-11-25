@@ -1,5 +1,5 @@
 /**
- * Phase 9 lane D: workspace snapshots + full tenant export.
+ * Phase 9: workspace snapshots + full tenant export.
  *
  * Seed configuration (settings, record types, tax rate, SLA, templates, KB,
  * automation with secrets) and data (contact, ticket) → snapshot → create a

@@ -147,7 +147,7 @@ export default function AgentsPage() {
     loadPlaybooks();
   }, [loadPlaybooks]);
 
-  // Triggers route is built by another lane; a 404 simply means "no summary yet".
+  // Triggers route is built separately; a 404 simply means "no summary yet".
   useEffect(() => {
     const missing = agents.filter(a => triggers[a.id] === undefined);
     if (missing.length === 0) return;

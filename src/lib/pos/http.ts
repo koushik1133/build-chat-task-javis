@@ -7,14 +7,21 @@ import { PosError } from "./registers";
 import type { PosActor } from "./sales";
 
 /**
- * Shared plumbing for /api/pos/*. POS follows the storefront / orders area
- * (`billing`): viewing needs billing view, selling needs billing edit.
+ * Shared plumbing for /api/pos/*. Working a till uses the `pos` area, so cashiers
+ * (role member) can sell without billing rights. Setting tills up (registers,
+ * product till settings, staff PINs) stays in `billing`. Refunds, voids and large
+ * discounts additionally need a manager (see pins.ts).
  */
 
 export const NO_STORE = { "Cache-Control": "no-store, max-age=0" } as const;
 
 export async function posScope(edit: boolean): Promise<Scope> {
-  return requireScope({ area: "billing", edit });
+  return requireScope({ area: "pos", edit });
+}
+
+/** Till setup: registers, product till settings and staff PINs. */
+export async function posSetupScope(): Promise<Scope> {
+  return requireScope({ area: "billing", edit: true });
 }
 
 export function actorOf(scope: Scope, req: Request): PosActor {

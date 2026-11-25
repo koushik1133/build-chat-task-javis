@@ -1,5 +1,5 @@
 /**
- * Operability flow (Phase 6 lane C): /api/health public shape, verbose env
+ * Operability flow (Phase 6): /api/health public shape, verbose env
  * report gated by CRON_SECRET or owner/admin scope, and the system_state
  * cron tick that Settings → System health reads.
  */

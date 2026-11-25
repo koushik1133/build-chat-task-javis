@@ -60,7 +60,7 @@ const AREA_BY_PREFIX: Array<[string, Area]> = [
   ["/fundraising", "billing"],
   ["/books", "billing"],
   ["/orders", "billing"],
-  ["/pos", "billing"],
+  ["/pos", "pos"],
   ["/events", "billing"],
   ["/inventory", "billing"],
   ["/manufacturing/floor", "production"],

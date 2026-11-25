@@ -79,7 +79,7 @@ export function ClassesClient({ org, claimToken }: { org: string; claimToken: st
         <div role="status" className={`mb-4 rounded-lg border p-3 text-sm ${result.tone === "ok" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200" : "border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"}`}>
           {result.text}
           {result.link && (
-            <a className="ml-2 underline" href={result.link.href}>
+            <a className="ms-2 underline" href={result.link.href}>
               {result.link.label}
             </a>
           )}

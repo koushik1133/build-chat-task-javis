@@ -1345,7 +1345,7 @@ export const Dashboard = z.object({
   updated_at: MaybeIso,
 });
 
-/* ─── Documents (Phase 7 / Lane E) ─────────────────────────────────────── */
+/* ─── Documents (Phase 7) ─────────────────────────────────────── */
 export const DocumentSigner = z.object({
   id: Id,
   name: z.string(),
@@ -1517,7 +1517,7 @@ export const ProjectTask = z.object({
 export const ProjectTaskCreate = ProjectTaskInputSchema;
 export const ProjectTaskListQuery = z.object({ done: z.enum(["true", "false"]).optional(), milestone: z.string().max(100).optional(), assignee: z.string().max(100).optional() });
 
-/* ─── Phase 8 lane B: storefront + orders ──────────────────────────────── */
+/* ─── Phase 8: storefront + orders ──────────────────────────────── */
 import { ORDER_STATUSES, ShippingAddressSchema } from "@/lib/storefront/pure";
 import { StorefrontProductPatchSchema } from "@/lib/storefront/catalog";
 
@@ -1596,7 +1596,7 @@ export const PortalMessageCreate = z
   .object({ contact_id: Id, body: z.string().trim().min(1).max(2000).describe("Plain text, up to 2000 characters") })
   .strict();
 
-/* ─── Phase 11 lane C: shipping and returns ───────────────────────────── */
+/* ─── Phase 11: shipping and returns ───────────────────────────── */
 import { AddressSchema as ShipAddress, SHIPMENT_STATUSES, RETURN_STATUSES, RETURN_RESOLUTIONS } from "@/lib/shipping/types";
 import { CreateShipmentSchema } from "@/lib/shipping/shipments";
 import { ReturnRequestSchema } from "@/lib/shipping/returns";
@@ -1647,7 +1647,7 @@ export const ReturnRequestObj = z.object({
 export const ReturnListQuery = ListQuery.extend({ status: z.enum(RETURN_STATUSES).optional(), order_id: Id.optional() });
 export const ReturnCreate = ReturnRequestSchema.extend({ order_id: Id });
 
-/* ─── Phase 11 lane B: memberships ─────────────────────────────────────── */
+/* ─── Phase 11: memberships ─────────────────────────────────────── */
 import { PLAN_INTERVALS, SUB_STATUSES } from "@/lib/memberships/pure";
 
 export const MembershipPlan = z.object({
@@ -1706,7 +1706,7 @@ export const Subscription = z.object({
 export const SubscriptionListQuery = SearchListQuery.extend({ status: z.enum(SUB_STATUSES).optional(), plan_id: Id.optional(), contact_id: Id.optional() });
 export const SubscriptionCancel = z.object({ at_period_end: z.boolean().optional(), reason: z.string().trim().max(300).nullable().optional() }).strict();
 
-/* ═══ Phase 11 lane E: customer engagement ════════════════════════════════ */
+/* ═══ Phase 11: customer engagement ════════════════════════════════ */
 export const EngagementSurvey = z.object({
   id: Id, name: z.string(), kind: z.enum(["nps", "csat", "custom"]), trigger_event: z.string().nullable(), delay_hours: z.number().int(),
   channel: z.enum(["email", "sms", "link"]), active: z.boolean(), public_review_prompt: z.boolean(), created_at: MaybeIso,
@@ -1735,7 +1735,7 @@ export const EngagementGiftCardIssued = z.object({ gift_card: EngagementGiftCard
 export const EngagementLoyaltyAccount = z.object({ id: Id, contact_id: Id, balance: z.number().int(), lifetime_points: z.number().int(), tier: z.string().nullable(), full_name: z.string().nullable(), email: z.string().nullable(), updated_at: MaybeIso });
 export const EngagementListQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional() });
 
-/* ─── Point of sale (Phase 12 lane B) ──────────────────────────────────── */
+/* ─── Point of sale (Phase 12) ──────────────────────────────────── */
 const POS_SALE_STATUSES = ["parked", "completed", "voided", "refunded", "partially_refunded"] as const;
 export const PosRegister = z.object({
   id: Id,
@@ -1824,7 +1824,7 @@ export const PosSale = z.object({
 });
 export const PosSaleListQuery = SearchListQuery.extend({ status: z.enum(POS_SALE_STATUSES).optional(), register_id: Id.optional(), session_id: Id.optional() });
 
-/* ═══ Phase 13 lane A: learning ═══════════════════════════════════════════ */
+/* ═══ Phase 13: learning ═══════════════════════════════════════════ */
 export const Course = z.object({
   id: Id,
   slug: z.string(),
@@ -1863,7 +1863,7 @@ export const CourseEnrollment = z.object({
 }).passthrough();
 export const CourseEnrollmentListQuery = ListQuery.extend({ course_id: Id.optional(), contact_id: Id.optional(), staff_id: Id.optional(), status: z.enum(["active", "completed", "revoked"]).optional() });
 
-/* ─── Phase 13 lane E: employee spend (expense claims) ─────────────────── */
+/* ─── Phase 13: employee spend (expense claims) ─────────────────── */
 const SpendViolation = z.object({ code: z.string(), severity: z.enum(["block", "warn"]), message: z.string() });
 export const ExpenseClaimItem = z.object({
   id: Id,
@@ -1918,7 +1918,7 @@ export const ExpenseClaim = z.object({
 });
 export const ExpenseClaimListQuery = ListQuery.extend({ status: z.enum(["draft", "submitted", "approved", "rejected", "paid"]).optional(), staff_id: Id.optional() });
 
-/* ---------- recruiting (Phase 13 lane B) ---------- */
+/* ---------- recruiting (Phase 13) ---------- */
 const RecruitingStage = z.object({ key: z.string(), label: z.string() });
 const RecruitingFormField = z.object({ key: z.string(), label: z.string(), type: z.string(), required: z.boolean(), options: z.array(z.string()).optional() });
 export const JobPosting = z.object({
@@ -1978,7 +1978,7 @@ export const PublicJob = z.object({
 });
 export const OrgSlugParams = z.object({ org: z.string().min(1).max(80).describe("Workspace public slug") });
 
-/* ═══ Phase 13 lane F: events & ticketing ═════════════════════════════════ */
+/* ═══ Phase 13: events & ticketing ═════════════════════════════════ */
 const TICKETED_EVENT_STATUSES = ["draft", "published", "cancelled", "completed"] as const;
 const EVENT_TICKET_STATUSES = ["valid", "checked_in", "refunded", "transferred", "void"] as const;
 export const TicketedEvent = z.object({

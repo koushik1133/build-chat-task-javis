@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CAMPAIGN_STATUSES, DONATION_METHODS, DONATION_STATUSES, DONOR_SEGMENTS, RECURRING_INTERVALS, TRIBUTE_KINDS } from "@/lib/fundraising/pure";
 import { SearchListQuery } from "./schemas";
 
-/** /api/v1 schemas for fundraising (Phase 13 lane D). Response shapes document the lib DTOs. */
+/** /api/v1 schemas for fundraising (Phase 13). Response shapes document the lib DTOs. */
 
 const Id = z.string().min(1).max(100);
 const Money = z.number().int().describe("Minor units (cents)");

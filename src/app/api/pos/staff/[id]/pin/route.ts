@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { recordAudit } from "@/lib/audit";
-import { paramId, parseBody, posError, posScope } from "@/lib/pos/http";
+import { paramId, parseBody, posError, posSetupScope } from "@/lib/pos/http";
 import { roleIsManager, setPosManager, setStaffPin } from "@/lib/pos/pins";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ const Body = z.object({ pin: z.string().regex(/^\d{4,6}$/, "A PIN is 4 to 6 digi
 /** PUT — set / clear a staff PIN and the POS-manager flag. Workspace managers and above only. */
 export async function PUT(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const scope = await posScope(true);
+    const scope = await posSetupScope();
     if (!roleIsManager(scope.role)) return NextResponse.json({ error: "forbidden", detail: "Only managers can set POS PINs" }, { status: 403 });
     const id = await paramId(ctx);
     const body = await parseBody(req, Body, 1_000);

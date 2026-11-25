@@ -1,5 +1,5 @@
 /**
- * Operations flow (Phase 10 lane C): metrics endpoint auth, request-id echo,
+ * Operations flow (Phase 10): metrics endpoint auth, request-id echo,
  * default alert rule seeding, alert fire -> chat notification -> auto-resolve,
  * and the audit category filter + CSV export.
  */

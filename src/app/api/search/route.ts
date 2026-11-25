@@ -48,6 +48,7 @@ const GROUP_KEYS: Record<SearchKind, MessageKey> = {
   report: "search.group.reports",
   snapshot: "search.group.snapshots",
   booking_type: "search.group.bookingTypes",
+  service_job: "search.group.serviceJobs",
   location: "search.group.locations",
   transfer: "search.group.transfers",
   tax_filing: "search.group.taxFilings",

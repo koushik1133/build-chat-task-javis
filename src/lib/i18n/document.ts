@@ -13,7 +13,7 @@ import { htmlLangProps, type Dir, type Locale } from "./core";
 import { getPublicLocale } from "./public-server";
 import { getI18n, type I18nBundle } from "./public";
 
-const PUBLIC_PREFIXES = ["/p/", "/book/", "/help/", "/shop/", "/join/", "/track/", "/s/", "/u/", "/m/", "/reviews/", "/invite/", "/learn/"];
+const PUBLIC_PREFIXES = ["/p/", "/book/", "/help/", "/shop/", "/join/", "/track/", "/s/", "/u/", "/m/", "/reviews/", "/invite/", "/learn/", "/give/", "/events/", "/tickets/", "/checkin/", "/careers/"];
 
 async function currentPath(): Promise<string | null> {
   try {

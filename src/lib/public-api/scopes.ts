@@ -72,6 +72,7 @@ export const AREA_LABELS: Record<Area, string> = {
   agents: "Agents & automations",
   knowledge: "Knowledge base",
   billing: "Quotes, invoices & products",
+  pos: "Point of sale",
   calendar: "Calendar & bookings",
   helpdesk: "Helpdesk tickets",
   reports: "Reports",

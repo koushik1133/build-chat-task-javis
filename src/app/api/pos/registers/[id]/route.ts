@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
-import { paramId, parseBody, posError, posScope, NO_STORE } from "@/lib/pos/http";
+import { paramId, parseBody, posError, posScope, posSetupScope, NO_STORE } from "@/lib/pos/http";
 import { archiveRegister, getRegister, RegisterPatchSchema, updateRegister } from "@/lib/pos/registers";
 import { currentSession } from "@/lib/pos/sessions";
 
@@ -20,7 +20,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
 
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const scope = await posScope(true);
+    const scope = await posSetupScope();
     const id = await paramId(ctx);
     const body = await parseBody(req, RegisterPatchSchema, 16_000);
     if (!body.ok) return body.res;
@@ -35,7 +35,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
 /** DELETE archives (registers with history are never removed). */
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const scope = await posScope(true);
+    const scope = await posSetupScope();
     const id = await paramId(ctx);
     const register = await archiveRegister(scope.dataId, id);
     void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: "pos.register.archived", entity: "pos_register", entityId: id, req });

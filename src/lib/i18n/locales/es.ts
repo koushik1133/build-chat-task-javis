@@ -291,6 +291,7 @@ export const es: Messages = {
   "nav.assets": "Activos",
   "search.group.productionOrders": "Órdenes de producción",
   "search.group.assets": "Activos",
+  "search.group.serviceJobs": "Trabajos de servicio",
   "search.group.boms": "Listas de materiales",
   "search.group.transfers": "Transferencias de stock",
   "search.group.recent": "Recientes",

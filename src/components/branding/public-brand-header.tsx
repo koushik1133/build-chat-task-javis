@@ -33,7 +33,7 @@ export function PublicBrandHeader({ branding, subtitle, wide = false }: { brandi
         {branding.support_email && (
           <a
             href={`mailto:${branding.support_email}`}
-            className="ml-auto hidden truncate text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:block"
+            className="ms-auto hidden truncate text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:block"
           >
             {branding.support_email}
           </a>

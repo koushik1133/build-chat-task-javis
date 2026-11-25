@@ -70,6 +70,8 @@ import {
   UserPlus,
   Factory,
   HardDrive,
+  BookMarked,
+  Ticket,
 } from "lucide-react";
 
 export type AppNavItem = {
@@ -117,6 +119,9 @@ export const NAV_GROUPS: AppNavGroup[] = [
       { href: "/crm", label: "CRM", icon: Globe },
       { href: "/calendar", label: "Calendar", icon: CalendarDays },
       { href: "/dispatch", label: "Dispatch", icon: Truck },
+      { href: "/events", label: "Events", icon: Ticket },
+      { href: "/learning", label: "Learning", icon: GraduationCap },
+      { href: "/fundraising", label: "Fundraising", icon: HandHeart },
       { href: "/helpdesk", label: "Helpdesk", icon: LifeBuoy },
       { href: "/knowledge", label: "Knowledge Base", icon: BookOpen },
       { href: "/documents", label: "Documents", icon: FileSignature },
@@ -148,6 +153,7 @@ export const NAV_GROUPS: AppNavGroup[] = [
       { href: "/workforce", label: "Workforce", icon: CalendarClock },
       { href: "/recruiting", label: "Recruiting", icon: UserPlus },
       { href: "/people", label: "People", icon: Users },
+      { href: "/contracts", label: "Contracts", icon: FileSignature },
       { href: "/shipping", label: "Shipping & returns", icon: PackageCheck },
       { href: "/tax", label: "Tax & compliance", icon: Scale },
       { href: "/projects", label: "Projects", icon: FolderKanban },
@@ -155,6 +161,7 @@ export const NAV_GROUPS: AppNavGroup[] = [
       { href: "/pos", label: "Point of sale", icon: ScanLine },
       { href: "/finance", label: "Finance", icon: Wallet },
       { href: "/spend", label: "Expenses", icon: Receipt },
+      { href: "/books", label: "Books", icon: BookMarked },
       { href: "/reports", label: "Reports", icon: PieChart },
       { href: "/insights", label: "Insights", icon: TrendingUp },
     ],

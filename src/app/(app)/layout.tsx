@@ -7,6 +7,8 @@ import { buildChannelNav } from "@/lib/nav/channel-nav";
 import { CommandPalette } from "@/components/command-palette";
 import { FeatureRequestButton } from "@/components/feature-request-button";
 import { I18nProvider } from "@/components/i18n/provider";
+import { DocumentLang } from "@/components/i18n/document-lang";
+import { htmlLangProps } from "@/lib/i18n/core";
 import { getMessages } from "@/lib/i18n";
 import { getRequestLocale } from "@/lib/i18n/server";
 import { getOrgSettings } from "@/lib/org-settings";
@@ -28,13 +30,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     getOrgSettings(dataId).catch(() => ({ locale: "en" as const, currency: "USD", timezone: "UTC" })),
   ]);
 
+  const langProps = htmlLangProps(locale);
+
   return (
     <I18nProvider locale={locale} messages={getMessages(locale)} currency={orgSettings.currency} timezone={orgSettings.timezone}>
-      <AppShell userEmail={email} channels={channels}>
-        {children}
-      </AppShell>
-      <CommandPalette />
-      <FeatureRequestButton />
+      <DocumentLang {...langProps} />
+      <div {...langProps} className="contents">
+        <AppShell userEmail={email} channels={channels}>
+          {children}
+        </AppShell>
+        <CommandPalette />
+        <FeatureRequestButton />
+      </div>
     </I18nProvider>
   );
 }

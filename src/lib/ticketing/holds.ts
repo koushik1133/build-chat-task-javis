@@ -196,7 +196,7 @@ export async function unclaimHold(dataId: string, holdId: string, orderId: strin
  * unconditionally — the buyer has paid, so the sale stands — and this is logged.
  */
 export async function convertHold(dataId: string, holdId: string): Promise<"converted" | "retaken" | "noop"> {
-  let outcome: "converted" | "retaken" | "noop" = "noop";
+  let outcome = "noop" as "converted" | "retaken" | "noop";
   await withRetry(() =>
     transaction(async (client) => {
       outcome = "noop";

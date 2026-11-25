@@ -1,5 +1,5 @@
 /**
- * Phase 8 lane D: marketing.
+ * Phase 8: marketing.
  *
  * contacts with/without consent → audience count + eligible → template →
  * campaign → launch (recipients queued / skipped_no_consent; 0-eligible blocked)

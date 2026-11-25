@@ -18,6 +18,7 @@ import { remindDueSoon } from "@/lib/privacy/dsr";
 import { applyRetention } from "@/lib/privacy/retention";
 import { markOverdue, sendReminders } from "@/lib/money/dunning";
 import { runDueSchedules } from "@/lib/money/recurring";
+import { businessSteps, runBusinessSweeps } from "@/lib/cron/business-sweeps";
 import { pruneVitals } from "@/lib/vitals";
 import { sendDueDigests, sendDueReportSchedules } from "@/lib/reports/digest";
 import { expireDocuments } from "@/lib/documents/documents";
@@ -77,7 +78,7 @@ type PlaybookModule = {
   runPlaybookDetectors?: (userId?: string) => Promise<unknown>;
 };
 
-/** The playbooks module is owned by another lane; load it lazily so a broken module only fails playbook jobs. */
+/** The playbooks module is loaded separately; load it lazily so a broken module only fails playbook jobs. */
 async function loadPlaybooks(): Promise<PlaybookModule | null> {
   try {
     return (await import("@/lib/agents/playbooks")) as PlaybookModule;
@@ -114,7 +115,7 @@ async function processJob(job: JobRow): Promise<"done" | "failed"> {
       return "done";
     }
     case "outbox":
-      return "done"; // no-op until the outbox lane lands
+      return "done"; // no-op kept for older queued jobs
     default:
       throw new Error(`unknown job kind ${(payload as { kind: string }).kind}`);
   }
@@ -135,7 +136,7 @@ async function handleTick(req: Request) {
   const tickStart = Date.now();
   const workerId = `cron-${randomUUID().slice(0, 8)}`;
 
-  const counts = { promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, hourly_ran: 0, ms: 0 };
+  const counts = { promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, business_ran: 0, business_failed: 0, business_skipped: 0, hourly_ran: 0, ms: 0 };
 
   // Optional self-migration so a hosted deployment keeps its schema current without a shell.
   if (process.env.AUTO_MIGRATE === "1") {
@@ -243,6 +244,10 @@ async function handleTick(req: Request) {
   try { counts.invoices_overdue = (await markOverdue(200)).marked; } catch (err) { console.error("[cron/agents] overdue sweep failed:", err); }
   try { counts.invoice_reminders = (await sendReminders(100)).sent; } catch (err) { console.error("[cron/agents] reminder sweep failed:", err); }
   try { counts.recurring_invoices = (await runDueSchedules(50)).created; } catch (err) { console.error("[cron/agents] recurring sweep failed:", err); }
+  const sweeps = await runBusinessSweeps(businessSteps(Boolean(counts.hourly_ran)));
+  counts.business_ran = sweeps.ran;
+  counts.business_failed = sweeps.failed;
+  counts.business_skipped = sweeps.skipped;
   await pruneRateLimits().catch(() => 0);
 
   counts.ms = Date.now() - tickStart;

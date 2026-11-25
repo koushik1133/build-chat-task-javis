@@ -1,5 +1,5 @@
 /**
- * Phase 6 lane B: API v1 breadth + copilot grounding.
+ * Phase 6: API v1 breadth + copilot grounding.
  *
  * API key with scopes → expenses (event emitted) → timers → equipment
  * checkout/checkin → change order accepted → SLA policy → KB create/publish/

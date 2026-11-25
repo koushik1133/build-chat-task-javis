@@ -291,6 +291,7 @@ export const hi: Messages = {
   "nav.assets": "परिसंपत्तियाँ",
   "search.group.productionOrders": "उत्पादन ऑर्डर",
   "search.group.assets": "परिसंपत्तियाँ",
+  "search.group.serviceJobs": "सेवा कार्य",
   "search.group.boms": "सामग्री बिल",
   "search.group.transfers": "स्टॉक ट्रांसफर",
   "search.group.recent": "हाल के",

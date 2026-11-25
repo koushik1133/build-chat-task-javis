@@ -53,6 +53,8 @@ vi.mock("@/lib/storefront/cart", () => ({ abandonedCartSweep: vi.fn(async () => 
 vi.mock("@/lib/marketing/campaigns", () => ({ sendBatch: vi.fn(async () => ({ sent: 0 })), syncDeliveryStatuses: vi.fn(async () => ({ delivered: 0 })) }));
 vi.mock("@/lib/marketing/sequences", () => ({ runDueEnrollments: vi.fn(async () => ({ sent: 0 })), enrollAudienceJoins: vi.fn(async () => ({ enrolled: 0 })) }));
 
+vi.mock("@/lib/cron/business-sweeps", () => ({ businessSteps: vi.fn(() => []), runBusinessSweeps: vi.fn(async () => ({ ran: 0, failed: 0, skipped: 0 })) }));
+
 import { GET } from "@/app/api/cron/agents/route";
 
 const savedSecret = process.env.CRON_SECRET;

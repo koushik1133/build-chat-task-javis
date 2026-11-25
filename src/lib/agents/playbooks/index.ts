@@ -77,7 +77,7 @@ async function ensurePlaybookAgent(userId: string, pb: PlaybookDef): Promise<str
 
 type StartRunFn = (userId: string, agentId: string, opts: { prompt: string; triggerKind: string; triggerRef: string }) => Promise<string | { runId: string }>;
 
-/** `@/lib/agents/runner` is owned by another lane; resolve it at call time and fall back to a raw enqueue. */
+/** `@/lib/agents/runner` is loaded separately; resolve it at call time and fall back to a raw enqueue. */
 async function startRunCompat(args: { userId: string; agentId: string; prompt: string; triggerRef: string }): Promise<string> {
   const modulePath = "@/lib/agents/" + "runner";
   const mod = (await import(modulePath).catch(() => null)) as { startRun?: StartRunFn } | null;

@@ -270,7 +270,7 @@ function JobCard({
                   type="button"
                   aria-pressed={item.done}
                   disabled={done || busy !== null}
-                  className="flex min-h-11 flex-1 items-center gap-2 text-left text-sm"
+                  className="flex min-h-11 flex-1 items-center gap-2 text-start text-sm"
                   onClick={() =>
                     void onSend(`cl:${item.id}`, { action: "job_checklist", jobId: job.id, itemId: item.id, done: !item.done }, (j) => ({ ...j, checklist: j.checklist.map((c) => (c.id === item.id ? { ...c, done: !item.done } : c)) }))
                   }

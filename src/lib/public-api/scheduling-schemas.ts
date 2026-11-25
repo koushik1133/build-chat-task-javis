@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Id, ListQuery } from "./schemas";
 import { JOB_PRIORITIES, JOB_STATUSES, RESOURCE_KINDS, SESSION_STATUSES } from "@/lib/scheduling/pure";
 
-/** API v1 schemas for scheduling 2.0 (resources, class sessions) and field service jobs (Phase 12 lane C). */
+/** API v1 schemas for scheduling 2.0 (resources, class sessions) and field service jobs (Phase 12). */
 
 const Iso = z.string().min(1).max(40).describe("ISO-8601 timestamp");
 

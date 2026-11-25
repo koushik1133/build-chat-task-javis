@@ -87,7 +87,7 @@ describe("priceSelection", () => {
     expect(ok.lines[0]).toMatchObject({ qty: 3, unit_minor: 1000 });
   });
   it("cannot take more than remain", () => {
-    const tight = resolveAvailability([{ ...ga, remaining: 2, min_per_order: 1 }], { now: NOW });
+    const tight = resolveAvailability([{ ...ga, remaining: 2 }], { now: NOW });
     expect(priceSelection([{ ticket_type_id: "ga", qty: 3 }], [{ ...ga, min_per_order: 1 }], tight).problems[0]).toMatchObject({ code: "sold_out", message: "Only 2 × ga left" });
   });
   it("pay what you want: default suggested amount, floor enforced", () => {
