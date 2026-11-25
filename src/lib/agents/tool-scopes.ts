@@ -17,6 +17,7 @@ export const TOOL_MODULE_AREA: Record<string, Area> = {
   contracts: "crm",
   marketing: "crm",
   engagement: "crm",
+  reputation: "crm",
   leads: "leads",
   comms: "messaging",
   webchat: "messaging",
@@ -43,6 +44,7 @@ export const TOOL_MODULE_AREA: Record<string, Area> = {
   manufacturing: "billing",
   assets: "billing",
   pos: "billing",
+  restaurant: "billing",
   tax: "billing",
   storefront: "billing",
   memberships: "billing",
@@ -62,6 +64,8 @@ export const TOOL_MODULE_AREA: Record<string, Area> = {
   learning: "knowledge",
   spend: "billing",
   fundraising: "billing",
+  property: "billing",
+  sales: "crm",
 };
 
 export function areaForTool(spec: Pick<ToolSpec, "module">): Area {

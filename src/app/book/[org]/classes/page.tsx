@@ -7,7 +7,7 @@ import { ClassesClient } from "./classes-client";
 
 type Props = {
   params: Promise<{ org: string }>;
-  searchParams: Promise<{ lang?: string | string[]; claim?: string | string[] }>;
+  searchParams: Promise<{ lang?: string | string[]; claim?: string | string[]; confirm?: string | string[] }>;
 };
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -22,14 +22,15 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   return { title: (await classesI18n(org, first(sp.lang))).t("public.classes.metaTitle") };
 }
 
-/** Public class timetable for an org: seat booking, waitlist join, waitlist offer claim (`?claim=<token>`). */
+/** Public class timetable for an org: seat booking, waitlist join, waitlist offer claim (`?claim=<token>`), emailed confirmation (`?confirm=<token>`). */
 export default async function PublicClassesPage({ params, searchParams }: Props) {
   const [{ org }, sp] = await Promise.all([params, searchParams]);
   const i18n = await classesI18n(org, first(sp.lang));
   const claim = first(sp.claim);
+  const confirm = first(sp.confirm);
   return (
     <PublicI18n i18n={i18n}>
-      <ClassesClient org={org} claimToken={claim && claim.length <= 128 ? claim : null} />
+      <ClassesClient org={org} claimToken={claim && claim.length <= 128 ? claim : null} confirmToken={confirm && confirm.length <= 128 ? confirm : null} />
     </PublicI18n>
   );
 }

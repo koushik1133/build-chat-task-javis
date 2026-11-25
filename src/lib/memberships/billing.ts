@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
-import { getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { chargeSavedOnce, unsettledCharge } from "@/lib/payments/charges";
 import { logger } from "@/lib/log/logger";
 import { emailDate, emailMoney } from "@/lib/money/email-locale";
 import { emailText } from "@/lib/i18n/email";
@@ -111,7 +111,8 @@ export async function issueChargeInvoice(dataId: string, sub: SubRow, plan: Plan
   return { invoice: fresh, adjustmentLeft: adjustmentLeftMinor };
 }
 
-export type AttemptOutcome = "paid" | "failed" | "manual" | "already_paid";
+/** `checking`: a card charge has no known outcome yet, or the payment account cannot be used; nothing counts against the member. */
+export type AttemptOutcome = "paid" | "failed" | "manual" | "already_paid" | "checking";
 
 /** One payment attempt for an open charge: saved method → chargeSaved; otherwise email the pay link. */
 async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, charge: ChargeRow): Promise<{ outcome: AttemptOutcome; error?: string }> {
@@ -125,30 +126,40 @@ async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, ch
   const outstanding = inv.total_minor - inv.paid_minor;
   const attempt = Number(charge.attempt) + 1;
   if (sub.payment_ref) {
-    try {
-      const provider = getProvider(sub.provider);
-      // A simulated test card never settles real money: refuse it where simulated payments are not allowed (production).
-      if (provider.id === "simulated" && !simulatedPaymentsAllowed()) return { outcome: "failed", error: "simulated_payments_disabled" };
-      const res = await provider.chargeSaved({
-        paymentRef: sub.payment_ref,
-        amountMinor: outstanding,
-        currency: inv.currency,
-        invoiceId: inv.id,
-        description: `${plan.name} membership`,
-        idempotencyKey: `${charge.id}:${attempt}`,
-      });
-      await query(`UPDATE subscription_charges SET attempt = $2, provider_ref = $3, error = $4 WHERE id = $1`, [charge.id, attempt, res.providerRef, res.error ?? null]);
+    // Stable until the provider gives a definite answer, so an interrupted charge is looked up and not repeated.
+    const res = await chargeSavedOnce({
+      dataId,
+      key: `${charge.id}:${attempt}`,
+      source: { kind: "membership", id: charge.id },
+      invoiceId: inv.id,
+      accountId: sub.payment_account_id,
+      providerId: sub.provider,
+      paymentRef: sub.payment_ref,
+      amountMinor: outstanding,
+      currency: inv.currency,
+      description: `${plan.name} membership`,
+      stillOwed: async () => {
+        const cur = await getInvoice(dataId, inv.id);
+        return Boolean(cur && cur.status !== "void" && cur.status !== "paid" && cur.total_minor - cur.paid_minor === outstanding);
+      },
+    });
+    if (res.outcome === "unknown" || res.outcome === "busy") return { outcome: "checking", error: "outcome_unknown" };
+    if (res.outcome === "superseded") return { outcome: "checking", error: "superseded" };
+    if (res.outcome === "succeeded" || res.outcome === "failed") {
+      const ref = res.outcome === "succeeded" ? res.providerRef : null;
+      await query(`UPDATE subscription_charges SET attempt = $2, provider_ref = COALESCE($3, provider_ref), error = $4 WHERE id = $1`, [charge.id, attempt, ref, res.outcome === "failed" ? res.error : null]);
       charge.attempt = attempt;
-      if (res.status === "succeeded") {
-        await recordPayment({ invoiceId: inv.id, provider: provider.id, providerRef: res.providerRef, amountMinor: outstanding, currency: inv.currency });
-        await onInvoicePaid(dataId, inv.id);
-        return { outcome: "paid" };
-      }
-      return { outcome: "failed", error: res.error ?? "charge_failed" };
-    } catch (err) {
-      return { outcome: "failed", error: err instanceof Error ? err.message : "charge_failed" };
+      if (res.outcome === "failed") return { outcome: "failed", error: res.error };
+      await recordPayment({ invoiceId: inv.id, provider: res.providerId, providerRef: res.providerRef, amountMinor: outstanding, currency: inv.currency, accountId: res.accountId });
+      await onInvoicePaid(dataId, inv.id);
+      return { outcome: "paid" };
     }
+    // Test cards never settle real money: refused where simulated payments are not allowed (production).
+    if (res.error === "simulated_payments_disabled") return { outcome: "failed", error: res.error };
+    // The account is gone: the member pays by link. Anything else (keys refused) is the business's to fix and is tried again.
+    if (res.error !== "account_disconnected" && res.error !== "account_missing") return { outcome: "checking", error: res.error };
   }
+  if (await unsettledCharge(dataId, inv.id)) return { outcome: "checking", error: "outcome_unknown" };
   // Manual pay: the customer gets the invoice link.
   const url = await payUrlFor(dataId, inv.id);
   await notifyMember(dataId, sub.contact_id, {
@@ -175,6 +186,11 @@ async function claimDue(id: string, now: Date): Promise<SubRow | null> {
     [id, iso(new Date(now.getTime() + LEASE_MS)), iso(now)]
   );
   return rows[0] ?? null;
+}
+
+/** No outcome yet: come back soon, without counting it as a failed payment. */
+async function lookAgain(id: string, now: Date): Promise<void> {
+  await query(`UPDATE customer_subscriptions SET next_charge_at = $2, updated_at = NOW() WHERE id = $1 AND next_charge_at IS NOT NULL`, [id, iso(new Date(now.getTime() + LEASE_MS))]);
 }
 
 type Tally = Omit<BillResult, "scanned" | "claimed" | "errors">;
@@ -210,6 +226,10 @@ async function processClaimed(sub: SubRow, now: Date, tally: Tally): Promise<voi
       const res = await attemptPayment(dataId, sub, plan, open);
       if (res.outcome === "paid" || res.outcome === "already_paid") {
         tally.paid++;
+        return;
+      }
+      if (res.outcome === "checking") {
+        await lookAgain(sub.id, now);
         return;
       }
       const f = await recordFailure({ dataId, sub, charge: open, reason: res.error ?? "awaiting_payment", savedMethod: Boolean(sub.payment_ref), now, currency: plan.currency });
@@ -277,6 +297,10 @@ async function processClaimed(sub: SubRow, now: Date, tally: Tally): Promise<voi
   if (res.outcome === "manual") {
     // Awaiting the customer: first dunning check after the first retry day. Counts as attempt 1, silently.
     await query(`UPDATE customer_subscriptions SET failed_attempts = 1, next_charge_at = $2, updated_at = NOW() WHERE id = $1`, [sub.id, iso(new Date(Math.max(periodStart.getTime() + RETRY_DAYS[0] * DAY_MS, now.getTime() + 3_600_000)))]);
+    return;
+  }
+  if (res.outcome === "checking") {
+    await lookAgain(sub.id, now);
     return;
   }
   sub.failed_attempts = 0;

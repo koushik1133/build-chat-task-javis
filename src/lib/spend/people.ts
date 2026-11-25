@@ -2,7 +2,9 @@ import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { DEFAULT_POLICY, PolicyConfigSchema, type PolicyConfig, type PolicyDTO } from "./types";
+import { isLegacyScale, LEGACY_DIGITS, minorDigitsFor } from "@/lib/money/minor";
 import { SpendError } from "./errors";
+import { rescalePolicy } from "./pure";
 
 /** Who is who for spend: the caller's staff profile, line managers, payees, and the org policy row. */
 
@@ -73,12 +75,12 @@ export async function orgApproverOptions(orgId: string): Promise<Array<{ user_id
 /* ─────────────────────────────── policy row ─────────────────────────────── */
 
 export async function getPolicy(dataId: string): Promise<PolicyDTO> {
-  const row = await queryOne<{ id: string; name: string; config: string; updated_at: string | Date }>(`SELECT id, name, config, updated_at FROM expense_policies WHERE user_id = $1`, [dataId]).catch(() => null);
+  const row = await queryOne<{ id: string; name: string; config: string; updated_at: string | Date; amount_scale: number | null }>(`SELECT id, name, config, updated_at, amount_scale FROM expense_policies WHERE user_id = $1`, [dataId]).catch(() => null);
   if (!row) return { id: null, name: "Default policy", config: DEFAULT_POLICY, updated_at: null };
   let parsed: PolicyConfig = DEFAULT_POLICY;
   try {
     const r = PolicyConfigSchema.safeParse(JSON.parse(row.config));
-    if (r.success) parsed = r.data;
+    if (r.success) parsed = isLegacyScale(r.data.currency, row.amount_scale) ? rescalePolicy(r.data, LEGACY_DIGITS, minorDigitsFor(r.data.currency)) : r.data;
   } catch {
     /* corrupt row → defaults */
   }
@@ -88,9 +90,9 @@ export async function getPolicy(dataId: string): Promise<PolicyDTO> {
 export async function savePolicy(dataId: string, config: PolicyConfig, actorId: string | null, name = "Default policy"): Promise<PolicyDTO> {
   const json = JSON.stringify(config);
   await query(
-    `INSERT INTO expense_policies (id, user_id, name, currency, config, updated_by) VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name, currency = EXCLUDED.currency, config = EXCLUDED.config, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-    [randomUUID(), dataId, name.slice(0, 120), config.currency, json, actorId]
+    `INSERT INTO expense_policies (id, user_id, name, currency, config, updated_by, amount_scale) VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (user_id) DO UPDATE SET name = EXCLUDED.name, currency = EXCLUDED.currency, config = EXCLUDED.config, amount_scale = EXCLUDED.amount_scale, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+    [randomUUID(), dataId, name.slice(0, 120), config.currency, json, actorId, minorDigitsFor(config.currency)]
   );
   return getPolicy(dataId);
 }

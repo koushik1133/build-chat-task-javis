@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { KeyRound, Loader2, Plus, Copy, Check, Trash2, RefreshCw, ShieldCheck } from "lucide-react";
+import { fetchWithStepUp } from "@/components/security/step-up";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -195,13 +196,13 @@ export default function ApiKeysPage() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/api-keys", {
+      const res = await fetchWithStepUp("/api/api-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed, scopes: [...scopes] }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.key) throw new Error(data?.error ?? "Could not create API key.");
+      if (!res.ok || !data?.key) throw new Error(data?.detail ?? data?.error ?? "Could not create API key.");
       setNewKey({ key: data.key, record: data.record });
       setCreating(false);
       setName("");

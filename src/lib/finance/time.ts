@@ -60,6 +60,11 @@ export function minutesBetween(startIso: string, endIso: string): number {
   return Math.max(1, Math.round(ms / 60_000));
 }
 
+/** Labour posted from production is costed at the worker's own rate; without the team area that money is hidden. */
+export function hideProductionRate(e: TimeEntryDTO, seesRates: boolean): TimeEntryDTO {
+  return seesRates || e.ref_kind !== "production_order" ? e : { ...e, rate_minor: 0, value_minor: 0 };
+}
+
 export function toTimeEntryDTO(r: TimeEntryRow): TimeEntryDTO {
   const rate_minor = Number(r.rate_minor);
   const minutes = r.minutes === null || r.minutes === undefined ? null : Number(r.minutes);

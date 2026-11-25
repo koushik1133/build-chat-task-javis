@@ -6,6 +6,7 @@ import type { CrewDay } from "@/lib/crew";
 import type { MessageKey } from "@/lib/i18n";
 import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { useFormat, useT, useTn } from "@/components/i18n/provider";
+import { CREW_CODES, ClockPanel, type PanelResult } from "@/components/timeclock/clock-panel";
 import { cn } from "@/lib/utils";
 
 type Notice = { tone: "ok" | "error"; text: string };
@@ -75,6 +76,7 @@ export function CrewApp({ token }: { token: string }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [clockPin, setClockPin] = useState("");
   const [note, setNote] = useState("");
   const [noteBooking, setNoteBooking] = useState<string>("");
   const noteRef = useRef<HTMLTextAreaElement>(null);
@@ -139,6 +141,16 @@ export function CrewApp({ token }: { token: string }) {
     } finally {
       setBusy(null);
     }
+  }
+
+  /** Clock requests answer with a code so the panel shows its own translated message. */
+  async function clock(body: Record<string, unknown>): Promise<PanelResult> {
+    const res = await fetch(`/api/m/${encodeURIComponent(token)}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body, ...(clockPin && body.action !== "withdraw_location_consent" ? { pin: clockPin } : {}) }) }).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { error?: string; code?: string } | null;
+    if (!res?.ok) return { ok: false, code: data?.code ?? (data?.error ? CREW_CODES[data.error] ?? (res?.status === 400 ? "bad_request" : undefined) : undefined) };
+    setClockPin("");
+    await load();
+    return { ok: true };
   }
 
   async function submitNote(e: React.FormEvent) {
@@ -217,6 +229,25 @@ export function CrewApp({ token }: { token: string }) {
               <h2 id="clock-heading" className="flex items-center gap-2 text-sm font-semibold">
                 <Clock className="h-4 w-4 text-primary" aria-hidden /> {t("public.crew.clockHeading")}
               </h2>
+              {day.clock ? (
+                <div className="mt-2 space-y-3">
+                  {day.clock.policy.pin_required && (
+                    <label className="block text-sm">
+                      <span className="mb-1 block text-xs font-medium text-muted-foreground">{t("public.clock.enterPin")}</span>
+                      <input type="password" dir="ltr" inputMode="numeric" autoComplete="off" value={clockPin} onChange={(e) => setClockPin(e.target.value.replace(/\D/g, "").slice(0, 6))} className="h-12 w-full rounded-lg border border-border bg-background px-3 text-base focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                    </label>
+                  )}
+                  <ClockPanel
+                    state={day.clock.state}
+                    policy={day.clock.policy}
+                    timezone={day.timezone}
+                    act={(action, extra) => clock({ action, ...(action === "clock_in" || action === "clock_out" ? extra : {}) })}
+                    sendFix={(fix) => clock({ action: "request_fix", fix })}
+                    withdraw={() => clock({ action: "withdraw_location_consent" })}
+                  />
+                </div>
+              ) : (
+              <>
               <p className="mt-1 text-sm text-muted-foreground">
                 {clockedIn ? t("public.crew.clockedInSince", { time: time(day.clockedInAt as string, day.timezone) }) : t("public.crew.notClockedIn")}
               </p>
@@ -232,6 +263,8 @@ export function CrewApp({ token }: { token: string }) {
                 {busy === "clock" ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden /> : <Clock className="h-5 w-5" aria-hidden />}
                 {clockedIn ? t("public.crew.clockOut") : t("public.crew.clockIn")}
               </button>
+              </>
+              )}
             </section>
           )}
 

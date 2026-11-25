@@ -15,7 +15,8 @@ import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { LoadMore, usePagedList } from "@/components/ui/load-more";
 import { useDebouncedValue } from "@/components/ui/hooks";
 import { api } from "@/components/finance/shared";
-import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { fmtDate } from "@/lib/money/format";
+import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 import { DONOR_SEGMENTS, PLEDGE_SCHEDULES, SEGMENT_LABEL, type DonorSegment } from "@/lib/fundraising/pure";
 import type { DonorDTO } from "@/lib/fundraising/donors";
@@ -325,7 +326,7 @@ function PledgeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
     setBusy(true);
     setError(null);
     try {
-      await api("/api/fundraising/pledges", { method: "POST", body: JSON.stringify({ contact_id: contact.id, campaign_id: campaignId || null, total_minor: minorOf(total), currency: (campaign?.currency ?? currency).toUpperCase(), schedule, installments: schedule === "one_time" ? 1 : Math.max(1, Number(count) || 1), start_date: new Date(`${start}T12:00:00Z`).toISOString(), notes: notes.trim() || null }) });
+      await api("/api/fundraising/pledges", { method: "POST", body: JSON.stringify({ contact_id: contact.id, campaign_id: campaignId || null, total_minor: minorOf(total, campaign?.currency ?? currency), currency: (campaign?.currency ?? currency).toUpperCase(), schedule, installments: schedule === "one_time" ? 1 : Math.max(1, Number(count) || 1), start_date: new Date(`${start}T12:00:00Z`).toISOString(), notes: notes.trim() || null }) });
       onSaved();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save");
@@ -360,7 +361,7 @@ function PledgeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () =
         <Field label="Notes"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={2000} /></Field>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button type="submit" touch disabled={busy || !contact || minorOf(total) <= 0}>{busy && spinner} Save pledge</Button>
+          <Button type="submit" touch disabled={busy || !contact || minorOf(total, campaign?.currency ?? currency) <= 0}>{busy && spinner} Save pledge</Button>
         </DialogFooter>
       </form>
     </Dialog>

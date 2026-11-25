@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
-import { Star } from "lucide-react";
 import { publicTestimonials } from "@/lib/engagement/reviews";
 import { queryOne } from "@/lib/dsql";
 import { getPublicT } from "@/lib/i18n/public-server";
+import { ReviewWallList, Stars } from "@/components/reputation/review-wall";
+import { publicWall } from "@/lib/reputation/reviews";
 import { PublicI18n } from "@/components/i18n/public-i18n";
 
 export const dynamic = "force-dynamic";
@@ -31,20 +32,13 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   };
 }
 
-function Stars({ rating, label }: { rating: number; label: string }) {
-  return (
-    <span role="img" aria-label={label} className="inline-flex text-amber-500">
-      {[1, 2, 3, 4, 5].map((n) => (
-        <Star key={n} className={`h-4 w-4 ${n <= rating ? "fill-current" : "opacity-30"}`} aria-hidden />
-      ))}
-    </span>
-  );
-}
-
 export default async function ReviewsPage({ params, searchParams }: Props) {
   const [{ org }, sp] = await Promise.all([params, searchParams]);
   const [data, dataId] = await Promise.all([loadReviews(org), orgDataId(org)]);
   if (!data) notFound();
+  const wall = dataId ? await publicWall(dataId).catch(() => null) : null;
+  // Collected reviews carry the rating once there are any; until then it is the testimonials' own average.
+  const average = wall && wall.count > 0 ? wall.average : data.average;
   const i18n = await getPublicT({ lang: sp.lang, dataId });
   const { t, fmt } = i18n;
   const stars = (rating: number) => t("public.reviews.stars", { rating: fmt.number(rating) });
@@ -54,15 +48,16 @@ export default async function ReviewsPage({ params, searchParams }: Props) {
   return (
     <PublicI18n i18n={i18n}>
       <h1 className="text-2xl font-semibold tracking-tight">{t("public.reviews.heading", { org: data.org_name })}</h1>
-      {data.average !== null && (
-        <p className="mt-1 flex items-center gap-2 text-sm text-muted-foreground">
-          <Stars rating={Math.round(data.average)} label={stars(Math.round(data.average))} />{" "}
-          {t("public.reviews.average", { average: fmt.number(data.average, { minimumFractionDigits: 0, maximumFractionDigits: 1 }) })}
+      {average !== null && (
+        <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <Stars rating={Math.round(average)} label={stars(Math.round(average))} />{" "}
+          {t("public.reviews.average", { average: fmt.number(average, { minimumFractionDigits: 0, maximumFractionDigits: 1 }) })}
+          {wall && wall.count > 0 && <> · {t("public.reviews.count", { count: fmt.number(wall.count) })}</>}
         </p>
       )}
-      {data.items.length === 0 ? (
+      {data.items.length === 0 && !wall?.items.length ? (
         <p className="mt-8 text-sm text-muted-foreground">{t("public.reviews.empty")}</p>
-      ) : (
+      ) : data.items.length === 0 ? null : (
         <ul className="mt-6 space-y-4">
           {data.items.map((item, i) => (
             <li key={i} className="rounded-xl border border-border bg-card p-4 sm:p-5">
@@ -74,6 +69,7 @@ export default async function ReviewsPage({ params, searchParams }: Props) {
           ))}
         </ul>
       )}
+      {wall && wall.items.length > 0 && <ReviewWallList items={wall.items} i18n={i18n} org={data.org_name} />}
       {ld && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(ld).replace(/</g, "\\u003c") }} />}
     </PublicI18n>
   );

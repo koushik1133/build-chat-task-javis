@@ -7,7 +7,7 @@ import { Banner, Loading } from "@/components/ui/feedback";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { PageContainer } from "@/components/page-container";
 import { api } from "@/components/finance/shared";
-import { fmtMoney } from "@/lib/money/format";
+import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 import { CampaignsTab } from "@/components/fundraising/campaigns-tab";
 import { DonationsTab } from "@/components/fundraising/donations-tab";

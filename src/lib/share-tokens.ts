@@ -6,12 +6,14 @@ import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
  * itself is shown once (in the link) and never recoverable from the DB.
  */
 
-export type ShareKind = "quote" | "invoice" | "pay" | "portal" | "crew" | "report" | "sign" | "order" | "calfeed" | "shipment" | "receipt" | "ticket" | "ticket_order" | "checkin";
+export type ShareKind = "quote" | "invoice" | "pay" | "portal" | "crew" | "report" | "sign" | "order" | "calfeed" | "shipment" | "receipt" | "ticket" | "ticket_order" | "checkin" | "stay" | "deposit" | "payment_plan" | "card_request" | "review" | "dine_table" | "dine_reservation" | "kitchen";
 
 /** `crew` tokens open the mobile crew mode at /m/<token> (today's tasks & bookings, clock in/out). */
 /** `report` tokens download a scheduled report as CSV at /api/p/report/<token> (7-day links in digest emails). */
-const PATHS: Record<ShareKind, string> = { quote: "/p/q", invoice: "/p/i", pay: "/p/pay", portal: "/p/portal", crew: "/m", report: "/api/p/report", sign: "/p/sign", order: "/shop/order", calfeed: "/api/calendar/feed", shipment: "/track", receipt: "/api/p/receipt", ticket: "/tickets", ticket_order: "/tickets", checkin: "/checkin" };
+const PATHS: Record<ShareKind, string> = { quote: "/p/q", invoice: "/p/i", pay: "/p/pay", portal: "/p/portal", crew: "/m", report: "/api/p/report", sign: "/p/sign", order: "/shop/order", calfeed: "/api/calendar/feed", shipment: "/track", receipt: "/api/p/receipt", ticket: "/tickets", ticket_order: "/tickets", checkin: "/checkin", stay: "/stay", deposit: "/p/deposit", payment_plan: "/p/instalments", card_request: "/p/card", review: "/p/review", dine_table: "/dine", dine_reservation: "/dine", kitchen: "/kitchen" };
 /** `ticket` (one seat) and `ticket_order` (every seat of an order, for the buyer) open /tickets/<token>; `checkin` opens the door-staff scanner at /checkin/<token>. */
+/** `dine_table` (QR ordering) and `dine_reservation` (guest manage link) live under /dine/<org-slug>/{t,r}/<token>, built in src/lib/restaurant; `kitchen` opens a kitchen screen at /kitchen/<token>. */
+/** `stay` tokens open a guest's booking at /stay/<org-slug>/booking/<token> (built in src/lib/property/stays.ts). */
 /** `order` tokens open the public order status page; the real path is /shop/<org-slug>/order/<token> (built in src/lib/storefront/orders.ts). */
 
 export function hashToken(token: string): string {

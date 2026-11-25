@@ -48,6 +48,11 @@ export interface ToolContext {
    * autonomy level (the action firewall).
    */
   tainted?: boolean;
+  /**
+   * The person who approved this exact call in the approvals inbox (an api key is "api_key:<id>").
+   * Absent when nothing was approved, so tools that act with a person's authority must refuse then.
+   */
+  approvedBy?: string | null;
 }
 
 /** Outcome of a tool call. `requiresApproval` is decided BEFORE `run` is invoked. */

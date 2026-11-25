@@ -9,7 +9,7 @@ import { docDate, docErrorMessage, docMoney, PublicApiError } from "@/lib/billin
 
 interface PublicInvoice {
   number: string; status: string; business: string; currency: string; items: LineItem[];
-  subtotal_minor: number; tax_minor: number; total_minor: number; paid_minor: number;
+  subtotal_minor: number; tax_minor: number; total_minor: number; paid_minor: number; deposit_minor?: number;
   due_at: string | null; notes: string | null; contact_name: string | null;
 }
 
@@ -17,13 +17,15 @@ export function InvoiceClient({ token }: { token: string }) {
   const i18n = useDocI18n();
   const { t, tag } = i18n;
   const [inv, setInv] = useState<PublicInvoice | null>(null);
+  const [canPay, setCanPay] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const data = await publicRequest<{ invoice: PublicInvoice }>(`/api/p/invoices/${token}`);
+      const data = await publicRequest<{ invoice: PublicInvoice; can_pay?: boolean }>(`/api/p/invoices/${token}`);
       setInv(data.invoice);
+      setCanPay(data.can_pay !== false);
     } catch (e) {
       setError(
         e instanceof PublicApiError && e.code === "not_found"
@@ -63,9 +65,11 @@ export function InvoiceClient({ token }: { token: string }) {
       <section className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4" aria-live="polite">
         <div>
           <p className="font-medium">{payable ? t("public.invoice.outstanding", { amount: money(outstanding) }) : inv.status === "paid" ? t("public.invoice.paidInFull") : t("public.invoice.noPaymentDue")}</p>
+          {Boolean(inv.deposit_minor) && <p className="text-sm text-muted-foreground">{t("public.invoice.depositPaid", { amount: money(inv.deposit_minor ?? 0) })}</p>}
           {inv.paid_minor > 0 && <p className="text-sm text-muted-foreground">{t("public.invoice.paidSoFar", { amount: money(inv.paid_minor) })}</p>}
         </div>
-        {payable && <Button touch onClick={() => void pay()} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {t("public.invoice.payNow")}</Button>}
+        {payable && !canPay && <p className="text-sm text-muted-foreground" role="status">{t("public.pay.unavailable")}</p>}
+        {payable && canPay && <Button touch onClick={() => void pay()} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {t("public.invoice.payNow")}</Button>}
       </section>
       {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
     </PublicShell>

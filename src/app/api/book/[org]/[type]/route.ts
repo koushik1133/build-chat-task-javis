@@ -10,6 +10,9 @@ import {
   getBookingTypeBySlug,
   resolveOrgBySlug,
 } from "@/lib/calendar/booking";
+import { publicPayState } from "@/lib/payments/resolve";
+import { orgCurrency } from "@/lib/payment-plans/hooks";
+import { bookingTerms } from "@/lib/payment-plans/rules";
 import { groupSlotsByDay } from "@/lib/calendar/slots";
 import { localeFromAcceptLanguage } from "@/lib/i18n/core";
 import { z } from "zod";
@@ -55,8 +58,13 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const to = sp.get("to") ? new Date(sp.get("to") as string) : new Date(from.getTime() + 14 * 86_400_000);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return NextResponse.json({ error: "invalid range" }, { status: 400 });
     if (to.getTime() - from.getTime() > 62 * 86_400_000) return NextResponse.json({ error: "range too large" }, { status: 400 });
-    const { timezone, slots } = await availableSlots(r.type, from, to, now);
+    const [{ timezone, slots }, terms] = await Promise.all([
+      availableSlots(r.type, from, to, now),
+      bookingTerms(r.org.dataId, r.type.id, () => orgCurrency(r.org.dataId)).catch(() => null),
+    ]);
     const t = r.type;
+    // A deposit or card is only announced when the workspace's payment account can take it.
+    const pay = terms ? await publicPayState(r.org.dataId, terms.deposit?.currency ?? terms.currency) : null;
     return NextResponse.json(
       {
         org: { name: r.org.name, slug: r.org.slug },
@@ -68,6 +76,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           priceMinor: t.price_minor,
           currency: t.currency,
           maxDaysAhead: t.max_days_ahead,
+          deposit: terms?.deposit && pay?.checkout ? { amountMinor: terms.deposit.amount_minor, currency: terms.deposit.currency } : null,
+          card: terms?.card_max_minor && pay?.savedMethods ? { maxMinor: terms.card_max_minor, currency: terms.currency } : null,
         },
         timezone,
         slots,
@@ -124,6 +134,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       {
         booking: { id: booking.id, startsAt: booking.starts_at, endsAt: booking.ends_at, status: booking.status },
         cancelPath: `/book/cancel/${cancelToken}`,
+        depositUrl: created.payment.depositUrl,
+        cardUrl: created.payment.cardUrl,
       },
       { status: 201 }
     );

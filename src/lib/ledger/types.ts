@@ -17,20 +17,21 @@ export type AccountSubtype = (typeof ACCOUNT_SUBTYPES)[number];
 
 /** Stable roles the posting rules refer to; each maps to one seeded system account. */
 export const ACCOUNT_KEYS = [
-  "bank", "clearing", "ar", "inventory", "tax_receivable", "accumulated_depreciation",
-  "ap", "grni", "tax_payable", "gift_card_liability", "loyalty_liability", "payroll_payable", "deferred_revenue",
+  "bank", "clearing", "cash_drawer", "ar", "inventory", "tax_receivable", "accumulated_depreciation",
+  "ap", "grni", "tax_payable", "gift_card_liability", "loyalty_liability", "payroll_payable", "employee_payable", "customer_deposits", "deposits_held", "owner_payable", "deferred_revenue",
   "equity", "retained_earnings",
-  "revenue", "other_income", "discounts",
+  "revenue", "owner_distributions", "other_income", "discounts",
   "cogs", "purchases", "inventory_adjustment",
   "exp_general", "exp_materials", "exp_subcontractor", "exp_travel", "exp_fuel", "exp_equipment", "exp_software",
-  "exp_marketing", "exp_meals", "exp_fees", "payroll_expense", "exp_depreciation", "promotions", "fx_gain_loss", "rounding",
+  "exp_marketing", "exp_meals", "exp_fees", "payroll_expense", "exp_depreciation", "promotions", "cash_over_short", "fx_gain_loss", "rounding",
 ] as const;
 export type AccountKey = (typeof ACCOUNT_KEYS)[number];
 
 export type EntryStatus = "draft" | "posted" | "reversed";
 export const SOURCE_KINDS = [
   "manual", "invoice", "payment", "refund", "credit_note", "expense", "bill", "bill_payment", "stock", "gift_card", "payroll",
-  "pos_sale", "pos_refund", "donation", "donation_refund", "depreciation",
+  "pos_sale", "pos_refund", "pos_cash", "pos_session", "expense_reclass", "claim_payment", "donation", "donation_refund", "depreciation", "commission", "commission_payment", "deposit",
+  "property_deposit", "owner_statement", "owner_payout",
   "bank_line", "bank_transfer", "reversal",
 ] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];

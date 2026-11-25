@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailId: SecurityMailTranslations = {
+  "email.security.wrap": "Halo,\n\n{message}\n\nAkun: {email}\n\nJika ini bukan Anda, ubah kata sandi dan keluar dari semua perangkat: {url}",
+  "email.security.newDevice.subject": "Ada login baru ke akun Anda",
+  "email.security.newDevice.body": "Seseorang masuk ke akun Anda dari perangkat yang belum pernah kami lihat: {device} (jaringan {network}).",
+  "email.security.code.subject": "{code} adalah kode konfirmasi Anda",
+  "email.security.code.body": "Kode konfirmasi Anda adalah {code}. Kode ini berlaku sekali dan kedaluwarsa dalam 10 menit. Jangan bagikan kepada siapa pun.",
+  "email.security.twoStepOn.subject": "Login dua langkah aktif",
+  "email.security.twoStepOn.body": "Login dua langkah telah diaktifkan untuk akun Anda.",
+  "email.security.twoStepOff.subject": "Login dua langkah dihapus",
+  "email.security.twoStepOff.body": "Sebuah autentikator telah dihapus dari akun Anda.",
+  "email.security.recoveryUsed.subject": "Kode pemulihan telah digunakan",
+  "email.security.recoveryUsed.body": "Sebuah kode pemulihan digunakan pada akun Anda. Sisa kode: {left}.",
+  "email.security.codesReplaced.subject": "Kode pemulihan Anda diganti",
+  "email.security.codesReplaced.body": "Kode pemulihan baru telah dibuat untuk akun Anda. Kode lama tidak berlaku lagi.",
+  "email.security.resetRequested.subject": "Anda meminta reset login dua langkah",
+  "email.security.resetRequested.body": "Reset login dua langkah Anda telah diminta kepada {workspace}. Administrator di sana kini dapat menghapus autentikator Anda. Permintaan berakhir setelah 24 jam.",
+  "email.security.resetDone.subject": "Login dua langkah Anda telah direset",
+  "email.security.resetDone.body": "Administrator {workspace} mereset login dua langkah Anda. Semua perangkat Anda telah dikeluarkan. Siapkan lagi saat Anda masuk berikutnya.",
+  "email.security.signedOutAll.subject": "Anda telah dikeluarkan dari semua perangkat",
+  "email.security.signedOutAll.body": "Akun Anda telah dikeluarkan dari perangkat Anda yang lain.",
+  "email.security.ownerTransferred.subject": "Kepemilikan {workspace} berubah",
+  "email.security.ownerTransferred.body": "Kepemilikan {workspace} telah dialihkan ke {member}.",
+};

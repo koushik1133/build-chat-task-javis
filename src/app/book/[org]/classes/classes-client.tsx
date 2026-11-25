@@ -41,7 +41,7 @@ function fmtPrice(minor: number | null, currency: string | null): string | null 
   }
 }
 
-export function ClassesClient({ org, claimToken }: { org: string; claimToken: string | null }) {
+export function ClassesClient({ org, claimToken, confirmToken }: { org: string; claimToken: string | null; confirmToken: string | null }) {
   const t = useT();
   const [sessions, setSessions] = useState<PublicSession[] | null>(null);
   const [orgName, setOrgName] = useState("");
@@ -74,6 +74,7 @@ export function ClassesClient({ org, claimToken }: { org: string; claimToken: st
       </header>
 
       {claimToken && <ClaimCard org={org} token={claimToken} onClaimed={() => void load()} />}
+      {confirmToken && <ConfirmCard org={org} token={confirmToken} onConfirmed={() => void load()} />}
 
       {result && (
         <div role="status" className={`mb-4 rounded-lg border p-3 text-sm ${result.tone === "ok" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200" : "border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"}`}>
@@ -170,13 +171,13 @@ function SeatForm({ org, session, onCancel, onDone }: { org: string; session: Pu
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: session.id, name, email, phone: phone || null, waitlist: true, consent: { marketing } }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { usedCredit: boolean }; cancelPath?: string; waitlist?: { position: number } };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { id: string }; confirm?: { sent: boolean }; cancelPath?: string; waitlist?: { position: number } };
       if (res.status === 201 && data.seat) {
-        onDone({ tone: "ok", text: `${t("public.classes.booked")}${data.seat.usedCredit ? ` ${t("public.classes.usedCredit")}` : ""}`, link: data.cancelPath ? { href: data.cancelPath, label: t("public.classes.manageLink") } : undefined });
+        onDone({ tone: "ok", text: t("public.classes.booked"), link: data.cancelPath ? { href: data.cancelPath, label: t("public.classes.manageLink") } : undefined });
       } else if (res.status === 202 && data.waitlist) {
         onDone({ tone: "ok", text: t("public.classes.waitlisted", { position: data.waitlist.position }) });
-      } else if (data.error === "payment_required") {
-        onDone({ tone: "error", text: t("public.classes.needPack"), link: { href: `/shop/${encodeURIComponent(org)}`, label: t("public.classes.buyPack") } });
+      } else if (res.status === 202 && data.confirm) {
+        onDone({ tone: "ok", text: t("public.classes.checkEmail") });
       } else if (data.error === "already_booked") {
         onDone({ tone: "error", text: t("public.classes.alreadyBooked") });
       } else {
@@ -273,6 +274,101 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
       {state === "claimed" && <p role="status" className="mt-1 text-sm">{t("public.classes.claimed")}</p>}
       {state === "expired" && <p role="status" className="mt-1 text-sm">{t("public.classes.offerExpired")}</p>}
       {(state === "invalid" || state === "error") && <p role="status" className="mt-1 text-sm">{state === "invalid" ? t("public.classes.offerInvalid") : t("public.classes.failed")}</p>}
+    </section>
+  );
+}
+
+interface Confirmation {
+  kind: "seat" | "credit";
+  name: string;
+  className: string;
+  startsAt: string;
+  timezone: string;
+}
+
+type ConfirmState = "loading" | "open" | "seat" | "seatCredit" | "credit" | "noCredit" | "full" | "duplicate" | "expired" | "invalid" | "error";
+
+/** The link from a booking email: shows what it does and only acts on a press, so link scanners do nothing. */
+function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; onConfirmed: () => void }) {
+  const t = useT();
+  const [view, setView] = useState<Confirmation | null>(null);
+  const [state, setState] = useState<ConfirmState>("loading");
+  const [cancelPath, setCancelPath] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const base = `/api/book/${encodeURIComponent(org)}/classes/confirm`;
+
+  useEffect(() => {
+    fetch(`${base}?token=${encodeURIComponent(token)}`, { cache: "no-store" })
+      .then(async (res) => {
+        if (res.status === 410) return setState("expired");
+        if (!res.ok) return setState("invalid");
+        setView(((await res.json()) as { confirmation: Confirmation }).confirmation);
+        setState("open");
+      })
+      .catch(() => setState("error"));
+  }, [base, token]);
+
+  async function confirm() {
+    setBusy(true);
+    try {
+      const res = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { usedCredit: boolean }; credit?: { applied: boolean }; cancelPath?: string };
+      if (res.ok) {
+        setCancelPath(data.cancelPath ?? null);
+        setState(data.credit ? "credit" : data.seat?.usedCredit ? "seatCredit" : "seat");
+        onConfirmed();
+      } else if (data.error === "payment_required") setState("noCredit");
+      else if (data.error === "full") setState("full");
+      else if (data.error === "already_booked") setState("duplicate");
+      else setState(res.status === 410 ? "expired" : res.status === 404 ? "invalid" : "error");
+    } catch {
+      setState("error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (state === "loading") return null;
+  const message: Partial<Record<ConfirmState, string>> = {
+    seat: t("public.classes.confirmed"),
+    seatCredit: `${t("public.classes.confirmed")} ${t("public.classes.usedCredit")}`,
+    credit: t("public.classes.usedCredit"),
+    noCredit: t("public.classes.noCredit"),
+    full: t("public.classes.confirmFull"),
+    duplicate: t("public.classes.alreadyBooked"),
+    expired: t("public.classes.confirmExpired"),
+    invalid: t("public.classes.offerInvalid"),
+    error: t("public.classes.failed"),
+  };
+  const when = view ? fmtWhen(view.startsAt, view.timezone) : "";
+  return (
+    <section aria-labelledby="confirm-h" className="mb-6 rounded-lg border border-primary/40 bg-primary/5 p-4">
+      <h2 id="confirm-h" className="font-semibold">
+        {t("public.classes.confirmTitle")}
+      </h2>
+      {view && (state === "open" || state === "noCredit" || state === "full") && (
+        <p className="mt-1 text-sm">{t(view.kind === "seat" ? "public.classes.confirmSeatBody" : "public.classes.confirmCreditBody", { name: view.name, className: view.className, when })}</p>
+      )}
+      {message[state] && (
+        <p role="status" className="mt-1 text-sm">
+          {message[state]}
+          {state === "noCredit" && (
+            <a className="ms-2 underline" href={`/shop/${encodeURIComponent(org)}`}>
+              {t("public.classes.buyPack")}
+            </a>
+          )}
+          {cancelPath && (
+            <a className="ms-2 underline" href={cancelPath}>
+              {t("public.classes.manageLink")}
+            </a>
+          )}
+        </p>
+      )}
+      {(state === "open" || state === "error") && view && (
+        <button type="button" onClick={() => void confirm()} disabled={busy} className="mt-3 min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
+          {t(view.kind === "seat" ? "public.classes.confirmSeat" : "public.classes.confirmCredit")}
+        </button>
+      )}
     </section>
   );
 }

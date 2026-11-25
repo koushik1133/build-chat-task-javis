@@ -3,6 +3,7 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { completeJson } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { RESUME_ANALYSIS_SYS } from "@/lib/build-prompts";
+import { pdfText, PdfTextError } from "@/lib/pdf-text";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -49,13 +50,11 @@ export async function POST(req: Request) {
 
   let text = "";
   try {
-    // dynamic import — pdf-parse pulls in fs at module-eval time which Next dislikes at build
-    const mod = (await import("pdf-parse")) as unknown as {
-      default: (b: Buffer) => Promise<{ text: string }>;
-    };
-    const out = await mod.default(buf);
-    text = (out.text ?? "").trim();
+    text = (await pdfText(buf, { maxBytes: MAX_BYTES, maxPages: 50 })).trim();
   } catch (err) {
+    if (err instanceof PdfTextError && err.code !== "parse_failed") {
+      return NextResponse.json({ error: "this PDF is too large or too complex to read" }, { status: err.code === "busy" ? 503 : 422 });
+    }
     console.error("[resume] failed to read PDF:", err);
     return NextResponse.json({ error: "Failed to read PDF" }, { status: 500 });
   }

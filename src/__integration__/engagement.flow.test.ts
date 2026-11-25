@@ -171,7 +171,7 @@ describeDb("engagement flow", () => {
     expect(await loadPublicSurvey(token.slice(0, -3) + "abc")).toBeNull();
 
     const res = await submitSurveyResponse(token, { answers: { score: 3, comment: "Late delivery" }, public_ok: true });
-    expect(res.review_url).toBeNull(); // score < 9
+    expect(res.review_url).toBe("https://g.page/r/abc"); // the same link for every score
     await expect(submitSurveyResponse(token, { answers: { score: 10 } })).rejects.toMatchObject({ code: "already_completed" });
 
     const ticket = await sqlOne<{ source: string; priority: string }>(`SELECT source, priority FROM tickets WHERE user_id = $1 AND source = 'survey'`, [org.dataId]);

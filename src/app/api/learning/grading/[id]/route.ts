@@ -17,7 +17,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const { id } = await ctx.params;
     const body = await parseBody(req, GradeSchema);
     if (!body.ok) return body.res;
-    const result = await gradeSubmission(scope.dataId, id, body.data, scope.userId);
+    const result = await gradeSubmission(scope.dataId, id, body.data, { userId: scope.userId, email: scope.email });
     await recordAudit(scope, { action: "assignment.grade", entity: "assignment_submission", entityId: id, after: { status: body.data.status, grade_pct: body.data.grade_pct ?? null }, req });
     return NextResponse.json(result);
   } catch (err) {

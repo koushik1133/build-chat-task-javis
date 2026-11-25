@@ -1,5 +1,8 @@
 import { queryOne } from "@/lib/dsql";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import type { Locale } from "@/lib/i18n";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 
 /**
  * Candidate-facing emails, all through the notification outbox (simulated
@@ -10,9 +13,9 @@ import { enqueueNotification } from "@/lib/notifications/outbox";
 export const CANDIDATE_EMAIL_KINDS = ["application_received", "interview_invite", "rejection"] as const;
 export type CandidateEmailKind = (typeof CANDIDATE_EMAIL_KINDS)[number];
 
-export async function orgName(dataId: string): Promise<string> {
+export async function orgName(dataId: string, locale: Locale = "en"): Promise<string> {
   const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1 LIMIT 1`, [dataId]).catch(() => null);
-  return org?.name ?? "Our team";
+  return org?.name ?? emailText("email.candidate.orgFallback", locale);
 }
 
 export interface EmailParts {
@@ -20,33 +23,34 @@ export interface EmailParts {
   body: string;
 }
 
-/** Pure template renderer (unit-tested). */
-export function renderCandidateEmail(kind: CandidateEmailKind, v: { name: string; job: string; org: string; link?: string | null; slots?: string[]; when?: string | null; message?: string | null }): EmailParts {
-  const first = v.name.trim().split(/\s+/)[0] || "there";
+/** Pure template renderer (unit-tested). English output is unchanged from before the catalog. */
+export function renderCandidateEmail(
+  kind: CandidateEmailKind,
+  v: { name: string; job: string; org: string; link?: string | null; slots?: string[]; when?: string | null; message?: string | null },
+  locale: Locale = "en"
+): EmailParts {
+  const name = v.name.trim().split(/\s+/)[0] || emailText("email.candidate.nameFallback", locale);
   const extra = v.message?.trim() ? `\n\n${v.message.trim().slice(0, 2000)}` : "";
+  const base = { name, job: v.job, org: v.org, extra };
   switch (kind) {
     case "application_received":
-      return {
-        subject: `We received your application — ${v.job}`,
-        body: `Hi ${first},\n\nThanks for applying for ${v.job} at ${v.org}. Our team will review your application and get back to you.${extra}\n\n— ${v.org}`,
-      };
+      return pick(renderEmail("candidateReceived", locale, base));
     case "interview_invite": {
       const how = v.link
-        ? `Pick a time that suits you here: ${v.link}`
+        ? emailText("email.candidateInterview.howLink", locale, { url: v.link })
         : v.slots?.length
-          ? `We can offer these times:\n${v.slots.map((s) => `• ${s}`).join("\n")}\n\nReply to this email with the one that works best.`
+          ? emailText("email.candidateInterview.howSlots", locale, { slots: v.slots.map((s) => `• ${s}`).join("\n") })
           : v.when
-            ? `Your interview is scheduled for ${v.when}.`
-            : "We'll be in touch with times shortly.";
-      return { subject: `Interview invitation — ${v.job}`, body: `Hi ${first},\n\nWe'd like to invite you to interview for ${v.job} at ${v.org}.\n\n${how}${extra}\n\n— ${v.org}` };
+            ? emailText("email.candidateInterview.howWhen", locale, { when: v.when })
+            : emailText("email.candidateInterview.howLater", locale);
+      return pick(renderEmail("candidateInterview", locale, { ...base, how }));
     }
     case "rejection":
-      return {
-        subject: `Your application for ${v.job}`,
-        body: `Hi ${first},\n\nThank you for your interest in ${v.job} at ${v.org} and for the time you spent on your application. After careful consideration we won't be moving forward with your application this time.${extra}\n\nWe wish you every success.\n\n— ${v.org}`,
-      };
+      return pick(renderEmail("candidateRejected", locale, base));
   }
 }
+
+const pick = (m: EmailParts): EmailParts => ({ subject: m.subject, body: m.body });
 
 export async function sendCandidateEmail(
   dataId: string,
@@ -55,8 +59,9 @@ export async function sendCandidateEmail(
   v: { job: string; applicationId: string; link?: string | null; slots?: string[]; when?: string | null; message?: string | null }
 ): Promise<string | null> {
   if (!to.email || to.email.startsWith("erased:")) return null;
-  const org = await orgName(dataId);
-  const parts = renderCandidateEmail(kind, { name: to.name, job: v.job, org, link: v.link, slots: v.slots, when: v.when, message: v.message });
+  const { locale } = await getRecipientI18n(dataId, { email: to.email });
+  const org = await orgName(dataId, locale);
+  const parts = renderCandidateEmail(kind, { name: to.name, job: v.job, org, link: v.link, slots: v.slots, when: v.when, message: v.message }, locale);
   return enqueueNotification(dataId, {
     channel: "email",
     recipient: to.email,

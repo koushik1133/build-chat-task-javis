@@ -73,6 +73,7 @@ export const events_id: Partial<PublicMessages> = {
   "public.events.choose": "Pilih…",
   "public.events.checkoutFailed": "Pembayaran gagal. Silakan coba lagi.",
   "public.events.err.soldOut": "Tiket tersebut baru saja habis terjual. Silakan pilih lagi untuk melanjutkan.",
+  "public.events.err.tooManyHolds": "Anda sudah memiliki beberapa reservasi terbuka untuk acara ini. Selesaikan atau lepaskan salah satunya terlebih dahulu.",
   "public.events.err.notOnSale": "Tiket tidak sedang dijual.",
   "public.events.err.selection": "Periksa tiket dan jumlah yang Anda pilih, lalu coba lagi.",
   "public.events.err.alreadyOrdered": "Tiket ini sudah diproses pembayarannya.",

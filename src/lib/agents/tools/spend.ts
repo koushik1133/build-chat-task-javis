@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
+import { assertMayApproveClaim } from "@/lib/spend/agent-approval";
+import { minorWithCode } from "@/lib/money/minor";
 import { SpendError } from "@/lib/spend/errors";
 import { getPolicy } from "@/lib/spend/people";
 import { dupKey, evaluateClaim } from "@/lib/spend/pure";
@@ -12,7 +14,7 @@ import { CLAIM_STATUSES } from "@/lib/spend/types";
 function fail(error: string): ToolResult {
   return { ok: false, summary: error, error };
 }
-const money = (n: number, c: string) => `${(n / 100).toFixed(2)} ${c}`;
+const money = minorWithCode;
 
 /* ---------- spend.my_claims ---------- */
 const ClaimsInput = z.object({
@@ -109,7 +111,7 @@ type ApproveInputT = z.infer<typeof ApproveInput>;
 registerTool<ApproveInputT>({
   name: "spend.approve",
   module: "spend",
-  description: "Decide the current approval step of a submitted expense claim: approve (optionally rejecting some lines with reasons) or reject it. The final approval posts finance expenses. Always goes through a human approval first.",
+  description: "Decide the current approval step of a submitted expense claim: approve (optionally rejecting some lines with reasons) or reject it. The final approval posts finance expenses. Always goes through a human approval first; the person who approves it must be an approver for the claim and not its claimant.",
   input: ApproveInput,
   parameters: {
     type: "object",
@@ -130,8 +132,7 @@ registerTool<ApproveInputT>({
         ctx.userId,
         input.claim_id,
         { decision: input.decision, comment: input.comment ?? null, rejected_items: input.rejected_items ?? [] },
-        { userId: `agent:${ctx.runId}`, role: "agent", canEditBilling: true, staffId: null },
-        { agent: true }
+        await assertMayApproveClaim(ctx.userId, input.claim_id, ctx.approvedBy)
       );
       return { ok: true, summary: `Claim "${out.claim.title}" ${out.result}${out.expenses_created ? `; ${out.expenses_created} expense${out.expenses_created === 1 ? "" : "s"} posted` : ""}.`, data: { result: out.result, approved_minor: out.claim.approved_minor, currency: out.claim.currency } };
     } catch (err) {

@@ -11,7 +11,7 @@ vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/docs/numbering", () => ({ nextDocNumber: vi.fn(async () => "CN-1") }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
 const refund = vi.hoisted(() => vi.fn(async () => ({ refundRef: "re_1" })));
-vi.mock("@/lib/payments", () => ({ getProvider: () => ({ refund }) }));
+vi.mock("@/lib/payments/refunds", () => ({ refundOnce: refund }));
 vi.mock("@/lib/money/settings", () => ({ getBillingSettings: vi.fn(async () => ({ credit_note_prefix: "CN", prices_include_tax: false, tax_rounding: "per_line" })) }));
 vi.mock("@/lib/money/tax-rates", () => ({ resolveDocumentTotals: vi.fn(async (_d: string, items: Array<{ unit_price_minor: number; quantity: number }>) => { const t = items.reduce((a, i) => a + i.unit_price_minor * i.quantity, 0); return { subtotal_minor: t, tax_minor: 0, total_minor: t, breakdown: [] }; }) }));
 

@@ -82,14 +82,21 @@ export async function findCandidateByEmail(dataId: string, email: string): Promi
 }
 
 /**
- * Dedupe by email per org: an existing candidate gets the newest name/phone/
- * links (blank inputs never wipe stored values); a new address inserts. A
- * concurrent insert for the same address loses the unique index and re-reads.
+ * Dedupe by email per org: when staff add a candidate, an existing one gets the newest name/phone/
+ * links (blank inputs never wipe stored values); a new address inserts. A concurrent insert for the
+ * same address loses the unique index and re-reads.
+ *
+ * `keepExisting` is for unverified sources (the public careers form): anyone can type someone else's
+ * address, so an existing candidate's details are returned untouched.
  */
-export async function upsertCandidate(dataId: string, input: CandidateInput & { consent?: boolean }): Promise<{ candidate: CandidateDTO; created: boolean }> {
+export async function upsertCandidate(dataId: string, input: CandidateInput & { consent?: boolean }, opts: { keepExisting?: boolean } = {}): Promise<{ candidate: CandidateDTO; created: boolean }> {
   const email = normalizeEmail(input.email);
   const links = cleanLinks(input.links);
   const existing = await findCandidateByEmail(dataId, email);
+  if (existing && opts.keepExisting) {
+    await touchCandidate(dataId, existing.id);
+    return { candidate: existing, created: false };
+  }
   if (existing) {
     await query(
       `UPDATE candidates SET full_name = $3, phone = COALESCE($4, phone), location = COALESCE($5, location), links = CASE WHEN $6 = '[]' THEN links ELSE $6 END,

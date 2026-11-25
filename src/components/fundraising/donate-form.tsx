@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Heart, Loader2 } from "lucide-react";
 import { useFormat, useLocale, useT } from "@/components/i18n/provider";
 import { LocalizedError, localizedMessage, publicErrorText } from "@/components/i18n/public-error";
@@ -16,7 +16,7 @@ import type { PublicCampaign } from "@/lib/fundraising/public";
 type Freq = "none" | "month" | "year";
 const newKey = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`).replace(/[^A-Za-z0-9_-]/g, "");
 
-/** Public donate form: amount chips, regular giving, cover fees, tribute, Gift Aid, consent, simulated payment. */
+/** Public donate form: amount chips, regular giving, cover fees, tribute, Gift Aid, consent. Real payments continue on the provider's page. */
 export function DonateForm({ org, campaign, page }: { org: string; campaign: PublicCampaign; page?: string | null }) {
   const t = useT();
   const locale = useLocale();
@@ -45,18 +45,44 @@ export function DonateForm({ org, campaign, page }: { org: string; campaign: Pub
   const [taxId, setTaxId] = useState("");
   const [marketing, setMarketing] = useState(false);
   const [terms, setTerms] = useState(false);
+  const [phone, setPhone] = useState("");
   const [card, setCard] = useState<"success" | "decline">("success");
   const [key, setKey] = useState(newKey);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ total: number; recurring: Freq } | null>(null);
 
+  const [back, setBack] = useState<{ ok: boolean; text: string } | null>(null);
+  // Back from the payment provider's page.
+  const asked = useRef(false);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const setup = q.get("setup");
+    if (q.get("gift") === "done") setBack({ ok: true, text: t("public.common.thankYou") });
+    else if (q.get("gift") === "cancelled" || q.get("outcome") === "cancel") setBack({ ok: false, text: t("public.give.paymentCancelled") });
+    if (!setup || asked.current) return;
+    asked.current = true;
+    let tries = 0;
+    const ask = async (): Promise<void> => {
+      const res = await fetch(`/api/give/${encodeURIComponent(org)}/${encodeURIComponent(c.slug)}/setup`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ setup }) }).catch(() => null);
+      const data = (await res?.json().catch(() => null)) as { status?: string; declined?: boolean } | null;
+      if (data?.status === "pending") {
+        setBack({ ok: true, text: t("public.card.confirming") });
+        if (++tries < 12) window.setTimeout(() => void ask(), 5_000);
+        return;
+      }
+      const ok = data?.status === "completed";
+      setBack({ ok, text: t(ok ? "public.give.regularSaved" : data?.declined ? "public.give.form.declined" : "public.card.notSaved") });
+    };
+    void ask();
+  }, [org, c.slug, t]);
+
   const chosen = custom.trim() ? majorToMinor(Number(custom.replace(/,/g, "")) || 0, c.currency) : amount;
   const breakdown = useMemo(() => feeBreakdown(chosen, { pct_bp: c.fee.pct_bp, fixed_minor: c.fee.fixed_minor }, cover), [chosen, cover, c.fee.pct_bp, c.fee.fixed_minor]);
   const coverAdds = feeBreakdown(chosen, { pct_bp: c.fee.pct_bp, fixed_minor: c.fee.fixed_minor }, true).total_minor - chosen;
   const tooSmall = chosen < c.min_amount_minor;
   const gaInvalid = giftAid && (!house.trim() || !isUkPostcode(postcode));
-  const canSubmit = !busy && !tooSmall && first.trim() && last.trim() && /.+@.+\..+/.test(email) && (freq === "none" || terms) && (!tribute || tName.trim()) && !gaInvalid;
+  const canSubmit = !busy && !tooSmall && first.trim() && last.trim() && /.+@.+\..+/.test(email) && (freq === "none" || terms) && (freq === "none" || !c.payment.needs_phone || phone.trim()) && (!tribute || tName.trim()) && !gaInvalid;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -74,20 +100,24 @@ export function DonateForm({ org, campaign, page }: { org: string; campaign: Pub
           page: page ?? null,
           recurring: freq,
           cover_fees: cover,
-          donor: { first_name: first.trim(), last_name: last.trim(), email: email.trim() },
+          donor: { first_name: first.trim(), last_name: last.trim(), email: email.trim(), ...(phone.trim() ? { phone: phone.trim() } : {}) },
           anonymous,
           message: message.trim() || null,
           tribute: tribute ? { kind: tKind, name: tName.trim(), notify_email: tEmail.trim() || null, message: tMessage.trim() || null } : null,
           gift_aid: giftAid ? { declared: true, house: house.trim(), postcode: postcode.trim(), address: address.trim() || null } : null,
           donor_tax_id: taxId.trim() || null,
           consent: { marketing, recurring_terms: freq !== "none" ? terms : undefined },
-          payment: { simulate: card },
+          ...(c.payment.simulated ? { payment: { simulate: card } } : {}),
           idempotency_key: key,
         }),
       });
-      const data = (await res.json().catch(() => null)) as { status?: string; total_minor?: number; error?: string; detail?: unknown } | null;
+      const data = (await res.json().catch(() => null)) as { status?: string; url?: string; total_minor?: number; error?: string; detail?: unknown } | null;
       if (res.ok && data?.status === "succeeded") {
         setDone({ total: data.total_minor ?? breakdown.total_minor, recurring: freq });
+        return;
+      }
+      if (res.ok && data?.status === "redirect" && data.url) {
+        window.location.href = data.url;
         return;
       }
       setKey(newKey());
@@ -112,9 +142,15 @@ export function DonateForm({ org, campaign, page }: { org: string; campaign: Pub
     );
   }
 
+  if (!c.payment.checkout) {
+    return <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground" role="status">{t("public.pay.unavailable")}</div>;
+  }
+
   return (
     <form onSubmit={submit} className="space-y-4 rounded-lg border border-border bg-card p-4" aria-label={t("public.give.form.label", { campaign: c.title })} noValidate>
+      {back && <div role="status"><Banner tone={back.ok ? "success" : "info"}>{back.text}</Banner></div>}
       {error && <Banner tone="error">{error}</Banner>}
+      {c.recurring_options.length === 0 && !c.payment.recurring && <p className="text-xs text-muted-foreground">{t("public.give.regularUnavailable")}</p>}
       {c.recurring_options.length > 0 && (
         <fieldset>
           <legend className="mb-1 text-xs font-medium">{t("public.give.form.howOften")}</legend>
@@ -194,11 +230,16 @@ export function DonateForm({ org, campaign, page }: { org: string; campaign: Pub
       <Checkbox checked={marketing} onChange={(e) => setMarketing(e.target.checked)} label={t("public.give.form.marketing")} />
       {freq !== "none" && <Checkbox checked={terms} onChange={(e) => setTerms(e.target.checked)} label={t(freq === "month" ? "public.give.form.termsMonth" : "public.give.form.termsYear", { amount: money(breakdown.total_minor, c.currency) })} />}
 
-      <Field label={t("public.give.form.testCard")} hint={t("public.give.form.testCardHint")}>
-        <Select value={card} onChange={(e) => setCard(e.target.value === "decline" ? "decline" : "success")}>
-          <option value="success">{t("public.give.form.testCardOk")}</option><option value="decline">{t("public.give.form.testCardDecline")}</option>
-        </Select>
-      </Field>
+      {freq !== "none" && c.payment.needs_phone && <Field label={t("public.give.phoneRegular")} required><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" maxLength={40} required /></Field>}
+      {c.payment.simulated ? (
+        <Field label={t("public.give.form.testCard")} hint={t("public.give.form.testCardHint")}>
+          <Select value={card} onChange={(e) => setCard(e.target.value === "decline" ? "decline" : "success")}>
+            <option value="success">{t("public.give.form.testCardOk")}</option><option value="decline">{t("public.give.form.testCardDecline")}</option>
+          </Select>
+        </Field>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t("public.give.nextPage")}</p>
+      )}
       <div className="rounded-md bg-secondary/40 p-3 text-sm">
         <div className="flex justify-between"><span>{t("public.give.form.yourGift")}</span><span className="tabular-nums">{money(breakdown.amount_minor, c.currency)}</span></div>
         {cover && <div className="flex justify-between text-muted-foreground"><span>{t("public.give.form.fees")}</span><span className="tabular-nums">{money(breakdown.total_minor - breakdown.amount_minor, c.currency)}</span></div>}

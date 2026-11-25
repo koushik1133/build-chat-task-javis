@@ -11,7 +11,7 @@ import { BookingCalendar, dayKey, formatDayKey } from "./booking-calendar";
 
 interface Payload {
   org: { name: string; slug: string };
-  type: { slug: string; name: string; description: string | null; durationMinutes: number; priceMinor: number | null; currency: string | null; maxDaysAhead: number };
+  type: { slug: string; name: string; description: string | null; durationMinutes: number; priceMinor: number | null; currency: string | null; maxDaysAhead: number; deposit?: { amountMinor: number; currency: string } | null; card?: { maxMinor: number; currency: string } | null };
   timezone: string;
   slots: string[];
   byDay: Record<string, string[]>;
@@ -54,7 +54,7 @@ export function BookingClient() {
   const [slot, setSlot] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", email: "", phone: "", notes: "" });
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<{ startsAt: string; cancelPath: string } | null>(null);
+  const [done, setDone] = useState<{ startsAt: string; cancelPath: string; depositUrl?: string | null; cardUrl?: string | null } | null>(null);
 
   const monthPrefix = dayKey(month.y, month.m, 1).slice(0, 8);
   // First load only: when the current month has no openings left, move on to the next one.
@@ -139,7 +139,7 @@ export function BookingClient() {
       }
       if (res.status === 429) throw new ShownError(t("public.common.tooManyRequests"));
       if (!res.ok || !json?.booking) throw new ShownError(t("public.booking.bookFailed"));
-      setDone({ startsAt: json.booking.startsAt, cancelPath: json.cancelPath });
+      setDone({ startsAt: json.booking.startsAt, cancelPath: json.cancelPath, depositUrl: json.depositUrl, cardUrl: json.cardUrl });
     } catch (err) {
       setError(err instanceof ShownError ? err.message : t("public.booking.bookFailed"));
     } finally {
@@ -168,6 +168,12 @@ export function BookingClient() {
             )}
           </p>
           <p className="mt-4 break-words text-xs text-muted-foreground">{t("public.booking.confirmationSent", { email: form.email })}</p>
+          {(done.depositUrl || done.cardUrl) && (
+            <div className="mt-6 flex flex-col items-center gap-3">
+              {done.depositUrl && <Button asChild touch><a href={done.depositUrl}>{t("public.booking.payDeposit")}</a></Button>}
+              {done.cardUrl && <Button asChild touch variant={done.depositUrl ? "outline" : "default"}><a href={done.cardUrl}>{t("public.booking.addCard")}</a></Button>}
+            </div>
+          )}
           <a href={done.cancelPath} className="mt-6 inline-block text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">
             {t("public.booking.cancelLink")}
           </a>
@@ -259,6 +265,8 @@ export function BookingClient() {
 
           {slot && day && (
             <form onSubmit={submit} className="mt-5 space-y-3 border-t border-border pt-4">
+              {data?.type.deposit && <p className="text-sm">{t("public.booking.depositNotice", { amount: fmt.money(data.type.deposit.amountMinor, data.type.deposit.currency) })}</p>}
+              {data?.type.card && <p className="text-sm">{t("public.booking.cardNotice", { max: fmt.money(data.type.card.maxMinor, data.type.card.currency) })}</p>}
               <p className="text-xs text-muted-foreground">{t("public.booking.bookingAt", { day: dayLabel(day), time: time(slot) })}</p>
               <input
                 required

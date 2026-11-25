@@ -2,12 +2,16 @@ import { randomUUID } from "crypto";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createInvoice, createPayLink } from "@/lib/money/invoices";
+import { canTakePayments } from "@/lib/payments/resolve";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import type { LineItem } from "@/lib/money/items";
+import { emailText } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { deleteUnfinishedOrder, getOrder, insertOrder, linkOrderInvoice, type OrderDTO } from "@/lib/storefront/orders";
 import { claimHoldForOrder, convertHold, getHoldByToken, getHoldForOrder, releaseHold, retakeLapsedHold, unclaimHold } from "./holds";
 import { attendeeTag, missingAnswers, PAYMENT_HOLD_MINUTES, seatHolders, type EventDTO, type TicketCheckoutInput } from "./pure";
+import { ticketMail } from "./messages";
 import { TicketingError } from "./store";
 import { issueOrderTicketsLink, issueTicketsForOrder, tagContact } from "./tickets";
 
@@ -77,6 +81,8 @@ export async function checkoutHold(dataId: string, event: EventDTO, input: Ticke
   const lines: LineItem[] = discount ? [...goods, ...discount.lines] : goods;
   const totals = await resolveDocumentTotals(dataId, lines);
   if (discount && totals.total_minor < 0) throw new TicketingError("discount_invalid", "Discounts cannot reduce an order below zero");
+
+  if (totals.total_minor > 0 && !(await canTakePayments(dataId, event.currency))) throw new TicketingError("payments_unavailable", "Online payment is not available right now. Please contact the organiser.", 503);
 
   const contact = await matchOrCreateContact(dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
   const consent = input.consent?.marketing === true;
@@ -251,11 +257,13 @@ async function settleLatePayment(dataId: string, orderId: string, invoiceId: str
   ]).catch(() => undefined);
   if (refunded && order?.customer_email) {
     const { enqueueNotification } = await import("@/lib/notifications/outbox");
+    const i18n = await getRecipientI18n(dataId, { email: order.customer_email });
+    const mail = ticketMail(i18n, "ticketLateRefund", { name: order.customer_name, event: event?.title ?? emailText("email.ticketLateRefund.eventFallback", i18n.locale), number: order.number });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: order.customer_email,
-      subject: `Your payment for ${event?.title ?? "your tickets"} was refunded`,
-      body: `Hi ${order.customer_name},\n\nYour payment arrived after your reservation had expired and the tickets were no longer available, so we refunded it in full to your original payment method.\n\nOrder ${order.number}`,
+      subject: mail.subject,
+      body: mail.body,
       data: { kind: "event_late_payment", category: "orders", order_id: orderId },
     }).catch(() => undefined);
   }

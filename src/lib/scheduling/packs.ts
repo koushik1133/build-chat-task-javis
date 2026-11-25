@@ -109,6 +109,19 @@ export async function consumeCredit(dataId: string, contactId: string, bookingTy
   return null;
 }
 
+/**
+ * Spend one credit held under an address someone has proved they can read. Matches contacts by email only:
+ * a booking may have been linked to a contact through a typed phone number, which proves nothing.
+ */
+export async function consumeCreditForEmail(dataId: string, email: string, bookingTypeId: string | null, now = new Date()): Promise<string | null> {
+  const contacts = await query<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND LOWER(email) = $2 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 20`, [dataId, email.trim().toLowerCase()]);
+  for (const c of contacts) {
+    const packId = await consumeCredit(dataId, c.id, bookingTypeId, now);
+    if (packId) return packId;
+  }
+  return null;
+}
+
 /** One credit back to pack $2 of workspace $1 (also run inside the seat-cancel transaction). */
 export const REFUND_CREDIT_SQL = `UPDATE session_packs SET remaining = remaining + 1, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND remaining < total RETURNING id`;
 

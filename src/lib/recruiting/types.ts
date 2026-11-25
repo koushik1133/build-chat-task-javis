@@ -1,3 +1,4 @@
+import { minorToMajor } from "@/lib/money/minor";
 /**
  * Recruiting constants, DTOs and pure rules (client-safe: no DB imports).
  * Stage transitions, application-form validation and scorecard blindness
@@ -367,6 +368,13 @@ export interface CandidateDTO {
   last_activity_at: string;
 }
 
+export interface SubmittedDetails {
+  full_name: string;
+  phone: string | null;
+  location: string | null;
+  links: string[];
+}
+
 export interface ApplicationDTO {
   id: string;
   posting_id: string;
@@ -380,6 +388,8 @@ export interface ApplicationDTO {
   rejection_note: string | null;
   answers: Record<string, AnswerValue>;
   cover_letter: string | null;
+  /** Set when a public applicant typed details that differ from the candidate already on file. Unverified. */
+  submitted_details: SubmittedDetails | null;
   cv_attachment_id: string | null;
   has_cv_text: boolean;
   source: string;
@@ -456,8 +466,8 @@ export function staffEmploymentType(t: PostingEmploymentType): "full_time" | "pa
 /** Human salary range ("USD 60,000–80,000 / year"), or null. Pure. */
 export function salaryLabel(p: Pick<PostingDTO, "salary_min_minor" | "salary_max_minor" | "salary_currency" | "salary_period">): string | null {
   if (p.salary_min_minor == null && p.salary_max_minor == null) return null;
-  const fmt = (n: number) => (n / 100).toLocaleString("en-US", { maximumFractionDigits: 0 });
   const cur = p.salary_currency ?? "";
+  const fmt = (n: number) => minorToMajor(n, cur || "USD").toLocaleString("en-US", { maximumFractionDigits: 0 });
   const range =
     p.salary_min_minor != null && p.salary_max_minor != null
       ? `${fmt(p.salary_min_minor)}–${fmt(p.salary_max_minor)}`

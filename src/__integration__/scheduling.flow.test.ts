@@ -4,7 +4,7 @@
  * Classes: booking type → session (1 seat) → public timetable → two concurrent bookings for the
  * last seat (one wins, the other is waitlisted) → cancel via token → waitlist offer (email link)
  * → seat held against strangers → offer expiry chain → claim (single use) → check-in → pack
- * credit consumed / refunded → pay-first 402 → no-show fee invoice.
+ * credit consumed by emailed confirmation / refunded → pay-first 402 → no-show fee invoice.
  *
  * Jobs: staff + tracked product + checklist template → job from booking → dispatch board →
  * conflict on a technician on leave → assign → crew link en route (ETA notice, replay no-op) →
@@ -32,6 +32,13 @@ async function offerToken(dataId: string, recipient: string): Promise<string> {
   );
   const m = /claim=([A-Za-z0-9_-]+)/.exec(row?.body ?? "");
   if (!m) throw new Error(`no offer email for ${recipient}`);
+  return m[1];
+}
+
+async function confirmToken(dataId: string, recipient: string): Promise<string> {
+  const row = await sqlOne<{ body: string }>(`SELECT body FROM notification_outbox WHERE user_id = $1 AND recipient = $2 AND data LIKE '%class.confirm"%' ORDER BY created_at DESC, id DESC LIMIT 1`, [dataId, recipient]);
+  const m = /confirm=([A-Za-z0-9_-]+)/.exec(row?.body ?? "");
+  if (!m) throw new Error(`no confirmation email for ${recipient}`);
   return m[1];
 }
 
@@ -157,10 +164,17 @@ describeDb("scheduling 2.0 + field service flow", () => {
     expect(inv?.id).toBeTruthy();
 
     const pub = await import("@/app/api/book/[org]/classes/route");
-    const first = await api<{ seat: Seat; cancelPath: string }>(pub.POST, `/api/book/${org.slug}/classes`, { json: { session_id: s2.body.session.id, name: "Ana", email: "ana@example.test" }, params: { org: org.slug }, expect: 201 });
+    const ask = (name: string, email: string) => api<{ confirm: { sent: boolean } }>(pub.POST, `/api/book/${org.slug}/classes`, { json: { session_id: s2.body.session.id, name, email }, params: { org: org.slug }, expect: 202 });
+    // The form answers the same for everyone and books nothing: the emailed link spends the credit.
+    expect((await ask("Ana", "ana@example.test")).body).toEqual((await ask("Eve", "eve@example.test")).body);
+    const packLeft = async () => Number((await sqlOne<{ remaining: number }>(`SELECT remaining FROM session_packs WHERE id = $1`, [p.body.pack.id]))?.remaining);
+    expect(await packLeft()).toBe(1);
+    const confirm = await import("@/app/api/book/[org]/classes/confirm/route");
+    const use = (token: string, expectStatus: number) => api<{ error?: string; seat: Seat; cancelPath: string }>(confirm.POST, `/api/book/${org.slug}/classes/confirm`, { json: { token }, params: { org: org.slug }, expect: expectStatus });
+    const first = await use(await confirmToken(org.dataId, "ana@example.test"), 201);
     expect(first.body.seat.usedCredit).toBe(true);
-    expect(Number((await sqlOne<{ remaining: number }>(`SELECT remaining FROM session_packs WHERE id = $1`, [p.body.pack.id]))?.remaining)).toBe(0);
-    const noPack = await api<{ error: string }>(pub.POST, `/api/book/${org.slug}/classes`, { json: { session_id: s2.body.session.id, name: "Eve", email: "eve@example.test" }, params: { org: org.slug }, expect: 402 });
+    expect(await packLeft()).toBe(0);
+    const noPack = await use(await confirmToken(org.dataId, "eve@example.test"), 402);
     expect(noPack.body.error).toBe("payment_required");
     // The failed attempt must not leak a seat.
     expect(Number((await sqlOne<{ booked_count: number }>(`SELECT booked_count FROM class_sessions WHERE id = $1`, [s2.body.session.id]))?.booked_count)).toBe(1);

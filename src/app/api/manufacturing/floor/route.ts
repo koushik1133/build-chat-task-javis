@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { queryOne } from "@/lib/dsql";
 import { mfgErrorResponse, mfgGuard } from "@/lib/manufacturing/http";
 import { floorQueue } from "@/lib/manufacturing/production";
+import { costViewer, viewOrder } from "@/lib/manufacturing/visibility";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,8 @@ export async function GET(req: NextRequest) {
       [g.scope.dataId, g.scope.userId]
     ).catch(() => null);
     const all = req.nextUrl.searchParams.get("all") === "1" || !me;
-    return NextResponse.json({ staff_id: me?.id ?? null, orders: await floorQueue(g.scope.dataId, all ? null : me?.id ?? null) });
+    const [viewer, orders] = await Promise.all([costViewer(g.scope), floorQueue(g.scope.dataId, all ? null : me?.id ?? null)]);
+    return NextResponse.json({ staff_id: me?.id ?? null, orders: orders.map((o) => viewOrder(o, viewer)) });
   } catch (err) {
     return mfgErrorResponse(err, "manufacturing.floor.GET");
   }

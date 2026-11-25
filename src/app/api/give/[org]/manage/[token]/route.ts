@@ -5,7 +5,9 @@ import { withRequestContext } from "@/lib/log/context";
 import { logger } from "@/lib/log/logger";
 import { resolveOrgBySlug } from "@/lib/memberships/plans";
 import { FundError, NO_STORE } from "@/lib/fundraising/http";
-import { actOnRecurring, recurringByToken, toRecurringDTO } from "@/lib/fundraising/recurring";
+import { actOnRecurring, giftPayment, giftPayUrl, recurringByToken, startGiftCardSetup, toRecurringDTO, type RecurringRow } from "@/lib/fundraising/recurring";
+import { finishSetup } from "@/lib/payments/setups";
+import { appOrigin } from "@/lib/share-tokens";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,16 +29,36 @@ async function getHandler(req: NextRequest, ctx: Ctx) {
     const g = await load(ctx);
     if (!g) return notFound();
     const d = toRecurringDTO(g);
-    return NextResponse.json({ recurring: { amount_minor: d.amount_minor, currency: d.currency, interval: d.interval, status: d.status, next_charge_at: d.next_charge_at, started_at: d.started_at } }, { headers: NO_STORE });
+    return NextResponse.json({ recurring: { amount_minor: d.amount_minor, currency: d.currency, interval: d.interval, status: d.status, next_charge_at: d.next_charge_at, started_at: d.started_at, ...(await giftPayment(g)) } }, { headers: NO_STORE });
   } catch (err) {
     logger.error("give manage get failed", { err: err instanceof Error ? err.message : String(err) });
     return NextResponse.json({ error: "internal_error" }, { status: 500, headers: NO_STORE });
   }
 }
 
-const Body = z.object({ action: z.enum(["cancel", "pause", "resume"]) }).strict();
+const Body = z.discriminatedUnion("action", [
+  z.object({ action: z.enum(["cancel", "pause", "resume"]) }).strict(),
+  z.object({ action: z.literal("save_card") }).strict(),
+  z.object({ action: z.literal("finish_card"), setup: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("pay") }).strict(),
+]);
 
-/** POST /api/give/[org]/manage/[token] { action: cancel | pause | resume } */
+/** Back to this very page: built from the token in the URL, never from the request body. */
+function selfUrl(org: string, token: string): string {
+  return `${appOrigin()}/give/${encodeURIComponent(org.toLowerCase())}/manage/${encodeURIComponent(token)}`;
+}
+
+async function payAction(ctx: Ctx, g: RecurringRow, a: { action: "save_card" | "pay" } | { action: "finish_card"; setup: string }): Promise<NextResponse> {
+  if (a.action === "finish_card") {
+    const res = await finishSetup(g.user_id, a.setup, { purpose: "gift_update", targetId: g.id });
+    return res ? NextResponse.json({ status: res.status }, { headers: NO_STORE }) : notFound();
+  }
+  const { org, token } = await ctx.params;
+  const url = a.action === "pay" ? await giftPayUrl(g, selfUrl(org, token)) : await startGiftCardSetup(g, selfUrl(org, token));
+  return NextResponse.json({ url }, { headers: NO_STORE });
+}
+
+/** POST /api/give/[org]/manage/[token] { action: cancel | pause | resume | save_card | finish_card | pay } */
 async function postHandler(req: NextRequest, ctx: Ctx) {
   if (!(await rateLimitAsync(`give:manage:post:${clientIp(req)}`, 10, 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: NO_STORE });
   try {
@@ -52,8 +74,10 @@ async function postHandler(req: NextRequest, ctx: Ctx) {
     if (!parsed.success) return NextResponse.json({ error: "invalid_body" }, { status: 400, headers: NO_STORE });
     const g = await load(ctx);
     if (!g) return notFound();
-    const d = await actOnRecurring(g.user_id, g.id, parsed.data.action);
-    return NextResponse.json({ recurring: { amount_minor: d.amount_minor, currency: d.currency, interval: d.interval, status: d.status, next_charge_at: d.next_charge_at, started_at: d.started_at } }, { headers: NO_STORE });
+    const a = parsed.data;
+    if (a.action === "save_card" || a.action === "finish_card" || a.action === "pay") return await payAction(ctx, g, a);
+    const d = await actOnRecurring(g.user_id, g.id, a.action);
+    return NextResponse.json({ recurring: { amount_minor: d.amount_minor, currency: d.currency, interval: d.interval, status: d.status, next_charge_at: d.next_charge_at, started_at: d.started_at, ...(await giftPayment((await load(ctx)) ?? g)) } }, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof FundError) return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status, headers: NO_STORE });
     logger.error("give manage post failed", { err: err instanceof Error ? err.message : String(err) });

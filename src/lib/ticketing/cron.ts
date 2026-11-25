@@ -1,7 +1,10 @@
 import { query } from "@/lib/dsql";
+import { deleteInBatches } from "@/lib/db/batch";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { emailText } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { ticketMail, ticketWhen, ticketWhere } from "./messages";
 import { tableExists } from "@/lib/table-exists";
-import { eventLocationText, formatEventWhen } from "./pure";
 import { convertHold, dueHolds, releaseHold } from "./holds";
 import { completeEvent } from "./lifecycle";
 import { EVENT_COLS, toEventDTO, type EventRow } from "./store";
@@ -53,6 +56,9 @@ export async function runTicketingSweep(now: Date = new Date(), opts: { budgetMs
     }
   }
 
+  // Caps only matter while a reservation is open; the per-client rows go after two days.
+  await deleteInBatches("ticket_hold_clients", "touched_at < $1", [new Date(now.getTime() - 2 * 86_400_000).toISOString()], 500).catch(() => 0);
+
   // 2. Reminders for events starting within 24 hours.
   const soon = await query<EventRow>(
     `SELECT ${EVENT_COLS} FROM ticketed_events WHERE status = 'published' AND reminder_sent_at IS NULL AND starts_at > $1 AND starts_at <= $2 ORDER BY starts_at ASC LIMIT 50`,
@@ -68,11 +74,21 @@ export async function runTicketingSweep(now: Date = new Date(), opts: { budgetMs
     for (const h of holders) {
       if (seen.has(h.holder_email)) continue;
       seen.add(h.holder_email);
+      const i18n = await getRecipientI18n(row.user_id, { email: h.holder_email });
+      const mail = ticketMail(i18n, "ticketReminder", {
+        name: h.holder_name,
+        event: e.title,
+        when: ticketWhen(i18n, e),
+        where: ticketWhere(i18n, e),
+        mapLine: e.map_url ? emailText("email.ticketReminder.mapLine", i18n.locale, { url: e.map_url }) : "",
+        onlineLine: e.location_kind !== "venue" ? emailText("email.ticketReminder.onlineLine", i18n.locale) : "",
+        from: e.organiser_name ?? "",
+      });
       await enqueueNotification(row.user_id, {
         channel: "email",
         recipient: h.holder_email,
-        subject: `Tomorrow: ${e.title}`,
-        body: `Hi ${h.holder_name},\n\nA reminder that ${e.title} starts soon.\n\nWhen: ${formatEventWhen(e)}\nWhere: ${eventLocationText(e)}${e.map_url ? `\nMap: ${e.map_url}` : ""}\n\nHave your ticket QR code ready at the door (open the link from your ticket email).${e.location_kind !== "venue" ? " The online join link is on your ticket page." : ""}\n\n${e.organiser_name ?? ""}`,
+        subject: mail.subject,
+        body: mail.body,
         data: { kind: "event_reminder", category: "orders", event_id: e.id },
       }).then(() => out.reminders++).catch((err) => console.error("[ticketing] reminder failed:", err));
     }

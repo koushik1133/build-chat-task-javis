@@ -73,6 +73,7 @@ export const events_de: Partial<PublicMessages> = {
   "public.events.choose": "Auswählen…",
   "public.events.checkoutFailed": "Der Bezahlvorgang ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
   "public.events.err.soldOut": "Diese Tickets sind gerade ausverkauft worden. Bitte wählen Sie erneut, um fortzufahren.",
+  "public.events.err.tooManyHolds": "Sie haben bereits mehrere offene Reservierungen für diese Veranstaltung. Schließen Sie zuerst eine ab oder geben Sie sie frei.",
   "public.events.err.notOnSale": "Die Tickets sind nicht im Verkauf.",
   "public.events.err.selection": "Prüfen Sie die gewählten Tickets und Beträge und versuchen Sie es erneut.",
   "public.events.err.alreadyOrdered": "Für diese Tickets wurde der Bezahlvorgang bereits abgeschlossen.",

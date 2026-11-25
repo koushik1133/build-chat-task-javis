@@ -552,10 +552,12 @@ export function attendeesCsv(rows: readonly TicketDTO[], questions: readonly Que
   return [head.map(csvCell).join(","), ...body].join("\n") + "\n";
 }
 
-export function eventLocationText(e: Pick<EventDTO, "location_kind" | "venue_name" | "venue_address">): string {
-  if (e.location_kind === "online") return "Online";
+const EN_LOCATION_LABELS = { online: "Online", placeAndOnline: (place: string) => `${place} + online`, hybrid: "Online + in person", tba: "Venue to be announced" };
+
+export function eventLocationText(e: Pick<EventDTO, "location_kind" | "venue_name" | "venue_address">, labels: typeof EN_LOCATION_LABELS = EN_LOCATION_LABELS): string {
+  if (e.location_kind === "online") return labels.online;
   const place = [e.venue_name, e.venue_address].filter(Boolean).join(", ");
-  return e.location_kind === "hybrid" ? (place ? `${place} + online` : "Online + in person") : place || "Venue to be announced";
+  return e.location_kind === "hybrid" ? (place ? labels.placeAndOnline(place) : labels.hybrid) : place || labels.tba;
 }
 
 /** Human date range in the event's time zone. */

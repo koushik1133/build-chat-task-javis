@@ -73,6 +73,7 @@ export const events_pt: Partial<PublicMessages> = {
   "public.events.choose": "Escolher…",
   "public.events.checkoutFailed": "Falha ao finalizar a compra. Tente novamente.",
   "public.events.err.soldOut": "Esses ingressos acabaram de esgotar. Escolha novamente para continuar.",
+  "public.events.err.tooManyHolds": "Você já tem várias reservas abertas para este evento. Conclua ou libere uma primeiro.",
   "public.events.err.notOnSale": "Os ingressos não estão à venda.",
   "public.events.err.selection": "Confira os ingressos e valores escolhidos e tente novamente.",
   "public.events.err.alreadyOrdered": "Estes ingressos já foram comprados.",

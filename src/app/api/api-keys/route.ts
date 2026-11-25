@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { planGate } from "@/lib/plans/http";
 import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
+import { scopeErrorResponse } from "@/lib/auth/scope";
 import { createApiKey, listApiKeys, revokeApiKey } from "@/lib/api-keys";
 import { API_SCOPES, normaliseScopes } from "@/lib/public-api/scopes";
 import { recordAudit } from "@/lib/audit";
+import { requireStepUp, stepUpErrorResponse } from "@/lib/security/step-up";
 
 const createSchema = z.object({
   name: z.string().trim().min(1, "Give the key a name").max(60, "Name must be 60 characters or fewer"),
@@ -18,8 +20,8 @@ export async function GET() {
   let user;
   try {
     ({ user } = await requireUser());
-  } catch {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  } catch (err) {
+    return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   try {
     return NextResponse.json({ keys: await listApiKeys(user.id) });
@@ -33,8 +35,8 @@ export async function POST(req: NextRequest) {
   let user;
   try {
     ({ user } = await requireUser());
-  } catch {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  } catch (err) {
+    return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const gate = await planGate({ dataId: user.id }, { metric: "api_keys" });
   if (gate) return gate;
@@ -45,6 +47,13 @@ export async function POST(req: NextRequest) {
   const scopes = parsed.data.scopes === undefined ? ["mcp" as const] : normaliseScopes(parsed.data.scopes);
   if (scopes.length === 0) {
     return NextResponse.json({ error: "Pick at least one scope." }, { status: 400 });
+  }
+  try {
+    await requireStepUp({ userId: user.id, orgId: "" }, "api_key_create");
+  } catch (err) {
+    const res = stepUpErrorResponse(err);
+    if (res) return res;
+    throw err;
   }
   try {
     const { key, record } = await createApiKey(user.id, parsed.data.name, scopes);
@@ -60,8 +69,8 @@ export async function DELETE(req: NextRequest) {
   let user;
   try {
     ({ user } = await requireUser());
-  } catch {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  } catch (err) {
+    return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const url = new URL(req.url);
   const fromQuery = url.searchParams.get("id");

@@ -73,6 +73,7 @@ export const events_ja: Partial<PublicMessages> = {
   "public.events.choose": "選択してください…",
   "public.events.checkoutFailed": "お支払い手続きに失敗しました。もう一度お試しください。",
   "public.events.err.soldOut": "これらのチケットはちょうど売り切れました。もう一度選択してお進みください。",
+  "public.events.err.tooManyHolds": "このイベントの予約がすでに複数あります。先にいずれかを完了するか取り消してください。",
   "public.events.err.notOnSale": "チケットは販売されていません。",
   "public.events.err.selection": "選択したチケットと金額をご確認のうえ、もう一度お試しください。",
   "public.events.err.alreadyOrdered": "これらのチケットはすでに購入手続き済みです。",

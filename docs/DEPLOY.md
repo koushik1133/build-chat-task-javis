@@ -59,6 +59,21 @@ node scripts/check-env.mjs --file .env.production --strict
 
 The schema is DSQL-constrained (no FKs/triggers/sequences), so it runs unchanged on both. Because `src/lib/dsql.ts` only recognises `localhost`/`127.0.0.1` as the password-auth path, a Postgres on another host must be reached through a local proxy/sidecar or shared network namespace (this is what `docker-compose.yml` does). Set `RATE_LIMIT_STORE=db` whenever more than one app instance runs.
 
+### Payments
+
+Each workspace connects its own account under Settings, Payments (owner or admin). The deployment needs:
+
+1. `CREDENTIAL_ENCRYPTION_KEY`: without it no key can be stored. Changing it makes stored keys unreadable; they then have to be entered again.
+2. `NEXT_PUBLIC_APP_URL`: webhook and return URLs are built from it. Webhook URLs have the form `https://<app>/api/payments/webhook/<provider>/<account id>` and are shown on the page with the events to send.
+3. `runPaymentsTick` on the 5 to 10 minute schedule.
+4. `PAYMENTS_PROVIDER`, `STRIPE_*`, `RAZORPAY_*`: the platform's own account for platform plans and AI credits. Keep `/api/payments/webhook/<provider>` configured there. Keep the keys if earlier versions took customer payments with them: those are still refunded on that account.
+
+Upgrading a deployment that took customer payments with the platform keys: apply `aws/phase14/payments.sql` first. Existing payments keep working. New customer payments are refused in production until a workspace connects its account.
+
+A restricted Stripe key needs: read Balance; write Checkout Sessions, Customers, PaymentIntents, SetupIntents, Refunds; read PaymentMethods; read Account (optional, names the account and lets a disconnected account be recognised). Saved cards with Razorpay need recurring payments enabled on the account.
+
+**Not verified live**: no request of this module has been run against a real Stripe or Razorpay account, in test or live mode. Before go-live, run with a test mode account: a payment link, a saved card, an off session charge, a card that needs confirmation (it must fail and send the link), a partial refund, a dashboard refund, a dispute, and for Razorpay a registration link, a recurring charge and a refund. Check the Razorpay request and event shapes first: recurring payments and registration links in particular.
+
 ## 1. Docker
 
 ```bash

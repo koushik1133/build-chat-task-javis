@@ -1,10 +1,10 @@
 import { randomUUID } from "crypto";
 import { query, queryOne, withRetry, isUndefinedColumn } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
-import { issueShareToken } from "@/lib/share-tokens";
+import { hashToken, issueShareToken } from "@/lib/share-tokens";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { emitEvent } from "@/lib/events/bus";
-import { getProvider } from "@/lib/payments";
+import { PaymentsNotSetUpError } from "@/lib/payments/errors";
 import type { PaymentEvent } from "@/lib/payments/types";
 import { parseItems, type LineItem } from "./items";
 import { emailDate, emailMoney, recipientI18n } from "./email-locale";
@@ -82,6 +82,8 @@ export interface PaymentRow {
   invoice_id: string;
   provider: string;
   provider_ref: string | null;
+  /** Workspace payment account that took it. */
+  payment_account_id?: string | null;
   amount_minor: string | number;
   currency: string;
   status: string;
@@ -151,7 +153,7 @@ export async function getInvoiceById(id: string): Promise<InvoiceDTO | null> {
 
 export async function listPayments(invoiceId: string): Promise<PaymentRow[]> {
   return query<PaymentRow>(
-    `SELECT id, invoice_id, provider, provider_ref, amount_minor, currency, status, created_at, refunded_minor, refunded_at, refund_ref
+    `SELECT id, invoice_id, provider, provider_ref, payment_account_id, amount_minor, currency, status, created_at, refunded_minor, refunded_at, refund_ref
        FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at ASC`,
     [invoiceId]
   );
@@ -282,8 +284,8 @@ export function deriveStatus(inv: { status: InvoiceStatus; total_minor: number; 
 
 export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus | null> {
   const out = await withRetry(async () => {
-    const row = await queryOne<{ user_id: string; status: InvoiceStatus; total_minor: string; due_at: string | null; items: string | null; quote_id: string | null }>(
-      `SELECT user_id, status, total_minor, due_at, items, quote_id FROM invoices WHERE id = $1`,
+    const row = await queryOne<{ user_id: string; status: InvoiceStatus; total_minor: string; due_at: string | null; items: string | null; quote_id: string | null; paid_minor: string }>(
+      `SELECT user_id, status, total_minor, due_at, items, quote_id, paid_minor FROM invoices WHERE id = $1`,
       [id]
     );
     if (!row) return null;
@@ -298,10 +300,19 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
         WHERE id = $1`,
       [id, paid, next]
     );
-    return { next, row };
+    return { next, row, paid };
   });
   if (!out) return null;
   const { next, row } = out;
+  if (out.paid !== Number(row.paid_minor ?? 0) || (next === "paid" && row.status !== "paid")) {
+    try {
+      // Payment plans: tick off the instalments this payment covers (idempotent).
+      const { reconcilePlan } = await import("@/lib/payment-plans/plans");
+      await reconcilePlan(row.user_id, id);
+    } catch (err) {
+      console.error(`[invoices] payment plan hook failed for ${id}:`, err);
+    }
+  }
   if (next === "paid" && row.status !== "paid") {
     void emitEvent(row.user_id, { type: "invoice.paid", entity: "invoice", entityId: id, data: { total_minor: Number(row.total_minor), quote_id: row.quote_id } });
     // Stock lifecycle: goods leave the shelf once the invoice is paid. Idempotent
@@ -314,6 +325,13 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
       await onPaidForTicketing(row.user_id, id);
     } catch (err) {
       console.error(`[invoices] ticketing paid hook failed for ${id}:`, err);
+    }
+    try {
+      // Stays (confirm the held dates) and deposits of leases and hire bookings.
+      const { onPaidForProperty } = await import("@/lib/property/paid");
+      await onPaidForProperty(row.user_id, id);
+    } catch (err) {
+      console.error(`[invoices] property paid hook failed for ${id}:`, err);
     }
     try {
       // Storefront orders linked to this invoice: mark paid, consume against the order
@@ -331,6 +349,13 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
       console.error(`[invoices] membership paid hook failed for ${id}:`, err);
     }
     try {
+      // Table deposits: issue the store credit that holds the money (before the engagement hook) and confirm the reservation.
+      const { onPaidForRestaurant } = await import("@/lib/restaurant/deposits");
+      await onPaidForRestaurant(row.user_id, id);
+    } catch (err) {
+      console.error(`[invoices] restaurant paid hook failed for ${id}:`, err);
+    }
+    try {
       // Customer engagement: loyalty points, referral reward, gift-card issuance (all idempotent per invoice).
       const { onPaidForEngagement } = await import("@/lib/engagement/listeners");
       await onPaidForEngagement(row.user_id, id);
@@ -344,6 +369,17 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
     }
   }
   return next;
+}
+
+/** Deposits the customer paid for this job come off the invoice. Never blocks sending it. */
+async function applyDeposits(dataId: string, id: string): Promise<number> {
+  try {
+    const { applyDepositsToInvoice } = await import("@/lib/payment-plans/deposits");
+    return await applyDepositsToInvoice(dataId, id);
+  } catch (err) {
+    console.error(`[invoices] applying deposits to ${id} failed:`, err);
+    return 0;
+  }
 }
 
 export async function sendInvoice(
@@ -368,6 +404,7 @@ export async function sendInvoice(
       WHERE id = $1 AND user_id = $2`,
     [id, dataId]
   );
+  await applyDeposits(dataId, id);
   await recomputeInvoiceStatus(id);
   // Re-read after the UPDATE: on the first send `due_at` was just derived from the terms.
   const out = await getInvoice(dataId, id);
@@ -378,7 +415,8 @@ export async function sendInvoice(
     message: opts.message?.trim() ? opts.message.trim() + "\n\n" : "",
     from,
     number: inv.number,
-    amount: emailMoney(i18n, inv.total_minor, inv.currency),
+    // What is left to pay: a deposit paid before the invoice went out is already off.
+    amount: emailMoney(i18n, Math.max(0, inv.total_minor - (out?.paid_minor ?? inv.paid_minor)), inv.currency),
     url: link.url,
     dueLine: dueAt ? emailText("email.invoiceSent.dueLine", i18n.locale, { date: emailDate(i18n, dueAt) }) : "",
   });
@@ -398,6 +436,15 @@ export async function voidInvoice(dataId: string, id: string): Promise<InvoiceDT
   if (!inv) throw new Error("Invoice not found");
   if (inv.status === "paid") throw new Error("A paid invoice cannot be voided");
   await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [id, dataId]);
+  try {
+    // Deposits applied here go back to the customer's account; a payment plan on it ends.
+    const { returnDepositsFromInvoice } = await import("@/lib/payment-plans/deposits");
+    await returnDepositsFromInvoice(dataId, id);
+    const { reconcilePlan } = await import("@/lib/payment-plans/plans");
+    await reconcilePlan(dataId, id);
+  } catch (err) {
+    console.error(`[invoices] void hooks failed for ${id}:`, err);
+  }
   const out = await getInvoice(dataId, id);
   return out ?? inv;
 }
@@ -410,16 +457,27 @@ export async function voidInvoice(dataId: string, id: string): Promise<InvoiceDT
 export async function insertPaymentRow(p: {
   invoiceId: string; provider: string; providerRef: string | null;
   amountMinor: number; currency: string; status: string;
+  /** Workspace payment account that took (or will take) it; null for anything not paid through one. */
+  accountId?: string | null;
 }): Promise<void> {
   const id = randomUUID();
   try {
+    if (p.accountId) {
+      await query(
+        `INSERT INTO invoice_payments (id, invoice_id, provider, provider_ref, ref_key, amount_minor, currency, status, payment_account_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [id, p.invoiceId, p.provider, p.providerRef, p.providerRef ?? id, p.amountMinor, p.currency, p.status, p.accountId]
+      );
+      return;
+    }
     await query(
       `INSERT INTO invoice_payments (id, invoice_id, provider, provider_ref, ref_key, amount_minor, currency, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [id, p.invoiceId, p.provider, p.providerRef, p.providerRef ?? id, p.amountMinor, p.currency, p.status]
     );
   } catch (err) {
-    if (!isUndefinedColumn(err)) throw err;
+    // Losing the account of a payment would send its refund elsewhere: fail instead.
+    if (!isUndefinedColumn(err) || p.accountId) throw err;
     await query(
       `INSERT INTO invoice_payments (id, invoice_id, provider, provider_ref, amount_minor, currency, status)
        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -439,12 +497,20 @@ export async function recordPayment(input: {
   amountMinor: number;
   currency: string;
   status?: "succeeded" | "failed";
+  accountId?: string | null;
 }): Promise<{ status: InvoiceStatus | null; duplicate: boolean }> {
   const st = input.status ?? "succeeded";
   if (!Number.isInteger(input.amountMinor) || input.amountMinor < 0) throw new Error("amountMinor must be a non-negative integer");
   const inv = await getInvoiceById(input.invoiceId);
   if (!inv) throw new Error("Invoice not found");
-  if (inv.status === "void") throw new Error("Invoice is void");
+  if (inv.status === "void") {
+    if (input.provider !== "stripe" && input.provider !== "razorpay") throw new Error("Invoice is void");
+    // Real money on a closed invoice is never dropped (and a provider never gets an error it would retry for days).
+    if (st === "failed" || !input.providerRef) return { status: inv.status, duplicate: true };
+    const { recordOnClosedInvoice } = await import("@/lib/payments/holds");
+    const first = await recordOnClosedInvoice(inv.id, { provider: input.provider, providerRef: input.providerRef, amountMinor: input.amountMinor, currency: input.currency.toUpperCase(), accountId: input.accountId ?? null });
+    return { status: inv.status, duplicate: !first };
+  }
   if (st === "succeeded" && inv.currency.toUpperCase() !== input.currency.toUpperCase()) {
     throw new Error(`Currency mismatch: invoice ${inv.currency}, payment ${input.currency}`);
   }
@@ -467,13 +533,14 @@ export async function recordPayment(input: {
       // Lost a race with a concurrent success for the same provider object: nothing more to record.
       if (promoted.length === 0) return { status: inv.status, duplicate: true };
       const status = await recomputeInvoiceStatus(input.invoiceId);
+      if (st === "succeeded") await afterOnlinePayment(input.invoiceId, input.provider);
       return { status, duplicate: false };
     }
   }
   try {
     await insertPaymentRow({
       invoiceId: input.invoiceId, provider: input.provider, providerRef: input.providerRef,
-      amountMinor: input.amountMinor, currency: input.currency.toUpperCase(), status: st,
+      amountMinor: input.amountMinor, currency: input.currency.toUpperCase(), status: st, accountId: input.accountId,
     });
   } catch (err) {
     // Concurrent first write for the same provider_ref won the unique index: treat as the duplicate it is.
@@ -483,38 +550,80 @@ export async function recordPayment(input: {
     throw err;
   }
   const status = await recomputeInvoiceStatus(input.invoiceId);
+  if (st === "succeeded") await afterOnlinePayment(input.invoiceId, input.provider);
   return { status, duplicate: false };
 }
 
-/** Resolve the invoice for a provider event (metadata id first, then a pay token match, then provider_ref). */
-export async function findInvoiceForEvent(provider: string, evt: PaymentEvent): Promise<InvoiceDTO | null> {
+/** Too much came in? Held for a decision. Never undoes or blocks the payment itself. */
+async function afterOnlinePayment(invoiceId: string, provider: string): Promise<void> {
+  if (provider !== "stripe" && provider !== "razorpay" && provider !== "simulated") return;
+  try {
+    const owner = await queryOne<{ user_id: string }>(`SELECT user_id FROM invoices WHERE id = $1`, [invoiceId]);
+    if (!owner) return;
+    const { checkOverpayment } = await import("@/lib/payments/holds");
+    await checkOverpayment(owner.user_id, invoiceId);
+  } catch (err) {
+    console.error(`[invoices] overpayment check failed for ${invoiceId}:`, err);
+  }
+}
+
+/**
+ * Whose event it is. `{ dataId, accountId }`: a workspace's own account, only its own records. `{ legacy }`: the
+ * platform's account, only checkouts opened there before workspaces had their own. Omitted: in process callers.
+ */
+export type PaymentEventScope = { dataId: string; accountId: string | null } | { legacy: true };
+
+/** Resolve the invoice for a provider event (metadata id first, then provider_ref), inside the scope of the event. */
+export async function findInvoiceForEvent(provider: string, evt: PaymentEvent, scope?: PaymentEventScope): Promise<InvoiceDTO | null> {
+  const own = scope && "dataId" in scope ? scope : null;
+  const row = evt.providerRef
+    ? await queryOne<{ invoice_id: string; payment_account_id: string | null }>(
+        `SELECT p.invoice_id, p.payment_account_id FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
+          WHERE p.provider = $1 AND p.provider_ref = $2 AND ($3::text IS NULL OR i.user_id = $3) ORDER BY (p.payment_account_id IS NOT DISTINCT FROM $4::text) DESC, p.created_at DESC LIMIT 1`,
+        [provider, evt.providerRef, own?.dataId ?? null, own?.accountId ?? null]
+      )
+    : null;
+  if (scope) {
+    const account = own?.accountId ?? null;
+    // A checkout opened through another account is not this account's to settle.
+    if (row && (row.payment_account_id ?? null) !== account) return null;
+    // Platform account: the row and the signed metadata have to name the same invoice.
+    if (!own) return row && evt.invoiceId === row.invoice_id ? getInvoiceById(row.invoice_id) : null;
+    if (row) return getInvoiceById(row.invoice_id);
+    if (!evt.invoiceId) return null;
+    const inv = await queryOne<{ id: string }>(`SELECT id FROM invoices WHERE id = $1 AND user_id = $2`, [evt.invoiceId, own.dataId]);
+    return inv ? getInvoiceById(inv.id) : null;
+  }
   if (evt.invoiceId) {
     const inv = await getInvoiceById(evt.invoiceId);
     if (inv) return inv;
   }
-  if (evt.providerRef) {
-    const p = await queryOne<{ invoice_id: string }>(
-      `SELECT invoice_id FROM invoice_payments WHERE provider = $1 AND provider_ref = $2 ORDER BY created_at DESC LIMIT 1`,
-      [provider, evt.providerRef]
-    );
-    if (p) return getInvoiceById(p.invoice_id);
-  }
-  return null;
+  return row ? getInvoiceById(row.invoice_id) : null;
 }
 
 /**
  * Apply a verified provider event to its invoice. Returns the new status, or
  * null when the event did not map to an invoice (caller decides how to log).
  */
-export async function applyPaymentEvent(provider: string, evt: PaymentEvent): Promise<{ invoiceId: string; status: InvoiceStatus | null } | null> {
-  const inv = await findInvoiceForEvent(provider, evt);
+export async function applyPaymentEvent(provider: string, evt: PaymentEvent, scope?: PaymentEventScope): Promise<{ invoiceId: string; status: InvoiceStatus | null } | null> {
+  const inv = await findInvoiceForEvent(provider, evt, scope);
   if (!inv) return null;
+  if (evt.type === "payment.succeeded" && evt.currency && evt.currency !== inv.currency.toUpperCase()) {
+    // Retrying cannot fix it: tell the team once instead of failing the delivery for ever.
+    const owner = await queryOne<{ user_id: string }>(`SELECT user_id FROM invoices WHERE id = $1`, [inv.id]);
+    const { notifyTeam } = await import("@/lib/payments/notify");
+    if (owner) await notifyTeam(owner.user_id, `A payment for invoice ${inv.number} was in another currency`, `It was paid in ${evt.currency}, the invoice is in ${inv.currency}. Check it with your payment provider.`, { invoice_id: inv.id });
+    return { invoiceId: inv.id, status: inv.status };
+  }
   if (inv.status === "void" && evt.type === "payment.succeeded") {
     // Tickets paid after their reservation lapsed: the money is real, so record it (then fulfil or refund).
     const owner = await queryOne<{ user_id: string }>(`SELECT user_id FROM invoices WHERE id = $1`, [inv.id]);
-    if (owner) {
+    if (owner && !(await (await import("@/lib/property/paid")).reopenLapsedPropertyInvoice(owner.user_id, inv.id))) {
       const { reopenLapsedInvoice } = await import("@/lib/ticketing/checkout");
-      await reopenLapsedInvoice(owner.user_id, inv.id);
+      if (!(await reopenLapsedInvoice(owner.user_id, inv.id))) {
+        const { reopenLapsedDeposit } = await import("@/lib/restaurant/deposits");
+        await reopenLapsedDeposit(owner.user_id, inv.id);
+      }
     }
   }
   const res = await recordPayment({
@@ -524,43 +633,116 @@ export async function applyPaymentEvent(provider: string, evt: PaymentEvent): Pr
     amountMinor: evt.amountMinor,
     currency: evt.currency || inv.currency,
     status: evt.type === "payment.succeeded" ? "succeeded" : "failed",
+    accountId: scope && "dataId" in scope ? scope.accountId : null,
   });
+  if (evt.type === "payment.succeeded" && !res.duplicate) await afterCheckoutPaid(inv.id, provider, evt, scope);
   return { invoiceId: inv.id, status: res.status };
 }
 
-/**
- * Create a checkout with the active provider and a `pay` share token. The
- * token is what the public /p/pay page resolves; the provider reference is
- * stored as a pending payment row so webhooks can map back to the invoice.
- */
-export async function createPayLink(dataId: string, id: string): Promise<{ url: string; provider: string; token: string; providerRef: string }> {
-  const inv = await getInvoice(dataId, id);
-  if (!inv) throw new Error("Invoice not found");
-  if (inv.status === "void") throw new Error("Invoice is void");
-  if (inv.status === "paid") throw new Error("Invoice is already paid");
-  const outstanding = inv.total_minor - inv.paid_minor;
-  if (outstanding <= 0) throw new Error("Nothing outstanding on this invoice");
+/** Remember the provider's payment behind the checkout, and mark it when a card charge on the invoice is still unsettled. */
+async function afterCheckoutPaid(invoiceId: string, provider: string, evt: PaymentEvent, scope?: PaymentEventScope): Promise<void> {
+  if (!evt.providerRef) return;
+  const row = await queryOne<{ id: string; amount_minor: string; currency: string; user_id: string }>(
+    `SELECT p.id, p.amount_minor, p.currency, i.user_id FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id WHERE p.invoice_id = $1 AND p.provider = $2 AND p.provider_ref = $3 AND p.status = 'succeeded' LIMIT 1`,
+    [invoiceId, provider, evt.providerRef]
+  );
+  if (!row) return;
+  if (scope && "dataId" in scope && scope.accountId && evt.paymentId) {
+    const { rememberObject } = await import("@/lib/payments/objects");
+    await rememberObject(scope.dataId, scope.accountId, evt.paymentId, { kind: "invoice", id: row.id });
+  }
+  try {
+    const { holdWhileUnsettled } = await import("@/lib/payments/holds");
+    await holdWhileUnsettled(row.user_id, invoiceId, row.id, Number(row.amount_minor), row.currency);
+  } catch (err) {
+    console.error(`[invoices] unsettled charge check failed for ${invoiceId}:`, err);
+  }
+}
 
-  const provider = getProvider();
+/**
+ * A payment link for what is left (or part of it). The link is our own /p/pay page, so it does not expire with a
+ * provider's checkout and nothing is opened with the provider until the customer presses Pay. The simulated
+ * provider is paid on that page; its reference is stored as a pending payment row.
+ */
+export interface PayLink { url: string; provider: string; token: string; providerRef: string | null }
+
+export async function createPayLink(dataId: string, id: string, opts: { /** Collect part of the balance (an instalment). */ amountMinor?: number } = {}): Promise<PayLink> {
+  let inv = await getInvoice(dataId, id);
+  if (!inv) throw new Error("Invoice not found");
+  if (inv.status !== "void" && inv.status !== "paid" && (await applyDeposits(dataId, id)) > 0) inv = (await getInvoice(dataId, id)) ?? inv;
+  const outstanding = await payableAmount(dataId, inv, opts.amountMinor);
+  const { capabilities } = await import("@/lib/payments/resolve");
+  const cap = await capabilities(dataId, inv.currency);
+  if (!cap.ready) throw new PaymentsNotSetUpError();
+  if (!cap.checkout.supported) throw new Error(`Online payment is not available in ${inv.currency}`);
   const share = await issueShareToken(dataId, "pay", id, 30);
   const origin = share.url.slice(0, share.url.length - share.path.length);
-  const checkout = await provider.createCheckout({
-    invoiceId: inv.id,
-    amountMinor: outstanding,
-    currency: inv.currency,
-    description: `Invoice ${inv.number}`,
-    successUrl: `${origin}/p/pay/${share.token}?outcome=success`,
-    cancelUrl: `${origin}/p/pay/${share.token}?outcome=cancel`,
-    token: share.token,
-  });
-  // Pending row: links provider_ref → invoice for webhook lookup; excluded from paid sums (status 'pending').
-  await insertPaymentRow({
-    invoiceId: inv.id, provider: provider.id, providerRef: checkout.providerRef,
-    amountMinor: outstanding, currency: inv.currency, status: "pending",
-  });
+  let providerRef: string | null = null;
+  if (cap.simulated) {
+    const { simulatedProvider } = await import("@/lib/payments/simulated");
+    const checkout = await simulatedProvider.createCheckout({
+      invoiceId: inv.id, amountMinor: outstanding, currency: inv.currency, description: `Invoice ${inv.number}`,
+      successUrl: `${origin}/p/pay/${share.token}?outcome=success`, cancelUrl: `${origin}/p/pay/${share.token}?outcome=cancel`, token: share.token,
+    });
+    providerRef = checkout.providerRef;
+    // Pending row: links provider_ref → invoice for the event lookup; excluded from paid sums (status 'pending').
+    await insertPaymentRow({ invoiceId: inv.id, provider: "simulated", providerRef, amountMinor: outstanding, currency: inv.currency, status: "pending" });
+  } else {
+    await query(`INSERT INTO payment_links (token_hash, user_id, invoice_id, amount_minor) VALUES ($1, $2, $3, $4)`, [hashToken(share.token), dataId, inv.id, opts.amountMinor === undefined ? null : outstanding]);
+  }
   if (inv.status === "draft") {
     await query(`UPDATE invoices SET status = 'sent', sent_at = COALESCE(sent_at, NOW()), updated_at = NOW() WHERE id = $1`, [inv.id]);
   }
-  const url = checkout.url.startsWith("/") ? `${origin}${checkout.url}` : checkout.url;
-  return { url, provider: provider.id, token: share.token, providerRef: checkout.providerRef };
+  return { url: `${origin}${share.path}`, provider: cap.provider ?? "simulated", token: share.token, providerRef };
+}
+
+/** What may be collected now. Throws when nothing can: closed, settled, or an earlier charge is still being checked. */
+async function payableAmount(dataId: string, inv: InvoiceDTO, part?: number): Promise<number> {
+  if (inv.status === "void") throw new Error("Invoice is void");
+  if (inv.status === "paid") throw new Error("Invoice is already paid");
+  const balance = inv.total_minor - inv.paid_minor;
+  if (balance <= 0) throw new Error("Nothing outstanding on this invoice");
+  if (part !== undefined && (!Number.isInteger(part) || part <= 0)) throw new Error("The amount must be more than zero");
+  const { unsettledCharge } = await import("@/lib/payments/charges");
+  if (await unsettledCharge(dataId, inv.id)) throw new PaymentBeingCheckedError();
+  return Math.min(balance, part ?? balance);
+}
+
+/** A card charge on this invoice has no known outcome yet: paying again could pay twice. */
+export class PaymentBeingCheckedError extends Error {
+  readonly code = "payment_being_checked";
+  constructor() {
+    super("An earlier payment for this invoice is still being checked. Try again later.");
+    this.name = "PaymentBeingCheckedError";
+  }
+}
+
+/** Amount of a payment link (an instalment's part, or the balance). */
+export async function payLinkAmount(invoiceId: string, token: string, outstanding: number): Promise<number> {
+  const row = await queryOne<{ amount_minor: string | null }>(`SELECT amount_minor FROM payment_links WHERE token_hash = $1 AND invoice_id = $2`, [hashToken(token), invoiceId]).catch(() => null);
+  return row?.amount_minor ? Math.min(Number(row.amount_minor), outstanding) : outstanding;
+}
+
+/** The customer pressed Pay on a link: open the provider's checkout on the workspace's own account. */
+export async function startLinkCheckout(dataId: string, invoiceId: string, token: string): Promise<{ url: string }> {
+  const inv = await getInvoice(dataId, invoiceId);
+  if (!inv) throw new Error("Invoice not found");
+  const balance = inv.total_minor - inv.paid_minor;
+  const amount = await payableAmount(dataId, inv, balance > 0 ? await payLinkAmount(inv.id, token, balance) : undefined);
+  const { providerFor } = await import("@/lib/payments/resolve");
+  const { provider, accountId } = await providerFor(dataId);
+  if (!accountId) throw new PaymentsNotSetUpError();
+  const { appOrigin, sharePath } = await import("@/lib/share-tokens");
+  const back = `${appOrigin()}${sharePath("pay", token)}`;
+  const failed = await queryOne<{ n: string }>(`SELECT COUNT(*) AS n FROM invoice_payments WHERE invoice_id = $1 AND payment_account_id = $2 AND status = 'failed'`, [inv.id, accountId]);
+  const checkout = await provider.createCheckout({
+    invoiceId: inv.id, amountMinor: amount, currency: inv.currency, description: `Invoice ${inv.number}`,
+    successUrl: `${back}?outcome=success`, cancelUrl: `${back}?outcome=cancel`, token, attempt: Number(failed?.n ?? 0),
+  });
+  // Pending row: the webhook finds the invoice (and only this account may settle it). A second click opens the same checkout.
+  await insertPaymentRow({ invoiceId: inv.id, provider: provider.id, providerRef: checkout.providerRef, amountMinor: amount, currency: inv.currency, status: "pending", accountId }).catch((err: unknown) => {
+    const code = (err as { code?: unknown }).code ?? (err as { cause?: { code?: unknown } }).cause?.code;
+    if (code !== "23505") throw err;
+  });
+  return { url: checkout.url };
 }

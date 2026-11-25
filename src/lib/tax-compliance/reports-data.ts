@@ -6,6 +6,7 @@ import { parseItems } from "@/lib/money/items";
 import { parseBreakdown } from "@/lib/money/tax";
 import { addressFromRaw, normalizeCountry, type Regime, type TaxProfile } from "./regimes";
 import { buildRegimeReport, type RDoc, type RInput, type Report } from "./reports";
+import { loadPosDocs } from "./pos-docs";
 import { getTaxProfile } from "./store";
 
 /** Loads documents for a period and runs the pure aggregation. */
@@ -64,6 +65,13 @@ export async function loadReport(dataId: string, regime: Regime, from: string, t
       [dataId, start, end]
     );
     credits = cnRows.map((r) => toDoc(r, "credit_note", r.issued_at ?? r.created_at));
+  }
+
+  // Till sales have no invoice: each sale is an outward document of its own and each till refund a credit note.
+  if (await tableExists("pos_sales")) {
+    const pos = await loadPosDocs(dataId, start, end, profile);
+    invoices.push(...pos.sales);
+    credits = [...credits, ...pos.refunds];
   }
 
   const inputs: RInput[] = [];

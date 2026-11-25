@@ -22,6 +22,8 @@ export interface SubRow {
   pause_until: string | Date | null;
   payment_ref: string | null;
   provider: string | null;
+  /** Workspace payment account the saved method belongs to. */
+  payment_account_id: string | null;
   failed_attempts: number;
   last_failure_at: string | Date | null;
   last_invoice_id: string | null;
@@ -33,7 +35,7 @@ export interface SubRow {
 }
 
 export const SUB_COLS =
-  "id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at, cancel_at_period_end, cancelled_at, pause_until, payment_ref, provider, failed_attempts, last_failure_at, last_invoice_id, pending_adjustment_minor, trial_reminder_at, join_token_hash, created_at, updated_at";
+  "id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at, cancel_at_period_end, cancelled_at, pause_until, payment_ref, provider, payment_account_id, failed_attempts, last_failure_at, last_invoice_id, pending_adjustment_minor, trial_reminder_at, join_token_hash, created_at, updated_at";
 
 const iso = (v: string | Date | null): string | null => (v === null || v === undefined ? null : new Date(v).toISOString());
 

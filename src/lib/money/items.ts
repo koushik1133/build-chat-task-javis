@@ -22,6 +22,8 @@ export const LineItemSchema = z.object({
   product_id: z.string().max(100).optional(),
   /** HSN (goods) / SAC (services) code printed on tax invoices (India GST). */
   hsn_sac: z.string().trim().max(10).optional(),
+  /** Not income: `deposit` is held for the customer (a liability), `levy` is owed to an authority. */
+  ledger: z.enum(["deposit", "levy"]).optional(),
 });
 export type LineItem = z.infer<typeof LineItemSchema>;
 export const LineItemsSchema = z.array(LineItemSchema).max(200);

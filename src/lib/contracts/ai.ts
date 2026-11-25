@@ -79,8 +79,13 @@ export async function attachmentText(dataId: string, attachmentId: string, canVi
   if (!obj) throw new ContractError("Attachment bytes are not available", 404, "not_found");
   const name = a.file_name.toLowerCase();
   if (a.content_type === "application/pdf" || name.endsWith(".pdf")) {
-    const pdfParse = (await import("pdf-parse")).default;
-    return (await pdfParse(obj.bytes)).text;
+    const { pdfText, PdfTextError } = await import("@/lib/pdf-text");
+    try {
+      return await pdfText(obj.bytes);
+    } catch (err) {
+      if (err instanceof PdfTextError && err.code !== "parse_failed") throw new ContractError("This PDF is too large or too complex to read. Paste the contract text instead.", 422, "unreadable_file");
+      throw err;
+    }
   }
   if (name.endsWith(".docx") || a.content_type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") return docxToText(obj.bytes);
   if (a.content_type.startsWith("text/") || name.endsWith(".txt") || name.endsWith(".md")) return obj.bytes.toString("utf8");

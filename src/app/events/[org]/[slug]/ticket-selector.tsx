@@ -20,6 +20,7 @@ type Seat = { name: string; email: string; answers: Record<string, string | bool
 const ERRORS: Partial<Record<string, MessageKey>> = {
   not_found: "public.events.notFoundTitle",
   sold_out: "public.events.err.soldOut",
+  too_many_holds: "public.events.err.tooManyHolds",
   not_on_sale: "public.events.err.notOnSale",
   event_over: "public.events.ended",
   selection_invalid: "public.events.err.selection",

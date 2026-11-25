@@ -183,8 +183,8 @@ async function reapStaleRunning(): Promise<number> {
  */
 async function settleDecidedApprovals(limit: number, deps: Deps): Promise<number> {
   await query(`UPDATE approvals SET status = 'expired', decided_at = NOW() WHERE status = 'pending' AND run_id LIKE $1 AND expires_at IS NOT NULL AND expires_at < NOW()`, [`${APPROVAL_RUN_PREFIX}%`]).catch(() => undefined);
-  const rows = await query<{ run_id: string; user_id: string; approval_id: string; status: string; tool_name: string; input: string | null }>(
-    `SELECT r.id AS run_id, r.user_id, a.id AS approval_id, a.status, a.tool_name, a.input
+  const rows = await query<{ run_id: string; user_id: string; approval_id: string; status: string; tool_name: string; input: string | null; decided_by: string | null }>(
+    `SELECT r.id AS run_id, r.user_id, a.id AS approval_id, a.status, a.tool_name, a.input, a.decided_by
        FROM automation_runs r JOIN approvals a ON a.id = r.approval_id
       WHERE r.status = 'waiting' AND r.approval_id IS NOT NULL AND a.status <> 'pending'
       ORDER BY a.decided_at ASC NULLS FIRST LIMIT $1`,
@@ -193,7 +193,7 @@ async function settleDecidedApprovals(limit: number, deps: Deps): Promise<number
   let settled = 0;
   for (const r of rows) {
     try {
-      const status = await resumeAutomationRun(r.user_id, r.run_id, { id: r.approval_id, status: r.status, tool_name: r.tool_name, input: r.input }, deps);
+      const status = await resumeAutomationRun(r.user_id, r.run_id, { id: r.approval_id, status: r.status, tool_name: r.tool_name, input: r.input, decided_by: r.decided_by }, deps);
       if (status) settled++;
     } catch (err) {
       console.error(`[automations] settling approval ${r.approval_id} for run ${r.run_id} failed:`, err);
@@ -259,6 +259,8 @@ export interface DecidedApproval {
   status: string;
   tool_name: string;
   input: string | null;
+  /** Who decided (passed on to the tool). */
+  decided_by?: string | null;
 }
 
 /**
@@ -302,7 +304,7 @@ export async function resumeAutomationRun(dataId: string, runId: string, approva
   let exec;
   if (step.kind === "tool") {
     const input = parseJson<unknown>(approval.input, {});
-    exec = await runTool(env, approval.tool_name, input, deps, true);
+    exec = await runTool(env, approval.tool_name, input, deps, true, approval.decided_by ?? null);
   } else {
     exec = { status: "ok" as const, summary: "Approved", output: { approved: true, approval_id: approval.id } };
   }

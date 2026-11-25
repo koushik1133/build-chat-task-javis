@@ -12,6 +12,7 @@ const API_ROOT = join(__dirname, "..");
 /** Path prefixes (relative to src/app/api) that legitimately use requireUser or are public. */
 const ALLOWLIST = [
   "auth/",
+  "account/", // the person's own sign in security, keyed by account and not by workspace
   "health",
   "cron/",
   "hooks/",

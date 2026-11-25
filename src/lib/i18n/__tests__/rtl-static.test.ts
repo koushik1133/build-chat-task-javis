@@ -36,6 +36,9 @@ export const RTL_CHECKED_DIRS = [
   "src/app/tickets",
   "src/app/checkin",
   "src/app/careers",
+  "src/app/dine",
+  "src/app/kitchen",
+  "src/components/restaurant",
   "src/app/invite",
   "src/app/offline",
 ];

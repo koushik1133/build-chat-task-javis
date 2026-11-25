@@ -7,6 +7,8 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/health|google.*\\.html$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    // Images are skipped only where they are real files (the site root, /brand, /icons). A blanket "ends in .png"
+    // rule would also skip the session check on pages such as /crm/x.png.
+    "/((?!_next/static|_next/image|favicon.ico|api/health|google.*\\.html$|(?:brand|icons)/.*\\.(?:svg|png|jpg|jpeg|gif|webp)$|[^/]+\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

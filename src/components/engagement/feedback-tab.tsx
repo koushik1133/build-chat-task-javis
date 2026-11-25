@@ -173,7 +173,7 @@ function Editor({ survey, onClose, onSaved }: { survey: SurveyDTO | null; onClos
           {questions.length < 12 && <Button type="button" variant="outline" size="sm" touch onClick={() => setQuestions((qs) => [...qs, { id: `q${Date.now().toString(36)}`, type: "text", label: "New question" }])}><Plus className="mr-1 h-4 w-4" aria-hidden />Add question</Button>}
         </fieldset>
         <Field label="Thank-you message"><Textarea rows={2} value={thanks} onChange={(e) => setThanks(e.target.value)} maxLength={2000} /></Field>
-        <Checkbox checked={prompt} onChange={(e) => setPrompt(e.target.checked)} label="Invite happy customers (9-10 / 5 stars) to leave a public review" />
+        <Checkbox checked={prompt} onChange={(e) => setPrompt(e.target.checked)} label="Offer everyone who answers a link to leave a public review" />
         {prompt && <Field label="Review link (https)" hint="Google or Facebook review URL."><Input type="url" value={reviewUrl} onChange={(e) => setReviewUrl(e.target.value)} placeholder="https://g.page/r/..." /></Field>}
         <Checkbox checked={active} onChange={(e) => setActive(e.target.checked)} label="Active" />
         <DialogFooter><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy || !name.trim()}>{busy ? "Saving…" : "Save survey"}</Button></DialogFooter>

@@ -110,7 +110,7 @@ async function executeDirectly(userId: string, row: ApprovalRow): Promise<string
   const parsed = spec.input.safeParse(input);
   if (!parsed.success) return `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ").slice(0, 300)}`;
 
-  const ctx: ToolContext = { userId, runId: row.run_id ?? "copilot", agentId: null, autonomy: "auto" };
+  const ctx: ToolContext = { userId, runId: row.run_id ?? "copilot", agentId: null, autonomy: "auto", approvedBy: row.decided_by };
   try {
     const result = await spec.run(ctx, parsed.data);
     return result.ok ? `Done: ${result.summary}` : `Failed: ${result.error ?? result.summary}`;
@@ -144,6 +144,28 @@ export async function getApproval(dataId: string, id: string): Promise<ApprovalR
   return queryOne<ApprovalRow>(`SELECT ${APPROVAL_COLUMNS} FROM approvals WHERE id = $1 AND user_id = $2`, [id, dataId]).catch(() => null);
 }
 
+/**
+ * Some calls need the authority of the person approving them, not just an approval: deciding an expense claim needs a
+ * routed approver who is not the claimant. Checked before the approval is consumed, and again by the tool itself.
+ */
+async function assertPersonMayApprove(dataId: string, id: string, known: ApprovalRow | null, editedJson: string | null, actorId: string): Promise<void> {
+  const row = known ?? (await getApproval(dataId, id));
+  if (!row || row.status !== "pending" || row.tool_name !== "spend.approve") return;
+  let claimId = "";
+  try {
+    claimId = String((JSON.parse(editedJson ?? row.input ?? "{}") as { claim_id?: unknown }).claim_id ?? "");
+  } catch {
+    /* the tool rejects the input */
+  }
+  const [{ assertMayApproveClaim }, { SpendError }] = await Promise.all([import("@/lib/spend/agent-approval"), import("@/lib/spend/errors")]);
+  try {
+    await assertMayApproveClaim(dataId, claimId, actorId);
+  } catch (err) {
+    if (err instanceof SpendError) throw new ApprovalError(err.message, 403);
+    throw err;
+  }
+}
+
 /** Decide a pending approval. Throws `ApprovalError` (400/404/409). */
 export async function decideApproval(dataId: string, id: string, input: DecideInput, actorId: string = dataId, opts: DecideOptions = {}): Promise<DecideResult> {
   const { decision, edited_input } = input;
@@ -165,6 +187,8 @@ export async function decideApproval(dataId: string, id: string, input: DecideIn
     editedJson = JSON.stringify(v.input);
     if (editedJson === (original.input ?? "")) editedJson = null;
   }
+
+  if (decision === "approved") await assertPersonMayApprove(dataId, id, original, editedJson, actorId);
 
   const row = await queryOne<ApprovalRow>(
     `UPDATE approvals SET status = $1, decided_by = $2, decided_at = NOW(), input = COALESCE($4, input)
@@ -194,7 +218,7 @@ export async function decideApproval(dataId: string, id: string, input: DecideIn
   if (row.run_id && row.run_id.startsWith(APPROVAL_RUN_PREFIX)) {
     // Automation run (src/lib/automations): finish the gated step and continue inline.
     const { resumeAutomationRun } = await import("@/lib/automations/engine");
-    const status = await resumeAutomationRun(dataId, row.run_id.slice(APPROVAL_RUN_PREFIX.length), { id: row.id, status: row.status, tool_name: row.tool_name, input: row.input }).catch((err) => {
+    const status = await resumeAutomationRun(dataId, row.run_id.slice(APPROVAL_RUN_PREFIX.length), { id: row.id, status: row.status, tool_name: row.tool_name, input: row.input, decided_by: row.decided_by }).catch((err) => {
       console.error("[approvals] automation resume failed", err);
       return null;
     });

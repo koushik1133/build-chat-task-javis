@@ -11,7 +11,7 @@ import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { canSendMarketing, isTombstoned } from "@/lib/privacy/consent";
 import { tableExists } from "@/lib/table-exists";
 import {
-  QuestionsSchema, SURVEY_CHANNELS, SURVEY_KINDS, csatStats, defaultQuestions, distribution, isDetractor, npsStats, parseQuestions, qualifiesForReviewPrompt, safeReviewUrl, scoreRange, trendByWeek,
+  QuestionsSchema, SURVEY_CHANNELS, SURVEY_KINDS, csatStats, defaultQuestions, distribution, isDetractor, npsStats, parseQuestions, safeReviewUrl, scoreRange, trendByWeek,
   type Question, type SurveyChannel, type SurveyKind,
 } from "./pure";
 
@@ -375,7 +375,8 @@ export async function submitSurveyResponse(token: string, input: SubmitInput, no
   }
   void emitEvent(r.user_id, { type: "survey.completed", entity: "survey_response", entityId: responseId, data: { survey_id: survey.id, score, kind: survey.kind, contact_id: r.contact_id } });
   if (isDetractor(survey.kind, score)) await raiseDetractorAlert(r.user_id, survey, { responseId, score: score as number, comment, contactId: r.contact_id });
-  const review = survey.public_review_prompt && qualifiesForReviewPrompt(survey.kind, score) ? safeReviewUrl(survey.review_url) : null;
+  // Everyone who answers gets the same public link, whatever the score.
+  const review = survey.public_review_prompt ? safeReviewUrl(survey.review_url) : null;
   return { thank_you: survey.thank_you_md ?? "Thank you for your feedback!", review_url: review, score };
 }
 

@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { assertScaleReady } from "@/lib/money/legacy-scale";
+import { minorDigitsFor, storedMinor } from "@/lib/money/minor";
 import { query, queryOne } from "@/lib/dsql";
 import { likeContains } from "@/lib/like";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -111,11 +113,16 @@ export interface CampaignRow {
   thank_you_subject: string | null;
   thank_you_body: string | null;
   goal_reached_at: string | Date | null;
+  /** NULL: written as hundredths (see src/lib/money/legacy-scale.ts). */
+  amount_scale?: number | null;
   created_at: string | Date;
   updated_at: string | Date;
 }
 export const CAMPAIGN_COLS =
-  "id, user_id, slug, title, summary, story_md, cover_url, goal_minor, currency, starts_at, ends_at, status, suggested_amounts, allow_custom, min_amount_minor, recurring_options, allow_cover_fees, default_cover_fees, allow_tribute, allow_peer_pages, fund_ids, default_fund_id, thank_you_subject, thank_you_body, goal_reached_at, created_at, updated_at";
+  "id, user_id, slug, title, summary, story_md, cover_url, goal_minor, currency, starts_at, ends_at, status, suggested_amounts, allow_custom, min_amount_minor, recurring_options, allow_cover_fees, default_cover_fees, allow_tribute, allow_peer_pages, fund_ids, default_fund_id, thank_you_subject, thank_you_body, goal_reached_at, amount_scale, created_at, updated_at";
+
+/** A campaign's goal in its currency's own minor units. */
+export const campaignGoal = (r: Pick<CampaignRow, "goal_minor" | "currency" | "amount_scale">): number => storedMinor(Number(r.goal_minor), r.currency, r.amount_scale);
 
 export interface CampaignDTO {
   id: string;
@@ -148,7 +155,7 @@ export interface CampaignDTO {
 }
 
 export function toCampaignDTO(r: CampaignRow, progress?: Progress): CampaignDTO {
-  const goal = Number(r.goal_minor);
+  const goal = campaignGoal(r);
   return {
     id: r.id,
     slug: r.slug,
@@ -161,9 +168,9 @@ export function toCampaignDTO(r: CampaignRow, progress?: Progress): CampaignDTO 
     starts_at: iso(r.starts_at),
     ends_at: iso(r.ends_at),
     status: (CAMPAIGN_STATUSES as readonly string[]).includes(r.status) ? (r.status as CampaignStatus) : "draft",
-    suggested_amounts: jsonArr(r.suggested_amounts, isInt).slice(0, 8),
+    suggested_amounts: jsonArr(r.suggested_amounts, isInt).slice(0, 8).map((n) => storedMinor(n, r.currency, r.amount_scale)),
     allow_custom: Boolean(r.allow_custom),
-    min_amount_minor: Number(r.min_amount_minor),
+    min_amount_minor: Math.max(1, storedMinor(Number(r.min_amount_minor), r.currency, r.amount_scale)),
     recurring_options: jsonArr(r.recurring_options, isInterval),
     allow_cover_fees: Boolean(r.allow_cover_fees),
     default_cover_fees: Boolean(r.default_cover_fees),
@@ -253,15 +260,15 @@ export async function createCampaign(dataId: string, input: CampaignInput, actor
   const id = randomUUID();
   const row = await queryOne<CampaignRow>(
     `INSERT INTO fund_campaigns (id, user_id, slug, title, summary, story_md, cover_url, goal_minor, currency, starts_at, ends_at, status, suggested_amounts, allow_custom, min_amount_minor,
-       recurring_options, allow_cover_fees, default_cover_fees, allow_tribute, allow_peer_pages, fund_ids, default_fund_id, thank_you_subject, thank_you_body, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+       recurring_options, allow_cover_fees, default_cover_fees, allow_tribute, allow_peer_pages, fund_ids, default_fund_id, thank_you_subject, thank_you_body, created_by, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
      ON CONFLICT (user_id, slug) DO NOTHING RETURNING ${CAMPAIGN_COLS}`,
     [
       id, dataId, slug, input.title, input.summary ?? null, input.story_md ?? null, input.cover_url ?? null, input.goal_minor, input.currency,
       input.starts_at ?? null, input.ends_at ?? null, input.status ?? "draft", JSON.stringify(input.suggested_amounts ?? [2500, 5000, 10000, 25000]),
       input.allow_custom ?? true, input.min_amount_minor ?? 100, JSON.stringify(input.recurring_options ?? ["month"]), input.allow_cover_fees ?? true,
       input.default_cover_fees ?? true, input.allow_tribute ?? true, input.allow_peer_pages ?? false, JSON.stringify(fundIds), input.default_fund_id ?? null,
-      input.thank_you_subject ?? null, input.thank_you_body ?? null, actor,
+      input.thank_you_subject ?? null, input.thank_you_body ?? null, actor, minorDigitsFor(input.currency),
     ]
   );
   if (!row) throw new FundError("slug_taken", "That link name is already used", 409);
@@ -290,15 +297,15 @@ export async function updateCampaign(dataId: string, id: string, patch: Campaign
   const row = await queryOne<CampaignRow>(
     `UPDATE fund_campaigns SET title = $3, summary = $4, story_md = $5, cover_url = $6, goal_minor = $7, starts_at = $8, ends_at = $9, status = $10, suggested_amounts = $11,
        allow_custom = $12, min_amount_minor = $13, recurring_options = $14, allow_cover_fees = $15, default_cover_fees = $16, allow_tribute = $17, allow_peer_pages = $18,
-       fund_ids = $19, default_fund_id = $20, thank_you_subject = $21, thank_you_body = $22,
-       goal_reached_at = CASE WHEN $7::bigint > goal_minor THEN NULL ELSE goal_reached_at END, updated_at = NOW()
+       fund_ids = $19, default_fund_id = $20, thank_you_subject = $21, thank_you_body = $22, amount_scale = $23,
+       goal_reached_at = CASE WHEN $7::bigint > $24::bigint THEN NULL ELSE goal_reached_at END, updated_at = NOW()
      WHERE id = $1 AND user_id = $2 RETURNING ${CAMPAIGN_COLS}`,
     [
       id, dataId, v("title", dto.title), v("summary", dto.summary), v("story_md", dto.story_md), v("cover_url", dto.cover_url), v("goal_minor", dto.goal_minor),
       v("starts_at", dto.starts_at), v("ends_at", dto.ends_at), v("status", dto.status), JSON.stringify(v("suggested_amounts", dto.suggested_amounts)),
       v("allow_custom", dto.allow_custom), v("min_amount_minor", dto.min_amount_minor), JSON.stringify(v("recurring_options", dto.recurring_options)),
       v("allow_cover_fees", dto.allow_cover_fees), v("default_cover_fees", dto.default_cover_fees), v("allow_tribute", dto.allow_tribute), v("allow_peer_pages", dto.allow_peer_pages),
-      JSON.stringify(fundIds), defFund, v("thank_you_subject", dto.thank_you_subject), v("thank_you_body", dto.thank_you_body),
+      JSON.stringify(fundIds), defFund, v("thank_you_subject", dto.thank_you_subject), v("thank_you_body", dto.thank_you_body), minorDigitsFor(cur.currency), dto.goal_minor,
     ]
   );
   if (!row) throw new FundError("not_found", "Campaign not found", 404);
@@ -324,7 +331,7 @@ export async function campaignProgress(dataId: string, rows: readonly CampaignRo
   return rows.map((r) => {
     const g = gifts.find((x) => x.campaign_id === r.id && x.currency === r.currency);
     const m = matches.find((x) => x.campaign_id === r.id);
-    return progressOf(Number(g?.raised ?? 0), Number(m?.matched ?? 0), Number(r.goal_minor), Number(g?.donors ?? 0), Number(g?.gifts ?? 0));
+    return progressOf(Number(g?.raised ?? 0), Number(m?.matched ?? 0), campaignGoal(r), Number(g?.donors ?? 0), Number(g?.gifts ?? 0));
   });
 }
 
@@ -397,15 +404,16 @@ interface MatchRow {
   ends_at: string | Date | null;
   status: string;
   sort: number;
+  amount_scale?: number | null;
   created_at: string | Date;
 }
-export const MATCH_COLS = "id, campaign_id, sponsor_name, ratio_bp, cap_minor, matched_minor, currency, starts_at, ends_at, status, sort, created_at";
+export const MATCH_COLS = "id, campaign_id, sponsor_name, ratio_bp, cap_minor, matched_minor, currency, starts_at, ends_at, status, sort, amount_scale, created_at";
 export const toMatchDTO = (r: MatchRow): MatchDTO => ({
   id: r.id,
   campaign_id: r.campaign_id,
   sponsor_name: r.sponsor_name,
   ratio_bp: Number(r.ratio_bp),
-  cap_minor: Number(r.cap_minor),
+  cap_minor: storedMinor(Number(r.cap_minor), r.currency, r.amount_scale),
   matched_minor: Number(r.matched_minor),
   currency: r.currency,
   starts_at: iso(r.starts_at),
@@ -437,16 +445,20 @@ export async function createMatch(dataId: string, campaignId: string, input: z.i
   const c = await getCampaignRow(dataId, campaignId);
   if (!c) throw new FundError("not_found", "Campaign not found", 404);
   checkDates(input.starts_at, input.ends_at);
+  await assertScaleReady(dataId, "fundraising", c.currency);
   const r = await queryOne<MatchRow>(
-    `INSERT INTO fund_matches (id, user_id, campaign_id, sponsor_name, ratio_bp, cap_minor, matched_minor, currency, starts_at, ends_at, status, sort)
-     VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, 'active', $10) RETURNING ${MATCH_COLS}`,
-    [randomUUID(), dataId, campaignId, input.sponsor_name, input.ratio_bp, input.cap_minor, c.currency, input.starts_at ?? null, input.ends_at ?? null, input.sort ?? 0]
+    `INSERT INTO fund_matches (id, user_id, campaign_id, sponsor_name, ratio_bp, cap_minor, matched_minor, currency, starts_at, ends_at, status, sort, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, 'active', $10, $11) RETURNING ${MATCH_COLS}`,
+    [randomUUID(), dataId, campaignId, input.sponsor_name, input.ratio_bp, input.cap_minor, c.currency, input.starts_at ?? null, input.ends_at ?? null, input.sort ?? 0, minorDigitsFor(c.currency)]
   );
   if (!r) throw new Error("match insert returned no row");
   return toMatchDTO(r);
 }
 
 export async function updateMatch(dataId: string, id: string, patch: z.infer<typeof MatchPatchSchema>): Promise<MatchDTO> {
+  const cur = await queryOne<{ currency: string }>(`SELECT currency FROM fund_matches WHERE id = $1 AND user_id = $2`, [id, dataId]);
+  if (!cur) throw new FundError("not_found", "Match not found", 404);
+  if (patch.cap_minor !== undefined) await assertScaleReady(dataId, "fundraising", cur.currency);
   const r = await queryOne<MatchRow>(
     `UPDATE fund_matches SET sponsor_name = COALESCE($3, sponsor_name), cap_minor = GREATEST(COALESCE($4, cap_minor), matched_minor), status = COALESCE($5, status),
        ends_at = CASE WHEN $6::boolean THEN $7::timestamptz ELSE ends_at END, updated_at = NOW()

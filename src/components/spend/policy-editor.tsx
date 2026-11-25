@@ -8,6 +8,8 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { api } from "@/components/finance/shared";
 import { DISTANCE_UNITS, VEHICLE_TYPES, type PolicyConfig, type PolicyDTO } from "@/lib/spend/types";
+import { minorDigitsFor } from "@/lib/money/minor";
+import { rescalePolicy } from "@/lib/spend/pure";
 import { minorToInput, parseMoneyInput } from "./shared";
 
 interface PolicyResponse {
@@ -17,8 +19,8 @@ interface PolicyResponse {
   staff?: Array<{ id: string; display_name: string; manager_id: string | null; has_login: boolean }>;
 }
 
-const limitInput = (v: number | null | undefined) => minorToInput(v ?? null);
-const parseLimit = (v: string): number | null => (v.trim() === "" ? null : parseMoneyInput(v));
+const limitInput = (v: number | null | undefined, ccy: string) => minorToInput(v ?? null, ccy);
+const parseLimit = (v: string, ccy: string): number | null => (v.trim() === "" ? null : parseMoneyInput(v, ccy));
 
 function ApproverPicker({ id, label, value, options, onChange }: { id: string; label: string; value: string[]; options: NonNullable<PolicyResponse["approvers"]>; onChange: (v: string[]) => void }) {
   return (
@@ -107,10 +109,10 @@ export function PolicyEditor() {
         </h3>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Claim currency">
-            <Input id="pol-ccy" value={cfg.currency} maxLength={3} onChange={(e) => set({ currency: e.target.value.toUpperCase() })} />
+            <Input id="pol-ccy" value={cfg.currency} maxLength={3} onChange={(e) => { const ccy = e.target.value.toUpperCase(); set({ ...rescalePolicy(cfg, minorDigitsFor(cfg.currency), minorDigitsFor(ccy)), currency: ccy }); }} />
           </Field>
           <Field label="Receipt required above" hint="0 = always">
-            <Input id="pol-receipt" inputMode="decimal" value={minorToInput(cfg.receipt_required_above_minor)} onChange={(e) => set({ receipt_required_above_minor: parseMoneyInput(e.target.value) ?? 0 })} />
+            <Input id="pol-receipt" inputMode="decimal" value={minorToInput(cfg.receipt_required_above_minor, cfg.currency)} onChange={(e) => set({ receipt_required_above_minor: parseMoneyInput(e.target.value, cfg.currency) ?? 0 })} />
           </Field>
           <Field label="Remind about drafts after (days)">
             <Input id="pol-remind" inputMode="numeric" value={String(cfg.draft_reminder_days)} onChange={(e) => set({ draft_reminder_days: Math.max(1, Math.min(90, Number(e.target.value) || 1)) })} />
@@ -136,13 +138,13 @@ export function PolicyEditor() {
                   <Input id={`cat-label-${idx}`} value={c.label} maxLength={80} onChange={(e) => upd({ label: e.target.value })} />
                 </Field>
                 <Field label="Per claim">
-                  <Input id={`cat-claim-${idx}`} inputMode="decimal" value={limitInput(c.per_claim_limit_minor)} onChange={(e) => upd({ per_claim_limit_minor: parseLimit(e.target.value) })} />
+                  <Input id={`cat-claim-${idx}`} inputMode="decimal" value={limitInput(c.per_claim_limit_minor, cfg.currency)} onChange={(e) => upd({ per_claim_limit_minor: parseLimit(e.target.value, cfg.currency) })} />
                 </Field>
                 <Field label="Per day">
-                  <Input id={`cat-day-${idx}`} inputMode="decimal" value={limitInput(c.per_day_limit_minor)} onChange={(e) => upd({ per_day_limit_minor: parseLimit(e.target.value) })} />
+                  <Input id={`cat-day-${idx}`} inputMode="decimal" value={limitInput(c.per_day_limit_minor, cfg.currency)} onChange={(e) => upd({ per_day_limit_minor: parseLimit(e.target.value, cfg.currency) })} />
                 </Field>
                 <Field label="Per month">
-                  <Input id={`cat-month-${idx}`} inputMode="decimal" value={limitInput(c.per_month_limit_minor)} onChange={(e) => upd({ per_month_limit_minor: parseLimit(e.target.value) })} />
+                  <Input id={`cat-month-${idx}`} inputMode="decimal" value={limitInput(c.per_month_limit_minor, cfg.currency)} onChange={(e) => upd({ per_month_limit_minor: parseLimit(e.target.value, cfg.currency) })} />
                 </Field>
                 <div className="flex items-end">
                   <Button type="button" variant="ghost" size="icon" touch aria-label={`Remove ${c.label}`} disabled={cfg.categories.length <= 1} onClick={() => set({ categories: cfg.categories.filter((_, i) => i !== idx) })}>
@@ -191,7 +193,7 @@ export function PolicyEditor() {
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Field label="Default daily per diem">
-            <Input id="pol-pd" inputMode="decimal" value={minorToInput(cfg.per_diem.default_daily_minor)} onChange={(e) => set({ per_diem: { ...cfg.per_diem, default_daily_minor: parseMoneyInput(e.target.value) ?? 0 } })} />
+            <Input id="pol-pd" inputMode="decimal" value={minorToInput(cfg.per_diem.default_daily_minor, cfg.currency)} onChange={(e) => set({ per_diem: { ...cfg.per_diem, default_daily_minor: parseMoneyInput(e.target.value, cfg.currency) ?? 0 } })} />
           </Field>
           <Field label="Travel days paid at (%)">
             <Input id="pol-pd-pct" inputMode="numeric" value={String(cfg.per_diem.travel_day_pct)} onChange={(e) => set({ per_diem: { ...cfg.per_diem, travel_day_pct: Math.max(0, Math.min(100, Number(e.target.value) || 0)) } })} />
@@ -204,7 +206,7 @@ export function PolicyEditor() {
                 <Input id={`pd-dest-${idx}`} value={r.destination} maxLength={80} onChange={(e) => set({ per_diem: { ...cfg.per_diem, rates: cfg.per_diem.rates.map((x, i) => (i === idx ? { ...x, destination: e.target.value } : x)) } })} />
               </Field>
               <Field label="Daily rate">
-                <Input id={`pd-rate-${idx}`} inputMode="decimal" value={minorToInput(r.daily_minor)} onChange={(e) => set({ per_diem: { ...cfg.per_diem, rates: cfg.per_diem.rates.map((x, i) => (i === idx ? { ...x, daily_minor: parseMoneyInput(e.target.value) ?? 0 } : x)) } })} />
+                <Input id={`pd-rate-${idx}`} inputMode="decimal" value={minorToInput(r.daily_minor, cfg.currency)} onChange={(e) => set({ per_diem: { ...cfg.per_diem, rates: cfg.per_diem.rates.map((x, i) => (i === idx ? { ...x, daily_minor: parseMoneyInput(e.target.value, cfg.currency) ?? 0 } : x)) } })} />
               </Field>
               <Button type="button" variant="ghost" size="icon" touch aria-label={`Remove ${r.destination || "destination"}`} onClick={() => set({ per_diem: { ...cfg.per_diem, rates: cfg.per_diem.rates.filter((_, i) => i !== idx) } })}>
                 <Trash2 className="h-4 w-4" aria-hidden />
@@ -228,7 +230,7 @@ export function PolicyEditor() {
             <li key={idx} className="space-y-2 rounded-lg border border-border p-2">
               <div className="flex items-end gap-2">
                 <Field label={`Escalation ${idx + 1}: claims above`} className="w-48">
-                  <Input id={`esc-${idx}`} inputMode="decimal" value={minorToInput(e.above_minor)} onChange={(ev) => set({ approval: { ...cfg.approval, escalations: cfg.approval.escalations.map((x, i) => (i === idx ? { ...x, above_minor: parseMoneyInput(ev.target.value) ?? 0 } : x)) } })} />
+                  <Input id={`esc-${idx}`} inputMode="decimal" value={minorToInput(e.above_minor, cfg.currency)} onChange={(ev) => set({ approval: { ...cfg.approval, escalations: cfg.approval.escalations.map((x, i) => (i === idx ? { ...x, above_minor: parseMoneyInput(ev.target.value, cfg.currency) ?? 0 } : x)) } })} />
                 </Field>
                 <Button type="button" variant="ghost" size="icon" touch aria-label={`Remove escalation ${idx + 1}`} onClick={() => set({ approval: { ...cfg.approval, escalations: cfg.approval.escalations.filter((_, i) => i !== idx) } })}>
                   <Trash2 className="h-4 w-4" aria-hidden />

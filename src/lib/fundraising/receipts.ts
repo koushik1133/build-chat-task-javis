@@ -6,6 +6,8 @@ import { appOrigin, hashToken } from "@/lib/share-tokens";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { documentHash } from "@/lib/pdf/quote-document";
 import { FundError } from "./http";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { donorMoney, donorTemplate } from "./messages";
 import { money, sendDonorEmail } from "./notify";
 import { allocateSequential, formatReceiptNumber, receiptLegalText, taxYearOf, type CounterStore, type ReceiptCountry, type ReceiptKind } from "./pure";
 import { renderReceiptPdf, type ReceiptGiftLine } from "./receipt-pdf";
@@ -300,12 +302,10 @@ export async function issueAnnualReceipts(dataId: string, year: number, opts: { 
 export async function emailReceipt(dataId: string, r: ReceiptRow, url: string, why: "annual" | "reissue" | "resend"): Promise<boolean> {
   const snap = snapshotOf(r);
   if (!snap.email) return false;
-  const subject = why === "annual" ? `Your ${r.tax_year} giving summary from {{org}}` : why === "reissue" ? "Your corrected donation receipt from {{org}}" : "Your donation receipt from {{org}}";
-  const body =
-    `Dear {{donor_name}},\n\n` +
-    (why === "annual" ? `Thank you for your support in ${r.tax_year}. Your consolidated receipt for {{amount}} is ready.` : why === "reissue" ? "We have issued a corrected receipt for your gift. Please use it in place of the earlier one." : "Here is your donation receipt.") +
-    `\n\nReceipt ${r.number}: {{receipt_url}}\n\nWith thanks,\n{{org}}`;
-  const id = await sendDonorEmail(dataId, snap.email, { subject, body }, { donor_name: snap.name, amount: money(Number(r.amount_minor), r.currency), receipt_url: url }, { kind: `fundraising_receipt_${why}`, receipt_id: r.id });
+  const i18n = await getRecipientI18n(dataId, { contactId: r.contact_id, email: snap.email });
+  const template = why === "annual" ? "donationReceiptAnnual" : why === "reissue" ? "donationReceiptReissue" : "donationReceiptResend";
+  const tpl = donorTemplate(template, i18n.locale, { year: r.tax_year, number: r.number });
+  const id = await sendDonorEmail(dataId, snap.email, tpl, { donor_name: snap.name, amount: donorMoney(i18n, i18n.locale, Number(r.amount_minor), r.currency, money(Number(r.amount_minor), r.currency)), receipt_url: url }, { kind: `fundraising_receipt_${why}`, receipt_id: r.id });
   if (id) await query(`UPDATE fund_receipts SET emailed_at = NOW() WHERE id = $1 AND user_id = $2`, [r.id, dataId]);
   return Boolean(id);
 }

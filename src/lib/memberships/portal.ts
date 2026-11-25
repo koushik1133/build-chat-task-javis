@@ -3,10 +3,11 @@ import { query } from "@/lib/dsql";
 import { createPayLink } from "@/lib/money/invoices";
 import { issueShareToken } from "@/lib/share-tokens";
 import { MembershipError, getPlanRowById } from "./plans";
-import { cancelSubscription, keepSubscription, pauseSubscription, resumeSubscription, setPaymentMethod } from "./subscriptions";
+import { cancelSubscription, keepSubscription, pauseSubscription, resumeSubscription, setPaymentMethod, startMethodSetup } from "./subscriptions";
 import { getSubRow } from "./store";
 import { parseBenefits, type PlanBenefit, type PlanInterval, type SubStatus } from "./pure";
-import { simulatedPaymentsAllowed, activeProviderId } from "@/lib/payments";
+import { canSaveFor, capabilities } from "@/lib/payments/resolve";
+import { finishSetup } from "@/lib/payments/setups";
 
 /** Portal read model + self-service actions. Everything is scoped to (org, contact) from the portal token. */
 
@@ -39,6 +40,10 @@ export interface PortalMembership {
   canResume: boolean;
   /** The simulated provider lets the portal put a test card on file. */
   simulatedPaymentMethod: boolean;
+  /** The customer can save a card on the payment provider's page. */
+  canSaveCard: boolean;
+  /** Why a card cannot be saved, when it cannot (a stable code). */
+  saveCardReason: string | null;
   benefits: PlanBenefit[];
   /** Pay link for an unpaid membership invoice. */
   payUrl: string | null;
@@ -59,7 +64,12 @@ export async function portalMemberships(dataId: string, contactId: string, opts:
       WHERE s.user_id = $1 AND s.contact_id = $2 AND s.status <> 'incomplete' ORDER BY s.created_at DESC LIMIT 20`,
     [dataId, contactId]
   );
-  const sim = activeProviderId() === "simulated" && simulatedPaymentsAllowed();
+  const caps = new Map<string, Awaited<ReturnType<typeof capabilities>>>();
+  const capsFor = async (currency: string) => {
+    const known = caps.get(currency) ?? (await capabilities(dataId, currency));
+    caps.set(currency, known);
+    return known;
+  };
   const out: PortalMembership[] = [];
   for (const r of rows) {
     const invs = await query<{ id: string; number: string; status: string; total_minor: string | number; currency: string; created_at: string | Date }>(
@@ -77,6 +87,8 @@ export async function portalMemberships(dataId: string, contactId: string, opts:
     let payUrl: string | null = null;
     if (unpaid && opts.issueLinks) payUrl = await createPayLink(dataId, unpaid.id).then((l) => l.url).catch(() => null);
     const ended = r.status === "cancelled" || r.status === "expired";
+    const sim = (await capsFor(r.currency)).simulated;
+    const save = sim || ended ? { supported: false, reason: null } : await canSaveFor(dataId, r.currency, contactId);
     out.push({
       id: r.id,
       planName: r.name,
@@ -96,6 +108,8 @@ export async function portalMemberships(dataId: string, contactId: string, opts:
       canCancel: !ended && !r.cancel_at_period_end,
       canResume: r.status === "paused",
       simulatedPaymentMethod: sim && !ended,
+      canSaveCard: save.supported,
+      saveCardReason: save.reason,
       benefits: parseBenefits(r.benefits),
       payUrl,
       invoices,
@@ -106,27 +120,29 @@ export async function portalMemberships(dataId: string, contactId: string, opts:
 
 export const PortalActionSchema = z
   .object({
-    action: z.enum(["cancel", "keep", "pause", "resume", "update_payment_method"]),
+    action: z.enum(["cancel", "keep", "pause", "resume", "update_payment_method", "save_card", "finish_card"]),
     subscription_id: z.string().min(1).max(100),
     /** pause: ISO date the membership resumes; omitted = until the customer resumes. */
     until: z.string().max(40).optional(),
     /** update_payment_method with the simulated provider. */
     simulate: z.enum(["ok", "decline"]).optional(),
+    /** finish_card: the setup the provider sent the customer back with. */
+    setup: z.string().min(1).max(100).optional(),
   })
   .strict();
 export type PortalAction = z.infer<typeof PortalActionSchema>;
 
 /** Run a customer action on one of THEIR subscriptions. A subscription of anyone else is indistinguishable from a missing one. */
-export async function runPortalAction(dataId: string, contactId: string, input: PortalAction): Promise<void> {
+export async function runPortalAction(dataId: string, contactId: string, input: PortalAction, opts: { returnUrl?: string } = {}): Promise<{ url?: string; setup?: "completed" | "pending" | "failed" }> {
   const sub = await getSubRow(dataId, input.subscription_id);
   if (!sub || sub.contact_id !== contactId) throw new MembershipError("not_found", "Membership not found", 404);
   switch (input.action) {
     case "cancel":
       await cancelSubscription(dataId, sub.id, { atPeriodEnd: true, by: "customer", reason: "customer_request" });
-      return;
+      return {};
     case "keep":
       await keepSubscription(dataId, sub.id);
-      return;
+      return {};
     case "pause": {
       const plan = await getPlanRowById(sub.plan_id);
       if (!plan?.allow_pause) throw new MembershipError("pause_not_allowed", "This plan cannot be paused", 403);
@@ -134,13 +150,24 @@ export async function runPortalAction(dataId: string, contactId: string, input: 
       if (until && Number.isNaN(until.getTime())) throw new MembershipError("invalid_date", "Invalid date");
       if (until && until.getTime() > Date.now() + 365 * 86_400_000) throw new MembershipError("invalid_date", "Pause for at most a year");
       await pauseSubscription(dataId, sub.id, { until });
-      return;
+      return {};
     }
     case "resume":
       await resumeSubscription(dataId, sub.id);
-      return;
+      return {};
     case "update_payment_method":
       await setPaymentMethod(dataId, sub.id, { simulate: input.simulate });
-      return;
+      return {};
+    case "save_card": {
+      if (!opts.returnUrl) throw new MembershipError("not_available", "Not available here", 400);
+      const back = new URL(opts.returnUrl);
+      back.searchParams.set("sub", sub.id);
+      return startMethodSetup(dataId, sub.id, back.toString());
+    }
+    case "finish_card": {
+      const res = input.setup ? await finishSetup(dataId, input.setup, { purpose: "membership", targetId: sub.id }) : null;
+      if (!res) throw new MembershipError("not_found", "Not found", 404);
+      return { setup: res.status };
+    }
   }
 }

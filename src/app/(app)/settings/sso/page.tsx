@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { BadgeCheck, Check, Copy, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Globe2 } from "lucide-react";
+import { fetchWithStepUp } from "@/components/security/step-up";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
@@ -24,7 +25,7 @@ const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-n
 const fmtDate = (iso: string | null) => (iso ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso)) : "Never");
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+  const res = await fetchWithStepUp(path, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const fieldErr = data?.detail?.fieldErrors ? Object.entries(data.detail.fieldErrors as Record<string, string[]>).map(([k, v]) => `${k}: ${v.join(", ")}`)[0] : null;

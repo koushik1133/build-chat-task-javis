@@ -3,12 +3,15 @@ import { z } from "zod";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { emailText } from "@/lib/i18n/email";
+import type { I18nBundle } from "@/lib/i18n/public";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { createInvoice } from "@/lib/money/invoices";
 import { appOrigin } from "@/lib/share-tokens";
 import { orgSlugFor } from "@/lib/memberships/plans";
 import { getBookingType, orgTimezone, upsertBookingContact, type BookingTypeRow } from "@/lib/calendar/booking";
 import { loadTypeConfig, releaseAllocations, resourceConflicts, setAllocations, staffConflicts } from "./availability";
-import { REFUND_CREDIT_SQL, consumeCredit, refundCredit } from "./packs";
+import { REFUND_CREDIT_SQL, consumeCredit, consumeCreditForEmail, refundCredit } from "./packs";
 import { WAITLIST_OFFER_MINUTES, planPromotions, type SeatStatus, type SessionStatus, type WaitlistStatus } from "./pure";
 import { RECURRENCE_FREQS, generateOccurrences, validateRule, type RecurrenceRule } from "./recurrence";
 
@@ -81,12 +84,12 @@ export const SESSION_COLS = "id, user_id, booking_type_id, starts_at, ends_at, s
 const SEAT_COLS = "id, user_id, session_id, contact_id, name, email, phone, status, pack_id, source, checked_in_at, fee_invoice_id, created_at, updated_at";
 const WAIT_COLS = "id, user_id, session_id, booking_type_id, window_from, window_to, contact_id, name, email, phone, position, status, offer_expires_at, created_at, updated_at";
 
-const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
-const newToken = () => randomBytes(24).toString("base64url");
+export const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+export const newToken = () => randomBytes(24).toString("base64url");
 
-function fmtWhen(iso: string | Date, timezone: string): string {
+export function fmtWhen(iso: string | Date, timezone: string, i18n?: Pick<I18nBundle, "locale" | "tag">): string {
   try {
-    return new Intl.DateTimeFormat("en-US", { timeZone: timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(iso));
+    return new Intl.DateTimeFormat(i18n && i18n.locale !== "en" ? i18n.tag : "en-US", { timeZone: timezone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(iso));
   } catch {
     return new Date(iso).toISOString();
   }
@@ -131,7 +134,7 @@ async function requireType(dataId: string, id: string): Promise<BookingTypeRow> 
   return t;
 }
 
-async function calendarTimezone(dataId: string, type: BookingTypeRow): Promise<string> {
+export async function calendarTimezone(dataId: string, type: BookingTypeRow): Promise<string> {
   const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1 AND user_id = $2`, [type.calendar_id, dataId]).catch(() => null);
   return cal?.timezone ?? (await orgTimezone(dataId));
 }
@@ -282,6 +285,8 @@ export interface SeatInput {
   source: "manual" | "public" | "agent" | "waitlist";
   /** Staff may seat someone without a credit on a pay-first class. */
   waivePayment?: boolean;
+  /** Public bookings: the address the visitor proved they can read. Without it no credit is looked at or spent. */
+  provenEmail?: string | null;
 }
 
 export interface BookedSeat {
@@ -298,6 +303,23 @@ async function releaseSeatCount(dataId: string, sessionId: string): Promise<void
 async function assertContact(dataId: string, contactId: string): Promise<void> {
   const c = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, contactId]);
   if (!c) throw new ClassError("not_found", "Contact not found", 404);
+}
+
+/**
+ * Whose prepaid credit a booking may spend. Staff (and agents acting with a staff approval) choose the
+ * contact. A public form proves nothing, so it spends nothing unless the address was confirmed. A waitlist
+ * offer proves the address its link went to: email, or the phone when the entry has no email.
+ */
+async function spendableCredit(dataId: string, input: SeatInput, contactId: string | null, bookingTypeId: string): Promise<string | null> {
+  if (input.source === "public") return input.provenEmail ? consumeCreditForEmail(dataId, input.provenEmail, bookingTypeId) : null;
+  if (input.source === "waitlist") {
+    const email = input.email?.trim().toLowerCase();
+    if (email) return consumeCreditForEmail(dataId, email, bookingTypeId);
+    if (!contactId || !input.phone) return null;
+    const own = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2 AND phone = $3`, [dataId, contactId, input.phone]);
+    return own ? consumeCredit(dataId, contactId, bookingTypeId) : null;
+  }
+  return contactId ? consumeCredit(dataId, contactId, bookingTypeId) : null;
 }
 
 /**
@@ -335,7 +357,7 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     const upserted = input.contactId ? null : await upsertBookingContact(dataId, { name, email, phone: input.phone ?? null });
     const contactId = input.contactId ?? upserted?.id ?? null;
     const cfg = await loadTypeConfig(dataId, session.booking_type_id);
-    const packId = contactId ? await consumeCredit(dataId, contactId, session.booking_type_id) : null;
+    const packId = await spendableCredit(dataId, input, contactId, session.booking_type_id);
     if (!packId && cfg.requiresPayment && !input.waivePayment) throw new ClassError("payment_required", "This class needs a session pack. Buy a pack to book.", 402);
 
     const id = randomUUID();
@@ -362,15 +384,24 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
 
     const type = await getBookingType(dataId, session.booking_type_id);
     const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
-    const when = fmtWhen(session.starts_at, timezone);
     if (seat.email) {
-      await enqueueNotification(dataId, {
-        channel: "email",
-        recipient: seat.email,
-        subject: `You're booked: ${type?.name ?? "Class"} on ${when}`,
-        body: `Hi ${seat.name},\n\nYour seat in ${type?.name ?? "the class"} on ${when} is confirmed.${packId ? "\n\nOne session credit was used." : ""}\n\nCan't make it? ${appOrigin()}/book/cancel/${cancelToken}?kind=class\n`,
-        data: { classBookingId: id, sessionId, kind: "class.confirmation" },
-      }).catch((err) => console.error("[classes] notify failed:", err));
+      try {
+        const i18n = await getRecipientI18n(dataId, { email: seat.email });
+        const when = fmtWhen(session.starts_at, timezone, i18n);
+        let creditLine = "";
+        if (packId) creditLine = emailText("email.classBooked.creditUsed", i18n.locale);
+        else if (input.source === "public") {
+          const { creditLinkForSeat } = await import("./confirmations");
+          const url = await creditLinkForSeat(dataId, session, id, { name: seat.name, email: seat.email, phone: seat.phone }).catch(() => null);
+          if (url) creditLine = emailText("email.classBooked.creditOffer", i18n.locale, { url });
+        }
+        const cancelUrl = `${appOrigin()}/book/cancel/${cancelToken}?kind=class`;
+        const subject = emailText("email.classBooked.subject", i18n.locale, { class: type?.name ?? emailText("email.class.name", i18n.locale), when });
+        const body = emailText("email.classBooked.body", i18n.locale, { name: seat.name, class: type?.name ?? emailText("email.class.nameInline", i18n.locale), when, creditLine, url: cancelUrl });
+        await enqueueNotification(dataId, { channel: "email", recipient: seat.email, subject, body, data: { classBookingId: id, sessionId, kind: "class.confirmation" } });
+      } catch (err) {
+        console.error("[classes] notify failed:", err);
+      }
     }
     await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source } });
     return { seat, cancelToken, packId, contactCreated: upserted?.created ?? false };
@@ -551,7 +582,8 @@ export async function promoteWaitlist(dataId: string, sessionId: string, now = n
       if (entry.email) {
         await enqueueNotification(dataId, { channel: "email", recipient: entry.email, subject: `A seat opened up: ${type?.name ?? "Class"} on ${when}`, body: `Hi ${entry.name},\n\n${text}\n\nAfter that the seat goes to the next person on the waitlist.\n`, data: { waitlistEntryId: id, sessionId, kind: "waitlist.offer" } }).catch(() => undefined);
       }
-      if (entry.phone) {
+      // The link can spend a prepaid credit, so a text only goes to a number that is already this contact's own.
+      if (entry.phone && (await phoneIsContacts(dataId, entry))) {
         await enqueueNotification(dataId, { channel: "sms", recipient: entry.phone, body: text, data: { waitlistEntryId: id, sessionId, kind: "waitlist.offer" } }).catch(() => undefined);
       }
       await emitEvent(dataId, { type: "waitlist.offered", entity: "waitlist_entry", entityId: id, data: { sessionId, name: entry.name, expiresAt: expires.toISOString() } });
@@ -559,6 +591,13 @@ export async function promoteWaitlist(dataId: string, sessionId: string, now = n
   }
   if (offered.length > 0 || expired.length > 0) await syncWaitlistCount(dataId, sessionId);
   return { offered, expired };
+}
+
+/** True when the entry's number is the one on its contact (or no email was given, so nothing but the number identifies them). */
+async function phoneIsContacts(dataId: string, entry: WaitlistRow): Promise<boolean> {
+  if (!entry.email) return true;
+  if (!entry.contact_id) return false;
+  return Boolean(await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2 AND phone = $3 AND LOWER(email) = $4`, [dataId, entry.contact_id, entry.phone, entry.email.toLowerCase()]));
 }
 
 export interface OfferView {

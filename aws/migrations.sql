@@ -6394,3 +6394,2199 @@ CREATE INDEX ASYNC IF NOT EXISTS idx_ticket_transfers_ticket ON ticket_transfers
 
 -- (column already added above)
 
+
+-- ==== PHASE 14: sales ====
+-- Sales intake and pipeline: forms, lead scoring, deals, commissions, missed call text back.
+
+CREATE TABLE IF NOT EXISTS forms (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  slug        TEXT NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'draft',   -- draft|published|archived
+  definition  TEXT NOT NULL DEFAULT '{}',      -- JSON {title, intro, submit_label, steps:[{title, fields:[]}]}
+  settings    TEXT NOT NULL DEFAULT '{}',      -- JSON {thanks, redirect_url, notify, actions, tags}
+  created_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_forms_user_slug ON forms (user_id, slug);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_forms_user_created ON forms (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS form_stats (
+  user_id      TEXT NOT NULL,
+  form_id      TEXT NOT NULL,
+  day          TEXT NOT NULL,                  -- YYYY-MM-DD (UTC)
+  views        INTEGER NOT NULL DEFAULT 0,
+  starts       INTEGER NOT NULL DEFAULT 0,
+  submissions  INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (form_id, day)
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_form_stats_user ON form_stats (user_id, form_id);
+
+CREATE TABLE IF NOT EXISTS form_submissions (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  form_id          TEXT NOT NULL,
+  submit_key       TEXT NOT NULL,              -- client idempotency key
+  contact_id       TEXT,
+  contact_created  BOOLEAN NOT NULL DEFAULT FALSE,
+  email            TEXT,
+  answers          TEXT NOT NULL DEFAULT '{}', -- JSON {field key: value}
+  utm              TEXT NOT NULL DEFAULT '{}', -- JSON {param: value}
+  status           TEXT NOT NULL DEFAULT 'new', -- new|reviewed|spam
+  actions_status   TEXT NOT NULL DEFAULT 'pending', -- pending|done|failed
+  actions_claimed_at TIMESTAMPTZ,
+  actions_attempts INTEGER NOT NULL DEFAULT 0,
+  result           TEXT NOT NULL DEFAULT '{}', -- JSON {step: {state, id}}
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_form_submissions_key ON form_submissions (form_id, submit_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_form_submissions_form ON form_submissions (user_id, form_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_form_submissions_contact ON form_submissions (user_id, contact_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_form_submissions_actions ON form_submissions (actions_status, created_at);
+
+-- One contact per address arriving through forms, even when two submissions land together.
+CREATE TABLE IF NOT EXISTS form_contact_keys (
+  user_id     TEXT NOT NULL,
+  key_hash    TEXT NOT NULL,                   -- sha256 of the normalised email or phone
+  contact_id  TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, key_hash)
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_form_contact_keys_contact ON form_contact_keys (user_id, contact_id);
+
+-- Per-org settings, one row per kind: scoring | missed_call.
+CREATE TABLE IF NOT EXISTS sales_settings (
+  user_id     TEXT NOT NULL,
+  kind        TEXT NOT NULL,
+  config      TEXT NOT NULL DEFAULT '{}',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS lead_score_rules (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  label           TEXT NOT NULL,
+  kind            TEXT NOT NULL,               -- fit|activity
+  signal          TEXT NOT NULL,               -- fit: contact field; activity: signal name
+  op              TEXT,                        -- fit only
+  value           TEXT,
+  points          INTEGER NOT NULL DEFAULT 0,
+  half_life_days  INTEGER,                     -- activity: NULL = never decays
+  max_points      INTEGER,                     -- activity: cap (absolute)
+  active          BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_lead_score_rules_user ON lead_score_rules (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS lead_scores (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  contact_id      TEXT NOT NULL,
+  score           INTEGER NOT NULL DEFAULT 0,
+  fit_score       INTEGER NOT NULL DEFAULT 0,
+  activity_score  INTEGER NOT NULL DEFAULT 0,
+  band            TEXT NOT NULL DEFAULT 'cold', -- cold|warm|qualified
+  breakdown       TEXT NOT NULL DEFAULT '[]',
+  qualified_at    TIMESTAMPTZ,
+  owner_user_id   TEXT,
+  assigned_at     TIMESTAMPTZ,
+  computed_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_lead_scores_contact ON lead_scores (user_id, contact_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_lead_scores_user_score ON lead_scores (user_id, score);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_lead_scores_computed ON lead_scores (user_id, computed_at);
+
+-- Round robin memory: who was last given a lead, and when.
+CREATE TABLE IF NOT EXISTS lead_rotation (
+  user_id           TEXT NOT NULL,
+  member_user_id    TEXT NOT NULL,
+  last_assigned_at  TIMESTAMPTZ NOT NULL,
+  assigned_count    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, member_user_id)
+);
+
+CREATE TABLE IF NOT EXISTS sales_pipelines (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  stages       TEXT NOT NULL DEFAULT '[]',     -- JSON [{id, name, probability, kind}]
+  is_default   BOOLEAN NOT NULL DEFAULT FALSE,
+  seed_key     TEXT,                           -- 'default' for the starter pipeline (created once)
+  archived_at  TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_sales_pipelines_seed ON sales_pipelines (user_id, seed_key);
+
+CREATE TABLE IF NOT EXISTS sales_deals (
+  id                    TEXT PRIMARY KEY,
+  user_id               TEXT NOT NULL,
+  pipeline_id           TEXT NOT NULL,
+  stage_id              TEXT NOT NULL,
+  title                 TEXT NOT NULL,
+  contact_id            TEXT,
+  value_minor           BIGINT NOT NULL DEFAULT 0,
+  currency              TEXT NOT NULL DEFAULT 'USD',
+  expected_close        DATE,
+  owner_user_id         TEXT,
+  status                TEXT NOT NULL DEFAULT 'open', -- open|won|lost
+  lost_reason           TEXT,
+  probability_override  INTEGER,
+  source                TEXT NOT NULL DEFAULT 'manual', -- manual|form|agent|api
+  source_id             TEXT,
+  next_step             TEXT,
+  next_step_at          TIMESTAMPTZ,
+  stage_entered_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  closed_at             TIMESTAMPTZ,
+  quote_claim_at        TIMESTAMPTZ,
+  version               INTEGER NOT NULL DEFAULT 1,
+  created_by            TEXT,
+  deleted_at            TIMESTAMPTZ,
+  created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_deals_user_status ON sales_deals (user_id, status, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_deals_pipeline ON sales_deals (user_id, pipeline_id, stage_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_deals_contact ON sales_deals (user_id, contact_id);
+
+CREATE TABLE IF NOT EXISTS sales_deal_history (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  deal_id          TEXT NOT NULL,
+  from_stage       TEXT,
+  to_stage         TEXT NOT NULL,
+  from_status      TEXT,
+  to_status        TEXT NOT NULL,
+  seconds_in_stage BIGINT,
+  actor_id         TEXT,
+  note             TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_deal_history_deal ON sales_deal_history (user_id, deal_id, created_at);
+
+CREATE TABLE IF NOT EXISTS sales_deal_activities (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  deal_id     TEXT NOT NULL,
+  kind        TEXT NOT NULL DEFAULT 'note',    -- note|call|email|meeting|todo
+  title       TEXT NOT NULL,
+  body        TEXT,
+  due_at      TIMESTAMPTZ,
+  done_at     TIMESTAMPTZ,
+  actor_id    TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_deal_activities_deal ON sales_deal_activities (user_id, deal_id, created_at);
+
+-- Quotes and invoices that belong to a deal. A document belongs to one deal at most.
+CREATE TABLE IF NOT EXISTS sales_deal_links (
+  id                TEXT PRIMARY KEY,
+  user_id           TEXT NOT NULL,
+  deal_id           TEXT NOT NULL,
+  kind              TEXT NOT NULL,             -- quote|invoice
+  ref_id            TEXT NOT NULL,
+  credited_user_id  TEXT,                      -- frozen when commission is first earned
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_sales_deal_links_ref ON sales_deal_links (user_id, kind, ref_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_deal_links_deal ON sales_deal_links (user_id, deal_id);
+
+CREATE TABLE IF NOT EXISTS sales_commission_plans (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'percent', -- percent|tiered
+  basis        TEXT NOT NULL DEFAULT 'net',     -- net (before tax)|gross
+  rate_bp      INTEGER NOT NULL DEFAULT 0,
+  tiers        TEXT NOT NULL DEFAULT '[]',      -- JSON [{from_minor, rate_bp}] marginal
+  tier_period  TEXT NOT NULL DEFAULT 'month',   -- month|quarter|year
+  currency     TEXT,                            -- required for tiered plans
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_commission_plans_user ON sales_commission_plans (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS sales_commission_assignments (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  plan_id         TEXT NOT NULL,
+  member_user_id  TEXT NOT NULL,
+  starts_on       DATE NOT NULL,
+  ends_on         DATE,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_sales_commission_assignments ON sales_commission_assignments (plan_id, member_user_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_commission_assignments_user ON sales_commission_assignments (user_id, member_user_id);
+
+-- Earned (positive) and clawed back (negative) bases. amount_minor is set when a statement is approved.
+CREATE TABLE IF NOT EXISTS sales_commission_entries (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  source_key      TEXT NOT NULL,               -- earn:<invoice>:<plan> | claw:<invoice>:<plan>:<n>
+  kind            TEXT NOT NULL,               -- earn|clawback
+  ref_entry_id    TEXT,                        -- clawback: the earn entry
+  plan_id         TEXT NOT NULL,
+  member_user_id  TEXT NOT NULL,
+  invoice_id      TEXT NOT NULL,
+  deal_id         TEXT,
+  base_minor      BIGINT NOT NULL,
+  currency        TEXT NOT NULL,
+  period_key      TEXT NOT NULL,               -- YYYY-MM
+  amount_minor    BIGINT,
+  statement_id    TEXT,
+  earned_at       TIMESTAMPTZ NOT NULL,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_sales_commission_entries_source ON sales_commission_entries (user_id, source_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_commission_entries_member ON sales_commission_entries (user_id, member_user_id, period_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_commission_entries_statement ON sales_commission_entries (statement_id);
+
+CREATE TABLE IF NOT EXISTS sales_commission_statements (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  member_user_id  TEXT NOT NULL,
+  period_key      TEXT NOT NULL,
+  currency        TEXT NOT NULL,
+  total_minor     BIGINT NOT NULL,
+  entry_count     INTEGER NOT NULL DEFAULT 0,
+  status          TEXT NOT NULL DEFAULT 'approved', -- approved|paid
+  approved_by     TEXT,
+  approved_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  paid_by         TEXT,
+  paid_at         TIMESTAMPTZ,
+  payment_ref     TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_sales_commission_statements ON sales_commission_statements (user_id, member_user_id, period_key, currency);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_sales_commission_statements_user ON sales_commission_statements (user_id, updated_at);
+
+-- Inbound calls we answered, so the status callback knows whether the caller got help.
+CREATE TABLE IF NOT EXISTS missed_calls (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  call_sid       TEXT NOT NULL,
+  from_number    TEXT NOT NULL,
+  to_number      TEXT,
+  helped         BOOLEAN NOT NULL DEFAULT FALSE,
+  call_status    TEXT,
+  outcome        TEXT,                         -- NULL while ringing; helped|texted|simulated|failed|skipped:<why>
+  message        TEXT,
+  conversation_id TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_missed_calls_sid ON missed_calls (call_sid);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_missed_calls_user ON missed_calls (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS missed_call_windows (
+  user_id       TEXT NOT NULL,
+  phone         TEXT NOT NULL,
+  last_text_at  TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (user_id, phone)
+);
+
+
+-- ==== PHASE 14: reputation ====
+-- Reputation and flexible payments (deposits, payment plans, cards on file).
+
+CREATE TABLE IF NOT EXISTS reputation_settings (
+  user_id TEXT PRIMARY KEY,
+  low_rating_threshold INTEGER NOT NULL,
+  alerts_enabled BOOLEAN NOT NULL,
+  public_review_url TEXT,
+  wall_enabled BOOLEAN NOT NULL,
+  reply_tone TEXT,
+  reply_signature TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS review_sources (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  status TEXT NOT NULL,
+  account_ref TEXT,
+  location_ref TEXT,
+  auth TEXT,
+  public_url TEXT,
+  sync_cursor TEXT,
+  next_sync_at TIMESTAMPTZ,
+  last_sync_at TIMESTAMPTZ,
+  last_error TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_review_sources_user ON review_sources (user_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_review_sources_due ON review_sources (status, next_sync_at);
+
+CREATE TABLE IF NOT EXISTS reputation_reviews (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  external_key TEXT NOT NULL,
+  external_id TEXT,
+  author_name TEXT NOT NULL,
+  rating INTEGER NOT NULL,
+  body TEXT,
+  reviewed_at TIMESTAMPTZ NOT NULL,
+  contact_id TEXT,
+  state TEXT NOT NULL,
+  reply_status TEXT NOT NULL,
+  reply_draft TEXT,
+  reply_text TEXT,
+  reply_by_ai BOOLEAN,
+  reply_approved_by TEXT,
+  reply_posted_at TIMESTAMPTZ,
+  reply_claimed_at TIMESTAMPTZ,
+  reply_error TEXT,
+  alert_state TEXT,
+  ticket_id TEXT,
+  show_on_wall BOOLEAN NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_reputation_reviews_key ON reputation_reviews (user_id, external_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_reputation_reviews_user ON reputation_reviews (user_id, reviewed_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_reputation_reviews_source ON reputation_reviews (source_id, reviewed_at);
+
+CREATE TABLE IF NOT EXISTS review_campaigns (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  trigger_event TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  delay_hours INTEGER NOT NULL,
+  frequency_cap_days INTEGER NOT NULL,
+  public_url TEXT,
+  active BOOLEAN NOT NULL,
+  activated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_review_campaigns_user ON review_campaigns (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS review_requests (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  campaign_id TEXT NOT NULL,
+  contact_id TEXT,
+  entity_kind TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  status TEXT NOT NULL,
+  skip_reason TEXT,
+  send_after TIMESTAMPTZ NOT NULL,
+  sent_at TIMESTAMPTZ,
+  opened_at TIMESTAMPTZ,
+  clicked_at TIMESTAMPTZ,
+  feedback_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_review_requests_entity ON review_requests (user_id, campaign_id, entity_kind, entity_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_review_requests_due ON review_requests (status, send_after);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_review_requests_user ON review_requests (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS review_request_caps (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  last_sent_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_review_request_caps ON review_request_caps (user_id, contact_id);
+
+CREATE TABLE IF NOT EXISTS review_feedback (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  contact_id TEXT,
+  message TEXT NOT NULL,
+  ticket_id TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_review_feedback_request ON review_feedback (request_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_review_feedback_user ON review_feedback (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_rules (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  deposit_mode TEXT NOT NULL,
+  percent_bp INTEGER,
+  amount_minor BIGINT,
+  refundable BOOLEAN NOT NULL,
+  cutoff_hours INTEGER NOT NULL,
+  hold_minutes INTEGER NOT NULL,
+  card_on_file BOOLEAN NOT NULL,
+  max_charge_minor BIGINT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_rules_target ON payment_rules (user_id, target_kind, target_id);
+
+CREATE TABLE IF NOT EXISTS deposits (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  contact_id TEXT,
+  dedupe_key TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_id TEXT,
+  invoice_id TEXT,
+  label TEXT NOT NULL,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  status TEXT NOT NULL,
+  applied_minor BIGINT NOT NULL,
+  refunded_minor BIGINT NOT NULL,
+  forfeited_minor BIGINT NOT NULL,
+  refundable BOOLEAN NOT NULL,
+  cutoff_hours INTEGER NOT NULL,
+  expires_at TIMESTAMPTZ,
+  provider TEXT,
+  provider_ref TEXT,
+  paid_at TIMESTAMPTZ,
+  op_minor BIGINT,
+  op_ref TEXT,
+  op_invoice_id TEXT,
+  op_at TIMESTAMPTZ,
+  created_by TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_deposits_dedupe ON deposits (user_id, dedupe_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_deposits_user ON deposits (user_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_deposits_source ON deposits (user_id, source_kind, source_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_deposits_invoice ON deposits (user_id, invoice_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_deposits_status ON deposits (status, expires_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_deposits_provider_ref ON deposits (provider, provider_ref);
+
+CREATE TABLE IF NOT EXISTS deposit_movements (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  deposit_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref_key TEXT NOT NULL,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  provider TEXT,
+  provider_ref TEXT,
+  invoice_id TEXT,
+  note TEXT,
+  actor TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_deposit_movements_ref ON deposit_movements (deposit_id, ref_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_deposit_movements_user ON deposit_movements (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS saved_payment_methods (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  booking_id TEXT,
+  status TEXT NOT NULL,
+  provider TEXT,
+  payment_ref TEXT,
+  label TEXT,
+  purpose_text TEXT,
+  currency TEXT NOT NULL,
+  max_charge_minor BIGINT NOT NULL,
+  charged_minor BIGINT NOT NULL,
+  consent_text TEXT,
+  consent_at TIMESTAMPTZ,
+  consent_ip TEXT,
+  consent_ua TEXT,
+  created_by TEXT,
+  removed_at TIMESTAMPTZ,
+  removed_by TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_saved_payment_methods_contact ON saved_payment_methods (user_id, contact_id, status);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_saved_payment_methods_booking ON saved_payment_methods (user_id, booking_id);
+
+CREATE TABLE IF NOT EXISTS card_charges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  method_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  booking_id TEXT,
+  invoice_id TEXT,
+  kind TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  provider_ref TEXT,
+  error TEXT,
+  created_by TEXT,
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_card_charges_dedupe ON card_charges (user_id, dedupe_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_card_charges_user ON card_charges (user_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_card_charges_status ON card_charges (status, claimed_at);
+
+CREATE TABLE IF NOT EXISTS payment_plans (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  contact_id TEXT,
+  open_key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  total_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  base_paid_minor BIGINT NOT NULL,
+  instalment_count INTEGER NOT NULL,
+  interval_unit TEXT NOT NULL,
+  method_id TEXT,
+  autopay BOOLEAN NOT NULL,
+  consent_text TEXT,
+  consent_at TIMESTAMPTZ,
+  consent_ip TEXT,
+  consent_ua TEXT,
+  next_action_at TIMESTAMPTZ,
+  lock_until TIMESTAMPTZ,
+  lock_ref TEXT,
+  payoff_attempt INTEGER NOT NULL,
+  created_by TEXT,
+  completed_at TIMESTAMPTZ,
+  cancelled_at TIMESTAMPTZ,
+  cancel_reason TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_plans_open ON payment_plans (user_id, open_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_plans_user ON payment_plans (user_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_plans_invoice ON payment_plans (invoice_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_plans_due ON payment_plans (status, next_action_at);
+
+CREATE TABLE IF NOT EXISTS payment_plan_instalments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  due_at TIMESTAMPTZ NOT NULL,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  status TEXT NOT NULL,
+  attempts INTEGER NOT NULL,
+  charge_minor BIGINT,
+  provider_ref TEXT,
+  error TEXT,
+  paid_at TIMESTAMPTZ,
+  reminded_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_plan_instalments_seq ON payment_plan_instalments (plan_id, seq);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_plan_instalments_user ON payment_plan_instalments (user_id, due_at);
+
+
+-- ==== PHASE 14: restaurant ====
+-- Phase 14: hospitality (restaurants, cafes and bars). Aurora DSQL compatible: TEXT ids, JSON as TEXT,
+-- money in minor units, no foreign keys, triggers, sequences or partial indexes, one statement per block.
+
+CREATE TABLE IF NOT EXISTS rest_settings (
+  user_id     TEXT PRIMARY KEY,
+  data        TEXT NOT NULL DEFAULT '{}',
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS rest_areas (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  sort        INTEGER NOT NULL DEFAULT 0,
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_areas_user ON rest_areas (user_id, sort);
+
+-- status: free | seated | ordered | bill | cleaning (reserved is derived from upcoming reservations)
+CREATE TABLE IF NOT EXISTS rest_tables (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  area_id     TEXT,
+  name        TEXT NOT NULL,
+  seats       INTEGER NOT NULL DEFAULT 2,
+  min_party   INTEGER NOT NULL DEFAULT 1,
+  online      BOOLEAN NOT NULL DEFAULT TRUE,
+  sort        INTEGER NOT NULL DEFAULT 0,
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  status      TEXT NOT NULL DEFAULT 'free',
+  tab_id      TEXT,
+  status_at   TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tables_user ON rest_tables (user_id, sort);
+
+-- Tables that may be pushed together, as one bookable unit.
+CREATE TABLE IF NOT EXISTS rest_combos (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  table_ids   TEXT NOT NULL DEFAULT '[]',
+  seats       INTEGER NOT NULL DEFAULT 4,
+  min_party   INTEGER NOT NULL DEFAULT 1,
+  online      BOOLEAN NOT NULL DEFAULT TRUE,
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_combos_user ON rest_combos (user_id);
+
+CREATE TABLE IF NOT EXISTS rest_stations (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  sort        INTEGER NOT NULL DEFAULT 0,
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_stations_user ON rest_stations (user_id, sort);
+
+CREATE TABLE IF NOT EXISTS rest_menus (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  days        TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+  start_min   INTEGER NOT NULL DEFAULT 0,
+  end_min     INTEGER NOT NULL DEFAULT 1440,
+  qr          BOOLEAN NOT NULL DEFAULT TRUE,
+  sort        INTEGER NOT NULL DEFAULT 0,
+  active      BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_menus_user ON rest_menus (user_id, sort);
+
+CREATE TABLE IF NOT EXISTS rest_sections (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  menu_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  sort        INTEGER NOT NULL DEFAULT 0,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_sections_menu ON rest_sections (user_id, menu_id, sort);
+
+-- price_minor NULL = the product's own price.
+CREATE TABLE IF NOT EXISTS rest_items (
+  id                 TEXT PRIMARY KEY,
+  user_id            TEXT NOT NULL,
+  section_id         TEXT NOT NULL,
+  product_id         TEXT NOT NULL,
+  name               TEXT NOT NULL,
+  description        TEXT,
+  price_minor        BIGINT,
+  happy_price_minor  BIGINT,
+  station_id         TEXT,
+  course             INTEGER NOT NULL DEFAULT 1,
+  allergens          TEXT NOT NULL DEFAULT '[]',
+  dietary            TEXT NOT NULL DEFAULT '[]',
+  group_ids          TEXT NOT NULL DEFAULT '[]',
+  sold_out           BOOLEAN NOT NULL DEFAULT FALSE,
+  sort               INTEGER NOT NULL DEFAULT 0,
+  active             BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_items_section ON rest_items (user_id, section_id, sort);
+
+-- options JSON: [{id,name,price_minor,product_id,sold_out}]
+CREATE TABLE IF NOT EXISTS rest_modifier_groups (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  required    BOOLEAN NOT NULL DEFAULT FALSE,
+  min_choices INTEGER NOT NULL DEFAULT 0,
+  max_choices INTEGER NOT NULL DEFAULT 1,
+  options     TEXT NOT NULL DEFAULT '[]',
+  sort        INTEGER NOT NULL DEFAULT 0,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_modifier_groups_user ON rest_modifier_groups (user_id, sort);
+
+-- An item's happy_price_minor wins; otherwise percent_off applies to the listed sections.
+CREATE TABLE IF NOT EXISTS rest_happy_hours (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  days         TEXT NOT NULL DEFAULT '[0,1,2,3,4,5,6]',
+  start_min    INTEGER NOT NULL DEFAULT 0,
+  end_min      INTEGER NOT NULL DEFAULT 0,
+  percent_off  INTEGER NOT NULL DEFAULT 0,
+  section_ids  TEXT NOT NULL DEFAULT '[]',
+  active       BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_happy_hours_user ON rest_happy_hours (user_id);
+
+-- status: pending_deposit | booked | confirmed | seated | completed | cancelled | no_show | expired
+-- deposit_status: none | due | paid | refunding | refunded | forfeited | applied
+CREATE TABLE IF NOT EXISTS rest_reservations (
+  id                  TEXT PRIMARY KEY,
+  user_id             TEXT NOT NULL,
+  status              TEXT NOT NULL DEFAULT 'booked',
+  source              TEXT NOT NULL DEFAULT 'staff',
+  name                TEXT NOT NULL,
+  email               TEXT,
+  phone               TEXT,
+  contact_id          TEXT,
+  party               INTEGER NOT NULL,
+  starts_at           TIMESTAMPTZ NOT NULL,
+  ends_at             TIMESTAMPTZ NOT NULL,
+  table_ids           TEXT NOT NULL DEFAULT '[]',
+  note                TEXT,
+  staff_note          TEXT,
+  client_uuid         TEXT NOT NULL,
+  pacing_key          TEXT,
+  tab_id              TEXT,
+  deposit_status      TEXT NOT NULL DEFAULT 'none',
+  deposit_minor       BIGINT NOT NULL DEFAULT 0,
+  currency            TEXT,
+  deposit_invoice_id  TEXT,
+  deposit_card_id     TEXT,
+  hold_expires_at     TIMESTAMPTZ,
+  reminder_sent_at    TIMESTAMPTZ,
+  confirmed_at        TIMESTAMPTZ,
+  seated_at           TIMESTAMPTZ,
+  cancelled_at        TIMESTAMPTZ,
+  cancel_reason       TEXT,
+  created_by          TEXT,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_reservations_client ON rest_reservations (user_id, client_uuid);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_reservations_start ON rest_reservations (user_id, starts_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_reservations_created ON rest_reservations (user_id, created_at, id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_reservations_status ON rest_reservations (status, starts_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_reservations_invoice ON rest_reservations (user_id, deposit_invoice_id);
+
+-- One row per table per 15 minutes held. The unique index is what makes double seating impossible.
+CREATE TABLE IF NOT EXISTS rest_table_claims (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  table_id    TEXT NOT NULL,
+  bucket      BIGINT NOT NULL,
+  owner_kind  TEXT NOT NULL,
+  owner_id    TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_table_claims ON rest_table_claims (user_id, table_id, bucket);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_table_claims_owner ON rest_table_claims (user_id, owner_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_table_claims_bucket ON rest_table_claims (bucket);
+
+-- Covers already booked to arrive in a 15 minute slot (kitchen pacing).
+CREATE TABLE IF NOT EXISTS rest_pacing (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  slot_key    TEXT NOT NULL,
+  covers      INTEGER NOT NULL DEFAULT 0,
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_pacing ON rest_pacing (user_id, slot_key);
+
+-- status: waiting | ready | seated | left
+CREATE TABLE IF NOT EXISTS rest_waitlist (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  name           TEXT NOT NULL,
+  phone          TEXT,
+  party          INTEGER NOT NULL,
+  quoted_min     INTEGER NOT NULL DEFAULT 0,
+  note           TEXT,
+  status         TEXT NOT NULL DEFAULT 'waiting',
+  notified_at    TIMESTAMPTZ,
+  seated_at      TIMESTAMPTZ,
+  tab_id         TEXT,
+  created_by     TEXT,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_waitlist_user ON rest_waitlist (user_id, status, created_at);
+
+-- kind: dine_in | takeaway | delivery; status: open | closed | merged | void
+CREATE TABLE IF NOT EXISTS rest_tabs (
+  id                  TEXT PRIMARY KEY,
+  user_id             TEXT NOT NULL,
+  number              TEXT NOT NULL,
+  kind                TEXT NOT NULL DEFAULT 'dine_in',
+  status              TEXT NOT NULL DEFAULT 'open',
+  version             INTEGER NOT NULL DEFAULT 1,
+  table_ids           TEXT NOT NULL DEFAULT '[]',
+  covers              INTEGER NOT NULL DEFAULT 1,
+  register_id         TEXT,
+  currency            TEXT NOT NULL,
+  contact_id          TEXT,
+  reservation_id      TEXT,
+  customer_name       TEXT,
+  customer_phone      TEXT,
+  customer_address    TEXT,
+  promised_at         TIMESTAMPTZ,
+  delivery_fee_minor  BIGINT NOT NULL DEFAULT 0,
+  fulfil_status       TEXT,
+  note                TEXT,
+  merged_into         TEXT,
+  client_uuid         TEXT NOT NULL,
+  opened_by           TEXT,
+  opened_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  bill_at             TIMESTAMPTZ,
+  closed_at           TIMESTAMPTZ,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_tabs_client ON rest_tabs (user_id, client_uuid);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tabs_status ON rest_tabs (user_id, status, opened_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tabs_created ON rest_tabs (user_id, created_at, id);
+
+-- status: held | fired | ready | served | void
+CREATE TABLE IF NOT EXISTS rest_tab_items (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  tab_id        TEXT NOT NULL,
+  item_id       TEXT,
+  product_id    TEXT,
+  name          TEXT NOT NULL,
+  qty           INTEGER NOT NULL,
+  list_minor    BIGINT NOT NULL DEFAULT 0,
+  unit_minor    BIGINT NOT NULL DEFAULT 0,
+  modifiers     TEXT NOT NULL DEFAULT '[]',
+  seat          INTEGER,
+  course        INTEGER NOT NULL DEFAULT 1,
+  station_id    TEXT,
+  status        TEXT NOT NULL DEFAULT 'held',
+  ticket_id     TEXT,
+  bill_id       TEXT,
+  note          TEXT,
+  source        TEXT NOT NULL DEFAULT 'staff',
+  client_key    TEXT,
+  void_reason   TEXT,
+  voided_by     TEXT,
+  voided_at     TIMESTAMPTZ,
+  fired_at      TIMESTAMPTZ,
+  ready_at      TIMESTAMPTZ,
+  created_by    TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_tab_items_client ON rest_tab_items (user_id, client_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tab_items_tab ON rest_tab_items (user_id, tab_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tab_items_ticket ON rest_tab_items (user_id, ticket_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tab_items_bill ON rest_tab_items (user_id, bill_id);
+
+-- A bill is paid by exactly one POS sale: the bill id is the sale's client_uuid. status: open | paying | paid | void
+CREATE TABLE IF NOT EXISTS rest_bills (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  tab_id       TEXT NOT NULL,
+  label        TEXT NOT NULL,
+  seat         INTEGER,
+  parts        INTEGER NOT NULL DEFAULT 1,
+  status       TEXT NOT NULL DEFAULT 'open',
+  sale_id      TEXT,
+  total_minor  BIGINT NOT NULL DEFAULT 0,
+  tip_minor    BIGINT NOT NULL DEFAULT 0,
+  currency     TEXT NOT NULL,
+  paying_at    TIMESTAMPTZ,
+  paid_at      TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_bills_tab ON rest_bills (user_id, tab_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_bills_paid ON rest_bills (user_id, paid_at);
+
+-- Orders guests place from the table QR code. lines JSON keeps the server price at the time. status: pending | accepting | accepted | rejected
+CREATE TABLE IF NOT EXISTS rest_guest_orders (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  table_id     TEXT NOT NULL,
+  tab_id       TEXT,
+  status       TEXT NOT NULL DEFAULT 'pending',
+  guest_name   TEXT,
+  note         TEXT,
+  lines        TEXT NOT NULL DEFAULT '[]',
+  total_minor  BIGINT NOT NULL DEFAULT 0,
+  currency     TEXT NOT NULL,
+  client_uuid  TEXT NOT NULL,
+  decided_by   TEXT,
+  decided_at   TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_guest_orders_client ON rest_guest_orders (user_id, client_uuid);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_guest_orders_status ON rest_guest_orders (user_id, status, created_at);
+
+-- status: open | done
+CREATE TABLE IF NOT EXISTS rest_tickets (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  tab_id      TEXT NOT NULL,
+  station_id  TEXT,
+  course      INTEGER NOT NULL DEFAULT 1,
+  status      TEXT NOT NULL DEFAULT 'open',
+  recalls     INTEGER NOT NULL DEFAULT 0,
+  fired_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  bumped_at   TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tickets_status ON rest_tickets (user_id, status, fired_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_tickets_tab ON rest_tickets (user_id, tab_id);
+
+-- Kitchen screens. The link token lives hashed in share_tokens (kind kitchen); pin_hash is scrypt.
+CREATE TABLE IF NOT EXISTS rest_kitchen_links (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  name         TEXT NOT NULL,
+  station_ids  TEXT NOT NULL DEFAULT '[]',
+  pin_hash     TEXT,
+  pin_failed   INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  revoked_at   TIMESTAMPTZ,
+  created_by   TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_kitchen_links_user ON rest_kitchen_links (user_id);
+
+
+-- ==== PHASE 14: property ====
+-- Property, rentals and stays (Phase 14). Aurora DSQL compatible: no foreign keys, TEXT ids, JSON as TEXT, money in minor units.
+
+CREATE TABLE IF NOT EXISTS prop_properties (
+  id                      TEXT PRIMARY KEY,
+  user_id                 TEXT NOT NULL,
+  name                    TEXT NOT NULL,
+  kind                    TEXT NOT NULL DEFAULT 'residential',
+  address                 TEXT,
+  description             TEXT,
+  amenities               TEXT,
+  currency                TEXT NOT NULL DEFAULT 'USD',
+  timezone                TEXT NOT NULL DEFAULT 'UTC',
+  mgmt_fee_bp             INTEGER NOT NULL DEFAULT 0,
+  maintenance_limit_minor BIGINT NOT NULL DEFAULT 0,
+  status                  TEXT NOT NULL DEFAULT 'active',
+  owners_version          INTEGER NOT NULL DEFAULT 0,
+  created_by              TEXT,
+  created_at              TIMESTAMPTZ DEFAULT NOW(),
+  updated_at              TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_properties_user ON prop_properties (user_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS prop_units (
+  id                   TEXT PRIMARY KEY,
+  user_id              TEXT NOT NULL,
+  property_id          TEXT NOT NULL,
+  name                 TEXT NOT NULL,
+  slug                 TEXT NOT NULL,
+  kind                 TEXT NOT NULL DEFAULT 'apartment',
+  bedrooms             INTEGER NOT NULL DEFAULT 0,
+  bathrooms            INTEGER NOT NULL DEFAULT 0,
+  size_sqm             INTEGER,
+  max_guests           INTEGER NOT NULL DEFAULT 2,
+  amenities            TEXT,
+  description          TEXT,
+  currency             TEXT NOT NULL DEFAULT 'USD',
+  rent_minor           BIGINT NOT NULL DEFAULT 0,
+  deposit_minor        BIGINT NOT NULL DEFAULT 0,
+  listed               BOOLEAN NOT NULL DEFAULT FALSE,
+  available_from       DATE,
+  stays_enabled        BOOLEAN NOT NULL DEFAULT FALSE,
+  nightly_minor        BIGINT NOT NULL DEFAULT 0,
+  weekend_minor        BIGINT NOT NULL DEFAULT 0,
+  cleaning_minor       BIGINT NOT NULL DEFAULT 0,
+  stay_tax_bp          INTEGER NOT NULL DEFAULT 0,
+  guest_levy_minor     BIGINT NOT NULL DEFAULT 0,
+  min_nights           INTEGER NOT NULL DEFAULT 1,
+  max_nights           INTEGER NOT NULL DEFAULT 30,
+  length_rules         TEXT,
+  cancellation_policy  TEXT NOT NULL DEFAULT 'moderate',
+  checkin_time         TEXT NOT NULL DEFAULT '15:00',
+  checkout_time        TEXT NOT NULL DEFAULT '11:00',
+  checkin_instructions TEXT,
+  ics_token_hash       TEXT,
+  occupancy_version    INTEGER NOT NULL DEFAULT 0,
+  status               TEXT NOT NULL DEFAULT 'active',
+  created_at           TIMESTAMPTZ DEFAULT NOW(),
+  updated_at           TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_units_slug ON prop_units (user_id, slug);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_units_property ON prop_units (user_id, property_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_units_ics ON prop_units (ics_token_hash);
+
+CREATE TABLE IF NOT EXISTS prop_owners (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  contact_id  TEXT,
+  name        TEXT NOT NULL,
+  email       TEXT,
+  phone       TEXT,
+  notes       TEXT,
+  archived_at TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_owners_user ON prop_owners (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS prop_ownerships (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  property_id TEXT NOT NULL,
+  owner_id    TEXT NOT NULL,
+  share_bp    INTEGER NOT NULL,
+  created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_ownerships ON prop_ownerships (user_id, property_id, owner_id);
+
+CREATE TABLE IF NOT EXISTS prop_applications (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  unit_id         TEXT NOT NULL,
+  kind            TEXT NOT NULL DEFAULT 'enquiry',
+  status          TEXT NOT NULL DEFAULT 'new',
+  contact_id      TEXT,
+  full_name       TEXT NOT NULL,
+  email           TEXT NOT NULL,
+  phone           TEXT,
+  message         TEXT,
+  move_in_date    DATE,
+  household_size  INTEGER,
+  employment      TEXT,
+  income_minor    BIGINT,
+  consent_text    TEXT,
+  consent_at      TIMESTAMPTZ,
+  decided_by      TEXT,
+  decided_at      TIMESTAMPTZ,
+  decision_reason TEXT,
+  lease_id        TEXT,
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_applications_user ON prop_applications (user_id, status, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_applications_unit ON prop_applications (user_id, unit_id);
+
+CREATE TABLE IF NOT EXISTS prop_leases (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  number           TEXT NOT NULL,
+  property_id      TEXT NOT NULL,
+  unit_id          TEXT NOT NULL,
+  contact_id       TEXT NOT NULL,
+  application_id   TEXT,
+  status           TEXT NOT NULL DEFAULT 'draft',
+  start_date       DATE NOT NULL,
+  end_date         DATE,
+  frequency        TEXT NOT NULL DEFAULT 'monthly',
+  rent_day         INTEGER NOT NULL DEFAULT 1,
+  rent_minor       BIGINT NOT NULL,
+  deposit_minor    BIGINT NOT NULL DEFAULT 0,
+  currency         TEXT NOT NULL,
+  late_fee_kind    TEXT NOT NULL DEFAULT 'none',
+  late_fee_minor   BIGINT NOT NULL DEFAULT 0,
+  late_fee_bp      INTEGER NOT NULL DEFAULT 0,
+  late_grace_days  INTEGER NOT NULL DEFAULT 5,
+  notice_days      INTEGER NOT NULL DEFAULT 30,
+  notice_by        TEXT,
+  notice_given_on  DATE,
+  auto_send        BOOLEAN NOT NULL DEFAULT TRUE,
+  contract_id      TEXT,
+  renewed_from_id  TEXT,
+  renewal_reminded_at TIMESTAMPTZ,
+  billed_through   DATE,
+  notes            TEXT,
+  activated_at     TIMESTAMPTZ,
+  ended_at         TIMESTAMPTZ,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_leases_user ON prop_leases (user_id, status, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_leases_unit ON prop_leases (user_id, unit_id, status);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_leases_contact ON prop_leases (user_id, contact_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_leases_status ON prop_leases (status, end_date);
+
+CREATE TABLE IF NOT EXISTS prop_inspections (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  unit_id          TEXT NOT NULL,
+  lease_id         TEXT,
+  kind             TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'draft',
+  scheduled_on     DATE,
+  items            TEXT,
+  notes            TEXT,
+  staff_signature  TEXT,
+  tenant_signature TEXT,
+  completed_at     TIMESTAMPTZ,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_inspections_unit ON prop_inspections (user_id, unit_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_inspections_lease ON prop_inspections (user_id, lease_id);
+
+CREATE TABLE IF NOT EXISTS prop_charges (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  lease_id         TEXT NOT NULL,
+  property_id      TEXT NOT NULL,
+  unit_id          TEXT NOT NULL,
+  contact_id       TEXT NOT NULL,
+  kind             TEXT NOT NULL,
+  period_key       TEXT NOT NULL,
+  period_start     DATE,
+  period_end       DATE,
+  due_date         DATE NOT NULL,
+  description      TEXT,
+  amount_minor     BIGINT NOT NULL,
+  currency         TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'scheduled',
+  invoice_id       TEXT,
+  source_charge_id TEXT,
+  late_fee_checked_at TIMESTAMPTZ,
+  created_at       TIMESTAMPTZ DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_charges_period ON prop_charges (user_id, lease_id, kind, period_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_charges_due ON prop_charges (user_id, status, due_date);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_charges_invoice ON prop_charges (invoice_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_charges_sweep ON prop_charges (status, due_date);
+
+CREATE TABLE IF NOT EXISTS prop_deposits (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  ref_kind       TEXT NOT NULL,
+  ref_id         TEXT NOT NULL,
+  contact_id     TEXT,
+  currency       TEXT NOT NULL,
+  required_minor BIGINT NOT NULL,
+  received_minor BIGINT NOT NULL DEFAULT 0,
+  released_minor BIGINT NOT NULL DEFAULT 0,
+  invoice_id     TEXT,
+  created_at     TIMESTAMPTZ DEFAULT NOW(),
+  updated_at     TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_deposits_ref ON prop_deposits (user_id, ref_kind, ref_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_deposits_invoice ON prop_deposits (invoice_id);
+
+CREATE TABLE IF NOT EXISTS prop_deposit_entries (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  deposit_id   TEXT NOT NULL,
+  kind         TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'pending',
+  amount_minor BIGINT NOT NULL,
+  currency     TEXT NOT NULL,
+  method       TEXT NOT NULL,
+  reference    TEXT,
+  invoice_id   TEXT,
+  note         TEXT,
+  created_by   TEXT,
+  created_at   TIMESTAMPTZ DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_deposit_entries ON prop_deposit_entries (user_id, deposit_id, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_deposit_entries_updated ON prop_deposit_entries (user_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS prop_owner_statements (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  owner_id        TEXT NOT NULL,
+  property_id     TEXT NOT NULL,
+  period_key      TEXT NOT NULL,
+  currency        TEXT NOT NULL,
+  share_bp        INTEGER NOT NULL,
+  collected_minor BIGINT NOT NULL DEFAULT 0,
+  fee_minor       BIGINT NOT NULL DEFAULT 0,
+  costs_minor     BIGINT NOT NULL DEFAULT 0,
+  net_minor       BIGINT NOT NULL DEFAULT 0,
+  opening_minor   BIGINT NOT NULL DEFAULT 0,
+  payable_minor   BIGINT NOT NULL DEFAULT 0,
+  lines           TEXT,
+  status          TEXT NOT NULL DEFAULT 'final',
+  created_by      TEXT,
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_owner_statements ON prop_owner_statements (user_id, owner_id, property_id, period_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_owner_statements_user ON prop_owner_statements (user_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS prop_payouts (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  statement_id TEXT NOT NULL,
+  owner_id     TEXT NOT NULL,
+  amount_minor BIGINT NOT NULL,
+  currency     TEXT NOT NULL,
+  method       TEXT NOT NULL,
+  reference    TEXT,
+  paid_on      DATE NOT NULL,
+  created_by   TEXT,
+  created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_payouts_statement ON prop_payouts (statement_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_payouts_user ON prop_payouts (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS prop_maintenance (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  property_id     TEXT NOT NULL,
+  unit_id         TEXT,
+  lease_id        TEXT,
+  contact_id      TEXT,
+  title           TEXT NOT NULL,
+  description     TEXT,
+  category        TEXT NOT NULL DEFAULT 'general',
+  priority        TEXT NOT NULL DEFAULT 'normal',
+  status          TEXT NOT NULL DEFAULT 'new',
+  source          TEXT NOT NULL DEFAULT 'staff',
+  ticket_id       TEXT,
+  job_id          TEXT,
+  supplier_id     TEXT,
+  staff_id        TEXT,
+  estimate_minor  BIGINT NOT NULL DEFAULT 0,
+  approved_minor  BIGINT NOT NULL DEFAULT 0,
+  approval_status TEXT NOT NULL DEFAULT 'not_required',
+  approval_by     TEXT,
+  approval_at     TIMESTAMPTZ,
+  cost_minor      BIGINT NOT NULL DEFAULT 0,
+  currency        TEXT NOT NULL,
+  bill_to         TEXT NOT NULL DEFAULT 'owner',
+  expense_id      TEXT,
+  charge_id       TEXT,
+  completed_at    TIMESTAMPTZ,
+  created_by      TEXT,
+  created_at      TIMESTAMPTZ DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_maintenance_user ON prop_maintenance (user_id, status, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_maintenance_property ON prop_maintenance (user_id, property_id, completed_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_maintenance_contact ON prop_maintenance (user_id, contact_id);
+
+CREATE TABLE IF NOT EXISTS prop_rate_rules (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  unit_id       TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  starts_on     DATE NOT NULL,
+  ends_on       DATE NOT NULL,
+  nightly_minor BIGINT NOT NULL,
+  weekend_minor BIGINT,
+  min_nights    INTEGER,
+  created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_rate_rules_unit ON prop_rate_rules (user_id, unit_id, starts_on);
+
+CREATE TABLE IF NOT EXISTS prop_stays (
+  id                   TEXT PRIMARY KEY,
+  user_id              TEXT NOT NULL,
+  code                 TEXT NOT NULL,
+  property_id          TEXT NOT NULL,
+  unit_id              TEXT NOT NULL,
+  contact_id           TEXT,
+  status               TEXT NOT NULL,
+  source               TEXT NOT NULL DEFAULT 'direct',
+  guest_name           TEXT NOT NULL,
+  guest_email          TEXT NOT NULL,
+  guest_phone          TEXT,
+  guests               INTEGER NOT NULL DEFAULT 1,
+  check_in             DATE NOT NULL,
+  check_out            DATE NOT NULL,
+  nights               INTEGER NOT NULL,
+  quote                TEXT,
+  currency             TEXT NOT NULL,
+  total_minor          BIGINT NOT NULL,
+  invoice_id           TEXT,
+  policy               TEXT NOT NULL,
+  notes                TEXT,
+  hold_expires_at      TIMESTAMPTZ,
+  confirmed_at         TIMESTAMPTZ,
+  checked_in_at        TIMESTAMPTZ,
+  checked_out_at       TIMESTAMPTZ,
+  cancelled_at         TIMESTAMPTZ,
+  refund_minor         BIGINT NOT NULL DEFAULT 0,
+  refund_status        TEXT,
+  instructions_sent_at TIMESTAMPTZ,
+  created_at           TIMESTAMPTZ DEFAULT NOW(),
+  updated_at           TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_stays_code ON prop_stays (user_id, code);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_stays_user ON prop_stays (user_id, status, check_in);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_stays_unit ON prop_stays (user_id, unit_id, check_in);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_stays_invoice ON prop_stays (invoice_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_stays_hold ON prop_stays (status, hold_expires_at);
+
+CREATE TABLE IF NOT EXISTS prop_stay_nights (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  unit_id    TEXT NOT NULL,
+  night      DATE NOT NULL,
+  stay_id    TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_stay_nights ON prop_stay_nights (unit_id, night);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_stay_nights_stay ON prop_stay_nights (user_id, stay_id);
+
+CREATE TABLE IF NOT EXISTS prop_stay_guests (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  stay_id         TEXT NOT NULL,
+  full_name       TEXT NOT NULL,
+  nationality     TEXT,
+  date_of_birth   DATE,
+  document_type   TEXT,
+  document_last4  TEXT,
+  is_lead         BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at      TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_stay_guests ON prop_stay_guests (user_id, stay_id);
+
+CREATE TABLE IF NOT EXISTS prop_ics_feeds (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  unit_id        TEXT NOT NULL,
+  name           TEXT NOT NULL,
+  url_enc        TEXT NOT NULL,
+  url_host       TEXT NOT NULL,
+  active         BOOLEAN NOT NULL DEFAULT TRUE,
+  last_synced_at TIMESTAMPTZ,
+  last_error     TEXT,
+  created_at     TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_ics_feeds_unit ON prop_ics_feeds (user_id, unit_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_ics_feeds_due ON prop_ics_feeds (active, last_synced_at);
+
+CREATE TABLE IF NOT EXISTS prop_blocks (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL,
+  unit_id    TEXT NOT NULL,
+  feed_id    TEXT,
+  reason     TEXT NOT NULL,
+  summary    TEXT,
+  starts_on  DATE NOT NULL,
+  ends_on    DATE NOT NULL,
+  created_by TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_blocks_unit ON prop_blocks (user_id, unit_id, starts_on);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_blocks_feed ON prop_blocks (user_id, feed_id);
+
+CREATE TABLE IF NOT EXISTS prop_housekeeping (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  unit_id      TEXT NOT NULL,
+  stay_id      TEXT,
+  dedupe_key   TEXT NOT NULL,
+  due_on       DATE NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'todo',
+  staff_id     TEXT,
+  notes        TEXT,
+  completed_at TIMESTAMPTZ,
+  created_at   TIMESTAMPTZ DEFAULT NOW(),
+  updated_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_prop_housekeeping ON prop_housekeeping (user_id, dedupe_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_prop_housekeeping_due ON prop_housekeeping (user_id, status, due_on);
+
+CREATE TABLE IF NOT EXISTS hire_items (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  kind             TEXT NOT NULL DEFAULT 'equipment',
+  name             TEXT NOT NULL,
+  registration     TEXT,
+  description      TEXT,
+  product_id       TEXT,
+  qty              INTEGER NOT NULL DEFAULT 1,
+  currency         TEXT NOT NULL,
+  hourly_minor     BIGINT NOT NULL DEFAULT 0,
+  daily_minor      BIGINT NOT NULL DEFAULT 0,
+  deposit_minor    BIGINT NOT NULL DEFAULT 0,
+  tax_bp           INTEGER NOT NULL DEFAULT 0,
+  usage_unit       TEXT,
+  included_per_day INTEGER NOT NULL DEFAULT 0,
+  overage_minor    BIGINT NOT NULL DEFAULT 0,
+  late_hourly_minor BIGINT NOT NULL DEFAULT 0,
+  buffer_minutes   INTEGER NOT NULL DEFAULT 0,
+  current_reading  BIGINT NOT NULL DEFAULT 0,
+  version          INTEGER NOT NULL DEFAULT 0,
+  status           TEXT NOT NULL DEFAULT 'active',
+  created_at       TIMESTAMPTZ DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_hire_items_user ON hire_items (user_id, status, created_at);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_hire_items_product ON hire_items (user_id, product_id);
+
+CREATE TABLE IF NOT EXISTS hire_bookings (
+  id               TEXT PRIMARY KEY,
+  user_id          TEXT NOT NULL,
+  number           TEXT NOT NULL,
+  item_id          TEXT NOT NULL,
+  qty              INTEGER NOT NULL DEFAULT 1,
+  contact_id       TEXT,
+  customer_name    TEXT NOT NULL,
+  customer_email   TEXT,
+  customer_phone   TEXT,
+  status           TEXT NOT NULL DEFAULT 'reserved',
+  starts_at        TIMESTAMPTZ NOT NULL,
+  ends_at          TIMESTAMPTZ NOT NULL,
+  quote            TEXT,
+  currency         TEXT NOT NULL,
+  total_minor      BIGINT NOT NULL DEFAULT 0,
+  invoice_id       TEXT,
+  final_invoice_id TEXT,
+  deposit_id       TEXT,
+  checkout_id      TEXT,
+  out_at           TIMESTAMPTZ,
+  out_reading      BIGINT,
+  out_condition    TEXT,
+  in_at            TIMESTAMPTZ,
+  in_reading       BIGINT,
+  in_condition     TEXT,
+  extra_minor      BIGINT NOT NULL DEFAULT 0,
+  damage_minor     BIGINT NOT NULL DEFAULT 0,
+  notes            TEXT,
+  created_by       TEXT,
+  created_at       TIMESTAMPTZ DEFAULT NOW(),
+  updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_hire_bookings_user ON hire_bookings (user_id, status, starts_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_hire_bookings_item ON hire_bookings (user_id, item_id, starts_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_hire_bookings_contact ON hire_bookings (user_id, contact_id);
+
+
+-- ==== PHASE 14: security ====
+-- Phase 14, security: account security, time clock and bank feeds, money and access review findings.
+
+-- Account security: two step sign in, sessions and devices, step up, org policy. In the account_* tables user_id is the
+-- person's own auth id (never an org); org_security_policies and two_step_reset_requests key on the org data id.
+
+-- Mirror of the person's second factor plus the shared guess counter for codes.
+CREATE TABLE IF NOT EXISTS account_security (
+  user_id              TEXT PRIMARY KEY,
+  two_step_enabled_at  TIMESTAMPTZ,
+  failed_count         INTEGER NOT NULL DEFAULT 0,
+  window_start         TIMESTAMPTZ,
+  updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS account_recovery_codes (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  code_hash   TEXT NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_account_recovery_codes ON account_recovery_codes (user_id, code_hash);
+
+-- One row per sign in. session_id is the auth provider's session id (an id, not a credential).
+CREATE TABLE IF NOT EXISTS account_sessions (
+  session_id      TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  device_id       TEXT,
+  label           TEXT,
+  ip_prefix       TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  revoked_at      TIMESTAMPTZ,
+  recovery_until  TIMESTAMPTZ,
+  step_up_until   TIMESTAMPTZ
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_account_sessions_user ON account_sessions (user_id, last_seen_at);
+
+-- Devices this person has signed in from. id = hash(user, device cookie).
+CREATE TABLE IF NOT EXISTS account_devices (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  label          TEXT,
+  first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_account_devices_user ON account_devices (user_id);
+
+-- Emailed confirmation codes (hash only), one live code per session.
+CREATE TABLE IF NOT EXISTS account_step_up_codes (
+  session_id  TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  code_hash   TEXT NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0,
+  expires_at  TIMESTAMPTZ NOT NULL,
+  used_at     TIMESTAMPTZ,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS org_security_policies (
+  user_id           TEXT PRIMARY KEY,
+  require_two_step  BOOLEAN NOT NULL DEFAULT FALSE,
+  grace_until       TIMESTAMPTZ,
+  accept_sso        BOOLEAN NOT NULL DEFAULT FALSE,
+  updated_by        TEXT,
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- A person who lost their second factor asks one workspace for help after proving the first factor.
+CREATE TABLE IF NOT EXISTS two_step_reset_requests (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  member_user_id  TEXT NOT NULL,
+  member_email    TEXT,
+  status          TEXT NOT NULL DEFAULT 'pending',
+  expires_at      TIMESTAMPTZ NOT NULL,
+  decided_by      TEXT,
+  decided_at      TIMESTAMPTZ,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_two_step_reset_requests_org ON two_step_reset_requests (user_id, status);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_two_step_reset_requests_member ON two_step_reset_requests (member_user_id, status);
+
+-- Time clock, pay runs and bank feeds. DSQL rules: no FKs, no triggers, JSON as TEXT, CREATE INDEX ASYNC, no DEFAULT on ADD COLUMN.
+
+-- One row per org: how people may clock in. `pay_seq` is bumped inside pay run approval so two overlapping runs cannot both be approved.
+CREATE TABLE IF NOT EXISTS time_clock_settings (
+  user_id            TEXT PRIMARY KEY,
+  crew_pin_required  BOOLEAN NOT NULL DEFAULT FALSE,
+  location_mode      TEXT NOT NULL DEFAULT 'off',        -- off|flag|require
+  location_notice    TEXT,
+  sites              TEXT NOT NULL DEFAULT '[]',         -- JSON [{label, lat, lng, radius_m}]
+  paid_breaks        BOOLEAN NOT NULL DEFAULT FALSE,
+  max_shift_hours    INTEGER NOT NULL DEFAULT 16,
+  pay_seq            BIGINT NOT NULL DEFAULT 0,
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Shared clock-in devices. Only the sha256 of the link token is stored.
+CREATE TABLE IF NOT EXISTS time_clock_kiosks (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  name          TEXT NOT NULL,
+  site_label    TEXT,
+  token_hash    TEXT NOT NULL,
+  created_by    TEXT,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at  TIMESTAMPTZ,
+  revoked_at    TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_time_clock_kiosks_token ON time_clock_kiosks (token_hash);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_time_clock_kiosks_user ON time_clock_kiosks (user_id, created_at);
+
+-- Clock PINs (salted scrypt). id = staff profile id.
+CREATE TABLE IF NOT EXISTS time_clock_pins (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  pin_hash      TEXT NOT NULL,
+  failed        INTEGER NOT NULL DEFAULT 0,
+  locked_until  TIMESTAMPTZ,
+  set_by        TEXT,
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_time_clock_pins_user ON time_clock_pins (user_id);
+
+-- Claim row per person: attendance_id is set while the person is on the clock. id = <data id>|<staff id>.
+CREATE TABLE IF NOT EXISTS time_clock_open (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  staff_id       TEXT NOT NULL,
+  attendance_id  TEXT,
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_time_clock_open_user ON time_clock_open (user_id);
+
+CREATE TABLE IF NOT EXISTS attendance_breaks (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  attendance_id  TEXT NOT NULL,
+  staff_id       TEXT NOT NULL,
+  started_at     TIMESTAMPTZ NOT NULL,
+  ended_at       TIMESTAMPTZ,
+  minutes        INTEGER,
+  paid           BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_attendance_breaks_att ON attendance_breaks (user_id, attendance_id);
+
+-- Location consent per person and notice version. Coordinates are never stored.
+CREATE TABLE IF NOT EXISTS time_clock_consents (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  staff_id        TEXT NOT NULL,
+  notice_hash     TEXT NOT NULL,
+  agreed_at       TIMESTAMPTZ NOT NULL,
+  withdrawn_at    TIMESTAMPTZ,
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_time_clock_consents_user ON time_clock_consents (user_id, staff_id);
+
+-- Missed punch fixes: asked for by the worker, decided by a manager.
+CREATE TABLE IF NOT EXISTS attendance_fixes (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  staff_id        TEXT NOT NULL,
+  attendance_id   TEXT,
+  clock_in        TIMESTAMPTZ,
+  clock_out       TIMESTAMPTZ,
+  break_minutes   INTEGER,
+  reason          TEXT NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending',       -- pending|approved|rejected
+  source          TEXT NOT NULL DEFAULT 'manual',        -- crew|kiosk|self|manual
+  requested_by    TEXT,
+  before          TEXT,                                  -- JSON of the row before the fix
+  decided_by      TEXT,
+  decided_at      TIMESTAMPTZ,
+  decision_note   TEXT,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_attendance_fixes_user ON attendance_fixes (user_id, status, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_attendance_fixes_staff ON attendance_fixes (user_id, staff_id, created_at);
+
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS open_break_id TEXT;
+
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS kiosk_id TEXT;
+
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS in_location TEXT;
+
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS out_location TEXT;
+
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS missed_flagged_at TIMESTAMPTZ;
+
+-- Pay runs: a frozen copy of the payroll export. Gross pay records only, no tax or deduction maths.
+CREATE TABLE IF NOT EXISTS pay_runs (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  number        INTEGER NOT NULL,
+  period_from   DATE NOT NULL,
+  period_to     DATE NOT NULL,
+  pay_date      DATE,
+  timezone      TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'draft',           -- draft|approved
+  totals        TEXT NOT NULL DEFAULT '{}',              -- JSON {currency: gross_minor}
+  note          TEXT,
+  created_by    TEXT,
+  approved_by   TEXT,
+  approved_at   TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_pay_runs_user ON pay_runs (user_id, status, period_from);
+
+CREATE TABLE IF NOT EXISTS pay_run_lines (
+  id                  TEXT PRIMARY KEY,
+  user_id             TEXT NOT NULL,
+  run_id              TEXT NOT NULL,
+  staff_id            TEXT NOT NULL,
+  display_name        TEXT NOT NULL,
+  role_title          TEXT,
+  employment_type     TEXT,
+  currency            TEXT NOT NULL,
+  hourly_rate_minor   BIGINT NOT NULL DEFAULT 0,
+  regular_hours       TEXT NOT NULL DEFAULT '0',
+  overtime_hours      TEXT NOT NULL DEFAULT '0',
+  paid_leave_hours    TEXT NOT NULL DEFAULT '0',
+  unpaid_leave_hours  TEXT NOT NULL DEFAULT '0',
+  gross_minor         BIGINT NOT NULL DEFAULT 0,
+  reimbursement_minor BIGINT NOT NULL DEFAULT 0,
+  created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_pay_run_lines_staff ON pay_run_lines (run_id, staff_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_pay_run_lines_staff ON pay_run_lines (user_id, staff_id, created_at);
+
+-- Bank feeds: one login at a bank (token encrypted at rest) and the accounts behind it.
+CREATE TABLE IF NOT EXISTS bank_feed_links (
+  id                TEXT PRIMARY KEY,
+  user_id           TEXT NOT NULL,
+  provider          TEXT NOT NULL,
+  institution_name  TEXT NOT NULL,
+  token_enc         TEXT,
+  status            TEXT NOT NULL DEFAULT 'active',      -- active|reauth|disconnected
+  last_error        TEXT,
+  created_by        TEXT,
+  created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_bank_feed_links_user ON bank_feed_links (user_id, status);
+
+CREATE TABLE IF NOT EXISTS bank_feed_accounts (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  link_id         TEXT NOT NULL,
+  external_id     TEXT NOT NULL,
+  name            TEXT NOT NULL,
+  mask            TEXT,
+  currency        TEXT NOT NULL,
+  account_id      TEXT,                                  -- ledger account the lines go to
+  active_key      TEXT,                                  -- <ledger account id> while mapped, NULL otherwise
+  start_date      DATE,
+  auto_match      BOOLEAN NOT NULL DEFAULT TRUE,
+  cursor          TEXT,
+  status          TEXT NOT NULL DEFAULT 'unmapped',      -- unmapped|active|paused|disconnected
+  lease_until     TIMESTAMPTZ,
+  next_sync_at    TIMESTAMPTZ,
+  last_synced_at  TIMESTAMPTZ,
+  last_error      TEXT,
+  failures        INTEGER NOT NULL DEFAULT 0,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_bank_feed_accounts_active ON bank_feed_accounts (user_id, active_key);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_bank_feed_accounts_ext ON bank_feed_accounts (link_id, external_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_bank_feed_accounts_due ON bank_feed_accounts (status, next_sync_at);
+
+ALTER TABLE bank_statements ADD COLUMN IF NOT EXISTS feed_account_id TEXT;
+
+ALTER TABLE bank_statements ADD COLUMN IF NOT EXISTS feed_month TEXT;
+
+-- otherwise the number of minor digits the row's amounts use (0, 2 or 3).
+ALTER TABLE fund_campaigns ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE fund_matches ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE fund_pledges ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE fund_donations ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE fund_settings ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE job_offers ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE expense_claims ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE expense_reimbursements ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE expense_card_transactions ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+ALTER TABLE expense_policies ADD COLUMN IF NOT EXISTS amount_scale INTEGER;
+
+-- Which claim line an expense came from: decides whether the books credit the bank or the employee.
+ALTER TABLE expenses ADD COLUMN IF NOT EXISTS claim_item_id TEXT;
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_expense_claim_items_expense ON expense_claim_items (user_id, expense_id);
+
+-- Phase 14 security: access findings (class booking confirmation, careers details, ticket hold caps).
+
+-- Emailed confirmation of a public class booking. kind 'seat' books a pay-first seat, 'credit' puts a credit on a seat already booked.
+CREATE TABLE IF NOT EXISTS class_confirmations (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  session_id    TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  seat_id       TEXT,
+  name          TEXT NOT NULL,
+  email         TEXT NOT NULL,
+  phone         TEXT,
+  marketing     BOOLEAN,
+  token_hash    TEXT NOT NULL,
+  status        TEXT NOT NULL,
+  expires_at    TIMESTAMPTZ NOT NULL,
+  confirmed_at  TIMESTAMPTZ,
+  created_at    TIMESTAMPTZ NOT NULL
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_class_confirmations_token ON class_confirmations (token_hash);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_class_confirmations_owner ON class_confirmations (user_id, expires_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_class_confirmations_email ON class_confirmations (user_id, email);
+
+-- What a public applicant typed when it differs from the candidate on file (JSON, unverified).
+ALTER TABLE job_applications ADD COLUMN IF NOT EXISTS submitted_details TEXT;
+
+-- Hash of (workspace, event, client address) that took the hold.
+ALTER TABLE ticket_holds ADD COLUMN IF NOT EXISTS client_key TEXT;
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_ticket_holds_client ON ticket_holds (client_key, status);
+
+-- One row per client and event: every hold writes it, so two holds by one client can never count past each other.
+CREATE TABLE IF NOT EXISTS ticket_hold_clients (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  event_id    TEXT NOT NULL,
+  touched_at  TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_ticket_hold_clients_owner ON ticket_hold_clients (user_id, touched_at);
+
+
+-- ==== PHASE 14: payments ====
+-- Workspace payment accounts: each workspace's customers pay into its own account.
+
+CREATE TABLE IF NOT EXISTS payment_accounts (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  account_ref TEXT,
+  display_name TEXT NOT NULL,
+  country TEXT,
+  credentials TEXT,
+  webhook_secret TEXT,
+  status TEXT NOT NULL,
+  last_checked_at TIMESTAMPTZ,
+  last_check_ok BOOLEAN,
+  last_error TEXT,
+  last_event_at TIMESTAMPTZ,
+  last_event_type TEXT,
+  created_by TEXT,
+  disconnected_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_accounts_user ON payment_accounts (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_account_settings (
+  user_id TEXT PRIMARY KEY,
+  active_account_id TEXT,
+  updated_by TEXT,
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS payment_links (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  amount_minor BIGINT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_links_user ON payment_links (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_objects (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  payment_account_id TEXT NOT NULL,
+  object_id TEXT NOT NULL,
+  target_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_objects_object ON payment_objects (payment_account_id, object_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_objects_user ON payment_objects (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_charges (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  charge_key TEXT NOT NULL,
+  payment_account_id TEXT,
+  provider TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  invoice_id TEXT,
+  payment_ref TEXT NOT NULL,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  description TEXT,
+  status TEXT NOT NULL,
+  provider_ref TEXT,
+  error TEXT,
+  attempts INTEGER NOT NULL,
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_charges_key ON payment_charges (user_id, charge_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_charges_invoice ON payment_charges (user_id, invoice_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_charges_status ON payment_charges (status, updated_at);
+
+CREATE TABLE IF NOT EXISTS payment_refunds (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  refund_key TEXT NOT NULL,
+  payment_account_id TEXT,
+  provider TEXT NOT NULL,
+  source_kind TEXT NOT NULL,
+  source_id TEXT NOT NULL,
+  invoice_id TEXT,
+  provider_ref TEXT NOT NULL,
+  refund_ref TEXT,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  reason TEXT,
+  origin TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  attempts INTEGER NOT NULL,
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_refunds_key ON payment_refunds (user_id, refund_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_refunds_ref ON payment_refunds (payment_account_id, refund_ref);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_refunds_status ON payment_refunds (status, updated_at);
+
+CREATE TABLE IF NOT EXISTS payment_disputes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  payment_account_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  dispute_ref TEXT NOT NULL,
+  object_id TEXT,
+  target_kind TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  invoice_id TEXT,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  reason TEXT,
+  status TEXT NOT NULL,
+  due_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_disputes_ref ON payment_disputes (payment_account_id, dispute_ref);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_disputes_user ON payment_disputes (user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_setups (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  payment_account_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  customer_ref TEXT NOT NULL,
+  setup_ref TEXT,
+  data TEXT,
+  status TEXT NOT NULL,
+  error TEXT,
+  claimed_at TIMESTAMPTZ,
+  completed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_setups_ref ON payment_setups (payment_account_id, setup_ref);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_setups_target ON payment_setups (user_id, purpose, target_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_setups_status ON payment_setups (status, created_at);
+
+CREATE TABLE IF NOT EXISTS payment_holds (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  dedupe_key TEXT NOT NULL,
+  invoice_id TEXT,
+  payment_id TEXT,
+  charge_id TEXT,
+  contact_id TEXT,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  resolution_ref TEXT,
+  resolved_by TEXT,
+  resolved_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_payment_holds_key ON payment_holds (user_id, dedupe_key);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_holds_invoice ON payment_holds (user_id, invoice_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_holds_status ON payment_holds (user_id, status, created_at);
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+
+ALTER TABLE deposits ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+
+ALTER TABLE saved_payment_methods ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+
+ALTER TABLE customer_subscriptions ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+
+ALTER TABLE fund_donations ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+
+ALTER TABLE fund_recurring_gifts ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+
+ALTER TABLE payment_events ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
+

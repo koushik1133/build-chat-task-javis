@@ -134,7 +134,7 @@ export interface AcceptInput {
   recipient?: string | null;
 }
 
-export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<{ quote: QuoteDTO; invoiceId: string | null }> {
+export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<{ quote: QuoteDTO; invoiceId: string | null; depositUrl: string | null }> {
   const q = await getQuoteById(quoteId);
   if (!q) throw new Error("Quote not found");
   assertAcceptable(q);
@@ -151,6 +151,7 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
   await query(`UPDATE quotes SET status = 'accepted', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`, [quoteId]);
 
   let invoiceId: string | null = null;
+  let depositUrl: string | null = null;
   const owner = await ownerOf(quoteId);
   if (owner) {
     // E-sign: fingerprint the unsigned document, render the stamped copy and store both hashes + the typed signature.
@@ -171,6 +172,19 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
     } catch (err) {
       console.error("[acceptance] auto-invoice failed", err);
     }
+    try {
+      const { requestQuoteDeposit } = await import("@/lib/payment-plans/hooks");
+      depositUrl = await requestQuoteDeposit(owner, q, invoiceId, input.email);
+    } catch (err) {
+      console.error("[acceptance] deposit request failed", err);
+    }
+    try {
+      // The deal this quote belongs to is won (the sales sweep retries a failure).
+      const { onQuoteAccepted } = await import("@/lib/sales/deals");
+      await onQuoteAccepted(owner, quoteId);
+    } catch (err) {
+      console.error("[acceptance] deal update failed", err);
+    }
     await enqueueNotification(owner, {
       channel: "in_app",
       recipient: owner,
@@ -180,5 +194,5 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
     }).catch(() => undefined);
   }
   const out = await getQuoteById(quoteId);
-  return { quote: out ?? q, invoiceId };
+  return { quote: out ?? q, invoiceId, depositUrl };
 }

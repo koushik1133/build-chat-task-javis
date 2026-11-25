@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { recordAudit } from "@/lib/audit";
+import { minorDigitsFor, storedMinor } from "@/lib/money/minor";
 import { RecruitingError } from "./errors";
 import {
   FORM_FIELD_TYPES,
@@ -37,6 +38,7 @@ interface PostingRow {
   salary_max_minor: string | number | null;
   salary_currency: string | null;
   salary_period: string | null;
+  amount_scale?: number | null;
   description_md: string;
   status: string;
   is_public: boolean;
@@ -54,7 +56,7 @@ interface PostingRow {
   updated_at: string | Date;
 }
 
-const COLS = `id, user_id, slug, title, department, location, employment_type, remote, salary_min_minor, salary_max_minor, salary_currency, salary_period,
+const COLS = `id, user_id, slug, title, department, location, employment_type, remote, salary_min_minor, salary_max_minor, salary_currency, salary_period, amount_scale,
   description_md, status, is_public, form_fields, stages, scorecard_criteria, hiring_manager_id, interviewer_ids, booking_type_id, offer_template_id,
   onboarding_template_id, opened_at, closed_at, created_at, updated_at`;
 
@@ -81,6 +83,11 @@ export function parseJsonObject(text: string | null | undefined): Record<string,
 }
 
 const num = (v: string | number | null) => (v === null || v === undefined ? null : Number(v));
+/** Salaries are in the currency's own minor units; rows from before that are converted on read. */
+const salary = (v: string | number | null, r: { salary_currency: string | null; amount_scale?: number | null }): number | null => {
+  const n = num(v);
+  return n === null ? null : storedMinor(n, r.salary_currency, r.amount_scale);
+};
 
 export function toPostingDTO(r: PostingRow): PostingDTO {
   return {
@@ -91,8 +98,8 @@ export function toPostingDTO(r: PostingRow): PostingDTO {
     location: r.location,
     employment_type: (POSTING_EMPLOYMENT_TYPES as readonly string[]).includes(r.employment_type) ? (r.employment_type as PostingEmploymentType) : "full_time",
     remote: Boolean(r.remote),
-    salary_min_minor: num(r.salary_min_minor),
-    salary_max_minor: num(r.salary_max_minor),
+    salary_min_minor: salary(r.salary_min_minor, r),
+    salary_max_minor: salary(r.salary_max_minor, r),
     salary_currency: r.salary_currency,
     salary_period: (SALARY_PERIODS as readonly string[]).includes(String(r.salary_period)) ? (r.salary_period as SalaryPeriod) : null,
     description_md: r.description_md ?? "",
@@ -242,8 +249,8 @@ export async function createPosting(dataId: string, input: PostingInput, actorId
   const opened = input.status === "open" ? new Date().toISOString() : null;
   await query(
     `INSERT INTO job_postings (id, user_id, slug, title, department, location, employment_type, remote, salary_min_minor, salary_max_minor, salary_currency, salary_period,
-       description_md, status, is_public, form_fields, stages, scorecard_criteria, hiring_manager_id, interviewer_ids, booking_type_id, offer_template_id, onboarding_template_id, created_by, opened_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)`,
+       description_md, status, is_public, form_fields, stages, scorecard_criteria, hiring_manager_id, interviewer_ids, booking_type_id, offer_template_id, onboarding_template_id, created_by, opened_at, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)`,
     [
       id,
       dataId,
@@ -270,6 +277,7 @@ export async function createPosting(dataId: string, input: PostingInput, actorId
       input.onboarding_template_id ?? null,
       actorId,
       opened,
+      minorDigitsFor(input.salary_currency ?? "USD"),
     ]
   );
   void recordAudit({ dataId, userId: actorId }, { action: "job_posting.created", entity: "job_posting", entityId: id, after: { title: input.title, status: input.status } });
@@ -293,7 +301,7 @@ export async function updatePosting(dataId: string, id: string, patch: PostingPa
   await query(
     `UPDATE job_postings SET slug = $3, title = $4, department = $5, location = $6, employment_type = $7, remote = $8, salary_min_minor = $9, salary_max_minor = $10,
         salary_currency = $11, salary_period = $12, description_md = $13, status = $14, is_public = $15, form_fields = $16, stages = $17, scorecard_criteria = $18,
-        hiring_manager_id = $19, interviewer_ids = $20, booking_type_id = $21, offer_template_id = $22, onboarding_template_id = $23,
+        hiring_manager_id = $19, interviewer_ids = $20, booking_type_id = $21, offer_template_id = $22, onboarding_template_id = $23, amount_scale = $24,
         opened_at = CASE WHEN $14 = 'open' AND opened_at IS NULL THEN NOW() ELSE opened_at END,
         closed_at = CASE WHEN $14 = 'closed' THEN COALESCE(closed_at, NOW()) WHEN $14 = 'open' THEN NULL ELSE closed_at END,
         updated_at = NOW()
@@ -322,6 +330,7 @@ export async function updatePosting(dataId: string, id: string, patch: PostingPa
       next.booking_type_id ?? null,
       next.offer_template_id ?? null,
       next.onboarding_template_id ?? null,
+      minorDigitsFor(next.salary_currency ?? "USD"),
     ]
   );
   void recordAudit({ dataId, userId: actorId }, { action: statusChanged ? `job_posting.${patch.status}` : "job_posting.updated", entity: "job_posting", entityId: id, after: { fields: Object.keys(patch) } });

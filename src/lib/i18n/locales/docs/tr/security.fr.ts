@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailFr: SecurityMailTranslations = {
+  "email.security.wrap": "Bonjour,\n\n{message}\n\nCompte : {email}\n\nSi ce n'était pas vous, changez votre mot de passe et déconnectez-vous partout : {url}",
+  "email.security.newDevice.subject": "Nouvelle connexion à votre compte",
+  "email.security.newDevice.body": "Quelqu'un s'est connecté à votre compte depuis un appareil que nous n'avions jamais vu : {device} (réseau {network}).",
+  "email.security.code.subject": "{code} est votre code de confirmation",
+  "email.security.code.body": "Votre code de confirmation est {code}. Il fonctionne une seule fois et expire dans 10 minutes. Ne le communiquez à personne.",
+  "email.security.twoStepOn.subject": "La connexion en deux étapes est activée",
+  "email.security.twoStepOn.body": "La connexion en deux étapes a été activée pour votre compte.",
+  "email.security.twoStepOff.subject": "La connexion en deux étapes a été retirée",
+  "email.security.twoStepOff.body": "Une application d'authentification a été retirée de votre compte.",
+  "email.security.recoveryUsed.subject": "Un code de secours a été utilisé",
+  "email.security.recoveryUsed.body": "Un code de secours a été utilisé sur votre compte. Codes restants : {left}.",
+  "email.security.codesReplaced.subject": "Vos codes de secours ont été remplacés",
+  "email.security.codesReplaced.body": "De nouveaux codes de secours ont été créés pour votre compte. Les anciens ne fonctionnent plus.",
+  "email.security.resetRequested.subject": "Vous avez demandé la réinitialisation de la connexion en deux étapes",
+  "email.security.resetRequested.body": "La réinitialisation de votre connexion en deux étapes a été demandée à {workspace}. Un administrateur peut maintenant retirer votre application d'authentification. La demande expire après 24 heures.",
+  "email.security.resetDone.subject": "Votre connexion en deux étapes a été réinitialisée",
+  "email.security.resetDone.body": "Un administrateur de {workspace} a réinitialisé votre connexion en deux étapes. Tous vos appareils ont été déconnectés. Configurez-la de nouveau à votre prochaine connexion.",
+  "email.security.signedOutAll.subject": "Vous avez été déconnecté partout",
+  "email.security.signedOutAll.body": "Votre compte a été déconnecté sur vos autres appareils.",
+  "email.security.ownerTransferred.subject": "{workspace} a changé de propriétaire",
+  "email.security.ownerTransferred.body": "La propriété de {workspace} a été transférée à {member}.",
+};

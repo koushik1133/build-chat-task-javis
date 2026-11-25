@@ -9,6 +9,7 @@ import { AlreadyMemberError, createInvite, sendInviteEmail } from "@/lib/team";
 import { createStaff, StaffInputSchema } from "@/lib/workforce/staff";
 import { createChecklist } from "@/lib/people/checklists";
 import { staffIdForUser } from "@/lib/people/access";
+import { minorDigitsFor, minorToMajor, storedMinor } from "@/lib/money/minor";
 import { RecruitingError } from "./errors";
 import { logTimeline, requireApplication } from "./applications";
 import { orgName } from "./emails";
@@ -33,6 +34,7 @@ interface OfferRow {
   salary_minor: string | number | null;
   currency: string | null;
   salary_period: string | null;
+  amount_scale: number | null;
   invite_role: string | null;
   sent_at: string | Date | null;
   accepted_at: string | Date | null;
@@ -41,7 +43,7 @@ interface OfferRow {
   created_at: string | Date;
 }
 
-const COLS = `o.id, o.application_id, o.document_id, d.status AS document_status, o.status, o.title, o.start_date::text AS start_date, o.salary_minor, o.currency, o.salary_period,
+const COLS = `o.id, o.application_id, o.document_id, d.status AS document_status, o.status, o.title, o.start_date::text AS start_date, o.salary_minor, o.currency, o.salary_period, o.amount_scale,
   o.invite_role, o.sent_at, o.accepted_at, o.declined_at, o.hired_staff_id, o.created_at`;
 const FROM = `job_offers o LEFT JOIN documents d ON d.id = o.document_id AND d.user_id = o.user_id`;
 const iso = (v: string | Date | null) => (v === null ? null : new Date(v).toISOString());
@@ -55,7 +57,7 @@ function toDto(r: OfferRow): OfferDTO {
     status: (OFFER_STATUSES as readonly string[]).includes(r.status) ? (r.status as OfferStatus) : "draft",
     title: r.title,
     start_date: r.start_date ? r.start_date.slice(0, 10) : null,
-    salary_minor: r.salary_minor === null ? null : Number(r.salary_minor),
+    salary_minor: r.salary_minor === null ? null : storedMinor(Number(r.salary_minor), r.currency, r.amount_scale),
     currency: r.currency,
     salary_period: (SALARY_PERIODS as readonly string[]).includes(String(r.salary_period)) ? (r.salary_period as SalaryPeriod) : null,
     invite_role: r.invite_role,
@@ -119,7 +121,7 @@ export function defaultOfferBody(v: { candidate: string; job: string; org: strin
 
 function money(minor: number | null | undefined, currency: string | null | undefined, period: string | null | undefined): string | null {
   if (minor == null || !currency) return null;
-  return `${currency} ${(minor / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}${period ? ` per ${period}` : ""}`;
+  return `${currency} ${minorToMajor(minor, currency).toLocaleString("en-US", { maximumFractionDigits: minorDigitsFor(currency) })}${period ? ` per ${period}` : ""}`;
 }
 
 export async function createOffer(dataId: string, applicationId: string, input: OfferCreate, actorId: string | null): Promise<OfferDTO> {
@@ -160,9 +162,9 @@ export async function createOffer(dataId: string, applicationId: string, input: 
   );
   const id = randomUUID();
   await query(
-    `INSERT INTO job_offers (id, user_id, application_id, document_id, status, title, start_date, salary_minor, currency, salary_period, invite_role, created_by)
-     VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11)`,
-    [id, dataId, applicationId, doc.id, title, input.start_date ?? null, input.salary_minor ?? null, input.currency ?? null, input.salary_period ?? null, input.invite_role ?? null, actorId]
+    `INSERT INTO job_offers (id, user_id, application_id, document_id, status, title, start_date, salary_minor, currency, salary_period, invite_role, created_by, amount_scale)
+     VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [id, dataId, applicationId, doc.id, title, input.start_date ?? null, input.salary_minor ?? null, input.currency ?? null, input.salary_period ?? null, input.invite_role ?? null, actorId, minorDigitsFor(input.currency ?? "USD")]
   );
   await advanceToOffer(dataId, app, posting);
   await logTimeline(dataId, applicationId, "offer", actorId, { offer_id: id, status: "draft", document_id: doc.id });

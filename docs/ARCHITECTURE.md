@@ -37,6 +37,21 @@ Soft deletes (`src/lib/soft-delete.ts`), audit trail (`src/lib/audit.ts` → `re
 - Outbound messages go through the **notification outbox** (`src/lib/notifications/outbox.ts`) and channel adapters (`channels.ts`); channels without credentials are *simulated* and still persist the full body.
 - `src/lib/agents` (registry of tools, templates, swarms, runner) executes agent jobs claimed per tick with lease/retry/dead-letter states.
 
+## Payments (`src/lib/payments`)
+
+Two separate money paths. **Platform** (plans, AI credits): `getProvider()` with the platform's env keys. **Customer payments** of a workspace: `providerFor(dataId)` for new ones and `providerForAccount(dataId, accountId, provider)` for anything that already exists, bound to the workspace's own account.
+
+- `accounts.ts` (connect, keys, signing secret, choose, disconnect), `resolve.ts` (binding, `capabilities(dataId, currency)`, `canSaveFor`), `stripe.ts` / `razorpay.ts` / `simulated.ts` (REST only, no SDK), `currency.ts` (our minor units to the provider's; refuses to round), `errors.ts` (`rejected` / `not_sent` / `unknown`).
+- `charges.ts`: `chargeSavedOnce` is the only way to charge a saved method (memberships, instalments, payoff, cards on file, regular gifts). One row per key; a repeat returns the stored answer; a lost answer is looked up first; `stillOwed` lets the caller drop a charge the customer paid by link meanwhile.
+- `refunds.ts`: `refundOnce` for invoices, deposits, gifts and held charges. A refund that comes back later is recorded as its own payment (`<ref>#returned:<refund id>`), so the books follow without a reversal. Dashboard refunds lower the invoice payment once.
+- `holds.ts`: money that came in twice. `checking` while a charge is unsettled, `held` once it is too much; refunded, or moved to a held deposit (the payment is lowered, the deposit is received).
+- `setups.ts`: saving a card on the provider's page for a membership, card request, payment plan or regular gift, finished by the return page, the webhook or the sweep.
+- `webhook.ts`: `processAccountWebhook`, `processPlatformWebhook`, and `processWebhook` for the simulated pages.
+- Pay links are our own `/p/pay/<token>` page; a provider checkout is opened when the customer presses Pay, so links do not expire with a checkout.
+- `cron.ts` `runPaymentsTick` (every 5 to 10 minutes) settles unknown charges and refunds, finishes card setups and interrupted decisions.
+
+Currently unsupported and reported as such: Razorpay saved cards outside INR or without a customer phone number; IQD and LYD with either provider; amounts in three decimal currencies that do not end in 0.
+
 ## AI layer
 
 `src/lib/llm.ts` (`complete()`), `src/lib/llm/providers.ts` (Groq, Gemini — `GROQ_API_KEY`, `GEMINI_API_KEY`), `src/lib/llm/metering.ts` (`meteredComplete` charges credits from `src/lib/credits` with `AI_CREDIT_MARKUP`), `src/lib/model-json.ts` / `llm-response.ts` for structured output, `src/lib/evals` for scored prompt suites, `src/lib/pinecone.ts` + `src/lib/chunk.ts` for RAG.

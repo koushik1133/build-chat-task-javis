@@ -62,7 +62,7 @@ describeDb("phase 12/13 correctness review", () => {
     expect(a.sale.total_minor).toBe(2300);
     const b = await completeSale(org.dataId, actor(), { register_id: registerId, client_uuid: randomUUID(), lines: [line], tenders: [{ method: "cash", amount_minor: 2200 }] });
     await sweep();
-    expect(await bal("bank")).toBe(1500 + 2200);
+    expect(await bal("cash_drawer")).toBe(1500 + 2200);
     expect(await bal("clearing")).toBe(800);
     expect(await bal("revenue")).toBe(-4000);
     expect(await bal("tax_payable")).toBe(-400);
@@ -71,7 +71,7 @@ describeDb("phase 12/13 correctness review", () => {
     await sweep();
     const again = await sweep();
     expect(again.posted).toBe(0);
-    expect(await bal("bank") + (await bal("clearing"))).toBe(2300 - 1100);
+    expect((await bal("cash_drawer")) + (await bal("clearing"))).toBe(2300 - 1100);
     expect(await bal("tax_payable")).toBe(-100);
     const { backfillLedger } = await import("@/lib/ledger/posting");
     let cursor: string | null = null;

@@ -14,7 +14,8 @@ import { round, roundSigned, UnbalancedEntryError, type AccountKey, type RuleEnt
  *   payment received    DR bank | clearing | gift card liability      CR receivable
  *   refund              DR receivable            CR bank | clearing | gift card liability
  *   credit note         DR discounts & returns, DR tax payable per rate   CR receivable
- *   expense             DR expense by category, DR input tax          CR bank
+ *   expense             DR expense by category, DR input tax          CR bank (employee claims paid personally: CR employee payable)
+ *   claim reimbursement DR employee payable      CR bank | payroll payable
  *   supplier bill       DR GRNI (stocked PO lines) | purchases, DR input tax   CR payable
  *   bill payment        DR payable               CR bank
  *   stock receipt       DR inventory             CR GRNI (PO) | inventory adjustments (manual)
@@ -22,8 +23,13 @@ import { round, roundSigned, UnbalancedEntryError, type AccountKey, type RuleEnt
  *   production          components out / finished goods in move through inventory adjustments
  *   gift card (manual)  DR promotions            CR gift card liability; expiry releases it to other income
  *   payroll             DR payroll expense       CR payroll payable
- *   POS sale            DR bank | clearing | gift card liability per tender   CR revenue, tax payable, tips, cash rounding
+ *   sales commission    approved DR payroll expense CR payroll payable; paid DR payroll payable CR bank
+ *   gift card (void)    the remaining balance leaves the liability: to other income when it was sold, against promotions when it was given
+ *   till cash           float and pay-in DR till cash CR bank; pay-out DR expense CR till cash; safe drop DR bank CR till cash; count over/short against cash over and short
+ *   POS sale            DR till cash | clearing | gift card liability per tender   CR revenue, tax payable, tips, cash rounding
  *   POS refund          DR discounts & returns, DR tax payable               CR the tenders refunded
+ *   deposit             received DR bank | clearing CR customer deposits; refunded mirrors it; kept (forfeited) DR customer deposits CR other income;
+ *                       used on an invoice it is a payment with provider `deposit` (DR customer deposits CR receivable)
  *   donation            DR bank | clearing       CR revenue   (mirror on refund)
  *   depreciation        DR depreciation          CR accumulated depreciation (month end)
  *   FX settlement       receivable relieved at the invoice rate, cash at the payment rate, difference to FX gain/loss
@@ -117,7 +123,7 @@ function taxLines(account: AccountKey, side: "debit" | "credit", taxMinor: numbe
 
 /* ─── sales ────────────────────────────────────────────────────────────── */
 
-export type SalesLineKind = "revenue" | "gift_card" | "discount" | "loyalty";
+export type SalesLineKind = "revenue" | "gift_card" | "discount" | "loyalty" | "deposit" | "levy";
 
 export interface InvoiceForPosting {
   id: string;
@@ -133,7 +139,7 @@ export interface InvoiceForPosting {
   breakdown: TaxPart[];
 }
 
-const SALES_ACCOUNT: Record<SalesLineKind, AccountKey> = { revenue: "revenue", gift_card: "gift_card_liability", discount: "discounts", loyalty: "promotions" };
+const SALES_ACCOUNT: Record<SalesLineKind, AccountKey> = { revenue: "revenue", gift_card: "gift_card_liability", discount: "discounts", loyalty: "promotions", deposit: "deposits_held", levy: "tax_payable" };
 
 /** Loyalty points redeemed against a sale are a promotion cost (no points liability is accrued when they are earned). */
 export function loyaltyRedemptionLine(valueMinor: number, memo = "Loyalty points redeemed"): RuleLine | null {
@@ -185,6 +191,8 @@ export function creditNoteEntry(cn: CreditNoteForPosting): RuleEntry | null {
 export function cashAccountFor(provider: string | null | undefined): AccountKey {
   const p = (provider ?? "").toLowerCase();
   if (p === "gift_card") return "gift_card_liability";
+  if (p === "deposit") return "customer_deposits";
+  if (p === "security_deposit") return "deposits_held";
   if (p === "manual" || p === "bank" || p === "cash" || p === "") return "bank";
   return "clearing";
 }
@@ -275,6 +283,8 @@ export interface ExpenseForPosting {
   tax_minor: number;
   vendor?: string | null;
   description?: string | null;
+  /** An approved claim line the employee paid for: owed to them until the reimbursement is paid. */
+  owed_to_employee?: boolean;
 }
 
 export function expenseEntry(e: ExpenseForPosting): RuleEntry | null {
@@ -284,9 +294,32 @@ export function expenseEntry(e: ExpenseForPosting): RuleEntry | null {
   const lines = compact([
     line(expenseAccountKey(e.category), "debit", e.amount_minor, { memo }),
     line("tax_receivable", "debit", e.tax_minor, { memo: "Input tax" }),
-    line("bank", "credit", total, { memo }),
+    line(e.owed_to_employee ? "employee_payable" : "bank", "credit", total, { memo }),
   ]);
   return { source_kind: "expense", source_id: e.id, source_event_id: "", entry_date: e.date, currency: e.currency, memo, lines: balanced(lines) };
+}
+
+/**
+ * A posted claim line changed hands (a card statement line was matched or unmatched after approval):
+ * `owed_minor` > 0 moves the amount onto the employee liability, < 0 takes it back off. `n` numbers the moves.
+ */
+export function expenseReclassEntry(e: { id: string; date: string; currency: string; owed_minor: number; n: number }): RuleEntry | null {
+  if (!e.owed_minor) return null;
+  const memo = e.owed_minor > 0 ? "Claim line now owed to the employee" : "Claim line paid by company card";
+  return {
+    source_kind: "expense_reclass", source_id: e.id, source_event_id: `n:${e.n}`, entry_date: e.date, currency: e.currency, memo,
+    lines: compact([line("bank", "debit", e.owed_minor, { memo }), line("employee_payable", "credit", e.owed_minor, { memo })]),
+  };
+}
+
+/** Reimbursing a claim clears what the books owe the employee. `from_minor` (already cleared) is the posting key, like refunds. */
+export function claimPaymentEntry(p: { id: string; title: string; date: string; currency: string; amount_minor: number; from_minor: number; method: string | null; fx?: FxRates | null }): RuleEntry | null {
+  if (p.amount_minor <= 0) return null;
+  const memo = `Reimbursement: ${p.title}`.slice(0, 300);
+  return {
+    source_kind: "claim_payment", source_id: p.id, source_event_id: `from:${p.from_minor}`, entry_date: p.date, currency: p.currency, memo,
+    lines: settlementLines({ cash: p.method === "payroll" ? "payroll_payable" : "bank", party: "employee_payable", amount: p.amount_minor, direction: "pay", fx: p.fx, memo }),
+  };
 }
 
 export interface BillForPosting {
@@ -392,6 +425,11 @@ export function giftCardEntry(g: GiftCardLedgerForPosting): RuleEntry | null {
     memo = "Gift card expired (breakage)";
     const released = Math.abs(g.amount_minor);
     lines = [line("gift_card_liability", "debit", released, { memo }), line("other_income", "credit", released, { memo })];
+  } else if (g.kind === "void") {
+    // A card that was given away takes its promotion cost back; one that was sold becomes income.
+    memo = "Gift card voided (balance released)";
+    const released = Math.abs(g.amount_minor);
+    lines = [line("gift_card_liability", "debit", released, { memo }), line(g.sold ? "other_income" : "promotions", "credit", released, { memo })];
   } else {
     // redeem / refund move through invoice payments (provider gift_card) and are posted there.
     return null;
@@ -410,9 +448,9 @@ export function payrollEntry(p: { from: string; to: string; currency: string; gr
 
 /* ─── point of sale ────────────────────────────────────────────────────── */
 
-/** Where a till tender lands: cash in the bank/cash account, cards and terminals in clearing, cards we issued against the liability. */
+/** Where a till tender lands: cash in the drawer, cards and terminals in clearing, cards we issued against the liability. */
 export function tenderAccount(method: string): AccountKey {
-  if (method === "cash") return "bank";
+  if (method === "cash") return "cash_drawer";
   if (method === "gift_card" || method === "store_credit") return "gift_card_liability";
   return "clearing";
 }
@@ -471,6 +509,48 @@ export function posRefundEntry(r: PosRefundForPosting): RuleEntry | null {
   return { source_kind: "pos_refund", source_id: r.id, source_event_id: "", entry_date: r.date, currency: r.currency, memo, lines: balanced(lines) };
 }
 
+export interface PosCashForPosting {
+  id: string;
+  kind: string;
+  date: string;
+  currency: string;
+  amount_minor: number;
+  reason?: string | null;
+}
+
+/** A pay-in, pay-out or safe drop. A pay-in is cash the business put into the till; a drop takes it to the bank. */
+export function posCashEntry(c: PosCashForPosting): RuleEntry | null {
+  if (c.amount_minor <= 0) return null;
+  const what = c.kind === "pay_in" ? "Till pay-in" : c.kind === "pay_out" ? "Till pay-out" : c.kind === "drop" ? "Safe drop" : null;
+  if (!what) return null;
+  const memo = `${what}${c.reason ? `: ${c.reason}` : ""}`.slice(0, 300);
+  const [debit, credit]: [AccountKey, AccountKey] = c.kind === "pay_in" ? ["cash_drawer", "bank"] : c.kind === "pay_out" ? ["exp_general", "cash_drawer"] : ["bank", "cash_drawer"];
+  return {
+    source_kind: "pos_cash", source_id: c.id, source_event_id: "", entry_date: c.date, currency: c.currency, memo,
+    lines: compact([line(debit, "debit", c.amount_minor, { memo }), line(credit, "credit", c.amount_minor, { memo })]),
+  };
+}
+
+/** Opening a session: the change between the cash the drawer was left with and the new float (the whole float the first time). */
+export function posFloatEntry(s: { id: string; register: string | null; date: string; currency: string; delta_minor: number }): RuleEntry | null {
+  if (!s.delta_minor) return null;
+  const memo = `Till float${s.register ? `: ${s.register}` : ""}`;
+  return {
+    source_kind: "pos_session", source_id: s.id, source_event_id: "open", entry_date: s.date, currency: s.currency, memo,
+    lines: compact([line("cash_drawer", "debit", s.delta_minor, { memo }), line("bank", "credit", s.delta_minor, { memo })]),
+  };
+}
+
+/** Closing count: over is a gain, short is a loss, both on cash over and short. */
+export function posVarianceEntry(s: { id: string; register: string | null; date: string; currency: string; variance_minor: number }): RuleEntry | null {
+  if (!s.variance_minor) return null;
+  const memo = `Cash ${s.variance_minor < 0 ? "short" : "over"}${s.register ? `: ${s.register}` : ""}`;
+  return {
+    source_kind: "pos_session", source_id: s.id, source_event_id: "close", entry_date: s.date, currency: s.currency, memo,
+    lines: compact([line("cash_drawer", "debit", s.variance_minor, { memo }), line("cash_over_short", "credit", s.variance_minor, { memo })]),
+  };
+}
+
 /* ─── donations, depreciation ──────────────────────────────────────────── */
 
 export interface DonationForPosting {
@@ -499,6 +579,16 @@ export function donationRefundEntry(d: DonationForPosting): RuleEntry | null {
   return { ...e, source_kind: "donation_refund", memo: `${e.memo} refunded`, lines: reverseLines(e.lines) };
 }
 
+/** One entry per deposit movement. `applied` and `returned` post with the invoice payment, so they have no entry here. */
+export function depositEntry(m: { id: string; kind: string; label: string; date: string; currency: string; amount_minor: number; provider: string | null; contact_id?: string | null }): RuleEntry | null {
+  if (m.amount_minor <= 0 || !["received", "refunded", "forfeited"].includes(m.kind)) return null;
+  const memo = `Deposit ${m.kind === "forfeited" ? "kept" : m.kind}: ${m.label}`.slice(0, 300);
+  const other: AccountKey = m.kind === "forfeited" ? "other_income" : cashAccountFor(m.provider);
+  const deposits = line("customer_deposits", m.kind === "received" ? "credit" : "debit", m.amount_minor, { memo, contact_id: m.contact_id ?? null });
+  const against = line(other, m.kind === "received" ? "debit" : "credit", m.amount_minor, { memo });
+  return { source_kind: "deposit", source_id: m.id, source_event_id: m.kind, entry_date: m.date, currency: m.currency, memo, lines: compact([against, deposits]) };
+}
+
 export function depreciationEntry(d: { id: string; asset: string; period_key: string; date: string; currency: string; amount_minor: number }): RuleEntry | null {
   if (d.amount_minor <= 0) return null;
   const memo = `Depreciation ${d.period_key}: ${d.asset}`.slice(0, 300);
@@ -506,6 +596,31 @@ export function depreciationEntry(d: { id: string; asset: string; period_key: st
     source_kind: "depreciation", source_id: d.id, source_event_id: "", entry_date: d.date, currency: d.currency, memo,
     lines: compact([line("exp_depreciation", "debit", d.amount_minor, { memo }), line("accumulated_depreciation", "credit", d.amount_minor, { memo })]),
   };
+}
+
+/* ─── property: deposits handed back, owner statements, payouts ─────────── */
+
+/** A refund by bank or cash leaves the bank; one through the payment provider already credited clearing and debited the receivable. Deductions post as invoice payments. */
+export function propertyDepositEntry(d: { id: string; date: string; currency: string; amount_minor: number; method: string; contact_id?: string | null }): RuleEntry | null {
+  if (d.amount_minor <= 0) return null;
+  const memo = "Deposit refunded";
+  return {
+    source_kind: "property_deposit", source_id: d.id, source_event_id: "", entry_date: d.date, currency: d.currency, memo,
+    lines: compact([line("deposits_held", "debit", d.amount_minor, { memo, contact_id: d.contact_id ?? null }), line(d.method === "provider" ? "ar" : "bank", "credit", d.amount_minor, { memo, contact_id: d.contact_id ?? null })]),
+  };
+}
+
+/** What a month earned for the owner leaves income and is owed to them (a negative month the other way round). */
+export function ownerStatementEntry(s: { id: string; date: string; currency: string; net_minor: number; label: string }): RuleEntry | null {
+  if (s.net_minor === 0) return null;
+  const memo = `Owner statement ${s.label}`.slice(0, 300);
+  return { source_kind: "owner_statement", source_id: s.id, source_event_id: "", entry_date: s.date, currency: s.currency, memo, lines: compact([line("owner_distributions", "debit", s.net_minor, { memo }), line("owner_payable", "credit", s.net_minor, { memo })]) };
+}
+
+export function ownerPayoutEntry(p: { id: string; date: string; currency: string; amount_minor: number; label: string }): RuleEntry | null {
+  if (p.amount_minor <= 0) return null;
+  const memo = `Paid to owner: ${p.label}`.slice(0, 300);
+  return { source_kind: "owner_payout", source_id: p.id, source_event_id: "", entry_date: p.date, currency: p.currency, memo, lines: compact([line("owner_payable", "debit", p.amount_minor, { memo }), line("bank", "credit", p.amount_minor, { memo })]) };
 }
 
 /* ─── generic helpers used by the journal ──────────────────────────────── */
@@ -539,4 +654,19 @@ export function splitInclusive(grossMinor: number, rateBp: number): { net: numbe
   if (!rateBp || rateBp <= 0) return { net: gross, tax: 0 };
   const net = round((gross * 10_000) / (10_000 + rateBp));
   return { net, tax: gross - net };
+}
+
+/* ─── sales commissions ────────────────────────────────────────────────── */
+
+/** An approved commission statement: the cost is owed to the salesperson. */
+export function commissionEntry(c: { id: string; period: string; date: string; currency: string; amount_minor: number }): RuleEntry | null {
+  if (c.amount_minor <= 0) return null;
+  const memo = `Sales commission ${c.period}`;
+  return { source_kind: "commission", source_id: c.id, source_event_id: "", entry_date: c.date, currency: c.currency, memo, lines: compact([line("payroll_expense", "debit", c.amount_minor, { memo }), line("payroll_payable", "credit", c.amount_minor, { memo })]) };
+}
+
+export function commissionPaymentEntry(c: { id: string; period: string; date: string; currency: string; amount_minor: number; fx?: FxRates | null }): RuleEntry | null {
+  if (c.amount_minor <= 0) return null;
+  const memo = `Sales commission paid ${c.period}`;
+  return { source_kind: "commission_payment", source_id: c.id, source_event_id: "", entry_date: c.date, currency: c.currency, memo, lines: settlementLines({ cash: "bank", party: "payroll_payable", amount: c.amount_minor, direction: "pay", fx: c.fx, memo }) };
 }

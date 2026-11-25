@@ -1,17 +1,26 @@
 import { runDepreciationAll, runMaintenanceRemindersAll } from "@/lib/assets/assets";
+import { syncDueBankFeeds } from "@/lib/bankfeeds/feeds";
 import { runContractSweep } from "@/lib/contracts/sweep";
 import { fundraisingTick } from "@/lib/fundraising/cron";
 import { processLearningEvents, sendDripNotifications } from "@/lib/learning/cron";
 import { processLedgerEvents } from "@/lib/ledger/posting";
+import { runPaymentPlansTick } from "@/lib/payment-plans/cron";
+import { runPaymentsTick } from "@/lib/payments/cron";
+import { runPropertySweep } from "@/lib/property/cron";
 import { syncInterviewBookings } from "@/lib/recruiting/interviews";
 import { reconcileOffers } from "@/lib/recruiting/offers";
+import { runReputationTick } from "@/lib/reputation/cron";
+import { restaurantTick } from "@/lib/restaurant/cron";
+import { runSalesPrune, runSalesScoring, runSalesTick } from "@/lib/sales/cron";
 import { expireWaitlistOffers, remindUpcomingClasses } from "@/lib/scheduling/classes";
 import { remindUpcomingJobs } from "@/lib/scheduling/jobs";
 import { runSpendCron } from "@/lib/spend/cron";
 import { getSystemState, setSystemState } from "@/lib/system/state";
+import { sweepMissedPunches } from "@/lib/timeclock/fixes";
 import { runTicketingSweep } from "@/lib/ticketing/cron";
 
-const HOUR_MS = 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
 
 export interface SweepStep {
   name: string;
@@ -29,6 +38,13 @@ export function businessSteps(): SweepStep[] {
     { name: "recruiting_interviews", run: () => syncInterviewBookings(200) },
     { name: "learning_events", run: () => processLearningEvents(200) },
     { name: "fundraising", run: () => fundraisingTick() },
+    { name: "restaurant", run: () => restaurantTick() },
+    { name: "property", run: () => runPropertySweep() },
+    { name: "payments", run: () => runPaymentsTick(), everyMs: 5 * MINUTE_MS },
+    { name: "payment_plans", run: () => runPaymentPlansTick(100), everyMs: 5 * MINUTE_MS },
+    { name: "reputation", run: () => runReputationTick(100), everyMs: 10 * MINUTE_MS },
+    { name: "sales", run: () => runSalesTick() },
+    { name: "bank_feeds", run: () => syncDueBankFeeds(20), everyMs: 15 * MINUTE_MS },
     // Last of the per-tick steps so entries include events emitted above.
     { name: "ledger", run: () => processLedgerEvents(200) },
     { name: "learning_drip", run: () => sendDripNotifications(200), everyMs: HOUR_MS },
@@ -36,6 +52,9 @@ export function businessSteps(): SweepStep[] {
     { name: "job_reminders", run: () => remindUpcomingJobs(), everyMs: HOUR_MS },
     { name: "contracts", run: () => runContractSweep(200), everyMs: HOUR_MS },
     { name: "spend", run: () => runSpendCron(), everyMs: HOUR_MS },
+    { name: "sales_scoring", run: () => runSalesScoring(), everyMs: 15 * MINUTE_MS },
+    { name: "sales_prune", run: () => runSalesPrune(), everyMs: 24 * HOUR_MS },
+    { name: "missed_punches", run: () => sweepMissedPunches(200), everyMs: HOUR_MS },
     { name: "asset_depreciation", run: () => runDepreciationAll(), everyMs: HOUR_MS },
     { name: "asset_maintenance", run: () => runMaintenanceRemindersAll(3), everyMs: HOUR_MS },
   ];

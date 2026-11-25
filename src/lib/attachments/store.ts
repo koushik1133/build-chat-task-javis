@@ -189,6 +189,11 @@ export async function entityRefsForContact(dataId: string, contactId: string): P
     ["bookings", "booking", `SELECT id FROM bookings WHERE user_id = $1 AND contact_id = $2`],
     ["records", "record", `SELECT id FROM records WHERE user_id = $1 AND contact_id = $2`],
     ["documents", "document", `SELECT id FROM documents WHERE user_id = $1 AND contact_id = $2`],
+    ["form_submissions", "form_submission", `SELECT id FROM form_submissions WHERE user_id = $1 AND contact_id = $2`],
+    ["prop_applications", "property_application", `SELECT id FROM prop_applications WHERE user_id = $1 AND contact_id = $2`],
+    ["prop_inspections", "property_inspection", `SELECT id FROM prop_inspections WHERE user_id = $1 AND lease_id IN (SELECT id FROM prop_leases WHERE user_id = $1 AND contact_id = $2)`],
+    ["prop_maintenance", "maintenance_request", `SELECT id FROM prop_maintenance WHERE user_id = $1 AND contact_id = $2`],
+    ["hire_bookings", "hire_booking", `SELECT id FROM hire_bookings WHERE user_id = $1 AND contact_id = $2`],
   ];
   for (const [table, kind, sql] of sources) {
     if (!(await tableExists(table))) continue;
@@ -258,6 +263,13 @@ export async function entityExists(dataId: string, kind: AttachmentEntityKind, i
     course: ["courses", "id"],
     lesson: ["lessons", "id"],
     course_submission: ["assignment_submissions", "id"],
+    form_submission: ["form_submissions", "id"],
+    property: ["prop_properties", "id"],
+    property_unit: ["prop_units", "id"],
+    property_application: ["prop_applications", "id"],
+    property_inspection: ["prop_inspections", "id"],
+    maintenance_request: ["prop_maintenance", "id"],
+    hire_booking: ["hire_bookings", "id"],
   };
   const t = table[kind];
   if (!t) return false;

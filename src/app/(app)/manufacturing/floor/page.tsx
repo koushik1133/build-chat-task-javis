@@ -8,7 +8,7 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Input } from "@/components/ui/input";
 import { api } from "@/components/finance/shared";
 import { errText, ProgressBar, type Notice } from "@/components/manufacturing/shared";
-import type { OperationLogDTO, ProductionOrderDTO } from "@/lib/manufacturing/production";
+import type { OperationLogView, ProductionOrderView } from "@/lib/manufacturing/visibility";
 
 /**
  * Tablet shop-floor view: today's released / in-progress orders (mine, or
@@ -16,14 +16,14 @@ import type { OperationLogDTO, ProductionOrderDTO } from "@/lib/manufacturing/pr
  * scrap counters. Stopping posts the labour time to the order.
  */
 export default function FloorPage() {
-  const [orders, setOrders] = useState<ProductionOrderDTO[] | null>(null);
+  const [orders, setOrders] = useState<ProductionOrderView[] | null>(null);
   const [staffId, setStaffId] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const load = useCallback(async () => {
     try {
-      const r = await api<{ staff_id: string | null; orders: ProductionOrderDTO[] }>(`/api/manufacturing/floor${all ? "?all=1" : ""}`);
+      const r = await api<{ staff_id: string | null; orders: ProductionOrderView[] }>(`/api/manufacturing/floor${all ? "?all=1" : ""}`);
       setOrders(r.orders);
       setStaffId(r.staff_id);
       setError(null);
@@ -57,7 +57,7 @@ export default function FloorPage() {
   );
 }
 
-function OrderCard({ order, staffId, onChanged, notify }: { order: ProductionOrderDTO; staffId: string | null; onChanged: () => void; notify: (n: Notice) => void }) {
+function OrderCard({ order, staffId, onChanged, notify }: { order: ProductionOrderView; staffId: string | null; onChanged: () => void; notify: (n: Notice) => void }) {
   const ops = order.bom.operations.length > 0 ? order.bom.operations : [{ seq: 10, name: "Work", setup_min: 0, run_min_per_unit: 0, labour_rate_minor: 0 }];
   return (
     <li className="rounded-xl border border-border bg-card p-4">
@@ -76,7 +76,7 @@ function OrderCard({ order, staffId, onChanged, notify }: { order: ProductionOrd
   );
 }
 
-function OperationRow({ orderId, seq, name, running, staffId, onChanged, notify }: { orderId: string; seq: number; name: string; running: OperationLogDTO | null; staffId: string | null; onChanged: () => void; notify: (n: Notice) => void }) {
+function OperationRow({ orderId, seq, name, running, staffId, onChanged, notify }: { orderId: string; seq: number; name: string; running: OperationLogView | null; staffId: string | null; onChanged: () => void; notify: (n: Notice) => void }) {
   const [good, setGood] = useState(0);
   const [scrap, setScrap] = useState(0);
   const [busy, setBusy] = useState(false);

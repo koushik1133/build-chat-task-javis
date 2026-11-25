@@ -1,3 +1,4 @@
+import { minorDigitsFor, minorWithCode, rescaleMinor } from "@/lib/money/minor";
 import {
   MILEAGE_CATEGORY,
   PER_DIEM_CATEGORY,
@@ -78,8 +79,8 @@ export function mileageRate(policy: Pick<PolicyConfig, "mileage">, vehicle: stri
 
 /**
  * Convert a receipt amount into the claim currency. `factor` is the org FX
- * multiplier (1 from = factor to) or null when no rate exists; a manual rate
- * wins when supplied. Returns null when the currencies differ and there is no rate.
+ * multiplier between major units (1 from = factor to) or null when no rate exists; a manual rate
+ * wins when supplied. Amounts are in each currency's own minor units. Returns null when the currencies differ and there is no rate.
  */
 export function convertAmount(
   amountMinor: number,
@@ -91,15 +92,15 @@ export function convertAmount(
   if (from.toUpperCase() === to.toUpperCase()) return { amount_minor: amountMinor, fx_rate: null };
   const rate = manualRate ? Number(manualRate) : factor;
   if (rate === null || rate === undefined || !Number.isFinite(rate) || rate <= 0) return null;
-  return { amount_minor: roundMinor(amountMinor * rate), fx_rate: manualRate ? manualRate : formatRate(rate) };
+  return { amount_minor: roundMinor(amountMinor * rate * 10 ** (minorDigitsFor(to) - minorDigitsFor(from))), fx_rate: manualRate ? manualRate : formatRate(rate) };
 }
 
 export function formatRate(rate: number): string {
   return rate.toFixed(10).replace(/\.?0+$/, "");
 }
 
-/** "12.34", "1,234.5", "(12.00)", "$12" → minor units (absolute); null when not a number. */
-export function parseAmountToMinor(raw: string): number | null {
+/** "12.34", "1,234.5", "(12.00)", "$12" → minor units of `currency` (absolute); null when not a number. */
+export function parseAmountToMinor(raw: string, currency = "USD"): number | null {
   const s = String(raw ?? "").trim();
   if (!s) return null;
   let cleaned = s.replace(/[()\s]/g, "").replace(/[^\d.,-]/g, "").replace(/-/g, "");
@@ -108,7 +109,7 @@ export function parseAmountToMinor(raw: string): number | null {
   else if (/^\d+,\d{1,2}$/.test(cleaned)) cleaned = cleaned.replace(",", ".");
   else cleaned = cleaned.replace(/,/g, "");
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return null;
-  const n = Math.round(Number(cleaned) * 100);
+  const n = Math.round(Number(cleaned) * 10 ** minorDigitsFor(currency));
   return Number.isFinite(n) ? n : null;
 }
 
@@ -150,7 +151,7 @@ export interface EngineHistory {
   duplicateKeys: ReadonlySet<string>;
 }
 
-const money = (n: number, cur: string) => `${(n / 100).toFixed(2)} ${cur}`;
+const money = minorWithCode;
 
 /**
  * Evaluate every live item of a claim against the policy. Returns violations
@@ -426,7 +427,9 @@ export function mapCardRows(
     const n = idx + 1;
     const date = parseLooseDate(r[dateH] ?? "", opts.dayFirst);
     const rawAmount = (amountH ? r[amountH] : r[debitH as string]) ?? "";
-    const amount = parseAmountToMinor(rawAmount);
+    const ccy = currencyH ? String(r[currencyH] ?? "").trim().toUpperCase() : "";
+    const currency = /^[A-Z]{3}$/.test(ccy) ? ccy : opts.currency.toUpperCase();
+    const amount = parseAmountToMinor(rawAmount, currency);
     const merchant = String(r[merchantH] ?? "").trim().slice(0, 200);
     if (!date) return errors.push({ row: n, error: "unreadable date" });
     if (amount === null) return errors.push({ row: n, error: "unreadable amount" });
@@ -435,9 +438,8 @@ export function mapCardRows(
       skipped++;
       return;
     }
-    const ccy = currencyH ? String(r[currencyH] ?? "").trim().toUpperCase() : "";
     const last4 = cardH ? String(r[cardH] ?? "").replace(/\D/g, "").slice(-4) || null : null;
-    out.push({ posted_on: date, merchant, amount_minor: amount, currency: /^[A-Z]{3}$/.test(ccy) ? ccy : opts.currency.toUpperCase(), card_last4: last4, description: descH ? String(r[descH] ?? "").trim().slice(0, 500) || null : null });
+    out.push({ posted_on: date, merchant, amount_minor: amount, currency, card_last4: last4, description: descH ? String(r[descH] ?? "").trim().slice(0, 500) || null : null });
   });
   return { rows: out, errors, skipped };
 }
@@ -531,10 +533,10 @@ const SYMBOLS: Array<[RegExp, string]> = [
 
 const AMOUNT_RE = /(?:[$€£₹¥]\s?)?(\d{1,3}(?:[,.\s]\d{3})*(?:[.,]\d{2})|\d+[.,]\d{2})\b/g;
 
-function amountsIn(line: string): number[] {
+function amountsIn(line: string, currency: string): number[] {
   const out: number[] = [];
   for (const m of line.matchAll(AMOUNT_RE)) {
-    const v = parseAmountToMinor(m[1].replace(/\s/g, ""));
+    const v = parseAmountToMinor(m[1].replace(/\s/g, ""), currency);
     if (v !== null) out.push(v);
   }
   return out;
@@ -568,27 +570,6 @@ export function extractReceiptFields(text: string, source: ReceiptSuggestion["so
     }
   }
 
-  let total: number | null = null;
-  const totalLines = lines.filter((l) => /\b(grand\s+)?total\b|amount\s+(due|paid)|balance\s+due/i.test(l) && !/sub\s*-?\s*total/i.test(l));
-  for (const l of totalLines) {
-    const vals = amountsIn(l);
-    if (vals.length) total = Math.max(total ?? 0, ...vals);
-  }
-  if (total === null) {
-    const all = lines.flatMap(amountsIn);
-    total = all.length ? Math.max(...all) : null;
-  }
-
-  let tax: number | null = null;
-  for (const l of lines) {
-    if (!/\b(tax|vat|gst|hst|iva|mwst)\b/i.test(l) || /total\s+incl|incl\.?\s+tax/i.test(l)) continue;
-    const vals = amountsIn(l).filter((v) => total === null || v < total);
-    if (vals.length) {
-      tax = vals[vals.length - 1];
-      break;
-    }
-  }
-
   let currency: string | null = null;
   const joined = lines.join("\n");
   const iso = /\b(USD|EUR|GBP|INR|AUD|CAD|JPY|CHF|SGD|AED|NZD|ZAR|MXN|BRL)\b/.exec(joined);
@@ -597,6 +578,30 @@ export function extractReceiptFields(text: string, source: ReceiptSuggestion["so
     currency = code;
     break;
   }
+  // Amounts are in the receipt currency's own minor units (hundredths when the currency is unknown).
+  const unit = currency ?? "USD";
+
+  let total: number | null = null;
+  const totalLines = lines.filter((l) => /\b(grand\s+)?total\b|amount\s+(due|paid)|balance\s+due/i.test(l) && !/sub\s*-?\s*total/i.test(l));
+  for (const l of totalLines) {
+    const vals = amountsIn(l, unit);
+    if (vals.length) total = Math.max(total ?? 0, ...vals);
+  }
+  if (total === null) {
+    const all = lines.flatMap((l) => amountsIn(l, unit));
+    total = all.length ? Math.max(...all) : null;
+  }
+
+  let tax: number | null = null;
+  for (const l of lines) {
+    if (!/\b(tax|vat|gst|hst|iva|mwst)\b/i.test(l) || /total\s+incl|incl\.?\s+tax/i.test(l)) continue;
+    const vals = amountsIn(l, unit).filter((v) => total === null || v < total);
+    if (vals.length) {
+      tax = vals[vals.length - 1];
+      break;
+    }
+  }
+
   return { source, merchant, date, total_minor: total, tax_minor: tax, currency, needs_confirmation: true };
 }
 
@@ -611,18 +616,37 @@ export function parseReceiptJson(raw: string, source: ReceiptSuggestion["source"
   } catch {
     return null;
   }
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v * 100) : typeof v === "string" ? parseAmountToMinor(v) : null);
   const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
   const date = str(obj.date, 40);
   const ccy = str(obj.currency, 10)?.toUpperCase() ?? null;
+  const currency = ccy && /^[A-Z]{3}$/.test(ccy) ? ccy : null;
+  const unit = currency ?? "USD";
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v * 10 ** minorDigitsFor(unit)) : typeof v === "string" ? parseAmountToMinor(v, unit) : null);
   return {
     source,
     merchant: str(obj.merchant, 120),
     date: date ? parseLooseDate(date) : null,
     total_minor: num(obj.total),
     tax_minor: num(obj.tax),
-    currency: ccy && /^[A-Z]{3}$/.test(ccy) ? ccy : null,
+    currency,
     needs_confirmation: true,
+  };
+}
+
+/** A policy's amounts re-expressed in another number of minor digits (currency change, rows written as hundredths). */
+export function rescalePolicy(cfg: PolicyConfig, fromDigits: number, toDigits: number): PolicyConfig {
+  if (fromDigits === toDigits) return cfg;
+  const r = (n: number) => rescaleMinor(n, fromDigits, toDigits);
+  const opt = (n: number | null | undefined) => (n === null || n === undefined ? n : r(n));
+  const factor = 10 ** (toDigits - fromDigits);
+  return {
+    ...cfg,
+    receipt_required_above_minor: r(cfg.receipt_required_above_minor),
+    categories: cfg.categories.map((c) => ({ ...c, per_claim_limit_minor: opt(c.per_claim_limit_minor), per_day_limit_minor: opt(c.per_day_limit_minor), per_month_limit_minor: opt(c.per_month_limit_minor), receipt_required_above_minor: opt(c.receipt_required_above_minor) })),
+    // Rates per km or mile keep their decimals.
+    mileage: { ...cfg.mileage, rates: Object.fromEntries(Object.entries(cfg.mileage.rates).map(([k, v]) => [k, Math.round(Number(v) * factor * 1e4) / 1e4])) as PolicyConfig["mileage"]["rates"] },
+    per_diem: { ...cfg.per_diem, default_daily_minor: r(cfg.per_diem.default_daily_minor), rates: cfg.per_diem.rates.map((x) => ({ ...x, daily_minor: r(x.daily_minor) })) },
+    approval: { ...cfg.approval, escalations: cfg.approval.escalations.map((e) => ({ ...e, above_minor: r(e.above_minor) })) },
   };
 }
 

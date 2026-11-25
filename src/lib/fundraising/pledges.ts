@@ -1,5 +1,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { assertScaleReady } from "@/lib/money/legacy-scale";
+import { isLegacyScale, minorDigitsFor, storedMinor } from "@/lib/money/minor";
 import { query, queryOne } from "@/lib/dsql";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { FundError } from "./http";
@@ -9,6 +11,7 @@ import { DAY_MS, PLEDGE_SCHEDULES, PLEDGE_STATUSES, pledgeDueAt, pledgeInstalmen
 /** Pledges: a promise to give over time; gifts linked to the pledge fulfil it. */
 
 interface PledgeRow {
+  amount_scale?: number | null;
   id: string;
   user_id: string;
   contact_id: string;
@@ -27,7 +30,7 @@ interface PledgeRow {
   created_at: string | Date;
   updated_at: string | Date;
 }
-const COLS = "id, user_id, contact_id, campaign_id, fund_id, total_minor, currency, schedule, installments, start_date, next_due_at, fulfilled_minor, status, notes, last_reminded_at, created_at, updated_at";
+const COLS = "id, user_id, contact_id, campaign_id, fund_id, total_minor, currency, schedule, installments, start_date, next_due_at, fulfilled_minor, status, notes, last_reminded_at, amount_scale, created_at, updated_at";
 
 export interface PledgeDTO {
   id: string;
@@ -52,8 +55,8 @@ export interface PledgeDTO {
 }
 const iso = (v: string | Date | null): string | null => (v ? new Date(v).toISOString() : null);
 const toDTO = (r: PledgeRow & { full_name?: string | null; email?: string | null }): PledgeDTO => {
-  const total = Number(r.total_minor);
-  const done = Number(r.fulfilled_minor);
+  const total = storedMinor(Number(r.total_minor), r.currency, r.amount_scale);
+  const done = storedMinor(Number(r.fulfilled_minor), r.currency, r.amount_scale);
   return {
     id: r.id,
     contact_id: r.contact_id,
@@ -97,12 +100,13 @@ export async function createPledge(dataId: string, input: z.infer<typeof PledgeI
   if (!(await queryOne(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contact_id, dataId]))) throw new FundError("invalid_contact", "Contact not found");
   if (input.campaign_id && !(await queryOne(`SELECT id FROM fund_campaigns WHERE id = $1 AND user_id = $2`, [input.campaign_id, dataId]))) throw new FundError("invalid_campaign", "Campaign not found");
   if (input.fund_id && !(await queryOne(`SELECT id FROM fund_designations WHERE id = $1 AND user_id = $2`, [input.fund_id, dataId]))) throw new FundError("invalid_fund", "Fund not found");
+  await assertScaleReady(dataId, "fundraising", input.currency);
   const installments = input.schedule === "one_time" ? 1 : input.installments;
   const id = randomUUID();
   await query(
-    `INSERT INTO fund_pledges (id, user_id, contact_id, campaign_id, fund_id, total_minor, currency, schedule, installments, start_date, next_due_at, fulfilled_minor, status, notes, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, 0, 'open', $11, $12)`,
-    [id, dataId, input.contact_id, input.campaign_id ?? null, input.fund_id ?? null, input.total_minor, input.currency, input.schedule, installments, input.start_date, input.notes ?? null, actor]
+    `INSERT INTO fund_pledges (id, user_id, contact_id, campaign_id, fund_id, total_minor, currency, schedule, installments, start_date, next_due_at, fulfilled_minor, status, notes, created_by, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, 0, 'open', $11, $12, $13)`,
+    [id, dataId, input.contact_id, input.campaign_id ?? null, input.fund_id ?? null, input.total_minor, input.currency, input.schedule, installments, input.start_date, input.notes ?? null, actor, minorDigitsFor(input.currency)]
   );
   return (await getPledge(dataId, id)) as PledgeDTO;
 }
@@ -141,7 +145,8 @@ export async function cancelPledge(dataId: string, id: string): Promise<PledgeDT
  */
 export async function refreshPledge(dataId: string, pledgeId: string): Promise<void> {
   const p = await queryOne<PledgeRow>(`SELECT ${COLS} FROM fund_pledges WHERE id = $1 AND user_id = $2`, [pledgeId, dataId]);
-  if (!p || p.status === "cancelled") return;
+  // Amounts of two kinds never mix: a pledge still in hundredths is recomputed once it is converted.
+  if (!p || p.status === "cancelled" || isLegacyScale(p.currency, p.amount_scale)) return;
   const agg = await queryOne<{ total: string }>(`SELECT COALESCE(SUM(amount_minor), 0) AS total FROM fund_donations WHERE user_id = $1 AND pledge_id = $2 AND status = 'succeeded' AND currency = $3`, [dataId, pledgeId, p.currency]);
   const fulfilled = Number(agg?.total ?? 0);
   const total = Number(p.total_minor);

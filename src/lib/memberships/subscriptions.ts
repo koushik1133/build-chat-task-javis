@@ -3,7 +3,9 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createPayLink, voidInvoice } from "@/lib/money/invoices";
-import { activeProviderId, getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
+import { canSaveFor, capabilities, providerFor } from "@/lib/payments/resolve";
+import { startSetup, type SavedMethod } from "@/lib/payments/setups";
 import { hashToken } from "@/lib/share-tokens";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { logger } from "@/lib/log/logger";
@@ -69,6 +71,10 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
   if (input.quantity > 1 && !plan.allow_quantity) throw new MembershipError("quantity_not_allowed", "This plan is sold one at a time");
   if (plan.max_members !== null && (await seatsUsed(plan.id)) >= plan.max_members) throw new MembershipError("plan_full", "This plan is full", 409);
 
+  const pay = await capabilities(dataId, plan.currency);
+  // Nothing is created for a plan that could never be paid.
+  if (!pay.checkout.supported && (plan.amount_minor > 0 || plan.setup_fee_minor > 0)) throw new MembershipError("payments_unavailable", "Online payment is not available yet", 503);
+
   const contact = await matchOrCreateContact(dataId, input.contact);
   if (contact.created && input.consent.marketing !== undefined) {
     void recordConsent(dataId, { kind: "contact", id: contact.id }, "marketing_email", input.consent.marketing ? "granted" : "withdrawn", "form", { ...evidence, text: "Membership sign-up" }).catch(() => undefined);
@@ -98,7 +104,7 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
   const trial = plan.trial_days > 0 && !priorTrial;
   const trialEnd = trial ? new Date(now.getTime() + plan.trial_days * DAY_MS) : null;
   const periodEnd = trialEnd ?? advancePeriod(now, plan.interval, plan.interval_count, now.getUTCDate());
-  const provider = activeProviderId();
+  const provider = pay.provider;
   await query(
     `INSERT INTO customer_subscriptions (id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at,
        cancel_at_period_end, payment_ref, provider, failed_attempts, pending_adjustment_minor, join_token_hash)
@@ -256,30 +262,53 @@ export async function changeSubscription(dataId: string, id: string, input: Chan
 }
 
 /**
- * Put a payment method on file for the subscription. The simulated provider takes a test-card choice
- * (and is blocked in production unless PAYMENTS_ALLOW_SIMULATED=true); real providers use a hosted setup page.
+ * Simulated provider only: put a test card on file. Real providers keep a card through their own page, see
+ * `startMethodSetup`, which ends in `applySavedMethod`.
  */
 export async function setPaymentMethod(dataId: string, id: string, opts: { simulate?: "ok" | "decline" } = {}, now: Date = new Date()): Promise<SubscriptionDTO> {
   const sub = await mustGet(dataId, id);
   if (sub.status === "cancelled" || sub.status === "expired") throw new MembershipError("already_ended", "This membership has already ended", 409);
-  const provider = getProvider();
-  if (provider.id === "simulated" && !simulatedPaymentsAllowed()) throw new MembershipError("not_available", "Saving a payment method is not available here", 403);
   try {
+    const { provider, accountId } = await providerFor(dataId);
+    if (accountId) throw new MembershipError("setup_required", "The card has to be saved on the payment provider's page", 409);
     const c = await queryOne<{ full_name: string | null; email: string | null }>(`SELECT full_name, email FROM crm_contacts WHERE id = $1 AND user_id = $2`, [sub.contact_id, dataId]);
     const { customerRef } = await provider.createCustomer({ contactId: sub.contact_id, email: c?.email ?? null, name: c?.full_name ?? "Customer" });
     const { paymentRef } = await provider.attachPaymentMethod({ customerRef, simulate: opts.simulate });
-    // A past-due membership retries straight away with the new method.
-    await query(
-      `UPDATE customer_subscriptions SET payment_ref = $3, provider = $4,
-              next_charge_at = CASE WHEN status = 'past_due' THEN $5::timestamptz ELSE next_charge_at END, updated_at = NOW()
-        WHERE id = $1 AND user_id = $2`,
-      [id, dataId, paymentRef, provider.id, iso(now)]
-    );
+    return await applySavedMethod(dataId, id, { providerId: provider.id, accountId: null, customerRef, paymentRef, label: null }, now);
   } catch (err) {
     if (err instanceof MembershipError) throw err;
+    if (err instanceof PaymentsNotSetUpError) throw new MembershipError("not_available", "Saving a payment method is not available here", 403);
     logger.warn("payment method update failed", { err: err instanceof Error ? err.message : String(err) });
-    throw new MembershipError("provider_unavailable", err instanceof Error ? err.message : "Payment provider is unavailable", 501);
+    throw new MembershipError("provider_unavailable", "Saving a payment method is not available right now", 501);
   }
+}
+
+/** Open the provider's page for a card. */
+export async function startMethodSetup(dataId: string, id: string, returnUrl: string): Promise<{ url: string }> {
+  const sub = await mustGet(dataId, id);
+  if (sub.status === "cancelled" || sub.status === "expired") throw new MembershipError("already_ended", "This membership has already ended", 409);
+  const plan = await getPlanRowById(sub.plan_id);
+  if (!plan) throw new MembershipError("plan_unavailable", "This plan is not available", 404);
+  const ok = await canSaveFor(dataId, plan.currency, sub.contact_id);
+  if (!ok.supported) throw new MembershipError(ok.reason ?? "not_available", "A card cannot be saved here", 409);
+  try {
+    return await startSetup(dataId, { purpose: "membership", targetId: id, contactId: sub.contact_id, currency: plan.currency, returnUrl });
+  } catch (err) {
+    if (err instanceof PaymentsNotSetUpError) throw new MembershipError("not_available", "Saving a payment method is not available here", 403);
+    if (err instanceof PaymentProviderError) throw new MembershipError("provider_unavailable", "Saving a payment method is not available right now", 501);
+    throw err;
+  }
+}
+
+/** Keep a saved method with the account it belongs to. A past-due membership retries straight away with it. */
+export async function applySavedMethod(dataId: string, id: string, m: SavedMethod, now: Date = new Date()): Promise<SubscriptionDTO> {
+  const done = await query<{ id: string }>(
+    `UPDATE customer_subscriptions SET payment_ref = $3, provider = $4, payment_account_id = $6,
+            next_charge_at = CASE WHEN status = 'past_due' THEN $5::timestamptz ELSE next_charge_at END, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND status NOT IN ('cancelled', 'expired') RETURNING id`,
+    [id, dataId, m.paymentRef, m.providerId, iso(now), m.accountId]
+  );
+  if (done.length === 0) throw new MembershipError("already_ended", "This membership has already ended", 409);
   return (await getSubscription(dataId, id)) as SubscriptionDTO;
 }
 

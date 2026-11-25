@@ -16,6 +16,7 @@ import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { LoadMore, usePagedList } from "@/components/ui/load-more";
 import { useDebouncedValue } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
+import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/capability";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
@@ -47,8 +48,10 @@ function Inner() {
   const tab: Tab = raw === "members" || raw === "revenue" ? raw : "plans";
   const [notice, setNotice] = useState<Notice | null>(null);
   const setTab = (t: Tab) => router.replace(t === "plans" ? "/memberships" : `/memberships?tab=${t}`);
+  const caps = usePaymentCapabilities();
   return (
     <PageContainer wide title="Memberships" description="Recurring plans you sell to your own customers: signup link, automatic billing, retries and a self-service portal." icon={<IdCard className="h-5 w-5" aria-hidden />}>
+      <PaymentNotice needs={["checkout", "savedMethods"]} caps={caps} />
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <Tabs id="mem-tabs" label="Memberships" value={tab} onChange={setTab} className="mb-4 w-fit" tabs={[{ id: "plans", label: "Plans" }, { id: "members", label: "Members" }, { id: "revenue", label: "Revenue" }]} />
       <TabPanel id="mem-tabs" value="plans" className={cn(tab !== "plans" && "hidden")}>{tab === "plans" && <PlansTab notify={setNotice} />}</TabPanel>

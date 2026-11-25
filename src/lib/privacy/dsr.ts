@@ -275,6 +275,12 @@ export interface SubjectExport {
   documents: Array<Record<string, unknown>>;
   /** Candidate subjects only: applications, interviews, submitted scorecards, offers and CV file metadata. */
   recruiting?: CandidateExport;
+  /** Form answers, deals and lead score. */
+  sales?: Record<string, unknown>;
+  /** Rental applications, leases, stays (with the guest register) and hire bookings. */
+  property?: Record<string, unknown>;
+  /** Reviews, deposits, payment plans and saved cards. */
+  reputation?: Record<string, unknown>;
 }
 
 /** Column whitelists — never SELECT *; never staff ids. */
@@ -371,7 +377,7 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     generated_at: new Date().toISOString(),
     subject: { kind: subject.kind, id: subject.id, name: identity.name, email: identity.email, phone: identity.phone },
     profile,
-    bookings: expandJson(bookings, []),
+    bookings: expandJson([...bookings, ...(await safeRows("rest_reservations", `SELECT id, name, email, phone, starts_at, ends_at, status, source, note AS notes, created_at FROM rest_reservations WHERE ${byContactOrEmail()} ORDER BY starts_at DESC LIMIT 500`, [dataId, contactId, email]))], []),
     tickets: expandJson(tickets, []).map((t) => ({ ...t, messages: expandJson(ticketMessages.filter((m) => m.ticket_id === t.id).map((m) => omit(m, "ticket_id")), []) })),
     quotes: expandJson(quotes, []),
     invoices: expandJson(invoices, ["items"]).map((i) => ({ ...i, payments: expandJson(payments.filter((p) => p.invoice_id === i.id).map((p) => omit(p, "invoice_id")), []) })),
@@ -385,8 +391,10 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     attachments: attachments.map((a) => ({ id: a.id, entity_kind: a.entity_kind, entity_id: a.entity_id, file_name: a.file_name, content_type: a.content_type, size_bytes: a.size_bytes, sha256: a.sha256, visibility: a.visibility, created_at: a.created_at })),
     documents: expandJson(documents, []),
     ...(subject.kind === "candidate" ? { recruiting: await exportCandidate(dataId, subject.id) } : {}),
+    sales: await (await import("@/lib/sales/privacy")).exportSalesSubject(dataId, contactId, email),
+    reputation: await (await import("@/lib/payment-plans/privacy")).exportReputationSubject(dataId, contactId),
   };
-  return stripInternalKeys(bundle);
+  return stripInternalKeys({ ...bundle, property: await (await import("@/lib/property/privacy")).exportPropertySubject(dataId, contactId, email) });
 }
 
 /* ---------- erasure ---------- */
@@ -451,6 +459,12 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
     ? await run("bookings", `DELETE FROM bookings WHERE ${match()}`, [dataId, contactId, email])
     : await run("bookings", `UPDATE bookings SET name = $4, email = NULL, phone = NULL, notes = NULL, updated_at = NOW() WHERE ${match()}`, [dataId, contactId, email, ERASED_CUSTOMER_LABEL]);
 
+  // Kept without the person for covers and no show figures.
+  affected.rest_reservations = await run("rest_reservations", `UPDATE rest_reservations SET name = $4, email = NULL, phone = NULL, note = NULL, staff_note = NULL, contact_id = NULL, updated_at = NOW() WHERE ${match()}`, [dataId, contactId, email, ERASED_CUSTOMER_LABEL]);
+  if (contactId) affected.rest_tabs = await run("rest_tabs", `UPDATE rest_tabs SET customer_name = $3, customer_phone = NULL, customer_address = NULL, note = NULL, contact_id = NULL, updated_at = NOW() WHERE user_id = $1 AND contact_id = $2`, [dataId, contactId, ERASED_CUSTOMER_LABEL]);
+
+  Object.assign(affected, await (await import("@/lib/property/privacy")).erasePropertySubject(dataId, contactId, email, ERASED_CUSTOMER_LABEL));
+
   const ticketIds = (await query<{ id: string }>(`SELECT id FROM tickets WHERE ${match("contact_id", "requester_email")}`, [dataId, contactId, email]).catch(() => [])).map((t) => t.id);
   if (ticketIds.length) {
     affected.ticket_messages = del
@@ -487,6 +501,8 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
     affected.voice_calls = await run("voice_calls", `UPDATE voice_calls SET recording_url = NULL, transcript = NULL WHERE user_id = $1 AND target_id IN (SELECT id FROM voice_campaign_targets WHERE user_id = $1 AND phone = $2)`, [dataId, phone]);
     affected.voice_targets_phone = await run("voice_campaign_targets", `UPDATE voice_campaign_targets SET first_name = NULL, status = CASE WHEN status = 'queued' THEN 'opted_out' ELSE status END WHERE user_id = $1 AND phone = $2`, [dataId, phone]);
   }
+  Object.assign(affected, await (await import("@/lib/sales/privacy")).eraseSalesSubject(dataId, contactId, email, phone));
+  Object.assign(affected, await (await import("@/lib/payment-plans/privacy")).eraseReputationSubject(dataId, contactId));
   // Opt-out rows keep working through hashes; the plaintext identifiers go.
   affected.contact_optouts = await run("contact_optouts", `UPDATE contact_optouts SET email = NULL, phone = NULL, reason = COALESCE(reason, '') || ' [erased]' WHERE user_id = $1 AND (($2::text IS NOT NULL AND contact_id = $2) OR ($3::text IS NOT NULL AND lower(email) = $3) OR ($4::text IS NOT NULL AND phone = $4))`, [dataId, contactId, email, phone]);
 

@@ -1,8 +1,10 @@
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
-import { formatMoney } from "@/lib/money/items";
-import { dailySeries, formatEventWhen, type EventDTO } from "./pure";
+import { emailText } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { ticketMail, ticketMoney, ticketWhen } from "./messages";
+import { dailySeries, type EventDTO } from "./pure";
 import { releaseHold } from "./holds";
 import { getEvent, listTicketTypes, TicketingError } from "./store";
 
@@ -101,13 +103,20 @@ export async function cancelEvent(dataId: string, id: string, opts: { reason?: s
       for (const t of tickets) {
         if (seen.has(t.holder_email)) continue;
         seen.add(t.holder_email);
+        const i18n = await getRecipientI18n(dataId, { email: t.holder_email });
+        const mail = ticketMail(i18n, "ticketCancelled", {
+          name: t.holder_name,
+          event: e.title,
+          when: ticketWhen(i18n, e),
+          reasonLine: opts.reason ? emailText("email.ticketCancelled.reasonLine", i18n.locale, { reason: opts.reason }) : "",
+          totalLine: refunded > 0 ? emailText("email.ticketCancelled.totalLine", i18n.locale, { amount: ticketMoney(i18n, refunded, e.currency) }) : "",
+          from: e.organiser_name ?? "",
+        });
         await enqueueNotification(dataId, {
           channel: "email",
           recipient: t.holder_email,
-          subject: `Cancelled: ${e.title}`,
-          body:
-            `Hi ${t.holder_name},\n\nWe're sorry: ${e.title} (${formatEventWhen(e)}) has been cancelled.${opts.reason ? `\n\nReason: ${opts.reason}` : ""}\n\n` +
-            `If you paid for your ticket, the full amount is being refunded to your original payment method${refunded > 0 ? ` (${formatMoney(refunded, e.currency)} refunded across all orders)` : ""}. Your ticket no longer works at the door.\n\n${e.organiser_name ?? ""}`,
+          subject: mail.subject,
+          body: mail.body,
           data: { kind: "event_cancelled", category: "orders", event_id: id },
         }).catch((err) => console.error("[ticketing] cancel email failed:", err));
       }
@@ -211,11 +220,12 @@ export async function messageAttendees(dataId: string, eventId: string, input: {
   for (const h of holders) {
     if (seen.has(h.holder_email)) continue;
     seen.add(h.holder_email);
+    const i18n = await getRecipientI18n(dataId, { email: h.holder_email });
     const id = await enqueueNotification(dataId, {
       channel: "email",
       recipient: h.holder_email,
       subject: `${e.title}: ${input.subject}`,
-      body: `Hi ${h.holder_name},\n\n${input.body}\n\n— ${e.organiser_name ?? e.title}\n(You are receiving this because you hold a ticket for ${e.title}.)`,
+      body: emailText("email.ticketUpdate.wrap", i18n.locale, { name: h.holder_name, message: input.body, from: e.organiser_name ?? e.title, event: e.title }),
       data: { kind: "event_update", category: "orders", event_id: eventId },
     }).catch(() => "skipped:");
     if (!id.startsWith("skipped:")) sent++;

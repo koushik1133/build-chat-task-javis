@@ -338,17 +338,40 @@ export const GradeSchema = z
   })
   .strict();
 
-/** Staff grading: passed marks the lesson complete (and may complete the course). */
-export async function gradeSubmission(dataId: string, submissionId: string, input: z.infer<typeof GradeSchema>, actorId: string | null): Promise<{ id: string; status: string; course_completed: boolean }> {
+export interface GradeActor {
+  userId: string;
+  email: string | null;
+}
+
+/** True when the person grading is the learner: their own staff profile, or a customer record with their address. */
+export async function isOwnEnrollment(dataId: string, e: Pick<EnrollmentRow, "contact_id" | "staff_id">, actor: GradeActor): Promise<boolean> {
+  const email = actor.email?.trim().toLowerCase() || null;
+  if (e.staff_id) {
+    const mine = await queryOne<{ id: string }>(
+      `SELECT sp.id FROM staff_profiles sp LEFT JOIN memberships m ON m.id = sp.membership_id
+        WHERE sp.user_id = $1 AND sp.id = $2 AND (m.user_id = $3 OR ($4::text IS NOT NULL AND LOWER(sp.email) = $4))`,
+      [dataId, e.staff_id, actor.userId, email]
+    );
+    if (mine) return true;
+  }
+  if (e.contact_id && email) {
+    return Boolean(await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2 AND LOWER(email) = $3`, [dataId, e.contact_id, email]));
+  }
+  return false;
+}
+
+/** Staff grading: passed marks the lesson complete (and may complete the course). Nobody grades their own work. */
+export async function gradeSubmission(dataId: string, submissionId: string, input: z.infer<typeof GradeSchema>, actor: GradeActor): Promise<{ id: string; status: string; course_completed: boolean }> {
   const s = await queryOne<{ id: string; enrollment_id: string; lesson_id: string; status: string }>(`SELECT id, enrollment_id, lesson_id, status FROM assignment_submissions WHERE user_id = $1 AND id = $2`, [dataId, submissionId]);
   if (!s) throw notFound("Submission");
-  const updated = await query<{ id: string }>(
-    `UPDATE assignment_submissions SET status = $3, grade_pct = $4, feedback = $5, graded_by = $6, graded_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'submitted' RETURNING id`,
-    [dataId, s.id, input.status, input.grade_pct ?? null, input.feedback ?? null, actorId]
-  );
-  if (updated.length === 0) throw new LearningError(409, "already_graded", "This submission has already been graded");
   const e = await getEnrollmentRow(dataId, s.enrollment_id);
   if (!e) throw notFound("Enrolment");
+  if (await isOwnEnrollment(dataId, e, actor)) throw new LearningError(403, "own_submission", "You cannot grade your own work. Ask someone else on your team.");
+  const updated = await query<{ id: string }>(
+    `UPDATE assignment_submissions SET status = $3, grade_pct = $4, feedback = $5, graded_by = $6, graded_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'submitted' RETURNING id`,
+    [dataId, s.id, input.status, input.grade_pct ?? null, input.feedback ?? null, actor.userId]
+  );
+  if (updated.length === 0) throw new LearningError(409, "already_graded", "This submission has already been graded");
   const lesson = (await orderedLessons(dataId, e.course_id)).find((l) => l.id === s.lesson_id);
   let completedNow = false;
   if (input.status === "passed" && lesson) {

@@ -7,7 +7,7 @@ import { uploadAttachment, deleteAttachment } from "@/lib/attachments/store";
 import { resolveAttachmentType, validateAttachmentMeta } from "@/lib/attachments/types";
 import { verifyDeclaredType } from "@/lib/attachments/sniff";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
-import { recordConsent } from "@/lib/privacy/consent";
+import { currentConsent, recordConsent } from "@/lib/privacy/consent";
 import { RecruitingError } from "./errors";
 import { cleanLinks, touchCandidate, upsertCandidate } from "./candidates";
 import { sendCandidateEmail } from "./emails";
@@ -20,6 +20,8 @@ import {
   validateAnswers,
   type AiSummary,
   type AnswerValue,
+  type CandidateDTO,
+  type SubmittedDetails,
   type ApplicationDTO,
   type ApplicationStatus,
   type PostingDTO,
@@ -42,6 +44,7 @@ interface AppRow {
   rejection_note: string | null;
   answers: string;
   cover_letter: string | null;
+  submitted_details: string | null;
   cv_attachment_id: string | null;
   has_cv_text: boolean;
   source: string;
@@ -53,7 +56,7 @@ interface AppRow {
 }
 
 const COLS = `a.id, a.posting_id, p.title AS posting_title, a.candidate_id, c.full_name AS candidate_name, c.email AS candidate_email, a.stage, a.status,
-  a.rejection_reason, a.rejection_note, a.answers, a.cover_letter, a.cv_attachment_id, (a.cv_text IS NOT NULL AND a.cv_text <> '') AS has_cv_text, a.source,
+  a.rejection_reason, a.rejection_note, a.answers, a.cover_letter, a.submitted_details, a.cv_attachment_id, (a.cv_text IS NOT NULL AND a.cv_text <> '') AS has_cv_text, a.source,
   a.ai_summary, a.ai_summary_at, a.stage_changed_at, a.created_at, a.updated_at`;
 const FROM = `job_applications a JOIN candidates c ON c.id = a.candidate_id AND c.user_id = a.user_id LEFT JOIN job_postings p ON p.id = a.posting_id AND p.user_id = a.user_id`;
 const iso = (v: string | Date | null) => (v === null ? null : new Date(v).toISOString());
@@ -64,6 +67,21 @@ function parseSummary(text: string | null): AiSummary | null {
   if (typeof o.summary !== "string") return null;
   const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   return { summary: o.summary, strengths: arr(o.strengths), concerns: arr(o.concerns), fit_notes: typeof o.fit_notes === "string" ? o.fit_notes : "", unknowns: arr(o.unknowns), draft: true, insufficient: o.insufficient === true };
+}
+
+function parseSubmitted(text: string | null): SubmittedDetails | null {
+  if (!text) return null;
+  const o = parseJsonObject(text);
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  if (!str(o.full_name)) return null;
+  return { full_name: str(o.full_name) as string, phone: str(o.phone), location: str(o.location), links: Array.isArray(o.links) ? o.links.filter((x): x is string => typeof x === "string") : [] };
+}
+
+/** What a public applicant typed, when it differs from the candidate already on file (else null). */
+function differingDetails(c: CandidateDTO, f: Pick<ApplyInput, "full_name" | "phone" | "location" | "links">): SubmittedDetails | null {
+  const d: SubmittedDetails = { full_name: f.full_name.trim(), phone: f.phone?.trim() || null, location: f.location?.trim() || null, links: cleanLinks(f.links) };
+  const same = d.full_name === c.full_name && (!d.phone || d.phone === c.phone) && (!d.location || d.location === c.location) && d.links.every((l) => c.links.includes(l));
+  return same ? null : d;
 }
 
 export function toApplicationDTO(r: AppRow): ApplicationDTO {
@@ -81,6 +99,7 @@ export function toApplicationDTO(r: AppRow): ApplicationDTO {
     rejection_note: r.rejection_note,
     answers: Object.fromEntries(Object.entries(answers).filter((e): e is [string, AnswerValue] => ["string", "number", "boolean"].includes(typeof e[1]))),
     cover_letter: r.cover_letter,
+    submitted_details: parseSubmitted(r.submitted_details),
     cv_attachment_id: r.cv_attachment_id,
     has_cv_text: Boolean(r.has_cv_text),
     source: r.source,
@@ -160,9 +179,8 @@ export async function extractCvText(bytes: Buffer, contentType: string): Promise
   try {
     if (contentType === "text/plain") return bytes.toString("utf8").slice(0, MAX_CV_TEXT) || null;
     if (contentType === "application/pdf") {
-      const pdfParse = (await import("pdf-parse")).default;
-      const parsed = await pdfParse(bytes);
-      const text = String(parsed.text ?? "").replace(/\s+\n/g, "\n").trim();
+      const { pdfText } = await import("@/lib/pdf-text");
+      const text = (await pdfText(bytes, { maxPages: 30, maxChars: MAX_CV_TEXT * 4, timeoutMs: 8_000 })).replace(/\s+\n/g, "\n").trim();
       return text ? text.slice(0, MAX_CV_TEXT) : null;
     }
   } catch (err) {
@@ -230,7 +248,8 @@ export async function applyToPosting(dataId: string, posting: PostingDTO, fields
     if (mismatch) throw new RecruitingError(415, mismatch);
   }
 
-  const { candidate } = await upsertCandidate(dataId, {
+  const unverified = ctx.source === "careers" || ctx.source === "api";
+  const { candidate, created } = await upsertCandidate(dataId, {
     full_name: fields.full_name,
     email: fields.email,
     phone: fields.phone ?? null,
@@ -238,7 +257,9 @@ export async function applyToPosting(dataId: string, posting: PostingDTO, fields
     links: cleanLinks(fields.links),
     source: ctx.source === "careers" ? "careers" : ctx.source,
     consent: fields.consent,
-  });
+  }, { keepExisting: unverified });
+  // The stored candidate is never changed by the form; what was typed stays on this application for staff to compare.
+  const submitted = unverified && !created ? differingDetails(candidate, fields) : null;
   const dup = await queryOne<{ id: string }>(`SELECT id FROM job_applications WHERE user_id = $1 AND posting_id = $2 AND candidate_id = $3`, [dataId, posting.id, candidate.id]);
   if (dup) throw new RecruitingError(409, "You have already applied for this job", { application_id: ctx.source === "careers" ? undefined : dup.id });
 
@@ -253,9 +274,9 @@ export async function applyToPosting(dataId: string, posting: PostingDTO, fields
   const id = randomUUID();
   try {
     await query(
-      `INSERT INTO job_applications (id, user_id, posting_id, candidate_id, stage, status, answers, cover_letter, cv_attachment_id, cv_text, source)
-       VALUES ($1, $2, $3, $4, 'applied', 'active', $5, $6, $7, $8, $9)`,
-      [id, dataId, posting.id, candidate.id, JSON.stringify(checked.answers), fields.cover_letter ?? null, cvId, cvText, ctx.source]
+      `INSERT INTO job_applications (id, user_id, posting_id, candidate_id, stage, status, answers, cover_letter, cv_attachment_id, cv_text, source, submitted_details)
+       VALUES ($1, $2, $3, $4, 'applied', 'active', $5, $6, $7, $8, $9, $10)`,
+      [id, dataId, posting.id, candidate.id, JSON.stringify(checked.answers), fields.cover_letter ?? null, cvId, cvText, ctx.source, submitted ? JSON.stringify(submitted) : null]
     );
   } catch (err) {
     if (cvId) await deleteAttachment(dataId, cvId, null).catch(() => undefined);
@@ -263,7 +284,9 @@ export async function applyToPosting(dataId: string, posting: PostingDTO, fields
     throw err;
   }
 
-  if (fields.consent) {
+  // An unverified form never flips an existing candidate's choice back to granted.
+  const withdrawn = unverified && !created && (await currentConsent(dataId, { kind: "candidate", id: candidate.id }).catch(() => null))?.recruiting?.status === "withdrawn";
+  if (fields.consent && !withdrawn) {
     await recordConsent(dataId, { kind: "candidate", id: candidate.id }, "recruiting", "granted", ctx.source === "careers" ? "form" : "manual", {
       ip: ctx.ip ?? null,
       ua: ctx.userAgent ?? null,

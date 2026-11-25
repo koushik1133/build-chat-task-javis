@@ -275,6 +275,8 @@ export interface CreatedBooking {
   cancelToken: string;
   /** True when this booking created the CRM contact (vs matched an existing one or none). */
   contactCreated: boolean;
+  /** Links the customer needs to keep the time: a deposit to pay, a card to save. */
+  payment: { depositUrl: string | null; cardUrl: string | null };
 }
 
 function fmtWhen(iso: string, timezone: string): string {
@@ -547,7 +549,16 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
     data: { name: booking.name, email: booking.email, startsAt: booking.starts_at, endsAt: booking.ends_at, bookingTypeId: type?.id ?? null, source: booking.source, contactId },
   });
 
-  return { booking, cancelToken, contactCreated };
+  let payment: CreatedBooking["payment"] = { depositUrl: null, cardUrl: null };
+  if (type && input.source !== "manual") {
+    try {
+      const { requestBookingPayment } = await import("@/lib/payment-plans/hooks");
+      payment = await requestBookingPayment(dataId, { id, contactId, email: booking.email, label: type.name, bookingTypeId: type.id });
+    } catch (err) {
+      console.error("[booking] payment request failed:", err);
+    }
+  }
+  return { booking, cancelToken, contactCreated, payment };
 }
 
 export async function getBooking(dataId: string, id: string): Promise<BookingRow | null> {
@@ -662,6 +673,8 @@ export async function cancelBooking(dataId: string, id: string, reason?: string)
     entityId: id,
     data: { name: existing.name, startsAt: existing.starts_at, reason: reason ?? null },
   });
+  const { onBookingEnded } = await import("@/lib/payment-plans/deposits");
+  await onBookingEnded(dataId, existing, reason === CUSTOMER_CANCEL_REASON || reason?.startsWith(PORTAL_CANCEL_REASON) ? "customer" : "business");
   return updated;
 }
 
@@ -677,11 +690,16 @@ export async function cancelBookingByToken(token: string): Promise<BookingRow | 
 
 /** Reason recorded when the customer cancels with their token (localized in the email). */
 const CUSTOMER_CANCEL_REASON = "Cancelled by the customer";
+/** Prefix used by the client portal routes. */
+const PORTAL_CANCEL_REASON = "Cancelled via client portal";
 
 export async function setBookingStatus(dataId: string, id: string, status: "completed" | "no_show"): Promise<BookingRow | null> {
   const existing = await getBooking(dataId, id);
   if (!existing) return null;
   await query(`UPDATE bookings SET status = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id, status]);
+  const deposits = await import("@/lib/payment-plans/deposits");
+  if (status === "no_show") await deposits.onBookingEnded(dataId, existing, "no_show");
+  else await deposits.invoiceForBookingDeposit(dataId, id).catch((err: unknown) => console.error("[booking] deposit invoice failed:", err));
   return { ...existing, status };
 }
 

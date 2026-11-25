@@ -99,6 +99,12 @@ export async function listPosStaff(dataId: string): Promise<PosStaff[]> {
   return rows.map(toPosStaff);
 }
 
+/** True once any active POS manager has a PIN to approve with. */
+export async function hasManagerPin(dataId: string): Promise<boolean> {
+  const r = await queryOne<{ ok: number }>(`SELECT 1 AS ok FROM staff_profiles WHERE user_id = $1 AND active = TRUE AND pos_manager = TRUE AND pos_pin_hash IS NOT NULL LIMIT 1`, [dataId]);
+  return Boolean(r);
+}
+
 /** Set (or clear with null) a staff member's PIN; optionally flag them as a POS manager. */
 export async function setStaffPin(dataId: string, staffId: string, pin: string | null, opts: { manager?: boolean } = {}): Promise<PosStaff> {
   const sets = ["pos_pin_failed = 0", "pos_pin_locked_until = NULL", "updated_at = NOW()"];

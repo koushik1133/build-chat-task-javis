@@ -8,7 +8,7 @@ import { Field } from "@/components/ui/field";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { ItemsTable, PublicShell, StatusPill } from "@/components/billing/shared";
 import { publicRequest, useDocI18n } from "@/components/billing/public-doc";
-import { buildQuoteView, docErrorMessage, PublicApiError, type PublicQuoteData, type QuoteStep } from "@/lib/billing/doc-view";
+import { docMoney, buildQuoteView, docErrorMessage, PublicApiError, type PublicQuoteData, type QuoteStep } from "@/lib/billing/doc-view";
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
@@ -25,6 +25,7 @@ export function QuoteClient({ token }: { token: string }) {
   const [signature, setSignature] = useState("");
   const [reason, setReason] = useState("");
   const [agree, setAgree] = useState(false);
+  const [depositUrl, setDepositUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [intent, setIntent] = useState<"accept" | "decline">("accept");
@@ -78,8 +79,9 @@ export function QuoteClient({ token }: { token: string }) {
     setBusy(true);
     setError(null);
     try {
-      const data = await post<{ quote: PublicQuoteData }>(`/api/p/quotes/${token}/accept`, { otp, name, email, signature_text: signature.trim() || name, accept_terms: true });
+      const data = await post<{ quote: PublicQuoteData; deposit_url?: string | null }>(`/api/p/quotes/${token}/accept`, { otp, name, email, signature_text: signature.trim() || name, accept_terms: true });
       setQuote(data.quote);
+      setDepositUrl(data.deposit_url ?? null);
       setNotice(null);
       setStep("done");
     } catch (e) {
@@ -173,6 +175,7 @@ export function QuoteClient({ token }: { token: string }) {
             <div>
               <p className="font-medium">{view.outcome.title}</p>
               <p className="text-sm text-muted-foreground">{view.outcome.text}</p>
+              {depositUrl && <Button asChild touch className="mt-3"><a href={depositUrl}>{t("public.deposit.pay")}</a></Button>}
             </div>
           </div>
         ) : view.state === "declined" && view.outcome ? (
@@ -190,6 +193,7 @@ export function QuoteClient({ token }: { token: string }) {
             <div>
               <p className="font-medium">{L.readyTitle}</p>
               <p className="text-sm text-muted-foreground">{L.readyText}</p>
+              {quote.deposit && <p className="mt-1 text-sm">{t("public.quote.depositNotice", { amount: docMoney(quote.deposit.amount_minor, quote.currency, i18n.tag) })}</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button touch onClick={() => go("email", "accept")}>

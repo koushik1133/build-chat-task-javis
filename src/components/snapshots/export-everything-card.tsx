@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { DatabaseBackup, Loader2 } from "lucide-react";
+import { fetchWithStepUp } from "@/components/security/step-up";
 import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui/feedback";
 
@@ -36,7 +37,7 @@ export function ExportEverythingCard() {
     setMsg(null);
     try {
       const qs = from ? `?table=${encodeURIComponent(from.table)}${from.after ? `&after=${encodeURIComponent(from.after)}` : ""}${from.sig ? `&sig=${encodeURIComponent(from.sig)}` : ""}` : "";
-      const res = await fetch(`/api/workspace/export${qs}`, { method: "POST" });
+      const res = await fetchWithStepUp(`/api/workspace/export${qs}`, { method: "POST" });
       if (!res.ok) {
         const d = (await res.json().catch(() => null)) as { detail?: string; error?: string } | null;
         throw new Error(d?.detail ?? d?.error ?? `Export failed (${res.status})`);

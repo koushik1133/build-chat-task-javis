@@ -6,6 +6,7 @@
  * that satisfies `DocI18n` works — an `I18nBundle` from `getI18n(locale)` on
  * the server or in tests, or `useDocI18n()` in a client component.
  */
+import { PAYMENT_ERROR_KEYS } from "@/lib/payments/reason-keys";
 import type { MessageKey } from "@/lib/i18n";
 import type { Dir, Locale, TVars } from "@/lib/i18n/core";
 import { formatDate, formatNumber, type DateStyle } from "@/lib/i18n/format";
@@ -119,6 +120,8 @@ export function docErrorMessage(err: unknown, t: DocI18n["t"], fallback: Message
     if (err.code === "rate_limited") return t("public.doc.err.rateLimited");
     if (err.code === "expired") return t("public.doc.linkExpired");
     if (err.code === "not_found") return t("public.doc.linkInvalid");
+    const known = PAYMENT_ERROR_KEYS[err.code];
+    if (known) return t(known);
     const detail = err.detail?.trim();
     if (detail) {
       const hit = KNOWN_DETAILS.find(([prefix]) => detail.startsWith(prefix));
@@ -198,6 +201,8 @@ export function buildItemsTableView(
 
 /** Shape returned by GET /api/p/quotes/[token] (`toPublicQuote`). */
 export interface PublicQuoteData extends DocTotals {
+  /** Deposit due at acceptance. */
+  deposit?: { amount_minor: number; refundable: boolean } | null;
   number: string;
   status: string;
   business: string;

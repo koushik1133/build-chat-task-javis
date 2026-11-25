@@ -4,7 +4,9 @@ import { clientIp, rateLimitAsync } from "@/lib/request-limits";
 import { parseBody } from "@/lib/money/http";
 import { recordConsent } from "@/lib/privacy/consent";
 import { resolveOrgBySlug } from "@/lib/calendar/booking";
-import { ClassError, bookSeat, joinWaitlist, listSessions } from "@/lib/scheduling/classes";
+import { loadTypeConfig } from "@/lib/scheduling/availability";
+import { ClassError, bookSeat, getSession, joinWaitlist, listSessions } from "@/lib/scheduling/classes";
+import { requestSeat } from "@/lib/scheduling/confirmations";
 import { NO_STORE, schedulingError } from "@/lib/scheduling/http";
 
 export const runtime = "nodejs";
@@ -62,7 +64,7 @@ const Body = z
   })
   .strict();
 
-/** POST /api/book/[org]/classes — book a seat (201) or join the waitlist (202). */
+/** POST /api/book/[org]/classes — book a seat (201), join the waitlist (202) or, for a pay-first class, email a confirmation link (202). */
 export async function POST(req: NextRequest, ctx: Ctx) {
   const block = await limited(req, "book-classes-post", 20);
   if (block) return block;
@@ -72,17 +74,24 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const body = await parseBody(req, Body, 8_192);
     if (!body.ok) return body.res;
     const d = body.data;
-    // Per address too: a public booking can spend the matching contact's prepaid credits.
+    // Per address too: each request sends an email there.
     if (!(await rateLimitAsync(`book-classes-email:${org.dataId}:${d.email.toLowerCase()}`, 10, 3_600_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "3600" } });
     const evidence = { ip: clientIp(req), ua: req.headers.get("user-agent"), text_version: "booking:classes" };
     try {
+      const session = await getSession(org.dataId, d.session_id);
+      if (!session) return NextResponse.json({ error: "not_found", detail: "Session not found" }, { status: 404 });
+      if ((await loadTypeConfig(org.dataId, session.booking_type_id)).requiresPayment) {
+        // Same answer for every address: whether it holds a credit only shows in the email it receives.
+        await requestSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, marketing: d.consent?.marketing ?? null });
+        return NextResponse.json({ confirm: { sent: true } }, { status: 202, headers: NO_STORE });
+      }
       const booked = await bookSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, source: "public" });
       // Consent only lands on a contact this booking created (an unverified form never flips an existing customer's choice).
       if (d.consent && booked.contactCreated && booked.seat.contact_id) {
         const status = d.consent.marketing ? "granted" : "withdrawn";
         for (const purpose of ["marketing_email", "marketing_sms"] as const) void recordConsent(org.dataId, { kind: "contact", id: booked.seat.contact_id }, purpose, status, "form", evidence).catch(() => undefined);
       }
-      return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status, usedCredit: Boolean(booked.packId) }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class` }, { status: 201 });
+      return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class` }, { status: 201 });
     } catch (err) {
       if (err instanceof ClassError && err.code === "full" && d.waitlist) {
         const entry = await joinWaitlist(org.dataId, { sessionId: d.session_id, name: d.name, email: d.email, phone: d.phone ?? null });

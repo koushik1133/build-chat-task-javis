@@ -3,6 +3,7 @@ import { resolveAttachmentType } from "@/lib/attachments/types";
 import type { AttachmentDTO } from "@/lib/attachments/types";
 import { UNTRUSTED_PREAMBLE, wrapUntrusted } from "@/lib/ai/untrusted";
 import { meteredComplete } from "@/lib/llm/metering";
+import { minorDigitsFor } from "@/lib/money/minor";
 import { SpendError } from "./errors";
 import { extractReceiptFields, parseReceiptJson } from "./pure";
 import { MAX_RECEIPT_BYTES, RECEIPT_TYPES, type ReceiptSuggestion } from "./types";
@@ -45,9 +46,8 @@ export async function storeReceipt(dataId: string, claimId: string, file: { name
 
 async function pdfText(bytes: Buffer): Promise<string> {
   try {
-    const pdfParse = (await import("pdf-parse")).default;
-    const parsed = await pdfParse(bytes, { max: 3 });
-    return String(parsed.text ?? "").slice(0, 20_000);
+    const { pdfText: readPdf } = await import("@/lib/pdf-text");
+    return await readPdf(bytes, { maxPages: 3, maxChars: 20_000, timeoutMs: 8_000 });
   } catch {
     return "";
   }
@@ -91,6 +91,8 @@ export async function suggestFromText(dataId: string, text: string): Promise<Rec
     );
     const llm = parseReceiptJson(raw, "pdf_llm");
     if (!llm) return heuristic;
+    // Both readings' amounts are in their own currency's minor units: keep the model's only together with its currency.
+    if (llm.currency && heuristic.currency && minorDigitsFor(llm.currency) !== minorDigitsFor(heuristic.currency) && (llm.total_minor === null || llm.tax_minor === null)) return { ...heuristic, merchant: llm.merchant ?? heuristic.merchant, date: llm.date ?? heuristic.date };
     return {
       source: "pdf_llm",
       merchant: llm.merchant ?? heuristic.merchant,

@@ -3,6 +3,7 @@ import { query, queryOne, withRetry } from "@/lib/dsql";
 import type { LineItem } from "@/lib/money/items";
 import { getProduct, getProductsByIds, type ProductDTO } from "./products";
 import { emitEvent } from "@/lib/events/bus";
+import { tableExists } from "@/lib/table-exists";
 import { findDefaultLocationId, getLocation } from "./locations";
 import { availabilityFor, ensureLevelRow } from "./levels";
 import { planAllocation } from "./locations-pure";
@@ -662,11 +663,25 @@ export async function checkoutEquipment(dataId: string, input: CheckoutInput, ac
   const loc = p.track_stock ? await resolveLocation(dataId, null) : null;
   if (p.track_stock) await reserveOne(dataId, p.id, qty, loc);
   const id = randomUUID();
-  await query(
-    `INSERT INTO equipment_checkouts (id, user_id, product_id, qty, checked_out_to, ref_kind, ref_id, due_back_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-    [id, dataId, p.id, qty, input.checked_out_to ?? null, input.ref_kind ?? null, input.ref_id ?? null, input.due_back_at ?? null]
-  );
+  const insertSql = `INSERT INTO equipment_checkouts (id, user_id, product_id, qty, checked_out_to, ref_kind, ref_id, due_back_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`;
+  const insertParams = [id, dataId, p.id, qty, input.checked_out_to ?? null, input.ref_kind ?? null, input.ref_id ?? null, input.due_back_at ?? null];
+  try {
+    // Products offered for hire share availability with hire bookings; a hire going out is itself such a booking.
+    let guarded = false;
+    if (await tableExists("hire_items")) {
+      const { guardedCheckout, isHireCheckout } = await import("@/lib/property/hire");
+      guarded = input.ref_kind === "hire" && (await isHireCheckout(dataId, p.id, input.ref_id)) ? false : await guardedCheckout(dataId, p.id, qty, input.due_back_at ?? null, (c) => c.query(insertSql, insertParams));
+    }
+    if (!guarded) await query(insertSql, insertParams);
+  } catch (err) {
+    if (p.track_stock) await unreserveOne(dataId, p.id, qty, loc).catch((e) => console.error("[inventory] could not release a refused checkout:", e));
+    if (err instanceof Error && err.name === "PropertyError") {
+      const free = (err as Error & { detail?: { available?: unknown } }).detail?.available;
+      throw new InsufficientStockError(p.id, p.name, qty, typeof free === "number" ? free : 0);
+    }
+    throw err;
+  }
   await logMovement(dataId, { product_id: p.id, kind: "checkout", qty, ref_kind: "checkout", ref_id: id, note: input.checked_out_to ? `Out to ${input.checked_out_to}` : null, created_by: actorId ?? null, location_id: loc });
   const row = await queryOne<EquipmentCheckoutRow & { product_name: string; product_sku: string | null }>(`${CHECKOUT_SELECT} WHERE e.id = $1 AND e.user_id = $2`, [id, dataId]);
   if (!row) throw new Error("Checkout vanished after insert");

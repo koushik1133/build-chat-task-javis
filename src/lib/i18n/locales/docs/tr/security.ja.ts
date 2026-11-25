@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailJa: SecurityMailTranslations = {
+  "email.security.wrap": "こんにちは。\n\n{message}\n\nアカウント: {email}\n\n心当たりがない場合は、パスワードを変更し、すべての端末からログアウトしてください: {url}",
+  "email.security.newDevice.subject": "アカウントへの新しいログイン",
+  "email.security.newDevice.body": "これまで確認されていない端末からアカウントへのログインがありました: {device}（ネットワーク {network}）。",
+  "email.security.code.subject": "確認コード: {code}",
+  "email.security.code.body": "確認コードは {code} です。1回だけ使え、10分で期限が切れます。誰にも教えないでください。",
+  "email.security.twoStepOn.subject": "2段階ログインが有効になりました",
+  "email.security.twoStepOn.body": "アカウントの2段階ログインが有効になりました。",
+  "email.security.twoStepOff.subject": "2段階ログインが解除されました",
+  "email.security.twoStepOff.body": "アカウントから認証アプリが削除されました。",
+  "email.security.recoveryUsed.subject": "リカバリーコードが使われました",
+  "email.security.recoveryUsed.body": "アカウントでリカバリーコードが使われました。未使用のコード: {left}。",
+  "email.security.codesReplaced.subject": "リカバリーコードが更新されました",
+  "email.security.codesReplaced.body": "アカウントの新しいリカバリーコードが作成されました。以前のコードは使えません。",
+  "email.security.resetRequested.subject": "2段階ログインのリセットを依頼しました",
+  "email.security.resetRequested.body": "2段階ログインのリセットが {workspace} に依頼されました。管理者が認証アプリを削除できます。依頼は24時間で終了します。",
+  "email.security.resetDone.subject": "2段階ログインがリセットされました",
+  "email.security.resetDone.body": "{workspace} の管理者が2段階ログインをリセットしました。すべての端末からログアウトされました。次回ログイン時に設定し直してください。",
+  "email.security.signedOutAll.subject": "すべての端末からログアウトしました",
+  "email.security.signedOutAll.body": "ほかの端末でアカウントからログアウトしました。",
+  "email.security.ownerTransferred.subject": "{workspace} の所有者が変わりました",
+  "email.security.ownerTransferred.body": "{workspace} の所有権が {member} に移りました。",
+};

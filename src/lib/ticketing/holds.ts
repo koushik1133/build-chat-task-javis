@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "crypto";
+import { createHash, randomBytes, randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { hashToken } from "@/lib/share-tokens";
@@ -125,8 +125,42 @@ export interface CreateHoldResult {
   hold: HoldDTO;
 }
 
+/** Live reservations one client may have open for one event (a household or office behind one address included). */
+export const MAX_CLIENT_HOLDS = 6;
+/** Requests whose address is unknown share one bucket, so that bucket is wider. */
+export const MAX_UNKNOWN_CLIENT_HOLDS = 100;
+
+/** One IPv6 customer controls a whole /64, so the cap follows the network, not the single address. */
+function clientNetwork(ip: string): string {
+  if (!ip.includes(":") || ip.includes(".")) return ip;
+  const [head, tail] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const full = ip.includes("::") ? [...left, ...Array<string>(Math.max(8 - left.length - right.length, 0)).fill("0"), ...right] : left;
+  return full.slice(0, 4).map((h) => h.replace(/^0+(?=.)/, "")).join(":");
+}
+
+/** Stable, non-reversible key for a client at one event. `ip` must come from the trusted client address. */
+export function holdClientKey(dataId: string, eventId: string, ip: string): string {
+  return createHash("sha256").update(`ticket-hold:${dataId}:${eventId}:${clientNetwork(ip)}`, "utf8").digest("hex");
+}
+
+/**
+ * Refuse a hold over the client's cap. Runs inside the hold's transaction after writing the client's row:
+ * on Postgres the second of two concurrent holds waits for that row and then counts the first; on DSQL the
+ * second conflicts and is retried. Either way two requests can never both see room for the last hold.
+ */
+async function claimClientSlot(client: PoolClient, dataId: string, eventId: string, key: string, max: number): Promise<void> {
+  await client.query(
+    `INSERT INTO ticket_hold_clients (id, user_id, event_id, touched_at) VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT (id) DO UPDATE SET touched_at = clock_timestamp()`,
+    [key, dataId, eventId]
+  );
+  const r = await client.query<{ n: string }>(`SELECT COUNT(*) AS n FROM ticket_holds WHERE client_key = $1 AND user_id = $2 AND status IN ('active', 'ordered') AND expires_at > clock_timestamp()`, [key, dataId]);
+  if (Number(r.rows[0]?.n ?? 0) >= max) throw new TicketingError("too_many_holds", "You already have several reservations open for this event. Finish or release one first.", 429);
+}
+
 /** Validate + price the selection, then atomically take the seats and record the hold. */
-export async function createHold(dataId: string, event: EventDTO, input: HoldRequest, now: Date = new Date()): Promise<CreateHoldResult> {
+export async function createHold(dataId: string, event: EventDTO, input: HoldRequest, now: Date = new Date(), opts: { clientIp?: string | null } = {}): Promise<CreateHoldResult> {
   if (event.status !== "published") throw new TicketingError("not_on_sale", "Tickets are not on sale", 409);
   if (new Date(event.ends_at).getTime() <= now.getTime()) throw new TicketingError("event_over", "This event has ended", 409);
   const types = await listTicketTypes(dataId, event.id);
@@ -139,12 +173,15 @@ export async function createHold(dataId: string, event: EventDTO, input: HoldReq
   const token = randomBytes(24).toString("base64url");
   const id = randomUUID();
   const expiresAt = new Date(now.getTime() + holdMinutes(event) * 60_000);
+  const ip = opts.clientIp ?? null;
+  const clientKey = ip ? holdClientKey(dataId, event.id, ip) : null;
   await withRetry(() =>
     transaction(async (client) => {
+      if (clientKey) await claimClientSlot(client, dataId, event.id, clientKey, ip === "unknown" ? MAX_UNKNOWN_CLIENT_HOLDS : MAX_CLIENT_HOLDS);
       await takeSeats(client, dataId, event.id, priced.lines, priced.seats);
       await client.query(
-        `INSERT INTO ticket_holds (id, user_id, event_id, token_hash, status, lines, seats, expires_at) VALUES ($1, $2, $3, $4, 'active', $5, $6, $7)`,
-        [id, dataId, event.id, hashToken(token), JSON.stringify(priced.lines), priced.seats, expiresAt.toISOString()]
+        `INSERT INTO ticket_holds (id, user_id, event_id, token_hash, status, lines, seats, expires_at, client_key) VALUES ($1, $2, $3, $4, 'active', $5, $6, $7, $8)`,
+        [id, dataId, event.id, hashToken(token), JSON.stringify(priced.lines), priced.seats, expiresAt.toISOString(), clientKey]
       );
     })
   );

@@ -14,7 +14,8 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { LoadMore, usePagedList } from "@/components/ui/load-more";
 import { useDebouncedValue } from "@/components/ui/hooks";
 import { api } from "@/components/finance/shared";
-import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { fmtDate } from "@/lib/money/format";
+import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 import { DONATION_METHODS, DONATION_STATUSES } from "@/lib/fundraising/pure";
 import type { CampaignDTO } from "@/lib/fundraising/campaigns";
@@ -165,7 +166,7 @@ function RecordGiftDialog({ campaigns, onClose, onSaved }: { campaigns: Campaign
     try {
       await api("/api/fundraising/donations", {
         method: "POST",
-        body: JSON.stringify({ contact_id: contact.id, campaign_id: campaignId || null, pledge_id: pledgeId || null, amount_minor: minorOf(amount), currency: (pledge?.currency ?? campaign?.currency ?? currency).toUpperCase(), method, received_at: new Date(`${date}T12:00:00Z`).toISOString(), donor_tax_id: taxId.trim() || null, message: message.trim() || null }),
+        body: JSON.stringify({ contact_id: contact.id, campaign_id: campaignId || null, pledge_id: pledgeId || null, amount_minor: minorOf(amount, pledge?.currency ?? campaign?.currency ?? currency), currency: (pledge?.currency ?? campaign?.currency ?? currency).toUpperCase(), method, received_at: new Date(`${date}T12:00:00Z`).toISOString(), donor_tax_id: taxId.trim() || null, message: message.trim() || null }),
       });
       onSaved();
     } catch (err) {
@@ -209,7 +210,7 @@ function RecordGiftDialog({ campaigns, onClose, onSaved }: { campaigns: Campaign
         <Field label="Note"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} /></Field>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button type="submit" touch disabled={busy || !contact || minorOf(amount) <= 0}>{busy && spinner} Record gift</Button>
+          <Button type="submit" touch disabled={busy || !contact || minorOf(amount, pledge?.currency ?? campaign?.currency ?? currency) <= 0}>{busy && spinner} Record gift</Button>
         </DialogFooter>
       </form>
     </Dialog>

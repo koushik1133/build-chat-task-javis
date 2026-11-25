@@ -77,6 +77,7 @@ export const events = {
   "public.events.choose": "Choose…",
   "public.events.checkoutFailed": "Checkout failed. Please try again.",
   "public.events.err.soldOut": "Those tickets just sold out. Choose again to continue.",
+  "public.events.err.tooManyHolds": "You already have several reservations open for this event. Finish or release one first.",
   "public.events.err.notOnSale": "Tickets are not on sale.",
   "public.events.err.selection": "Check the tickets and amounts you chose and try again.",
   "public.events.err.alreadyOrdered": "These tickets have already been checked out.",

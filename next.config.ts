@@ -31,7 +31,7 @@ const nextConfig: NextConfig = {
       })),
       // Everything else: deny framing.
       {
-        source: "/((?!p/|book/|api/leads/widget/|widget-demo|api/widget).*)",
+        source: "/((?!p/|book/|f/|api/leads/widget/|widget-demo|api/widget).*)",
         headers: buildSecurityHeaders({ ...env, embeddable: false }),
       },
     ];

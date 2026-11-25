@@ -19,6 +19,7 @@ import {
   startOperation,
   stopOperation,
 } from "@/lib/manufacturing/production";
+import { costViewer, viewLog, viewOrder, viewVariance } from "@/lib/manufacturing/visibility";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,7 +34,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (!g.ok) return g.res;
   try {
     if (action === "availability") return NextResponse.json({ availability: await orderAvailability(g.scope.dataId, id) });
-    return NextResponse.json({ variance: await productionVariance(g.scope.dataId, id) });
+    return NextResponse.json({ variance: viewVariance(await productionVariance(g.scope.dataId, id), await costViewer(g.scope)) });
   } catch (err) {
     return mfgErrorResponse(err, `manufacturing.orders.${action}.GET`);
   }
@@ -55,47 +56,48 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const { dataId, userId } = g.scope;
   const audit = (extra: Record<string, unknown> = {}) => void recordAudit({ dataId, userId }, { action: `production_order.${action}`, entity: "production_order", entityId: id, after: extra, req });
   try {
+    const viewer = await costViewer(g.scope);
     switch (action) {
       case "release": {
         const body = await parseBody(req, ReleaseSchema);
         if (!body.ok) return body.res;
         const out = await releaseProductionOrder(dataId, id, { allowShortage: body.data.allow_shortage, actorId: userId });
         audit({ shortage: !out.availability.ok });
-        return NextResponse.json({ production_order: out.order, availability: out.availability, reserved: out.reserved });
+        return NextResponse.json({ production_order: viewOrder(out.order, viewer), availability: out.availability, reserved: out.reserved });
       }
       case "issue": {
         const body = await parseBody(req, IssueSchema, 128_000);
         if (!body.ok) return body.res;
         const out = await issueMaterials(dataId, id, body.data.lines ?? null, userId);
         audit({ issued: out.issued });
-        return NextResponse.json({ production_order: out.order, issued: out.issued });
+        return NextResponse.json({ production_order: viewOrder(out.order, viewer), issued: out.issued });
       }
       case "operation": {
         const body = await parseBody(req, OperationLogSchema);
         if (!body.ok) return body.res;
-        return NextResponse.json({ production_order: await recordOperation(dataId, id, body.data, userId) }, { status: 201 });
+        return NextResponse.json({ production_order: viewOrder(await recordOperation(dataId, id, body.data, userId), viewer) }, { status: 201 });
       }
       case "start": {
         const body = await parseBody(req, StartSchema);
         if (!body.ok) return body.res;
-        return NextResponse.json({ log: await startOperation(dataId, id, body.data, userId) }, { status: 201 });
+        return NextResponse.json({ log: viewLog(await startOperation(dataId, id, body.data, userId), viewer) }, { status: 201 });
       }
       case "stop": {
         const body = await parseBody(req, OperationStopSchema);
         if (!body.ok) return body.res;
-        return NextResponse.json({ log: await stopOperation(dataId, id, body.data, userId) });
+        return NextResponse.json({ log: viewLog(await stopOperation(dataId, id, body.data, userId), viewer) });
       }
       case "complete": {
         const body = await parseBody(req, CompleteSchema);
         if (!body.ok) return body.res;
         const out = await completeProductionOrder(dataId, id, body.data, userId);
         audit({ received: out.received, scrapped: out.scrapped, unit_cost_minor: out.unit_cost_minor, final: out.final });
-        return NextResponse.json({ production_order: out.order, received: out.received, scrapped: out.scrapped, unit_cost_minor: out.unit_cost_minor, absorbed_minor: out.absorbed_minor, product_cost_minor: out.product_cost_minor, lot_ids: out.lot_ids, final: out.final });
+        return NextResponse.json({ production_order: viewOrder(out.order, viewer), received: out.received, scrapped: out.scrapped, unit_cost_minor: viewer.seesRates ? out.unit_cost_minor : null, absorbed_minor: viewer.seesRates ? out.absorbed_minor : null, product_cost_minor: viewer.seesRates ? out.product_cost_minor : null, lot_ids: out.lot_ids, final: out.final });
       }
       default: {
         const order = await cancelProductionOrder(dataId, id);
         audit();
-        return NextResponse.json({ production_order: order });
+        return NextResponse.json({ production_order: viewOrder(order, viewer) });
       }
     }
   } catch (err) {

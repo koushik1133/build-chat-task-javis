@@ -1,5 +1,12 @@
+import { minorToText } from "@/lib/money/minor";
 import { PdfDocument } from "@/lib/pdf/writer";
-import { Flow, drawFooters, drawHeader, drawParty, drawSection, drawTotals, fmtDateOnly, fmtMinor, MUTED, PANEL, RULE, INK } from "@/lib/pdf/quote-document";
+import { Flow, drawFooters, drawHeader, drawParty, drawSection, drawTotals, fmtDateOnly, MUTED, PANEL, RULE, INK } from "@/lib/pdf/quote-document";
+
+/** "1,234.50 USD", "1,200 JPY": grouped, in the currency's own minor digits. */
+function fmtMinor(minor: number, currency: string): string {
+  const [int, frac] = minorToText(Math.abs(Number(minor) || 0), currency).split(".");
+  return `${Number(minor) < 0 ? "-" : ""}${int.replace(/\B(?=(\d{3})+(?!\d))/g, ",")}${frac ? `.${frac}` : ""} ${currency}`;
+}
 
 /** Donation receipt PDF (pure renderer; same look as invoices). */
 

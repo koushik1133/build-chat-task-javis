@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { fxFactor, listFxRates } from "@/lib/money/fx";
+import { minorDigitsFor, minorWithCode, storedMinor } from "@/lib/money/minor";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { SpendError } from "./errors";
 import { getPolicy, managerUserIds } from "./people";
@@ -84,6 +85,8 @@ export interface ClaimRow {
   created_by: string | null;
   created_at: string | Date;
   updated_at: string | Date;
+  /** NULL: written as hundredths (see src/lib/money/legacy-scale.ts). */
+  amount_scale?: number | null;
   staff_name?: string | null;
 }
 
@@ -146,10 +149,10 @@ export function toClaimDTO(r: ClaimRow): ClaimDTO {
     period_end: ymd(r.period_end),
     status: r.status,
     currency: r.currency,
-    total_minor: Number(r.total_minor),
-    approved_minor: Number(r.approved_minor),
-    reimbursable_minor: Number(r.reimbursable_minor),
-    tax_minor: Number(r.tax_minor),
+    total_minor: storedMinor(Number(r.total_minor), r.currency, r.amount_scale),
+    approved_minor: storedMinor(Number(r.approved_minor), r.currency, r.amount_scale),
+    reimbursable_minor: storedMinor(Number(r.reimbursable_minor), r.currency, r.amount_scale),
+    tax_minor: storedMinor(Number(r.tax_minor), r.currency, r.amount_scale),
     item_count: Number(r.item_count),
     flag_count: Number(r.flag_count),
     approval_stage: r.approval_stage,
@@ -215,7 +218,12 @@ export interface ClaimOwner {
 }
 
 export async function getClaim(dataId: string, id: string): Promise<ClaimDTO | null> {
-  const row = await queryOne<ClaimRow>(`${CLAIM_SELECT} WHERE c.user_id = $1 AND c.id = $2`, [dataId, id]);
+  let row = await queryOne<ClaimRow>(`${CLAIM_SELECT} WHERE c.user_id = $1 AND c.id = $2`, [dataId, id]);
+  // A claim from before amounts used each currency's own minor units is converted, once, before anyone works on it.
+  if (row && row.amount_scale === null) {
+    const { convertClaim } = await import("@/lib/money/legacy-scale");
+    if (await convertClaim(dataId, id)) row = await queryOne<ClaimRow>(`${CLAIM_SELECT} WHERE c.user_id = $1 AND c.id = $2`, [dataId, id]);
+  }
   return row ? toClaimDTO(row) : null;
 }
 
@@ -233,9 +241,9 @@ export async function createClaim(dataId: string, input: ClaimInput, owner: Clai
   const policy = await getPolicy(dataId);
   const id = randomUUID();
   await query(
-    `INSERT INTO expense_claims (id, user_id, staff_id, claimant_user_id, title, period_start, period_end, status, currency, total_minor, approved_minor, reimbursable_minor, tax_minor, item_count, flag_count, approval_level, source, notes, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, 0, 0, 0, 0, 0, 0, 0, $9, $10, $11)`,
-    [id, dataId, owner.staffId, owner.claimantUserId, input.title, input.period_start ?? null, input.period_end ?? null, (input.currency ?? policy.config.currency).toUpperCase(), owner.source, input.notes ?? null, owner.actorId]
+    `INSERT INTO expense_claims (id, user_id, staff_id, claimant_user_id, title, period_start, period_end, status, currency, total_minor, approved_minor, reimbursable_minor, tax_minor, item_count, flag_count, approval_level, source, notes, created_by, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'draft', $8, 0, 0, 0, 0, 0, 0, 0, $9, $10, $11, $12)`,
+    [id, dataId, owner.staffId, owner.claimantUserId, input.title, input.period_start ?? null, input.period_end ?? null, (input.currency ?? policy.config.currency).toUpperCase(), owner.source, input.notes ?? null, owner.actorId, minorDigitsFor((input.currency ?? policy.config.currency).toUpperCase())]
   );
   return mustClaim(dataId, id);
 }
@@ -354,6 +362,7 @@ export async function updateClaim(dataId: string, id: string, patch: ClaimPatch)
   if (patch.currency !== undefined && patch.currency !== c.currency) {
     if (c.item_count > 0) throw new SpendError(409, "Remove the items before changing the claim currency.");
     push("currency", patch.currency);
+    push("amount_scale", minorDigitsFor(patch.currency));
   }
   if (sets.length === 0) return c;
   await query(`UPDATE expense_claims SET ${sets.join(", ")}, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'draft'`, params);
@@ -607,7 +616,7 @@ export async function submitClaim(dataId: string, claimId: string, actorId: stri
   await insertApproval(dataId, claimId, first, actorId, "submitted", null, [], claim.total_minor);
   const out = await mustClaim(dataId, claimId);
   void emitEvent(dataId, { type: "claim.submitted", entity: "expense_claim", entityId: claimId, data: { title: out.title, staff_id: out.staff_id, total_minor: out.total_minor, currency: out.currency, flag_count: out.flag_count, stage: first.stage } });
-  void notifyOrg(dataId, `Expense claim to approve: ${out.title}`, `${out.staff_name ?? "A team member"} submitted ${out.item_count} item${out.item_count === 1 ? "" : "s"} (${(out.total_minor / 100).toFixed(2)} ${out.currency})${out.flag_count ? `, ${out.flag_count} flagged by policy` : ""}.`);
+  void notifyOrg(dataId, `Expense claim to approve: ${out.title}`, `${out.staff_name ?? "A team member"} submitted ${out.item_count} item${out.item_count === 1 ? "" : "s"} (${minorWithCode(out.total_minor, out.currency)})${out.flag_count ? `, ${out.flag_count} flagged by policy` : ""}.`);
   return out;
 }
 
@@ -624,13 +633,11 @@ export interface DecideOutcome {
  * Rejecting every line rejects the claim. The step is claimed by a conditional
  * UPDATE on (status, stage, level) so a concurrent decision gets 409.
  */
-export async function decideClaim(dataId: string, claimId: string, input: DecisionInput, actor: Viewer, opts: { agent?: boolean } = {}): Promise<DecideOutcome> {
+export async function decideClaim(dataId: string, claimId: string, input: DecisionInput, actor: Viewer): Promise<DecideOutcome> {
   const claim = await mustClaim(dataId, claimId);
   if (claim.status !== "submitted" || !claim.approval_stage) throw new SpendError(409, "This claim is not waiting for approval.");
-  if (!opts.agent) {
-    if (isOwnClaim(claim, actor)) throw new SpendError(403, "You cannot approve your own claim.");
-    if (!mayDecide(claim.approver_user_ids, actor, claim.claimant_user_id)) throw new SpendError(403, "You are not an approver for this step.");
-  }
+  if (isOwnClaim(claim, actor)) throw new SpendError(403, "You cannot approve your own claim.");
+  if (!mayDecide(claim.approver_user_ids, actor, claim.claimant_user_id)) throw new SpendError(403, "You are not an approver for this step.");
   const items = await listItems(dataId, claimId);
   const byId = new Map(items.map((i) => [i.id, i]));
   const reasons = new Map<string, string>();
@@ -693,12 +700,12 @@ export async function decideClaim(dataId: string, claimId: string, input: Decisi
   if (!claimedStep) throw new SpendError(409, "Someone else decided this step first. Reload the claim.");
 
   const decision = result === "rejected" ? "rejected" : reasons.size > 0 ? "partial" : "approved";
-  await insertApproval(dataId, claimId, current, opts.agent ? null : actor.userId, decision, comment, [...reasons.keys()], result === "rejected" ? 0 : t.approved_minor);
+  await insertApproval(dataId, claimId, current, actor.userId, decision, comment, [...reasons.keys()], result === "rejected" ? 0 : t.approved_minor);
 
   let created = 0;
   if (result === "approved") {
     // The approval stands even if posting fails: the spend cron posts whatever is left (idempotent per line).
-    created = await postClaimExpenses(dataId, claimId, opts.agent ? null : actor.userId).catch((err: unknown) => {
+    created = await postClaimExpenses(dataId, claimId, actor.userId).catch((err: unknown) => {
       console.error(`[spend] posting claim ${claimId} failed:`, err);
       return 0;
     });
@@ -709,7 +716,7 @@ export async function decideClaim(dataId: string, claimId: string, input: Decisi
     void emitEvent(dataId, { type: "claim.approved", entity: "expense_claim", entityId: claimId, data: { title: out.title, staff_id: out.staff_id, approved_minor: out.approved_minor, reimbursable_minor: out.reimbursable_minor, currency: out.currency, rejected_items: [...reasons.keys()].length } });
   }
   if (result === "rejected") void notifyOrg(dataId, `Expense claim rejected: ${out.title}`, comment ?? "The approver rejected this claim.");
-  if (result === "advanced") void notifyOrg(dataId, `Expense claim needs ${next?.stage === "finance" ? "finance" : "further"} approval: ${out.title}`, `${(out.approved_minor / 100).toFixed(2)} ${out.currency} after ${current.stage} approval.`);
+  if (result === "advanced") void notifyOrg(dataId, `Expense claim needs ${next?.stage === "finance" ? "finance" : "further"} approval: ${out.title}`, `${minorWithCode(out.approved_minor, out.currency)} after ${current.stage} approval.`);
   return { claim: out, result, expenses_created: created };
 }
 
@@ -759,7 +766,8 @@ export async function postClaimExpenses(dataId: string, claimId: string, actorId
           ref_id: ref.ref_id,
           billable: i.billable,
         },
-        actorId
+        actorId,
+        { claimItemId: i.id }
       );
       await query(`UPDATE expense_claim_items SET expense_id = $3 WHERE user_id = $1 AND id = $2 AND expense_id = $4`, [dataId, i.id, exp.id, marker]);
       created++;

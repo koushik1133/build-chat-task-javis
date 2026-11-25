@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne } from "@/lib/dsql";
 import { authorizeTwilioRequest } from "@/lib/twilio-webhook";
+import { noteInboundCall } from "@/lib/sales/missed-call";
 import { gatherSpeech, greeting, sayAndHangup, twimlResponse } from "@/lib/receptionist/voice";
 
 /**
@@ -17,6 +18,9 @@ export async function POST(req: NextRequest) {
       twimlResponse(sayAndHangup("Sorry, this number is not in service. Goodbye."))
     );
     if (auth instanceof NextResponse) return auth;
+
+    // Remembered so the status callback can tell an answered call from a missed one.
+    await noteInboundCall(auth.user_id, { sid: params.get("CallSid") ?? "", from: params.get("From") ?? "", to: toNumber }).catch((err) => console.error("[voice] call not recorded:", err));
 
     const profile = await queryOne<{ company_name: string | null }>(
       `SELECT company_name FROM business_profile WHERE user_id = $1`,

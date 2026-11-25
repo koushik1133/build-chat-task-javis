@@ -142,14 +142,14 @@ export async function getExpense(dataId: string, id: string): Promise<ExpenseDTO
   return row ? toExpenseDTO(row) : null;
 }
 
-export async function createExpense(dataId: string, input: ExpenseInput, actorId?: string | null): Promise<ExpenseDTO> {
+export async function createExpense(dataId: string, input: ExpenseInput, actorId?: string | null, opts: { claimItemId?: string | null } = {}): Promise<ExpenseDTO> {
   const id = randomUUID();
   await query(
-    `INSERT INTO expenses (id, user_id, category, vendor, description, amount_minor, currency, tax_minor, spent_at, receipt_url, ref_kind, ref_id, billable, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    `INSERT INTO expenses (id, user_id, category, vendor, description, amount_minor, currency, tax_minor, spent_at, receipt_url, ref_kind, ref_id, billable, created_by${opts.claimItemId ? ", claim_item_id" : ""})
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14${opts.claimItemId ? ", $15" : ""})`,
     [
       id, dataId, input.category, input.vendor ?? null, input.description ?? null, input.amount_minor, input.currency, input.tax_minor,
-      input.spent_at ?? new Date().toISOString(), input.receipt_url ?? null, input.ref_kind ?? null, input.ref_id ?? null, input.billable, actorId ?? null,
+      input.spent_at ?? new Date().toISOString(), input.receipt_url ?? null, input.ref_kind ?? null, input.ref_id ?? null, input.billable, actorId ?? null, ...(opts.claimItemId ? [opts.claimItemId] : []),
     ]
   );
   const e = await getExpense(dataId, id);

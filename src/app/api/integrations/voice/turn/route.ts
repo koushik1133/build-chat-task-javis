@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeTwilioRequest, processInbound } from "@/lib/twilio-webhook";
+import { markCallHelped } from "@/lib/sales/missed-call";
 import { MAX_VOICE_TURNS, gatherSpeech, parseTurn, sayAndHangup, twimlResponse } from "@/lib/receptionist/voice";
 
 /**
@@ -36,6 +37,9 @@ export async function POST(req: NextRequest) {
       fromNumber,
       text: speech,
     });
+
+    // A canned "someone will call you" is not help: those callers still get the text.
+    if (!result.fallback) await markCallHelped(auth.user_id, params.get("CallSid") ?? "").catch((err) => console.error("[voice] call not updated:", err));
 
     if (turn >= MAX_VOICE_TURNS) {
       return twimlResponse(sayAndHangup(`${result.reply} Goodbye.`));

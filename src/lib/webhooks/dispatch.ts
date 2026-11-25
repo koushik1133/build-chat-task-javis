@@ -150,6 +150,14 @@ const SAMPLE_DATA: Record<string, Record<string, unknown>> = {
   "production.released": { number: "MO-000042", product_id: "p_1", qty_planned: 50, location_id: "loc_1", shortage: false, reserved: [{ product_id: "p_2", qty: 100 }] },
   "production.completed": { number: "MO-000042", product_id: "p_1", qty_good: 48, qty_scrap: 2, final: true, unit_cost_minor: 1820, absorbed_minor: 87360, currency: "USD", qty_completed: 48, qty_planned: 50, lot_ids: [] },
   "production.shortage": { number: "MO-000042", product_id: "p_1", location_id: "loc_1", shortages: [{ product_id: "p_2", product_name: "Board", short: 10 }] },
+  "review.received": { rating: 5, author: "Ana R.", source_kind: "manual" },
+  "review.low_rating": { rating: 1, author: "Ben K.", ticket_id: "tkt_1" },
+  "deposit.paid": { amount_minor: 5000, currency: "USD", provider: "stripe", source_kind: "booking", source_id: "bkg_1", contact_id: "c_1", late: false },
+  "deposit.refunded": { amount_minor: 5000, currency: "USD", reason: "Cancelled by the customer", source_kind: "booking", source_id: "bkg_1" },
+  "deposit.forfeited": { amount_minor: 5000, currency: "USD", reason: "No show", source_kind: "booking", source_id: "bkg_1" },
+  "payment_plan.instalment_paid": { invoice_id: "inv_1", contact_id: "c_1", seq: 2, amount_minor: 10000, currency: "USD", remaining_minor: 10000 },
+  "payment_plan.instalment_failed": { invoice_id: "inv_1", contact_id: "c_1", seq: 2, amount_minor: 10000, currency: "USD", reason: "card_declined", attempts: 1, final: false },
+  "card.charged": { contact_id: "c_1", booking_id: "bkg_1", invoice_id: "inv_2", amount_minor: 3000, currency: "USD", kind: "no_show", reason: "Missed appointment" },
   "asset.depreciation_posted": { asset_id: "ast_1", period_key: "2026-10", amount_minor: 10000, currency: "USD", accumulated_minor: 30000, asset_code: "AST-00001", asset_name: "CNC router", book_value_minor: 90000, method: "straight_line" },
   "asset.maintenance_due": { maintenance_id: "mnt_1", kind: "preventive", due_at: "2026-11-12T09:00:00.000Z", ref_kind: "task", ref_id: "t_1" },
   "claim.submitted": { title: "Expenses November 2026", staff_id: "stf_1", total_minor: 12450, currency: "USD", flag_count: 1, stage: "manager" },
@@ -181,6 +189,8 @@ const ENTITY_FOR_PREFIX: Record<string, string> = {
   calsync: "calendar_connection",
   chat: "chat_integration",
   claim: "expense_claim",
+  deposit: "deposit",
+  payment_plan: "payment_plan",
 };
 
 /** Representative payload for docs, Zapier "perform list" and the settings page. */

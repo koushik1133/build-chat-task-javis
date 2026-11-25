@@ -6,7 +6,7 @@ import { enqueueNotification } from "@/lib/notifications/outbox";
 import { formatMoney } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { cashVariance } from "./cart";
-import { PinError, requireManager, resolveStaffToken } from "./pins";
+import { hasManagerPin, PinError, requireManager, resolveStaffToken } from "./pins";
 import { getRegister, PosError, posAvailable } from "./registers";
 import { buildSessionReport, sessionDrawer, type SessionReport, type SessionRowLite } from "./reports";
 
@@ -169,6 +169,9 @@ export async function listCashMovements(dataId: string, sessionId: string): Prom
  * Who approved a cash movement. Pay-outs hand drawer cash to someone, so once the session's
  * pay-outs pass the register's void/refund threshold (0 = always) they need a manager, exactly
  * like a cash refund. Pay-ins and safe drops stay with the business and need none.
+ *
+ * Once a workspace has a manager PIN the manager has to type it (or be the PIN-signed-in cashier): a till left signed
+ * in as the owner must not let whoever stands at it take cash out. Without any manager PIN the member's role decides.
  */
 export async function authorizeCashMovement(dataId: string, sessionId: string, input: z.infer<typeof CashMovementSchema>, actor: { userId: string | null; role?: string | null }): Promise<string | null> {
   if (input.kind !== "pay_out") return null;
@@ -180,7 +183,9 @@ export async function authorizeCashMovement(dataId: string, sessionId: string, i
   const staff = input.staff_token ? await resolveStaffToken(dataId, input.staff_token) : null;
   if (input.staff_token && !staff) throw new PosError(401, "staff_token_invalid", "Cashier sign-in has expired. Enter your PIN again.");
   try {
-    return (await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, input.approval)).by;
+    const by = await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, input.approval);
+    if (by.kind === "role" && (await hasManagerPin(dataId))) throw new PosError(403, "approval_required", "A manager needs to enter their PIN for this pay-out", { reasons: ["manager_pin_required"] });
+    return by.by;
   } catch (err) {
     if (err instanceof PinError && err.code === "not_manager") throw new PosError(403, "approval_required", "A manager needs to approve this pay-out", { reasons: ["pay_out_over_threshold"] });
     throw err;
@@ -255,7 +260,7 @@ export async function closeSession(dataId: string, sessionId: string, input: z.i
   const pending = await queryOne<{ cnt: string | number }>(`SELECT COUNT(*) AS cnt FROM pos_sales WHERE user_id = $1 AND session_id = $2 AND status = 'processing'`, [dataId, sessionId]);
   if (Number(pending?.cnt ?? 0) > 0) throw new PosError(409, "sale_in_progress", "A sale is still being completed on this register. Try again in a moment.");
   const drawer = await sessionDrawer(dataId, cur);
-  const variance = cashVariance(input.counted_cash_minor, drawer.expected_cash_minor);
+  let variance = cashVariance(input.counted_cash_minor, drawer.expected_cash_minor);
   const claimed = await withRetry(() =>
     query<{ id: string }>(
       `UPDATE pos_sessions SET status = 'closed', open_key = id, closed_by = $3, closed_at = NOW(), counted_cash_minor = $4, expected_cash_minor = $5, variance_minor = $6, notes = COALESCE($7, notes)
@@ -264,8 +269,16 @@ export async function closeSession(dataId: string, sessionId: string, input: z.i
     )
   );
   if (claimed.length === 0) throw new PosError(409, "session_closed", "This session is already closed");
-  const closed = await row(dataId, sessionId);
+  let closed = await row(dataId, sessionId);
   if (!closed) throw new Error("Session vanished after close");
+  // A pay-out recorded while the drawer was being counted belongs in the expected cash: recompute now nothing can be added.
+  const settled = await sessionDrawer(dataId, closed);
+  if (settled.expected_cash_minor !== drawer.expected_cash_minor) {
+    drawer.expected_cash_minor = settled.expected_cash_minor;
+    variance = cashVariance(input.counted_cash_minor, settled.expected_cash_minor);
+    await query(`UPDATE pos_sessions SET expected_cash_minor = $3, variance_minor = $4 WHERE id = $1 AND user_id = $2`, [sessionId, dataId, settled.expected_cash_minor, variance]);
+    closed = (await row(dataId, sessionId)) ?? closed;
+  }
   const report = await buildSessionReport(dataId, closed, "z");
   const snapshot = input.denominations ? { ...report, denominations: input.denominations } : report;
   await query(`UPDATE pos_sessions SET z_report = $3 WHERE id = $1 AND user_id = $2`, [sessionId, dataId, JSON.stringify(snapshot)]).catch((err) => console.error("[pos] z report snapshot failed:", err));

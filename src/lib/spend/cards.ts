@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { parseCsv, rowsToObjects } from "@/lib/import/parse";
+import { minorDigitsFor, storedMinor } from "@/lib/money/minor";
 import { SpendError } from "./errors";
 import { cardDedupeKey, mapCardRows, pickMatches, scoreCardMatch, type MatchCandidate } from "./pure";
 import { refreshClaim, ymd } from "./store";
@@ -24,10 +25,11 @@ interface TxnRow {
   status: CardTxnDTO["status"];
   matched_item_id: string | null;
   match_score: number | null;
+  amount_scale: number | null;
 }
 
-const toDTO = (r: TxnRow): CardTxnDTO => ({ ...r, posted_on: ymd(r.posted_on) as string, amount_minor: Number(r.amount_minor), match_score: r.match_score === null ? null : Number(r.match_score) });
-const COLS = `id, import_batch, card_last4, posted_on, merchant, amount_minor, currency, description, status, matched_item_id, match_score`;
+const toDTO = ({ amount_scale, ...r }: TxnRow): CardTxnDTO => ({ ...r, posted_on: ymd(r.posted_on) as string, amount_minor: storedMinor(Number(r.amount_minor), r.currency, amount_scale), match_score: r.match_score === null ? null : Number(r.match_score) });
+const COLS = `id, import_batch, card_last4, posted_on, merchant, amount_minor, currency, description, status, matched_item_id, match_score, amount_scale`;
 
 export async function listCardTxns(dataId: string, opts: { status?: CardTxnDTO["status"] | null; limit?: number } = {}): Promise<CardTxnDTO[]> {
   const params: unknown[] = [dataId];
@@ -55,6 +57,9 @@ export async function importCardCsv(dataId: string, csv: string, opts: { currenc
   if (parsed.headers.length === 0) throw new SpendError(400, "The file has no header row.");
   const mapped = mapCardRows(rowsToObjects(parsed), parsed.headers, opts);
   if (mapped.rows.length === 0 && mapped.errors.length > 0 && mapped.errors[0].row === 0) throw new SpendError(400, mapped.errors[0].error);
+  // Rows imported before amounts used real minor units get their figures and dedupe keys converted first, so a re-import still matches them.
+  const { convertLegacyScale } = await import("@/lib/money/legacy-scale");
+  for (let i = 0; i < 20 && !(await convertLegacyScale(dataId, { tables: ["expense_card_transactions"], limit: 500 })).done; i++);
   const batch = randomUUID();
   let inserted = 0;
   for (let i = 0; i < mapped.rows.length; i += 200) {
@@ -63,11 +68,11 @@ export async function importCardCsv(dataId: string, csv: string, opts: { currenc
     const params: unknown[] = [];
     for (const r of chunk) {
       const b = params.length;
-      params.push(randomUUID(), dataId, batch, r.card_last4, r.posted_on, r.merchant, r.amount_minor, r.currency, r.description, cardDedupeKey(r));
-      values.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}, $${b + 7}, $${b + 8}, $${b + 9}, 'unmatched', $${b + 10})`);
+      params.push(randomUUID(), dataId, batch, r.card_last4, r.posted_on, r.merchant, r.amount_minor, r.currency, r.description, cardDedupeKey(r), minorDigitsFor(r.currency));
+      values.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5}, $${b + 6}, $${b + 7}, $${b + 8}, $${b + 9}, 'unmatched', $${b + 10}, $${b + 11})`);
     }
     const rows = await query<{ id: string }>(
-      `INSERT INTO expense_card_transactions (id, user_id, import_batch, card_last4, posted_on, merchant, amount_minor, currency, description, status, dedupe_key)
+      `INSERT INTO expense_card_transactions (id, user_id, import_batch, card_last4, posted_on, merchant, amount_minor, currency, description, status, dedupe_key, amount_scale)
        VALUES ${values.join(", ")} ON CONFLICT (user_id, dedupe_key) DO NOTHING RETURNING id`,
       params
     );

@@ -752,6 +752,7 @@ export async function issueMaterials(dataId: string, id: string, lines: Array<{ 
 /* ── operations (labour) ────────────────────────────────────────────────── */
 
 async function operationRate(dataId: string, o: ProductionOrderDTO, seq: number, staffId: string | null): Promise<{ name: string; rate: number }> {
+  if (staffId && !(await queryOne<{ id: string }>(`SELECT id FROM staff_profiles WHERE id = $1 AND user_id = $2`, [staffId, dataId]))) throw new MfgError("not_found", "Staff member not found");
   const op = o.bom.operations.find((x) => x.seq === seq);
   let rate = op ? Number(op.labour_rate_minor) : 0;
   if (rate <= 0 && staffId) {

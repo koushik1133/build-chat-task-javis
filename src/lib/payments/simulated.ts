@@ -76,6 +76,13 @@ export const simulatedProvider: PaymentProvider = {
     if (input.paymentRef.startsWith("simpm_decline_")) return { status: "failed", providerRef: `simch_${input.idempotencyKey.slice(0, 24)}`, error: "card_declined" };
     return { status: "succeeded", providerRef: `simch_${input.idempotencyKey.slice(0, 24)}`, error: null };
   },
+  async lookupCharge() {
+    // Nothing is stored anywhere: the same key always gives the same answer, so a repeat is safe.
+    return { status: "none" };
+  },
+  supports: () => ({ supported: true, reason: null }),
+  ownsPayment: async () => true,
+  referenceOf: async () => null,
   async refund(input) {
     if (!Number.isInteger(input.amountMinor) || input.amountMinor <= 0) throw new Error("Refund amount must be a positive integer");
     return { refundRef: `simrf_${input.providerRef.slice(0, 20)}_${Date.now().toString(36)}`, status: "succeeded" };

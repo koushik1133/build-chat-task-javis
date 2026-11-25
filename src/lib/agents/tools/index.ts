@@ -33,6 +33,7 @@ import "./memberships";
 import "./shipping";
 import "./manufacturing";
 import "./pos";
+import "./restaurant";
 import "./plans";
 import "./voice";
 import "./inventory";
@@ -57,7 +58,11 @@ import "./spend";
 import "./scheduling";
 import "./recruiting";
 import "./fundraising";
+import "./property";
 import "./events";
+import "./timeclock";
+import "./sales";
+import "./reputation";
 // END tool-module imports
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -73,6 +73,7 @@ export const events_zh: Partial<PublicMessages> = {
   "public.events.choose": "请选择…",
   "public.events.checkoutFailed": "结账失败，请重试。",
   "public.events.err.soldOut": "这些票刚刚售罄，请重新选择以继续。",
+  "public.events.err.tooManyHolds": "您在此活动已有多个未完成的预留。请先完成或释放其中一个。",
   "public.events.err.notOnSale": "票券目前未开售。",
   "public.events.err.selection": "请检查您所选的票券和金额，然后重试。",
   "public.events.err.alreadyOrdered": "这些票券已完成结账。",

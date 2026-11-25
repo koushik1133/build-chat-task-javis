@@ -107,7 +107,7 @@ export function prepareToolInput(spec: ToolSpec, rawInput: Record<string, unknow
 }
 
 /** Run a tool with the automation's autonomy; may pause for approval. `force` skips the gate (approval already granted). */
-export async function runTool(env: StepEnv, toolName: string, input: unknown, deps: StepDeps, force = false): Promise<StepExecution> {
+export async function runTool(env: StepEnv, toolName: string, input: unknown, deps: StepDeps, force = false, approvedBy: string | null = null): Promise<StepExecution> {
   const spec = deps.getTool(toolName);
   if (!spec) return { status: "failed", summary: `Tool ${toolName} is not registered`, error: `unknown tool ${toolName}` };
   const ctx = toolContextFor(env);
@@ -117,7 +117,7 @@ export async function runTool(env: StepEnv, toolName: string, input: unknown, de
     return { status: "waiting", summary: `Waiting for approval: ${preview}`, approvalId };
   }
   try {
-    const result: ToolResult = await withTimeout(spec.run({ ...ctx, autonomy: "auto" }, input), RUN_LIMITS.toolTimeoutMs, spec.name);
+    const result: ToolResult = await withTimeout(spec.run({ ...ctx, autonomy: "auto", ...(approvedBy ? { approvedBy } : {}) }, input), RUN_LIMITS.toolTimeoutMs, spec.name);
     if (!result.ok) return { status: "failed", summary: result.summary, error: result.error ?? result.summary, output: result.data };
     return { status: "ok", summary: result.summary, output: result.data };
   } catch (err) {

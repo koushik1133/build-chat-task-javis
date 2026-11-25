@@ -148,7 +148,7 @@ describe("fx conversion", () => {
   it("same currency is identity; no rate → null; manual rate wins", () => {
     expect(convertAmount(999, "usd", "USD", null)).toEqual({ amount_minor: 999, fx_rate: null });
     expect(convertAmount(1000, "JPY", "USD", fxFactor("JPY", "USD", rates))).toBeNull();
-    expect(convertAmount(1000, "JPY", "USD", null, "0.0067")).toEqual({ amount_minor: 7, fx_rate: "0.0067" });
+    expect(convertAmount(1000, "JPY", "USD", null, "0.0067")).toEqual({ amount_minor: 670, fx_rate: "0.0067" });
     expect(convertAmount(1000, "EUR", "USD", 1.2, "1.05")?.amount_minor).toBe(1050);
   });
 });

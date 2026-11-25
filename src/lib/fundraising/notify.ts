@@ -1,8 +1,11 @@
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { businessName } from "@/lib/money/quotes";
-import { formatMoney } from "@/lib/money/items";
+import { fmtMinorMoney as formatMoney } from "@/lib/money/minor";
 import { logger } from "@/lib/log/logger";
-import { renderTemplate, tributePhrase, type TemplateVar, type ThankYouTemplate, type TributeKind } from "./pure";
+import { emailText } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { localiseThankYou, tributeText } from "./messages";
+import { renderTemplate, type TemplateVar, type ThankYouTemplate, type TributeKind } from "./pure";
 
 /**
  * Donor messages through the notification outbox. Thank-yous, receipts and tribute notices are
@@ -41,13 +44,15 @@ export function money(minor: number, currency: string): string {
 
 export async function notifyTribute(
   dataId: string,
-  input: { to: string; kind: TributeKind; name: string; donorName: string; campaign: string; message?: string | null; donationId: string; tpl: ThankYouTemplate }
+  input: { to: string; kind: TributeKind; name: string; donorName: string | null; campaign: string | null; message?: string | null; donationId: string; tpl: ThankYouTemplate }
 ): Promise<boolean> {
+  const { locale: preferred } = await getRecipientI18n(dataId, { email: input.to });
+  const { tpl, locale } = localiseThankYou("tribute", input.tpl, preferred);
   const id = await sendDonorEmail(
     dataId,
     input.to,
-    input.tpl,
-    { donor_name: input.donorName, campaign: input.campaign, tribute_phrase: tributePhrase(input.kind, input.name), tribute_message: input.message?.trim() ? `"${input.message.trim()}"` : "" },
+    tpl,
+    { donor_name: input.donorName ?? emailText("email.donation.someone", locale), campaign: input.campaign ?? emailText("email.donation.ourWork", locale), tribute_phrase: tributeText(input.kind, input.name, locale), tribute_message: input.message?.trim() ? `"${input.message.trim()}"` : "" },
     { kind: "fundraising_tribute", donation_id: input.donationId }
   );
   return Boolean(id);

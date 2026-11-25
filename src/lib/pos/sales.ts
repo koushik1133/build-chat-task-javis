@@ -13,7 +13,8 @@ import { listTaxRates } from "@/lib/money/tax-rates";
 import { getBillingSettings } from "@/lib/money/settings";
 import type { LineItem } from "@/lib/money/items";
 import { parseBreakdown, type TaxBreakdownRow, type TaxRateLike } from "@/lib/money/tax";
-import { activeProviderId, getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { getProvider } from "@/lib/payments";
+import { capabilities } from "@/lib/payments/resolve";
 import { insertOrder } from "@/lib/storefront/orders";
 import { tableExists } from "@/lib/table-exists";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -282,7 +283,7 @@ export const CompleteSaleSchema = z
     ...CartFields,
     client_uuid: z.string().uuid(),
     parked_sale_id: z.string().max(100).optional(),
-    tenders: z.array(TenderSchema).max(8),
+    tenders: z.array(TenderSchema).max(30),
     staff_token: z.string().max(300).optional(),
     approval: ApprovalSchema.optional(),
     /** When the sale was rung up on the device (offline queue); ignored when implausible. */
@@ -612,12 +613,20 @@ export interface CompleteResult {
   duplicate: boolean;
 }
 
-export async function completeSale(dataId: string, actor: PosActor, input: CompleteSaleInput): Promise<CompleteResult> {
+/** Set by server modules that price a sale themselves (never from a request body). */
+export interface TrustedSaleOptions {
+  /** Line prices come from the server's own menu: a price different from the catalogue is not a cashier override. */
+  menuPriced?: boolean;
+  /** Cards the server may spend by id: a store credit tender whose code is `card:<id>` uses them. */
+  cardIds?: readonly string[];
+}
+
+export async function completeSale(dataId: string, actor: PosActor, input: CompleteSaleInput, trusted: TrustedSaleOptions = {}): Promise<CompleteResult> {
   // 1. Idempotency: a uuid that already produced a sale returns it untouched.
   const prior = await queryOne<SaleRow>(`SELECT ${COLS} FROM pos_sales WHERE user_id = $1 AND client_uuid = $2`, [dataId, input.client_uuid]);
   if (prior && prior.status === "processing") {
     // The request that claimed it died: undo what it did and ring the sale up again.
-    if (await recoverStaleSale(dataId, prior.id)) return completeSale(dataId, actor, input);
+    if (await recoverStaleSale(dataId, prior.id)) return completeSale(dataId, actor, input, trusted);
     throw new PosError(409, "in_progress", "This sale is still being completed. Try again in a moment.");
   }
   if (prior && prior.status !== "parked") {
@@ -640,29 +649,33 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
   const priced = await priceSale(dataId, register, cartInput);
   const { totals, products, discount, contact } = priced;
   let approvedBy: string | null = null;
-  if (priced.approvals.length > 0) {
+  const approvals = trusted.menuPriced ? priced.approvals.filter((a) => a !== "price_override") : priced.approvals;
+  if (approvals.length > 0) {
     try {
       approvedBy = (await requireManager(dataId, { userId: actor.userId, role: actor.role, staff }, approval)).by;
     } catch (err) {
-      approvalError(err, priced.approvals);
+      approvalError(err, approvals);
     }
   }
 
   // 3. Tenders: split validation, cash rounding and change.
   const settled = settleTenders(totals.total_minor, tenders, register.settings.rounding);
   if (!settled.ok) throw new PosError(400, settled.code, settled.message, { remaining_minor: settled.remaining_minor, total_minor: totals.total_minor });
-  const cardProvider = activeProviderId();
+  const cardProvider = "simulated";
   if (settled.payments.some((p) => p.method === "card")) {
-    if (cardProvider !== "simulated") throw new PosError(400, "card_unavailable", "Card-present payments are taken on your terminal: record them as an external terminal payment");
-    if (!simulatedPaymentsAllowed()) throw new PosError(400, "card_unavailable", "Simulated card payments are disabled in production. Use the external terminal tender.");
+    const pay = await capabilities(dataId);
+    if (pay.ready && !pay.simulated) throw new PosError(400, "card_unavailable", "Card-present payments are taken on your terminal: record them as an external terminal payment");
+    if (!pay.simulated) throw new PosError(400, "card_unavailable", "Simulated card payments are disabled in production. Use the external terminal tender.");
   }
   const giftTenders: GiftTender[] = [];
   const giftPayments = settled.payments.filter((p) => p.method === "gift_card" || p.method === "store_credit");
   if (giftPayments.length > 0) {
     const gc = await import("@/lib/engagement/giftcards");
-    if (!(await gc.giftCardAttemptAllowed(`pos:${dataId}:${actor.ip ?? actor.userId ?? "device"}`))) throw new PosError(429, "rate_limited", "Too many gift card attempts. Wait a minute and try again.");
+    const heldCard = (code: string | null): string | null => trusted.cardIds?.find((id) => code === `card:${id}`) ?? null;
+    if (giftPayments.some((p) => !heldCard(p.code)) && !(await gc.giftCardAttemptAllowed(`pos:${dataId}:${actor.ip ?? actor.userId ?? "device"}`))) throw new PosError(429, "rate_limited", "Too many gift card attempts. Wait a minute and try again.");
     for (const p of giftPayments) {
-      const card = p.code ? await gc.findUsableCard(dataId, p.code) : null;
+      const held = heldCard(p.code);
+      const card = held ? await gc.getGiftCard(dataId, held).then((c) => (c?.status === "active" ? c : null)) : p.code ? await gc.findUsableCard(dataId, p.code) : null;
       if (!card || card.currency.toUpperCase() !== register.currency.toUpperCase()) throw new PosError(400, "gift_card_invalid", "That gift card could not be used");
       if (giftTenders.some((g) => g.cardId === card.id)) throw new PosError(400, "gift_card_invalid", "The same gift card was entered twice");
       if (card.balance_minor < p.amount_minor) throw new PosError(400, "gift_card_balance", `That card only has ${card.balance_minor} left`, { balance_minor: card.balance_minor });

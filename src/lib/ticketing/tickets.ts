@@ -2,10 +2,13 @@ import { randomBytes, randomUUID } from "crypto";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { emailText } from "@/lib/i18n/email";
+import type { Locale } from "@/lib/i18n";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { ticketCountLine, ticketMail, ticketMoney, ticketWhen, ticketWhere } from "./messages";
 import { appOrigin, issueShareToken, resolveShareToken, revokeShareTokens } from "@/lib/share-tokens";
-import { formatMoney } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
-import { attendeeTag, formatEventWhen, formatTicketCode, makeTicketCode, eventLocationText, type EventDTO, type TicketDTO, type TicketStatus } from "./pure";
+import { attendeeTag, formatTicketCode, makeTicketCode, type EventDTO, type TicketDTO, type TicketStatus } from "./pure";
 import { releaseSeat } from "./holds";
 import { getEvent, TicketingError } from "./store";
 
@@ -289,25 +292,33 @@ export async function issueTicketsForOrder(dataId: string, orderId: string, opts
   return tickets;
 }
 
-async function orgName(dataId: string): Promise<string> {
+async function orgName(dataId: string, locale: Locale): Promise<string> {
   const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1`, [dataId]).catch(() => null);
-  return org?.name ?? "The organiser";
+  return org?.name ?? emailText("email.ticket.organiser", locale);
 }
 
-async function sendTicketEmails(dataId: string, event: EventDTO, order: { customer_name: string; customer_email: string; number: string; total_minor: string | number; currency: string }, tickets: TicketDTO[], orderId: string): Promise<void> {
-  const from = event.organiser_name || (await orgName(dataId));
-  const when = formatEventWhen(event);
-  const where = eventLocationText(event);
+async function sendTicketEmails(dataId: string, event: EventDTO, order: { customer_name: string; customer_email: string; contact_id: string | null; number: string; total_minor: string | number; currency: string }, tickets: TicketDTO[], orderId: string): Promise<void> {
   try {
+    const i18n = await getRecipientI18n(dataId, { contactId: order.contact_id, email: order.customer_email });
+    const from = event.organiser_name || (await orgName(dataId, i18n.locale));
     const all = await issueOrderTicketsLink(dataId, event, orderId, order.customer_email);
-    const lines = tickets.map((t) => `  ${formatTicketCode(t.code)} · ${t.ticket_type_name ?? "Ticket"} · ${t.holder_name}`).join("\n");
+    const lines = tickets.map((t) => `  ${formatTicketCode(t.code)} · ${t.ticket_type_name ?? emailText("email.ticket.type", i18n.locale)} · ${t.holder_name}`).join("\n");
+    const mail = ticketMail(i18n, "ticketsBuyer", {
+      name: order.customer_name,
+      event: event.title,
+      when: ticketWhen(i18n, event),
+      where: ticketWhere(i18n, event),
+      countLine: ticketCountLine(i18n, tickets.length, { number: order.number, amount: ticketMoney(i18n, Number(order.total_minor), order.currency) }),
+      lines,
+      url: all.url,
+      policyLine: event.refund_policy ? emailText("email.ticketsBuyer.policyLine", i18n.locale, { policy: event.refund_policy }) : "",
+      from,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: order.customer_email,
-      subject: `Your tickets for ${event.title}`,
-      body:
-        `Hi ${order.customer_name},\n\nYou're going to ${event.title}.\n\nWhen: ${when}\nWhere: ${where}\n\n${tickets.length} ticket${tickets.length === 1 ? "" : "s"} (order ${order.number}, ${formatMoney(Number(order.total_minor), order.currency)}):\n${lines}\n\n` +
-        `View, download or transfer your tickets: ${all.url}\n\n${event.refund_policy ? `Refund policy: ${event.refund_policy}\n\n` : ""}${from}`,
+      subject: mail.subject,
+      body: mail.body,
       data: { kind: "event_tickets", category: "orders", event_id: event.id, order_id: orderId, url: all.url },
     });
   } catch (err) {
@@ -318,13 +329,15 @@ async function sendTicketEmails(dataId: string, event: EventDTO, order: { custom
   for (const t of tickets) if (t.holder_email && t.holder_email !== order.customer_email.toLowerCase()) byHolder.set(t.holder_email, [...(byHolder.get(t.holder_email) ?? []), t]);
   for (const [email, list] of byHolder) {
     try {
+      const i18n = await getRecipientI18n(dataId, { email });
       const links: string[] = [];
-      for (const t of list) links.push(`  ${t.ticket_type_name ?? "Ticket"}: ${(await issueTicketLink(dataId, event, t)).url}`);
+      for (const t of list) links.push(`  ${t.ticket_type_name ?? emailText("email.ticket.type", i18n.locale)}: ${(await issueTicketLink(dataId, event, t)).url}`);
+      const mail = ticketMail(i18n, "ticketHolder", { name: list[0].holder_name, buyer: order.customer_name, event: event.title, when: ticketWhen(i18n, event), where: ticketWhere(i18n, event), links: links.join("\n"), from: event.organiser_name || (await orgName(dataId, i18n.locale)) });
       await enqueueNotification(dataId, {
         channel: "email",
         recipient: email,
-        subject: `Your ticket for ${event.title}`,
-        body: `Hi ${list[0].holder_name},\n\n${order.customer_name} got you a ticket for ${event.title}.\n\nWhen: ${when}\nWhere: ${where}\n\n${links.join("\n")}\n\nShow the QR code at the door.\n\n${from}`,
+        subject: mail.subject,
+        body: mail.body,
         data: { kind: "event_ticket", category: "orders", event_id: event.id, order_id: orderId },
       });
     } catch (err) {
@@ -360,19 +373,22 @@ export async function transferTicket(dataId: string, ticketId: string, to: { nam
   if (contactId) await tagContact(dataId, contactId, attendeeTag(event.slug));
   const fresh = (await getTicket(dataId, newId)) as TicketDTO;
   const link = await issueTicketLink(dataId, event, fresh);
-  const from = event.organiser_name || (await orgName(dataId));
+  const toI18n = await getRecipientI18n(dataId, { contactId, email });
+  const sent = ticketMail(toI18n, "ticketTransfer", { name: to.name, sender: t.holder_name, type: t.ticket_type_name ?? emailText("email.ticket.typeInline", toI18n.locale), event: event.title, when: ticketWhen(toI18n, event), where: ticketWhere(toI18n, event), url: link.url, from: event.organiser_name || (await orgName(dataId, toI18n.locale)) });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: email,
-    subject: `${t.holder_name} sent you a ticket for ${event.title}`,
-    body: `Hi ${to.name},\n\n${t.holder_name} transferred their ${t.ticket_type_name ?? "ticket"} for ${event.title} to you.\n\nWhen: ${formatEventWhen(event)}\nWhere: ${eventLocationText(event)}\n\nYour ticket: ${link.url}\n\n${from}`,
+    subject: sent.subject,
+    body: sent.body,
     data: { kind: "event_ticket_transfer", category: "orders", event_id: event.id, ticket_id: newId },
   }).catch((err) => console.error("[ticketing] transfer email failed:", err));
+  const fromI18n = await getRecipientI18n(dataId, { email: t.holder_email });
+  const gone = ticketMail(fromI18n, "ticketTransferred", { name: t.holder_name, type: t.ticket_type_name ?? emailText("email.ticket.typeInline", fromI18n.locale), event: event.title, recipient: to.name, from: event.organiser_name || (await orgName(dataId, fromI18n.locale)) });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: t.holder_email,
-    subject: `Your ticket for ${event.title} was transferred`,
-    body: `Hi ${t.holder_name},\n\nYour ${t.ticket_type_name ?? "ticket"} for ${event.title} now belongs to ${to.name}. The old QR code no longer works.\n\nIf you did not do this, contact ${from} right away.`,
+    subject: gone.subject,
+    body: gone.body,
     data: { kind: "event_ticket_transferred", category: "orders", event_id: event.id, ticket_id: ticketId },
   }).catch(() => undefined);
   return { ticket: fresh, url: link.url };
@@ -440,11 +456,13 @@ export async function resendTicket(dataId: string, ticketId: string): Promise<st
   const event = await getEvent(dataId, t.event_id);
   if (!event) throw new TicketingError("not_found", "Event not found", 404);
   const link = await issueTicketLink(dataId, event, t);
+  const i18n = await getRecipientI18n(dataId, { email: t.holder_email });
+  const mail = ticketMail(i18n, "ticketResend", { name: t.holder_name, event: event.title, when: ticketWhen(i18n, event), url: link.url });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: t.holder_email,
-    subject: `Your ticket for ${event.title}`,
-    body: `Hi ${t.holder_name},\n\nHere is your ticket for ${event.title} (${formatEventWhen(event)}):\n\n${link.url}\n\nShow the QR code at the door.`,
+    subject: mail.subject,
+    body: mail.body,
     data: { kind: "event_ticket", category: "orders", event_id: event.id, ticket_id: t.id },
   });
   return link.url;

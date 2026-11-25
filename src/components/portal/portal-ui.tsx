@@ -1,5 +1,6 @@
 "use client";
 
+import { PAYMENT_ERROR_KEYS } from "@/lib/payments/reason-keys";
 import { Fragment, useCallback, useMemo } from "react";
 import type { LucideIcon } from "lucide-react";
 import { useFormat, useLocale, useT } from "@/components/i18n/provider";
@@ -64,6 +65,9 @@ export function useApiErrorText() {
   return useCallback(
     (status: number, body: unknown, fallback: string) => {
       if (status === 429) return t("public.common.tooManyRequests");
+      const code = (body as { error?: unknown } | null)?.error;
+      const known = typeof code === "string" ? PAYMENT_ERROR_KEYS[code] : undefined;
+      if (known) return t(known);
       if (locale !== "en") return fallback;
       const b = (body ?? {}) as { message?: unknown; detail?: unknown; error?: unknown };
       const msg = typeof b.message === "string" ? b.message : typeof b.detail === "string" ? b.detail : typeof b.error === "string" && b.error.includes(" ") ? b.error : null;

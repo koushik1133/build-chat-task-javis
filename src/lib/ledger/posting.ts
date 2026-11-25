@@ -6,8 +6,9 @@ import { tableExists } from "@/lib/table-exists";
 import { accountKeyMap, getLedgerSettings } from "./accounts";
 import { baseRate, findBySource, postRuleEntry, reverseEntry } from "./journal";
 import {
-  billEntry, billPaymentEntry, creditNoteEntry, depreciationEntry, donationEntry, donationRefundEntry, expenseEntry, giftCardEntry, invoiceIssueEntry, payrollEntry, paymentEntry,
-  posRefundEntry, posSaleEntry, refundEntry, stockEntry,
+  billEntry, billPaymentEntry, claimPaymentEntry, commissionEntry, commissionPaymentEntry, creditNoteEntry, depositEntry, depreciationEntry, donationEntry, donationRefundEntry, expenseEntry, expenseReclassEntry, giftCardEntry, invoiceIssueEntry, payrollEntry, paymentEntry,
+  posCashEntry, posFloatEntry, posRefundEntry, posSaleEntry, posVarianceEntry, refundEntry, stockEntry,
+  ownerPayoutEntry, ownerStatementEntry, propertyDepositEntry,
   type FxRates, type SalesLineKind,
 } from "./rules";
 import { LedgerError, periodEnd, toYmd, type JournalEntry, type LedgerSettings, type RuleEntry } from "./types";
@@ -115,6 +116,7 @@ async function postInvoiceIssue(dataId: string, inv: InvoiceRow, eventId: string
     for (const r of rows) giftIds.add(r.id);
   }
   const kindOf = (it: (typeof items)[number], amount: number): SalesLineKind => {
+    if (it.ledger === "deposit" || it.ledger === "levy") return it.ledger;
     if (it.product_id && giftIds.has(it.product_id)) return "gift_card";
     if (amount < 0) return /loyalty|points/i.test(it.description) ? "loyalty" : "discount";
     return "revenue";
@@ -180,14 +182,73 @@ export async function syncCreditNote(dataId: string, id: string, ctx: SyncContex
 
 /* ─── expenses, supplier bills ─────────────────────────────────────────── */
 
+/** Claim lines behind expenses, by expense id. The stored item id works from the moment the expense exists; older rows are found by the link on the line. */
+async function claimLineFor(dataId: string, expenseId: string, claimItemId: string | null): Promise<{ id: string; paid_by: string; claim_id: string } | null> {
+  if (!(await tableExists("expense_claim_items"))) return null;
+  return queryOne<{ id: string; paid_by: string; claim_id: string }>(
+    `SELECT id, paid_by, claim_id FROM expense_claim_items WHERE user_id = $1 AND (id = $2 OR expense_id = $3) ORDER BY CASE WHEN id = $2 THEN 0 ELSE 1 END LIMIT 1`,
+    [dataId, claimItemId ?? "", expenseId]
+  );
+}
+
 export async function syncExpense(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
-  const e = await queryOne<{ id: string; category: string; vendor: string | null; description: string | null; amount_minor: string; tax_minor: string; currency: string; spent_at: string | Date; ref_kind: string | null }>(
-    `SELECT id, category, vendor, description, amount_minor, tax_minor, currency, spent_at, ref_kind FROM expenses WHERE user_id = $1 AND id = $2`,
+  const e = await queryOne<{ id: string; category: string; vendor: string | null; description: string | null; amount_minor: string; tax_minor: string; currency: string; spent_at: string | Date; ref_kind: string | null; claim_item_id: string | null }>(
+    `SELECT id, category, vendor, description, amount_minor, tax_minor, currency, spent_at, ref_kind, claim_item_id FROM expenses WHERE user_id = $1 AND id = $2`,
     [dataId, id]
   );
   // Bill payments also write an expense row (category purchases, ref_kind bill) for job costing: the bill payment posts the cash, not the expense.
   if (!e || e.ref_kind === "bill") return zero();
-  return post(dataId, expenseEntry({ id: e.id, date: toYmd(e.spent_at), currency: e.currency, category: e.category, amount_minor: Number(e.amount_minor), tax_minor: Number(e.tax_minor), vendor: e.vendor, description: e.description }), ctx);
+  const item = await claimLineFor(dataId, e.id, e.claim_item_id);
+  return post(dataId, expenseEntry({ id: e.id, date: toYmd(e.spent_at), currency: e.currency, category: e.category, amount_minor: Number(e.amount_minor), tax_minor: Number(e.tax_minor), vendor: e.vendor, description: e.description, owed_to_employee: item ? item.paid_by !== "company_card" : false }), ctx);
+}
+
+/**
+ * An approved claim: its expenses credit the employee liability, a later card match moves the line off it, and
+ * the paid reimbursement clears exactly what is still owed. Claims posted before the liability existed credited
+ * the bank directly, so nothing is owed for them and their reimbursement posts nothing.
+ */
+export async function syncExpenseClaim(dataId: string, claimId: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("expense_claims"))) return zero();
+  const c = await queryOne<{ id: string; title: string; status: string; currency: string; paid_at: string | Date | null; method: string | null }>(
+    `SELECT c.id, c.title, c.status, c.currency, c.paid_at, r.method FROM expense_claims c LEFT JOIN expense_reimbursements r ON r.id = c.reimbursement_id AND r.user_id = c.user_id WHERE c.user_id = $1 AND c.id = $2`,
+    [dataId, claimId]
+  );
+  if (!c || (c.status !== "approved" && c.status !== "paid")) return zero();
+  const items = await query<{ expense_id: string; paid_by: string; amount_minor: string; tax_minor: string }>(
+    `SELECT i.expense_id, i.paid_by, e.amount_minor, e.tax_minor FROM expense_claim_items i JOIN expenses e ON e.id = i.expense_id AND e.user_id = i.user_id WHERE i.user_id = $1 AND i.claim_id = $2 AND i.status = 'approved' LIMIT 500`,
+    [dataId, claimId]
+  );
+  let res = zero();
+  for (const i of items) res = add(res, await syncExpense(dataId, i.expense_id, ctx));
+  const payable = (await accountKeyMap(dataId)).get("employee_payable");
+  if (!payable || items.length === 0) return res;
+  const owed = async (kinds: readonly string[], ids: readonly string[]): Promise<Map<string, number>> => {
+    const rows = await query<{ source_id: string; s: string }>(
+      `SELECT e.source_id, SUM(l.credit_minor - l.debit_minor) AS s FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id AND e.user_id = l.user_id
+        WHERE e.user_id = $1 AND e.status = 'posted' AND e.source_kind = ANY($2::text[]) AND e.source_id = ANY($3::text[]) AND l.account_id = $4 GROUP BY e.source_id`,
+      [dataId, kinds, ids, payable]
+    );
+    return new Map(rows.map((r) => [r.source_id, Number(r.s)]));
+  };
+  const ids = items.map((i) => i.expense_id);
+  const before = await owed(["expense", "expense_reclass"], ids);
+  const moves = await query<{ source_id: string; n: string }>(`SELECT source_id, COUNT(*) AS n FROM journal_entries WHERE user_id = $1 AND source_kind = 'expense_reclass' AND source_id = ANY($2::text[]) GROUP BY source_id`, [dataId, ids]);
+  const count = new Map(moves.map((m) => [m.source_id, Number(m.n)]));
+  if (c.status === "approved") {
+    for (const i of items) {
+      const now = before.get(i.expense_id) ?? 0;
+      const want = i.paid_by === "company_card" ? 0 : Number(i.amount_minor) + Number(i.tax_minor);
+      // Only lines the liability already knows are moved; an entry from before it existed stays as it was posted.
+      if (now === want || (now === 0 && !count.has(i.expense_id))) continue;
+      res = add(res, await post(dataId, expenseReclassEntry({ id: i.expense_id, date: toYmd(new Date()), currency: c.currency, owed_minor: want - now, n: count.get(i.expense_id) ?? 0 }), ctx));
+    }
+    return res;
+  }
+  const total = [...(await owed(["expense", "expense_reclass"], ids)).values()].reduce((a, b) => a + b, 0);
+  const cleared = -((await owed(["claim_payment"], [claimId])).get(claimId) ?? 0);
+  if (total <= cleared) return res;
+  const { fx, rate } = await settlementFx(dataId, ctx, c.currency, await findBySource(dataId, "expense", ids[0], ""));
+  return add(res, await post(dataId, claimPaymentEntry({ id: claimId, title: c.title, date: toYmd(c.paid_at ?? new Date()), currency: c.currency, amount_minor: total - cleared, from_minor: cleared, method: c.method, fx }), ctx, rate));
 }
 
 export async function syncBill(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
@@ -264,21 +325,35 @@ export async function syncStockMovement(dataId: string, id: string, ctx: SyncCon
 /* ─── gift cards ───────────────────────────────────────────────────────── */
 
 export async function syncGiftCardLedger(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
-  const g = await queryOne<{ id: string; kind: string; amount_minor: string; created_at: string | Date; currency: string | null; issued_via: string | null }>(
-    `SELECT g.id, g.kind, g.amount_minor, g.created_at, c.currency, c.issued_via FROM gift_card_ledger g LEFT JOIN gift_cards c ON c.id = g.gift_card_id AND c.user_id = g.user_id
+  const g = await queryOne<{ id: string; gift_card_id: string; kind: string; amount_minor: string; created_at: string | Date; currency: string | null; issued_via: string | null }>(
+    `SELECT g.id, g.gift_card_id, g.kind, g.amount_minor, g.created_at, c.currency, c.issued_via FROM gift_card_ledger g LEFT JOIN gift_cards c ON c.id = g.gift_card_id AND c.user_id = g.user_id
       WHERE g.user_id = $1 AND g.id = $2`,
     [dataId, id]
   );
   if (!g) return zero();
-  return post(dataId, giftCardEntry({ id: g.id, kind: g.kind, amount_minor: Number(g.amount_minor), currency: g.currency ?? ctx.settings.base_currency, date: toYmd(g.created_at), sold: g.issued_via === "storefront" }), ctx);
+  const rule = giftCardEntry({ id: g.id, kind: g.kind, amount_minor: Number(g.amount_minor), currency: g.currency ?? ctx.settings.base_currency, date: toYmd(g.created_at), sold: g.issued_via === "storefront" });
+  // A card is voided once: the same key as cards voided before the ledger row existed (syncGiftCardClosed).
+  if (rule && g.kind === "void") {
+    // Expiry already released the balance of a card that expired before it was voided.
+    if (await findBySource(dataId, "gift_card", g.gift_card_id, "expire")) return zero();
+    rule.source_id = g.gift_card_id;
+    rule.source_event_id = "void";
+  }
+  return post(dataId, rule, ctx);
 }
 
-/** Expiry flips the card status without a ledger row: release the remaining balance as breakage once. */
-export async function syncGiftCardExpiry(dataId: string, cardId: string, ctx: SyncContext): Promise<SyncResult> {
-  const c = await queryOne<{ id: string; status: string; balance_minor: string; currency: string; updated_at: string | Date }>(`SELECT id, status, balance_minor, currency, updated_at FROM gift_cards WHERE user_id = $1 AND id = $2`, [dataId, cardId]);
-  if (!c || c.status !== "expired" || Number(c.balance_minor) <= 0) return zero();
-  const rule = giftCardEntry({ id: c.id, kind: "expire", amount_minor: -Number(c.balance_minor), currency: c.currency, date: toYmd(c.updated_at), sold: false });
-  if (rule) rule.source_event_id = "expire";
+/** Expiry flips the card status without a ledger row, and so did voids before they wrote one: release the remaining balance once. */
+export async function syncGiftCardClosed(dataId: string, cardId: string, ctx: SyncContext): Promise<SyncResult> {
+  const c = await queryOne<{ id: string; status: string; balance_minor: string; currency: string; updated_at: string | Date; issued_via: string | null }>(`SELECT id, status, balance_minor, currency, updated_at, issued_via FROM gift_cards WHERE user_id = $1 AND id = $2`, [dataId, cardId]);
+  if (!c || (c.status !== "expired" && c.status !== "void") || Number(c.balance_minor) <= 0) return zero();
+  const kind = c.status === "void" ? "void" : "expire";
+  if (kind === "void") {
+    // Expired first, or voided with a ledger row: the balance left the liability then (a later refund onto the card is still owed).
+    const done = await queryOne<{ id: string }>(`SELECT id FROM gift_card_ledger WHERE user_id = $1 AND gift_card_id = $2 AND kind = 'void' LIMIT 1`, [dataId, cardId]);
+    if (done || (await findBySource(dataId, "gift_card", cardId, "expire"))) return zero();
+  }
+  const rule = giftCardEntry({ id: c.id, kind, amount_minor: -Number(c.balance_minor), currency: c.currency, date: toYmd(c.updated_at), sold: c.issued_via === "storefront" });
+  if (rule) rule.source_event_id = kind;
   return post(dataId, rule, ctx);
 }
 
@@ -320,6 +395,46 @@ export async function syncPosRefund(dataId: string, id: string, ctx: SyncContext
   return post(dataId, posRefundEntry({ id: r.id, sale_number: r.number, date: toYmd(r.created_at), currency: r.currency, amount_minor: Number(r.amount_minor), tax_minor: Number(r.tax_minor), tenders: parseTenders(r.tenders) }), ctx);
 }
 
+/** A pay-in, pay-out or safe drop: one entry per movement row. */
+export async function syncPosCashMovement(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  const m = await queryOne<{ id: string; kind: string; amount_minor: string; reason: string | null; created_at: string | Date; currency: string | null }>(
+    `SELECT m.id, m.kind, m.amount_minor, m.reason, m.created_at, r.currency FROM pos_cash_movements m JOIN pos_sessions s ON s.id = m.session_id AND s.user_id = m.user_id LEFT JOIN pos_registers r ON r.id = s.register_id AND r.user_id = s.user_id WHERE m.user_id = $1 AND m.id = $2`,
+    [dataId, id]
+  );
+  if (!m) return zero();
+  return post(dataId, posCashEntry({ id: m.id, kind: m.kind, amount_minor: Number(m.amount_minor), reason: m.reason, date: toYmd(m.created_at), currency: m.currency ?? ctx.settings.base_currency }), ctx);
+}
+
+/**
+ * A till session: the float it opened with (against what the last counted session left in the drawer) and the
+ * variance it closed with. A register's first posted session brings its whole float in from the bank.
+ */
+export async function syncPosSession(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  const s = await queryOne<{ id: string; register_id: string; status: string; opened_at: string | Date; closed_at: string | Date | null; opening_float_minor: string; variance_minor: string | null; counted: boolean; name: string | null; currency: string | null }>(
+    `SELECT (s.z_report IS NOT NULL OR s.closed_at < NOW() - INTERVAL '5 minutes') AS counted, s.id, s.register_id, s.status, s.opened_at, s.closed_at, s.opening_float_minor, s.variance_minor, r.name, r.currency FROM pos_sessions s LEFT JOIN pos_registers r ON r.id = s.register_id AND r.user_id = s.user_id WHERE s.user_id = $1 AND s.id = $2`,
+    [dataId, id]
+  );
+  if (!s) return zero();
+  const currency = s.currency ?? ctx.settings.base_currency;
+  const prev = await queryOne<{ id: string; counted: string | null; opened: string | Date }>(
+    `SELECT id, counted_cash_minor AS counted, opened_at AS opened FROM pos_sessions WHERE user_id = $1 AND register_id = $2 AND status = 'closed' AND id <> $3 AND opened_at < (SELECT opened_at FROM pos_sessions WHERE id = $3 AND user_id = $1) ORDER BY opened_at DESC LIMIT 1`,
+    [dataId, s.register_id, s.id]
+  );
+  // Cash of a session from before the books started, or posted straight to the bank before tills had their own account, is not on the drawer account.
+  const direct = prev
+    ? await queryOne<{ id: string }>(
+        `SELECT e.id FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id AND l.user_id = e.user_id JOIN ledger_accounts a ON a.id = l.account_id AND a.user_id = l.user_id
+          WHERE e.user_id = $1 AND e.source_kind = 'pos_sale' AND a.system_key = 'bank' AND e.source_id IN (SELECT id FROM pos_sales WHERE user_id = $1 AND session_id = $2) LIMIT 1`,
+        [dataId, prev.id]
+      )
+    : null;
+  const left = prev && !direct && toYmd(prev.opened) >= ctx.from ? Number(prev.counted ?? 0) : 0;
+  let res = await post(dataId, posFloatEntry({ id: s.id, register: s.name, date: toYmd(s.opened_at), currency, delta_minor: Number(s.opening_float_minor) - left }), ctx);
+  // The Z report is written last: until then the close is still settling its figures.
+  if (s.status === "closed" && s.counted) res = add(res, await post(dataId, posVarianceEntry({ id: s.id, register: s.name, date: toYmd(s.closed_at ?? new Date()), currency, variance_minor: Number(s.variance_minor ?? 0) }), ctx));
+  return res;
+}
+
 /* ─── donations ────────────────────────────────────────────────────────── */
 
 /** Donations carry no invoice: the gift posts once, its refund once. */
@@ -337,6 +452,19 @@ export async function syncDonation(dataId: string, id: string, ctx: SyncContext)
   return res;
 }
 
+/* ─── deposits ─────────────────────────────────────────────────────────── */
+
+/** Money received, refunded or kept on a customer deposit: one entry per movement row. */
+export async function syncDepositMovement(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("deposit_movements"))) return zero();
+  const m = await queryOne<{ id: string; kind: string; amount_minor: string; currency: string; provider: string | null; created_at: string | Date; label: string; contact_id: string | null }>(
+    `SELECT m.id, m.kind, m.amount_minor, m.currency, m.provider, m.created_at, d.label, d.contact_id FROM deposit_movements m JOIN deposits d ON d.id = m.deposit_id AND d.user_id = m.user_id WHERE m.user_id = $1 AND m.id = $2`,
+    [dataId, id]
+  );
+  if (!m) return zero();
+  return post(dataId, depositEntry({ id: m.id, kind: m.kind, label: m.label, date: toYmd(m.created_at), currency: m.currency, amount_minor: Number(m.amount_minor), provider: m.provider, contact_id: m.contact_id }), ctx);
+}
+
 /* ─── fixed assets ─────────────────────────────────────────────────────── */
 
 /** One entry per posted depreciation row (asset + month), dated on the month's last day. */
@@ -350,6 +478,34 @@ export async function syncDepreciation(dataId: string, id: string, ctx: SyncCont
   return post(dataId, depreciationEntry({ id: d.id, asset: [d.code, d.name].filter(Boolean).join(" ") || "asset", period_key: d.period_key, date: periodEnd(d.period_key), currency: d.currency, amount_minor: Number(d.amount_minor) }), ctx);
 }
 
+/* ─── property ─────────────────────────────────────────────────────────── */
+
+/** A deposit handed back (bank, cash or provider). Deductions are invoice payments and post there. */
+export async function syncPropertyDepositEntry(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("prop_deposit_entries"))) return zero();
+  const e = await queryOne<{ id: string; kind: string; status: string; amount_minor: string; currency: string; method: string; updated_at: string | Date; contact_id: string | null }>(
+    `SELECT e.id, e.kind, e.status, e.amount_minor, e.currency, e.method, e.updated_at, d.contact_id FROM prop_deposit_entries e JOIN prop_deposits d ON d.id = e.deposit_id AND d.user_id = e.user_id WHERE e.user_id = $1 AND e.id = $2`,
+    [dataId, id]
+  );
+  if (!e || e.status !== "done" || e.kind !== "refund") return zero();
+  return post(dataId, propertyDepositEntry({ id: e.id, date: toYmd(e.updated_at), currency: e.currency, amount_minor: Number(e.amount_minor), method: e.method, contact_id: e.contact_id }), ctx);
+}
+
+/** A closed owner statement: its month's net, dated on the last day of the month. */
+export async function syncOwnerStatement(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("prop_owner_statements"))) return zero();
+  const s = await queryOne<{ id: string; period_key: string; currency: string; net_minor: string; owner_name: string | null }>(`SELECT s.id, s.period_key, s.currency, s.net_minor, o.name AS owner_name FROM prop_owner_statements s LEFT JOIN prop_owners o ON o.id = s.owner_id AND o.user_id = s.user_id WHERE s.user_id = $1 AND s.id = $2`, [dataId, id]);
+  if (!s) return zero();
+  return post(dataId, ownerStatementEntry({ id: s.id, date: periodEnd(s.period_key), currency: s.currency, net_minor: Number(s.net_minor), label: `${s.period_key} ${s.owner_name ?? ""}`.trim() }), ctx);
+}
+
+export async function syncOwnerPayout(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("prop_payouts"))) return zero();
+  const p = await queryOne<{ id: string; amount_minor: string; currency: string; paid_on: string; owner_name: string | null }>(`SELECT y.id, y.amount_minor, y.currency, y.paid_on::text AS paid_on, o.name AS owner_name FROM prop_payouts y LEFT JOIN prop_owners o ON o.id = y.owner_id AND o.user_id = y.user_id WHERE y.user_id = $1 AND y.id = $2`, [dataId, id]);
+  if (!p) return zero();
+  return post(dataId, ownerPayoutEntry({ id: p.id, date: p.paid_on, currency: p.currency, amount_minor: Number(p.amount_minor), label: p.owner_name ?? "owner" }), ctx);
+}
+
 /* ─── payroll ──────────────────────────────────────────────────────────── */
 
 /** Accrue gross pay from the payroll export for a date range (one entry per currency; idempotent per range). */
@@ -357,6 +513,11 @@ export async function postPayroll(dataId: string, range: { from: string; to: str
   const settings = await getLedgerSettings(dataId);
   if (!settings.enabled) throw new LedgerError(409, "bookkeeping_disabled", "Turn on bookkeeping first");
   const { payrollExport } = await import("@/lib/workforce/payroll");
+  if (await tableExists("pay_runs")) {
+    // Approved pay runs post their own gross pay; accruing the same days again would count it twice.
+    const run = await queryOne<{ number: number }>(`SELECT number FROM pay_runs WHERE user_id = $1 AND status = 'approved' AND period_from <= $3::date AND period_to >= $2::date LIMIT 1`, [dataId, range.from, range.to]);
+    if (run) throw new LedgerError(409, "pay_run_approved", `Pay run ${run.number} is approved for these dates and is already in the books`);
+  }
   const exp = await payrollExport(dataId, range);
   let res = zero();
   const ctx: SyncContext = { settings, from: "0000-01-01" };
@@ -366,12 +527,63 @@ export async function postPayroll(dataId: string, range: { from: string; to: str
   return res;
 }
 
+/** Gross pay of an approved pay run: one entry per currency, keyed by the run. Skipped when the same dates were accrued by hand. */
+export async function syncPayRun(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("pay_runs"))) return zero();
+  const r = await queryOne<{ number: number; period_from: string; period_to: string; totals: string }>(`SELECT number, period_from::text AS period_from, period_to::text AS period_to, totals FROM pay_runs WHERE user_id = $1 AND id = $2 AND status = 'approved'`, [dataId, id]);
+  if (!r) return zero();
+  let res = zero();
+  for (const [currency, gross] of Object.entries(JSON.parse(r.totals) as Record<string, number>)) {
+    const manual = await queryOne<{ id: string }>(
+      `SELECT id FROM journal_entries WHERE user_id = $1 AND source_kind = 'payroll' AND status = 'posted' AND source_id NOT LIKE 'run:%' AND split_part(source_id, ':', 3) = $2 AND split_part(source_id, ':', 1) <= $4 AND split_part(source_id, ':', 2) >= $3 LIMIT 1`,
+      [dataId, currency, r.period_from, r.period_to]
+    );
+    if (manual) {
+      res = add(res, { posted: 0, skipped: 1, errors: 0 });
+      continue;
+    }
+    const entry = payrollEntry({ from: r.period_from, to: r.period_to, currency, gross_minor: Number(gross) || 0 });
+    res = add(res, await post(dataId, entry ? { ...entry, source_id: `run:${id}:${currency}`, memo: `Pay run ${r.number}: ${r.period_from} to ${r.period_to}` } : null, ctx));
+  }
+  return res;
+}
+
+/** Post an approved pay run straight away; null when bookkeeping is off (the event consumer and sweep stay idempotent). */
+export async function postPayRun(dataId: string, id: string): Promise<SyncResult | null> {
+  const settings = await getLedgerSettings(dataId);
+  if (!settings.enabled) return null;
+  return syncPayRun(dataId, id, { settings, from: settings.start_date ?? "0000-01-01" });
+}
+
+/* ─── sales commissions ────────────────────────────────────────────────── */
+
+/** One approved statement: the accrual once, its payment once. Statements are frozen on approval, so the amount never changes. */
+export async function syncCommission(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("sales_commission_statements"))) return zero();
+  const c = await queryOne<{ id: string; period_key: string; currency: string; total_minor: string; status: string; approved_at: string | Date; paid_at: string | Date | null }>(
+    `SELECT id, period_key, currency, total_minor, status, approved_at, paid_at FROM sales_commission_statements WHERE user_id = $1 AND id = $2`,
+    [dataId, id]
+  );
+  if (!c) return zero();
+  const base = { id: c.id, period: c.period_key, currency: c.currency, amount_minor: Number(c.total_minor) };
+  const approvedOn = toYmd(c.approved_at);
+  let res = await post(dataId, commissionEntry({ ...base, date: approvedOn }), ctx);
+  if (c.status !== "paid" || !c.paid_at) return res;
+  const booked = await findBySource(dataId, "commission", c.id, "");
+  // Approved before the books began: the liability was never booked here, so its payment is not either.
+  if (!booked) return res;
+  const { fx, rate } = await settlementFx(dataId, ctx, c.currency, booked);
+  res = add(res, await post(dataId, commissionPaymentEntry({ ...base, date: toYmd(c.paid_at), fx }), ctx, rate));
+  return res;
+}
+
 /* ─── event consumer ───────────────────────────────────────────────────── */
 
 const ENTITY_EVENTS = new Set([
   "invoice.sent", "invoice.paid", "invoice.overdue", "payment.refunded", "credit_note.issued", "expense.created",
   "supplier_bill.created", "supplier_bill.paid", "purchase_order.received", "product.stock_changed", "gift_card.issued",
-  "order.paid", "order.cancelled", "return.refunded", "pos.sale_completed", "donation.received", "asset.depreciation_posted",
+  "order.paid", "order.cancelled", "return.refunded", "pos.sale_completed", "pos.session_closed", "claim.paid", "donation.received", "asset.depreciation_posted", "deposit.released", "owner.statement_finalised", "owner.paid", "deposit.paid", "deposit.refunded", "deposit.forfeited", "payroll.run_approved",
+  "commission.approved", "commission.paid",
 ]);
 
 export const LEDGER_EVENT_TYPES = [...ENTITY_EVENTS];
@@ -397,8 +609,32 @@ async function syncForEvent(evt: EventRow, ctx: SyncContext): Promise<SyncResult
     }
     case "pos_sale":
       return syncPosSale(d, evt.entity_id, ctx);
+    case "pos_session": {
+      let r = await syncPosSession(d, evt.entity_id, ctx);
+      const moves = await query<{ id: string }>(`SELECT id FROM pos_cash_movements WHERE user_id = $1 AND session_id = $2 ORDER BY created_at ASC LIMIT 1000`, [d, evt.entity_id]);
+      for (const m of moves) r = add(r, await syncPosCashMovement(d, m.id, ctx));
+      return r;
+    }
+    case "expense_claim":
+      return syncExpenseClaim(d, evt.entity_id, ctx);
+    case "deposit": {
+      const rows = await query<{ id: string }>(`SELECT id FROM deposit_movements WHERE user_id = $1 AND deposit_id = $2 ORDER BY created_at ASC LIMIT 100`, [d, evt.entity_id]);
+      let r = zero();
+      for (const row of rows) r = add(r, await syncDepositMovement(d, row.id, ctx));
+      return r;
+    }
+    case "prop_deposit_entry":
+      return syncPropertyDepositEntry(d, evt.entity_id, ctx);
+    case "prop_owner_statement":
+      return syncOwnerStatement(d, evt.entity_id, ctx);
+    case "prop_payout":
+      return syncOwnerPayout(d, evt.entity_id, ctx);
     case "fund_donation":
       return syncDonation(d, evt.entity_id, ctx);
+    case "pay_run":
+      return syncPayRun(d, evt.entity_id, ctx);
+    case "commission_statement":
+      return syncCommission(d, evt.entity_id, ctx);
     case "asset": {
       const rows = await query<{ id: string }>(`SELECT id FROM asset_depreciation WHERE user_id = $1 AND asset_id = $2 ORDER BY period_key DESC LIMIT 60`, [d, evt.entity_id]).catch(() => []);
       let r = zero();
@@ -517,11 +753,20 @@ export async function sweepOrg(dataId: string): Promise<SyncResult> {
     { table: "supplier_bills", sql: `SELECT id, updated_at::text AS ts FROM supplier_bills WHERE user_id = $1 AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncBill(dataId, id, ctx) },
     { table: "stock_movements", sql: `SELECT id, created_at::text AS ts FROM stock_movements WHERE user_id = $1 AND created_at >= $2::timestamptz AND kind IN ('receive', 'consume', 'adjust') ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncStockMovement(dataId, id, ctx) },
     { table: "gift_card_ledger", sql: `SELECT id, created_at::text AS ts FROM gift_card_ledger WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncGiftCardLedger(dataId, id, ctx) },
-    { table: "gift_cards", sql: `SELECT id, updated_at::text AS ts FROM gift_cards WHERE user_id = $1 AND status = 'expired' AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncGiftCardExpiry(dataId, id, ctx) },
+    { table: "gift_cards", sql: `SELECT id, updated_at::text AS ts FROM gift_cards WHERE user_id = $1 AND status IN ('expired', 'void') AND balance_minor > 0 AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncGiftCardClosed(dataId, id, ctx) },
     { table: "pos_sales", sql: `SELECT id, updated_at::text AS ts FROM pos_sales WHERE user_id = $1 AND updated_at >= $2::timestamptz AND status IN ('completed', 'refunded', 'partially_refunded', 'voided') ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPosSale(dataId, id, ctx) },
     { table: "pos_refunds", sql: `SELECT id, created_at::text AS ts FROM pos_refunds WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPosRefund(dataId, id, ctx) },
+    { table: "pos_cash_movements", sql: `SELECT id, created_at::text AS ts FROM pos_cash_movements WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPosCashMovement(dataId, id, ctx) },
+    { table: "pos_sessions", sql: `SELECT id, GREATEST(opened_at, COALESCE(closed_at, opened_at))::text AS ts FROM pos_sessions WHERE user_id = $1 AND (opened_at >= $2::timestamptz OR closed_at >= $2::timestamptz) ORDER BY GREATEST(opened_at, COALESCE(closed_at, opened_at)) ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPosSession(dataId, id, ctx) },
+    { table: "expense_claims", sql: `SELECT id, updated_at::text AS ts FROM expense_claims WHERE user_id = $1 AND updated_at >= $2::timestamptz AND status IN ('approved', 'paid') ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncExpenseClaim(dataId, id, ctx) },
     { table: "fund_donations", sql: `SELECT id, updated_at::text AS ts FROM fund_donations WHERE user_id = $1 AND updated_at >= $2::timestamptz AND status IN ('succeeded', 'refunded') ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncDonation(dataId, id, ctx) },
+    { table: "deposit_movements", sql: `SELECT id, created_at::text AS ts FROM deposit_movements WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncDepositMovement(dataId, id, ctx) },
+    { table: "sales_commission_statements", sql: `SELECT id, updated_at::text AS ts FROM sales_commission_statements WHERE user_id = $1 AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncCommission(dataId, id, ctx) },
+    { table: "prop_deposit_entries", sql: `SELECT id, updated_at::text AS ts FROM prop_deposit_entries WHERE user_id = $1 AND updated_at >= $2::timestamptz AND status = 'done' AND kind = 'refund' ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPropertyDepositEntry(dataId, id, ctx) },
+    { table: "prop_owner_statements", sql: `SELECT id, created_at::text AS ts FROM prop_owner_statements WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncOwnerStatement(dataId, id, ctx) },
+    { table: "prop_payouts", sql: `SELECT id, created_at::text AS ts FROM prop_payouts WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncOwnerPayout(dataId, id, ctx) },
     { table: "asset_depreciation", sql: `SELECT id, created_at::text AS ts FROM asset_depreciation WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncDepreciation(dataId, id, ctx) },
+    { table: "pay_runs", sql: `SELECT id, updated_at::text AS ts FROM pay_runs WHERE user_id = $1 AND status = 'approved' AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPayRun(dataId, id, ctx) },
   ];
   for (const s of sources) {
     if (!(await tableExists(s.table))) continue;
@@ -548,7 +793,7 @@ export async function sweepOrg(dataId: string): Promise<SyncResult> {
 
 /* ─── backfill ─────────────────────────────────────────────────────────── */
 
-const PHASES = ["invoices", "credit_notes", "expenses", "supplier_bills", "stock_movements", "gift_card_ledger", "gift_cards", "pos_sales", "pos_refunds", "fund_donations", "asset_depreciation"] as const;
+const PHASES = ["invoices", "credit_notes", "expenses", "supplier_bills", "stock_movements", "gift_card_ledger", "gift_cards", "pos_sales", "pos_refunds", "pos_cash_movements", "pos_sessions", "expense_claims", "fund_donations", "deposit_movements", "asset_depreciation", "prop_deposit_entries", "prop_owner_statements", "prop_payouts", "pay_runs", "sales_commission_statements"] as const;
 type Phase = (typeof PHASES)[number];
 
 export interface BackfillResult extends SyncResult {
@@ -567,11 +812,20 @@ function phaseSql(phase: Phase): { sql: string; run: (dataId: string, id: string
     case "supplier_bills": return { sql: `SELECT id FROM supplier_bills WHERE user_id = $1 AND status <> 'draft' AND id > $3 AND (COALESCE(issued_at, created_at) >= $2::date OR EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = supplier_bills.id AND p.paid_at >= $2::date)) ORDER BY id ASC LIMIT $4`, run: syncBill };
     case "stock_movements": return { sql: `SELECT id FROM stock_movements WHERE user_id = $1 AND kind IN ('receive', 'consume', 'adjust') AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncStockMovement };
     case "gift_card_ledger": return { sql: `SELECT id FROM gift_card_ledger WHERE user_id = $1 AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncGiftCardLedger };
-    case "gift_cards": return { sql: `SELECT id FROM gift_cards WHERE user_id = $1 AND status = 'expired' AND updated_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncGiftCardExpiry };
+    case "gift_cards": return { sql: `SELECT id FROM gift_cards WHERE user_id = $1 AND status IN ('expired', 'void') AND balance_minor > 0 AND updated_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncGiftCardClosed };
     case "pos_sales": return { sql: `SELECT id FROM pos_sales WHERE user_id = $1 AND status IN ('completed', 'refunded', 'partially_refunded', 'voided') AND completed_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPosSale };
     case "pos_refunds": return { sql: `SELECT id FROM pos_refunds WHERE user_id = $1 AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPosRefund };
+    case "pos_cash_movements": return { sql: `SELECT id FROM pos_cash_movements WHERE user_id = $1 AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPosCashMovement };
+    case "pos_sessions": return { sql: `SELECT id FROM pos_sessions WHERE user_id = $1 AND (opened_at >= $2::date OR closed_at >= $2::date) AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPosSession };
+    case "expense_claims": return { sql: `SELECT id FROM expense_claims WHERE user_id = $1 AND status IN ('approved', 'paid') AND (approved_at >= $2::date OR paid_at >= $2::date) AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncExpenseClaim };
     case "fund_donations": return { sql: `SELECT id FROM fund_donations WHERE user_id = $1 AND status IN ('succeeded', 'refunded') AND (COALESCE(received_at, created_at) >= $2::date OR refunded_at >= $2::date) AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncDonation };
+    case "deposit_movements": return { sql: `SELECT id FROM deposit_movements WHERE user_id = $1 AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncDepositMovement };
+    case "sales_commission_statements": return { sql: `SELECT id FROM sales_commission_statements WHERE user_id = $1 AND (approved_at >= $2::date OR paid_at >= $2::date) AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncCommission };
+    case "prop_deposit_entries": return { sql: `SELECT id FROM prop_deposit_entries WHERE user_id = $1 AND status = 'done' AND kind = 'refund' AND updated_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPropertyDepositEntry };
+    case "prop_owner_statements": return { sql: `SELECT id FROM prop_owner_statements WHERE user_id = $1 AND period_key >= to_char($2::date, 'YYYY-MM') AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncOwnerStatement };
+    case "prop_payouts": return { sql: `SELECT id FROM prop_payouts WHERE user_id = $1 AND paid_on >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncOwnerPayout };
     case "asset_depreciation": return { sql: `SELECT id FROM asset_depreciation WHERE user_id = $1 AND period_key >= to_char($2::date, 'YYYY-MM') AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncDepreciation };
+    case "pay_runs": return { sql: `SELECT id FROM pay_runs WHERE user_id = $1 AND status = 'approved' AND period_to >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPayRun };
   }
 }
 

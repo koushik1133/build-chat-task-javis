@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { parseBody } from "@/lib/money/http";
+import { clientIp } from "@/lib/request-limits";
 import { NO_STORE, ticketingErrorResponse, ticketingRateLimit } from "@/lib/ticketing/http";
 import { createHold, getHoldByToken, releaseHold } from "@/lib/ticketing/holds";
 import { HoldRequestSchema } from "@/lib/ticketing/pure";
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       const guess = await ticketingRateLimit(req, "code", 20);
       if (guess) return guess;
     }
-    const { token, hold } = await createHold(r.dataId, r.event, body.data);
+    const { token, hold } = await createHold(r.dataId, r.event, body.data, new Date(), { clientIp: clientIp(req) });
     const subtotal = hold.lines.reduce((s, l) => s + l.qty * l.unit_minor, 0);
     return NextResponse.json(
       { hold_token: token, expires_at: hold.expires_at, seats: hold.seats, currency: r.event.currency, subtotal_minor: subtotal, lines: hold.lines.map((l) => ({ ticket_type_id: l.ticket_type_id, name: l.name, qty: l.qty, unit_minor: l.unit_minor })) },

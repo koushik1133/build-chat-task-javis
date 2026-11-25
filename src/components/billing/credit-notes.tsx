@@ -8,6 +8,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty } from "@/components/ui/feedback";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { minorToText, parseMinor } from "@/lib/money/minor";
 import { LineItemsEditor, StatusPill, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "./shared";
 
 export interface CreditNote {
@@ -159,7 +160,7 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
         setPayments(ok);
         if (ok[0]) {
           setPaymentId(ok[0].id);
-          setAmount(((ok[0].amount_minor - ok[0].refunded_minor) / 100).toFixed(2));
+          setAmount(minorToText(ok[0].amount_minor - ok[0].refunded_minor, ok[0].currency));
         }
       })
       .catch((e) => setError(e instanceof Error ? e.message : "Could not load payments."));
@@ -171,7 +172,7 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
 
   const selected = payments?.find((p) => p.id === paymentId) ?? null;
   const refundable = selected ? selected.amount_minor - selected.refunded_minor : 0;
-  const minor = Math.round((Number(amount) || 0) * 100);
+  const minor = selected ? (parseMinor(amount, selected.currency) ?? 0) : 0;
   const amountError = !selected
     ? null
     : amount.trim() === "" || !Number.isFinite(Number(amount))
@@ -195,7 +196,11 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
         method: "POST",
         body: JSON.stringify({ paymentId: selected.id, amount_minor: minor, credit_note_id: creditNoteId || null, reason: reason || null }),
       });
-      onDone(`Refunded ${fmtMoney(minor, selected.currency)} on ${invoice.number} (ref ${r.refund_ref}).`);
+      onDone(
+        r.refund_ref.startsWith("pending_")
+          ? `The refund of ${fmtMoney(minor, selected.currency)} on ${invoice.number} was sent and is being confirmed.`
+          : `Refunded ${fmtMoney(minor, selected.currency)} on ${invoice.number} (ref ${r.refund_ref}).`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refund failed.");
     } finally {
@@ -214,7 +219,7 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
         ) : (
           <>
             <Field label="Payment">
-              <Select value={paymentId} onChange={(e) => { setPaymentId(e.target.value); const p = payments.find((x) => x.id === e.target.value); if (p) setAmount(((p.amount_minor - p.refunded_minor) / 100).toFixed(2)); }}>
+              <Select value={paymentId} onChange={(e) => { setPaymentId(e.target.value); const p = payments.find((x) => x.id === e.target.value); if (p) setAmount(minorToText(p.amount_minor - p.refunded_minor, p.currency)); }}>
                 {payments.map((p) => (
                   <option key={p.id} value={p.id}>{fmtMoney(p.amount_minor, p.currency)} via {p.provider} · {fmtDate(p.created_at)}{p.refunded_minor > 0 ? ` (${fmtMoney(p.refunded_minor, p.currency)} refunded)` : ""}</option>
                 ))}

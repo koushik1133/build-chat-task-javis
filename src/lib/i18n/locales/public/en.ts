@@ -16,11 +16,16 @@ import { widget } from "./source/widget";
 import { scheduling } from "./source/scheduling";
 import { events } from "./source/events";
 import { learn } from "./source/learn";
+import { forms } from "./source/forms";
 import { give } from "./source/give";
 import { careers } from "./source/careers";
+import { dine } from "./source/dine";
 import { expenses } from "./source/expenses";
+import { property } from "./source/property";
+import { payflex } from "./source/payflex";
+import { clock } from "./source/clock";
 
-export const en = { ...common, ...chrome, ...documents, ...portal, ...booking, ...engage, ...shop, ...crew, ...widget, ...scheduling, ...events, ...learn, ...give, ...careers, ...expenses } as const;
+export const en = { ...common, ...chrome, ...documents, ...portal, ...booking, ...engage, ...shop, ...crew, ...widget, ...scheduling, ...events, ...learn, ...forms, ...give, ...careers, ...expenses, ...property, ...payflex, ...clock, ...dine } as const;
 
 type Key = keyof typeof en;
 /** Extra CLDR plural forms a locale may define for any `<base>.other` key (ar uses zero/two/few/many). */

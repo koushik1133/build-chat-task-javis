@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/supabase/server";
 import { query, queryOne } from "@/lib/dsql";
-import { ORG_COOKIE } from "@/lib/auth/scope";
+import { ORG_COOKIE, scopeErrorResponse } from "@/lib/auth/scope";
 
 const Body = z.object({ token: z.string().regex(/^[a-f0-9]{64}$/) });
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -15,8 +15,8 @@ export async function POST(req: Request) {
   let user;
   try {
     ({ user } = await requireUser());
-  } catch {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  } catch (err) {
+    return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
   const parsed = Body.safeParse(await req.json().catch(() => null));

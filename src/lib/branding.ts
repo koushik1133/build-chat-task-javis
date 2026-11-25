@@ -243,6 +243,10 @@ async function loadPublicDataId(pathname: string | null | undefined): Promise<st
       ]);
       return org ? org.owner_user_id : null;
     }
+    if (parts[0] === "m" && parts[1] === "kiosk" && parts[2]) {
+      const kiosk = await (await import("@/lib/timeclock/kiosks")).resolveKiosk(parts[2]);
+      return kiosk ? kiosk.user_id : null;
+    }
     if (parts[0] === "m" && parts[1]) {
       const { resolveShareToken } = await import("@/lib/share-tokens");
       const row = await resolveShareToken("crew", parts[1]);
@@ -252,8 +256,12 @@ async function loadPublicDataId(pathname: string | null | undefined): Promise<st
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE slug = $1`, [parts[3]]);
       return org ? org.owner_user_id : null;
     }
+    if (parts[0] === "p" && parts[1] === "reviews" && parts[2]) {
+      const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE lower(slug) = lower($1)`, [parts[2]]);
+      return org ? org.owner_user_id : null;
+    }
     if (parts[0] === "p" && parts[1] && parts[2]) {
-      const kinds: Record<string, "quote" | "invoice" | "pay" | "portal" | "sign"> = { q: "quote", i: "invoice", pay: "pay", c: "portal", sign: "sign" };
+      const kinds: Record<string, "quote" | "invoice" | "pay" | "portal" | "sign" | "deposit" | "payment_plan" | "card_request" | "review"> = { q: "quote", i: "invoice", pay: "pay", c: "portal", sign: "sign", deposit: "deposit", instalments: "payment_plan", card: "card_request", review: "review" };
       const kind = kinds[parts[1]];
       if (!kind) return null;
       const { resolveShareToken } = await import("@/lib/share-tokens");

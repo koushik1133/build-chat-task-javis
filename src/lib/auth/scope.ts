@@ -4,6 +4,8 @@ import { NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/dsql";
 import { requestMemo } from "@/lib/request-cache";
 import { requireUser } from "@/lib/supabase/server";
+import { loadOrgPolicy } from "@/lib/security/session-state";
+import { policyOutcome, TwoStepError, type TwoStepCode } from "@/lib/security/two-step-policy";
 import { AREAS, DEFAULT_MATRIX, isRole, type Area, type AreaPermission, type Role } from "@/lib/auth/roles";
 
 /**
@@ -36,7 +38,7 @@ export const ORG_COOKIE = "kh_org";
 export class ScopeError extends Error {
   /** For code "UNAVAILABLE": the underlying infrastructure error (database down, schema not migrated). */
   public readonly underlying?: Error;
-  constructor(public readonly code: "UNAUTHORIZED" | "FORBIDDEN" | "NO_ORG" | "UNAVAILABLE", message?: string, underlying?: Error) {
+  constructor(public readonly code: "UNAUTHORIZED" | "FORBIDDEN" | "NO_ORG" | "UNAVAILABLE" | "TWO_STEP", message?: string, underlying?: Error) {
     super(message ?? code);
     this.name = "ScopeError";
     this.underlying = underlying;
@@ -166,6 +168,7 @@ const memoMembership = requestMemo((userId: string, orgId: string) =>
     [userId, orgId]
   )
 );
+const memoOrgPolicy = requestMemo((dataId: string) => loadOrgPolicy(dataId));
 const memoPermissions = requestMemo((orgId: string, role: Role) => effectivePermissions(orgId, role));
 
 /**
@@ -174,9 +177,12 @@ const memoPermissions = requestMemo((orgId: string, role: Role) => effectivePerm
  */
 export async function requireScope(opts: RequireScopeOptions = {}): Promise<Scope> {
   let user: { id: string; email?: string | null };
+  let security: Awaited<ReturnType<typeof requireUser>>["security"] | undefined;
   try {
-    ({ user } = await requireUser());
-  } catch {
+    ({ user, security } = await requireUser());
+  } catch (err) {
+    // Signed in, but the second step is still owed: say so instead of a misleading 401.
+    if (err instanceof TwoStepError) throw new ScopeError("TWO_STEP", err.code);
     throw new ScopeError("UNAUTHORIZED");
   }
   const email = user.email ?? null;
@@ -212,6 +218,19 @@ export async function requireScope(opts: RequireScopeOptions = {}): Promise<Scop
     // Unknown/foreign org id silently falls back to the personal org.
   }
 
+  // The workspace's own two step rule. It is read before anything is returned, and an unreadable rule stops the request.
+  let policy;
+  try {
+    policy = await memoOrgPolicy(org.owner_user_id);
+  } catch (err) {
+    throw new ScopeError("UNAVAILABLE", "database unavailable", err instanceof Error ? err : new Error(String(err)));
+  }
+  if (policy.requireTwoStep) {
+    const outcome = security ? policyOutcome(policy, security) : "setup_required";
+    if (outcome === "challenge_required") throw new ScopeError("TWO_STEP", "two_step_required");
+    if (outcome === "setup_required") throw new ScopeError("TWO_STEP", "two_step_setup_required");
+  }
+
   const permissions = await memoPermissions(org.id, role);
   const can = (area: Area, edit = false) => {
     const p = permissions[area];
@@ -241,13 +260,20 @@ export function scopeErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof ScopeError) {
     if (err.code === "UNAVAILABLE") return infraErrorResponse(err.underlying ?? err);
     if (err.code === "UNAUTHORIZED") return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    if (err.code === "TWO_STEP") return twoStepResponse(new TwoStepError(err.message as TwoStepCode));
     if (err.code === "FORBIDDEN") return NextResponse.json({ error: "forbidden", detail: err.message }, { status: 403 });
     return NextResponse.json({ error: "no_organization" }, { status: 403 });
   }
+  if (err instanceof TwoStepError) return twoStepResponse(err);
   if (err instanceof Error && err.message === "UNAUTHORIZED") {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   return null;
+}
+
+/** 403 that names the missing step and the page that fixes it. */
+export function twoStepResponse(err: TwoStepError): NextResponse {
+  return NextResponse.json({ error: err.code, code: err.code, detail: err.message, url: err.url }, { status: 403, headers: { "cache-control": "no-store" } });
 }
 
 /** 503 with an actionable message for database/schema faults (never leaks connection details). */

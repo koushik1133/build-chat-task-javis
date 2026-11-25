@@ -2,6 +2,9 @@ import { queryOne } from "@/lib/dsql";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { appOrigin, issueShareToken } from "@/lib/share-tokens";
 import { businessName } from "@/lib/money/quotes";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import type { I18nBundle } from "@/lib/i18n/public";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { logger } from "@/lib/log/logger";
 
 /**
@@ -9,6 +12,8 @@ import { logger } from "@/lib/log/logger";
  * was given). Customers get a fresh client-portal link; staff get the in-app
  * training page. Never throws.
  */
+
+type MessageI18n = Pick<I18nBundle, "locale" | "tn">;
 
 interface LearnerRef {
   id: string;
@@ -39,16 +44,19 @@ async function recipient(dataId: string, e: LearnerRef): Promise<Recipient | nul
   return null;
 }
 
-async function send(dataId: string, e: LearnerRef, kind: string, subject: string, body: (r: Recipient) => string, extra: Record<string, unknown> = {}): Promise<boolean> {
+async function send(dataId: string, e: LearnerRef, kind: string, message: (r: Recipient, i18n: MessageI18n) => { subject: string; body: string }, extra: Record<string, unknown> = {}): Promise<boolean> {
   try {
     const r = await recipient(dataId, e);
     if (!r) return false;
+    const i18n = await getRecipientI18n(dataId, e.contact_id ? { contactId: e.contact_id } : { email: r.email });
     const from = await businessName(dataId);
+    const m = message(r, i18n);
+    const greeting = r.name ? emailText("email.customerGreeting.named", i18n.locale, { name: r.name }) : emailText("email.customerGreeting.anon", i18n.locale);
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: r.email,
-      subject,
-      body: `Hello${r.name ? ` ${r.name}` : ""},\n\n${body(r)}\n\n${from}`,
+      subject: m.subject,
+      body: `${greeting}\n\n${m.body}\n\n${from}`,
       data: { kind, category: "customers", transactional: true, enrollment_id: e.id, ...extra },
     });
     return true;
@@ -59,22 +67,32 @@ async function send(dataId: string, e: LearnerRef, kind: string, subject: string
 }
 
 export function notifyEnrolled(dataId: string, course: { id: string; title: string }, e: LearnerRef): Promise<boolean> {
-  return send(dataId, e, "learning.enrolled", `You're enrolled: ${course.title}`, (r) => `You now have access to "${course.title}". Start learning here:\n${r.link}`, { course_id: course.id });
+  return send(dataId, e, "learning.enrolled", (r, i18n) => renderEmail("courseEnrolled", i18n.locale, { course: course.title, url: r.link }), { course_id: course.id });
 }
 
 export function notifyLessonsUnlocked(dataId: string, course: { id: string; title: string }, e: LearnerRef, titles: string[]): Promise<boolean> {
   const list = titles.slice(0, 5).map((t) => `• ${t}`).join("\n");
-  return send(dataId, e, "learning.drip_unlocked", `New lesson${titles.length === 1 ? "" : "s"} unlocked in ${course.title}`, (r) => `New content is ready in "${course.title}":\n${list}\n\nContinue here:\n${r.link}`, { course_id: course.id });
+  return send(
+    dataId,
+    e,
+    "learning.drip_unlocked",
+    (r, i18n) => ({ subject: i18n.tn("email.courseUnlocked.title", titles.length, { course: course.title }), body: emailText("email.courseUnlocked.text", i18n.locale, { course: course.title, list, url: r.link }) }),
+    { course_id: course.id }
+  );
 }
 
 export function notifyGraded(dataId: string, course: { id: string; title: string }, e: LearnerRef, lessonTitle: string, passed: boolean, feedback: string | null): Promise<boolean> {
-  const verdict = passed ? "has been approved" : "needs another look";
   return send(
     dataId,
     e,
     "learning.assignment_graded",
-    `Assignment feedback: ${lessonTitle}`,
-    (r) => `Your assignment "${lessonTitle}" in "${course.title}" ${verdict}.${feedback ? `\n\nFeedback:\n${feedback.slice(0, 2000)}` : ""}\n\nOpen the course:\n${r.link}`,
+    (r, i18n) =>
+      renderEmail("courseGraded", i18n.locale, {
+        lesson: lessonTitle,
+        verdict: emailText(passed ? "email.courseGraded.approved" : "email.courseGraded.revision", i18n.locale, { lesson: lessonTitle, course: course.title }),
+        feedbackLine: feedback ? emailText("email.courseGraded.feedbackLine", i18n.locale, { feedback: feedback.slice(0, 2000) }) : "",
+        url: r.link,
+      }),
     { course_id: course.id }
   );
 }
@@ -84,8 +102,12 @@ export function notifyCompleted(dataId: string, course: { id: string; title: str
     dataId,
     e,
     "learning.completed",
-    `Congratulations — you completed ${course.title}`,
-    (r) => `You have completed "${course.title}".${verifyUrl ? `\n\nYour certificate can be verified at:\n${verifyUrl}` : ""}\n\nDownload it from your course page:\n${r.link}`,
+    (r, i18n) =>
+      renderEmail("courseCompleted", i18n.locale, {
+        course: course.title,
+        verifyLine: verifyUrl ? emailText("email.courseCompleted.verifyLine", i18n.locale, { url: verifyUrl }) : "",
+        url: r.link,
+      }),
     { course_id: course.id }
   );
 }

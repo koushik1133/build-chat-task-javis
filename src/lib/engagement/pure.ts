@@ -92,12 +92,6 @@ export function isDetractor(kind: SurveyKind, score: number | null): boolean {
   return false;
 }
 
-/** Public review prompt is offered only for promoters (NPS >= 9 or a 5-star CSAT). */
-export function qualifiesForReviewPrompt(kind: SurveyKind, score: number | null): boolean {
-  if (score === null) return false;
-  return kind === "nps" ? score >= 9 : kind === "csat" ? score >= 5 : false;
-}
-
 /** Only https URLs are ever shown as a review link. */
 export function safeReviewUrl(url: string | null | undefined): string | null {
   if (!url) return null;

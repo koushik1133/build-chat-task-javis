@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultChart } from "../chart";
-import { assertBalanced, depreciationEntry, donationEntry, donationRefundEntry, posRefundEntry, posSaleEntry, refundEntry, stockEntry } from "../rules";
+import { assertBalanced, claimPaymentEntry, depreciationEntry, donationEntry, donationRefundEntry, expenseEntry, expenseReclassEntry, giftCardEntry, posCashEntry, posFloatEntry, posRefundEntry, posSaleEntry, posVarianceEntry, refundEntry, stockEntry } from "../rules";
 import { ACCOUNT_KEYS, type AccountKey, type RuleEntry } from "../types";
 
 function net(e: RuleEntry | null, account: AccountKey): number {
@@ -21,7 +21,7 @@ describe("module posting rules", () => {
       breakdown: [{ rate_id: "r", name: "VAT", tax_minor: 180 }],
       tenders: [{ method: "cash", amount_minor: 1000 }, { method: "card", amount_minor: 678 }, { method: "gift_card", amount_minor: 500 }],
     });
-    expect(net(e, "bank")).toBe(1000);
+    expect(net(e, "cash_drawer")).toBe(1000);
     expect(net(e, "clearing")).toBe(678);
     expect(net(e, "gift_card_liability")).toBe(500);
     expect(net(e, "revenue")).toBe(-1800);
@@ -35,7 +35,7 @@ describe("module posting rules", () => {
     const r = posRefundEntry({ id: "r", sale_number: "POS-1", date: "2026-03-02", currency: "USD", amount_minor: 990, tax_minor: 90, tenders: [{ method: "cash", amount_minor: 490 }, { method: "store_credit", amount_minor: 500 }] });
     expect(net(r, "discounts")).toBe(900);
     expect(net(r, "tax_payable")).toBe(90);
-    expect(net(r, "bank")).toBe(-490);
+    expect(net(r, "cash_drawer")).toBe(-490);
     expect(net(r, "gift_card_liability")).toBe(-500);
   });
 
@@ -66,5 +66,35 @@ describe("module posting rules", () => {
     const a = refundEntry({ ...base, amount_minor: 50, cumulative_minor: 50, from_minor: 0 });
     const b = refundEntry({ ...base, amount_minor: 100, cumulative_minor: 100, from_minor: 0 });
     expect(a?.source_event_id).toBe(b?.source_event_id);
+  });
+});
+
+describe("till cash, gift card void and employee claims", () => {
+  it("cash movements, float and variance balance and use their own accounts", () => {
+    const c = { id: "m", date: "2026-03-04", currency: "USD", amount_minor: 500 };
+    const out = posCashEntry({ ...c, kind: "pay_out", reason: "Milk" });
+    expect([net(out, "exp_general"), net(out, "cash_drawer")]).toEqual([500, -500]);
+    expect(net(posCashEntry({ ...c, kind: "pay_in" }), "bank")).toBe(-500);
+    expect([net(posCashEntry({ ...c, kind: "drop" }), "bank"), net(posCashEntry({ ...c, kind: "drop" }), "cash_drawer")]).toEqual([500, -500]);
+    expect(posCashEntry({ ...c, kind: "other" })).toBeNull();
+    const s = { id: "s", register: "Till", date: "2026-03-04", currency: "USD" };
+    expect([net(posVarianceEntry({ ...s, variance_minor: -90 }), "cash_over_short"), net(posVarianceEntry({ ...s, variance_minor: -90 }), "cash_drawer")]).toEqual([90, -90]);
+    expect(posVarianceEntry({ ...s, variance_minor: 0 })).toBeNull();
+    expect(net(posFloatEntry({ ...s, delta_minor: -200 }), "bank")).toBe(200);
+  });
+  it("a voided gift card leaves the liability", () => {
+    const g = { id: "g", kind: "void", amount_minor: -700, currency: "USD", date: "2026-03-04" };
+    expect([net(giftCardEntry({ ...g, sold: false }), "gift_card_liability"), net(giftCardEntry({ ...g, sold: false }), "promotions")]).toEqual([700, -700]);
+    expect(net(giftCardEntry({ ...g, sold: true }), "other_income")).toBe(-700);
+  });
+  it("claim expenses are owed to the employee until they are reimbursed", () => {
+    const e = { id: "e", date: "2026-03-04", currency: "USD", category: "meals", amount_minor: 1000, tax_minor: 100 };
+    expect([net(expenseEntry({ ...e, owed_to_employee: true }), "employee_payable"), net(expenseEntry({ ...e, owed_to_employee: true }), "bank")]).toEqual([-1100, 0]);
+    expect(net(expenseEntry(e), "bank")).toBe(-1100);
+    const p = { id: "c", title: "Trip", date: "2026-03-05", currency: "USD", amount_minor: 1100, from_minor: 0 };
+    expect([net(claimPaymentEntry({ ...p, method: "bank_transfer" }), "employee_payable"), net(claimPaymentEntry({ ...p, method: "bank_transfer" }), "bank")]).toEqual([1100, -1100]);
+    expect(net(claimPaymentEntry({ ...p, method: "payroll" }), "payroll_payable")).toBe(-1100);
+    expect(claimPaymentEntry({ ...p, amount_minor: 0, method: null })).toBeNull();
+    expect(net(expenseReclassEntry({ id: "e", date: "2026-03-05", currency: "USD", owed_minor: -1100, n: 0 }), "employee_payable")).toBe(1100);
   });
 });

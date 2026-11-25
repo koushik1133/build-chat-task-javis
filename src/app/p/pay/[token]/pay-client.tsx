@@ -9,7 +9,11 @@ import { docErrorMessage, docMoney, PublicApiError } from "@/lib/billing/doc-vie
 
 interface PayInfo {
   invoice: { number: string; status: string; business: string; currency: string; total_minor: number; paid_minor: number };
-  provider: string;
+  provider: string | null;
+  simulated: boolean;
+  can_pay: boolean;
+  /** A card charge on this invoice is still being checked. */
+  checking: boolean;
   outstanding_minor: number;
 }
 
@@ -46,6 +50,21 @@ export function PayClient({ token, returned }: { token: string; returned: string
     finally { setBusy(false); }
   }
 
+  async function checkout() {
+    setBusy(true); setError(null);
+    try {
+      window.location.href = (await publicRequest<{ url: string }>(`/api/p/pay/${token}`, { json: { action: "checkout" } })).url;
+    } catch (e) { setError(docErrorMessage(e, t, "public.doc.paymentFailed")); setBusy(false); await load(); }
+  }
+
+  // Back from the provider: the payment shows up once its confirmation arrives.
+  const waiting = returned === "success" && info !== null && info.outstanding_minor > 0 && info.invoice.status !== "paid";
+  useEffect(() => {
+    if (!waiting) return;
+    const id = window.setInterval(() => void load(), 5_000);
+    return () => window.clearInterval(id);
+  }, [waiting, load]);
+
   if (error && !info) return <PublicShell title={t("public.pay.title")}><p role="alert" className="text-sm text-red-600">{error}</p></PublicShell>;
   if (!info) return <PublicShell title={t("public.pay.title")}><div role="status" className="flex items-center gap-2 text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> {t("public.doc.loading")}</div></PublicShell>;
 
@@ -64,7 +83,7 @@ export function PayClient({ token, returned }: { token: string; returned: string
           <div className="mt-5 flex items-start gap-2 text-red-600" role="status"><XCircle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden /><p>{t("public.pay.failed")}</p></div>
         ) : null}
 
-        {info.provider === "simulated" ? (
+        {info.simulated ? (
           !paid && (
             <div className="mt-6 space-y-2">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{t("public.doc.simulatedNote")}</p>
@@ -75,11 +94,19 @@ export function PayClient({ token, returned }: { token: string; returned: string
             </div>
           )
         ) : (
-          <p className="mt-6 text-sm text-muted-foreground">
-            {returned === "success" ? t("public.doc.confirmingPayment") :
-             returned === "cancel" ? t("public.pay.cancelled") :
-             t("public.doc.redirecting")}
-          </p>
+          !paid && info.outstanding_minor > 0 && (
+            <div className="mt-6 space-y-3 text-sm">
+              {returned === "success" && <p role="status" className="text-muted-foreground">{t("public.doc.confirmingPayment")}</p>}
+              {returned === "cancel" && <p role="status" className="text-muted-foreground">{t("public.pay.cancelled")}</p>}
+              {info.checking ? (
+                <p role="status">{t("public.pay.checking")}</p>
+              ) : !info.can_pay ? (
+                <p role="status">{t("public.pay.unavailable")}</p>
+              ) : returned !== "success" && (
+                <Button touch onClick={() => void checkout()} disabled={busy}>{busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {t("public.pay.continue")}</Button>
+              )}
+            </div>
+          )
         )}
         {error && <p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}
       </div>

@@ -1,3 +1,4 @@
+import { storedMinor } from "@/lib/money/minor";
 import { query, queryOne } from "@/lib/dsql";
 import { likeContains } from "@/lib/like";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -6,6 +7,7 @@ import { DONATION_METHODS, DONATION_STATUSES, TRIBUTE_KINDS, type DonationMethod
 /** Donation rows, DTOs and read queries (no side effects). */
 
 export interface DonationRow {
+  amount_scale?: number | null;
   id: string;
   user_id: string;
   campaign_id: string | null;
@@ -25,6 +27,8 @@ export interface DonationRow {
   method: string;
   provider: string | null;
   provider_ref: string | null;
+  /** Workspace payment account that took it. */
+  payment_account_id: string | null;
   status: string;
   source: string;
   anonymous: boolean;
@@ -56,7 +60,7 @@ export interface DonationRow {
 }
 
 export const DONATION_COLS =
-  "id, user_id, campaign_id, fund_id, page_id, pledge_id, recurring_gift_id, contact_id, donor_name, donor_email, amount_minor, fee_minor, fee_covered, total_minor, net_minor, currency, method, provider, provider_ref, status, source, anonymous, message, tribute_kind, tribute_name, tribute_notify_email, tribute_message, tribute_notified_at, gift_aid, gift_aid_title, gift_aid_first_name, gift_aid_last_name, gift_aid_house, gift_aid_address, gift_aid_postcode, gift_aid_declared_at, gift_aid_claim_id, donor_tax_id, idempotency_key, attempt, error, received_at, refunded_at, refund_ref, finalized_at, created_at, updated_at";
+  "id, user_id, campaign_id, fund_id, page_id, pledge_id, recurring_gift_id, contact_id, donor_name, donor_email, amount_minor, fee_minor, fee_covered, total_minor, net_minor, currency, method, provider, provider_ref, payment_account_id, status, source, anonymous, message, tribute_kind, tribute_name, tribute_notify_email, tribute_message, tribute_notified_at, gift_aid, gift_aid_title, gift_aid_first_name, gift_aid_last_name, gift_aid_house, gift_aid_address, gift_aid_postcode, gift_aid_declared_at, gift_aid_claim_id, donor_tax_id, idempotency_key, attempt, error, received_at, refunded_at, refund_ref, finalized_at, amount_scale, created_at, updated_at";
 
 export interface DonationDTO {
   id: string;
@@ -95,6 +99,9 @@ export interface DonationDTO {
 
 const iso = (v: string | Date | null): string | null => (v ? new Date(v).toISOString() : null);
 
+/** Only gifts staff typed in were ever stored as hundredths; online gifts always used real minor units. */
+const giftMinor = (v: string | number, r: Pick<DonationRow, "currency" | "source" | "amount_scale">): number => (r.source === "staff" ? storedMinor(Number(v), r.currency, r.amount_scale) : Number(v));
+
 export function toDonationDTO(r: DonationRow & { campaign_title?: string | null; fund_name?: string | null }): DonationDTO {
   const tk = (TRIBUTE_KINDS as readonly string[]).includes(r.tribute_kind ?? "") ? (r.tribute_kind as TributeKind) : null;
   return {
@@ -109,11 +116,11 @@ export function toDonationDTO(r: DonationRow & { campaign_title?: string | null;
     contact_id: r.contact_id,
     donor_name: r.donor_name,
     donor_email: r.donor_email,
-    amount_minor: Number(r.amount_minor),
-    fee_minor: Number(r.fee_minor),
+    amount_minor: giftMinor(r.amount_minor, r),
+    fee_minor: giftMinor(r.fee_minor, r),
     fee_covered: Boolean(r.fee_covered),
-    total_minor: Number(r.total_minor),
-    net_minor: Number(r.net_minor),
+    total_minor: giftMinor(r.total_minor, r),
+    net_minor: giftMinor(r.net_minor, r),
     currency: r.currency,
     method: (DONATION_METHODS as readonly string[]).includes(r.method) ? (r.method as DonationMethod) : "other",
     provider: r.provider,

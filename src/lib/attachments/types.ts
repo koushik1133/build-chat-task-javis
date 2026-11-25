@@ -6,7 +6,7 @@ import type { Area } from "@/lib/auth/roles";
  * file before uploading what the server would reject anyway.
  */
 
-export const ATTACHMENT_ENTITY_KINDS = ["contact", "lead", "quote", "invoice", "ticket", "record", "booking", "task", "product", "purchase_order", "document", "order", "project", "shipment", "service_job", "candidate", "employee", "expense_claim", "course", "lesson", "course_submission"] as const;
+export const ATTACHMENT_ENTITY_KINDS = ["contact", "lead", "quote", "invoice", "ticket", "record", "booking", "task", "product", "purchase_order", "document", "order", "project", "shipment", "service_job", "candidate", "employee", "expense_claim", "course", "lesson", "course_submission", "form_submission", "property", "property_unit", "property_application", "property_inspection", "maintenance_request", "hire_booking"] as const;
 export type AttachmentEntityKind = (typeof ATTACHMENT_ENTITY_KINDS)[number];
 
 export const ATTACHMENT_VISIBILITIES = ["internal", "portal"] as const;
@@ -124,4 +124,13 @@ export const AREA_FOR_ENTITY: Record<AttachmentEntityKind, Area> = {
   course: "knowledge",
   lesson: "knowledge",
   course_submission: "knowledge",
+  // Files sent through a public form (sales intake).
+  form_submission: "crm",
+  // Property: unit photos, applicant documents, inspection photos, repair photos, hire condition photos.
+  property: "billing",
+  property_unit: "billing",
+  property_application: "billing",
+  property_inspection: "billing",
+  maintenance_request: "billing",
+  hire_booking: "billing",
 };

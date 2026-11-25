@@ -1,18 +1,22 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { chargeSavedOnce } from "@/lib/payments/charges";
+import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
+import { notifyTeam } from "@/lib/payments/notify";
+import { canSaveFor, capabilities, providerFor } from "@/lib/payments/resolve";
+import { startSetup, type SavedMethod } from "@/lib/payments/setups";
 import { appOrigin, hashToken } from "@/lib/share-tokens";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { advancePeriod, dunningStep } from "@/lib/memberships/pure";
 import { logger } from "@/lib/log/logger";
 import { FundError } from "./http";
-import { completeDonation, createDonationRow, failDonation, type GiftAidDeclaration } from "./donations";
+import { DONATION_REF_PREFIX, completeDonation, createDonationRow, failDonation, type GiftAidDeclaration } from "./donations";
 import { refreshDonor } from "./donors";
 import { money, sendDonorEmail } from "./notify";
 import { RECURRING_INTERVALS, RECURRING_RETRY_DAYS, RECURRING_STATUSES, type RecurringInterval, type RecurringStatus } from "./pure";
 import { getFundSettings } from "./settings";
-import type { DonationRow } from "./store";
+import { getDonationRow, type DonationRow } from "./store";
 
 /**
  * Recurring gifts: a small idempotent charger with dunning (same retry schedule shape as memberships).
@@ -45,6 +49,8 @@ export interface RecurringRow {
   provider: string | null;
   customer_ref: string | null;
   payment_ref: string | null;
+  /** Workspace payment account the saved method belongs to. */
+  payment_account_id: string | null;
   next_charge_at: string | Date | null;
   /** Start of the period being charged; stays put while a declined period is retried. */
   period_start: string | Date | null;
@@ -61,7 +67,7 @@ export interface RecurringRow {
   updated_at: string | Date;
 }
 const COLS =
-  "id, user_id, contact_id, campaign_id, fund_id, page_id, amount_minor, cover_fees, currency, interval, anchor_day, status, provider, customer_ref, payment_ref, next_charge_at, period_start, failed_attempts, last_failure_at, last_error, lease_until, gift_aid, donation_template, manage_token_hash, started_at, cancelled_at, created_at, updated_at";
+  "id, user_id, contact_id, campaign_id, fund_id, page_id, amount_minor, cover_fees, currency, interval, anchor_day, status, provider, customer_ref, payment_ref, payment_account_id, next_charge_at, period_start, failed_attempts, last_failure_at, last_error, lease_until, gift_aid, donation_template, manage_token_hash, started_at, cancelled_at, created_at, updated_at";
 
 export interface Template {
   donor_name: string;
@@ -145,6 +151,7 @@ export interface NewRecurring {
   provider: string;
   customerRef: string | null;
   paymentRef: string;
+  accountId?: string | null;
   template: Template;
   startAt?: Date;
   /** Deterministic id for an idempotent sign-up (see `recurringIdFor`); random when omitted. */
@@ -163,9 +170,9 @@ export async function createRecurringGift(dataId: string, i: NewRecurring): Prom
   const token = randomBytes(24).toString("base64url");
   const row = await queryOne<RecurringRow>(
     `INSERT INTO fund_recurring_gifts (id, user_id, contact_id, campaign_id, fund_id, page_id, amount_minor, cover_fees, currency, interval, anchor_day, status, provider, customer_ref, payment_ref,
-       next_charge_at, period_start, failed_attempts, gift_aid, donation_template, manage_token_hash, started_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12, $13, $14, $15, $15, 0, $16, $17, $18, $15) ON CONFLICT (id) DO NOTHING RETURNING ${COLS}`,
-    [i.id ?? randomUUID(), dataId, i.contactId, i.campaignId, i.fundId, i.pageId, i.amountMinor, i.coverFees, i.currency, i.interval, start.getUTCDate(), i.provider, i.customerRef, i.paymentRef, start.toISOString(), Boolean(i.template.gift_aid), JSON.stringify(i.template), hashToken(token)]
+       next_charge_at, period_start, failed_attempts, gift_aid, donation_template, manage_token_hash, started_at, payment_account_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'active', $12, $13, $14, $15, $15, 0, $16, $17, $18, $15, $19) ON CONFLICT (id) DO NOTHING RETURNING ${COLS}`,
+    [i.id ?? randomUUID(), dataId, i.contactId, i.campaignId, i.fundId, i.pageId, i.amountMinor, i.coverFees, i.currency, i.interval, start.getUTCDate(), i.provider, i.customerRef, i.paymentRef, start.toISOString(), Boolean(i.template.gift_aid), JSON.stringify(i.template), hashToken(token), i.accountId ?? null]
   );
   if (!row) {
     if (i.id) return null;
@@ -272,14 +279,23 @@ async function chargeClaimed(
   let res: { status: "succeeded" | "failed"; providerRef: string; error?: string | null };
   if (!g.payment_ref || !g.provider) res = { status: "failed", providerRef: "", error: "no_payment_method" };
   else {
-    const provider = getProvider(g.provider);
-    if (provider.id === "simulated" && !simulatedPaymentsAllowed()) res = { status: "failed", providerRef: "", error: "simulated_payments_disabled" };
+    const c = await chargeSavedOnce({
+      dataId, key: `${row.id}:${attempt}`, source: { kind: "donation", id: row.id }, invoiceId: null, accountId: g.payment_account_id, providerId: g.provider, paymentRef: g.payment_ref,
+      amountMinor: Number(row.total_minor), currency: g.currency, description: "Recurring donation",
+      stillOwed: async () => (await getDonationRow(dataId, row.id))?.status === "pending",
+    });
+    if (c.outcome === "succeeded") {
+      res = { status: "succeeded", providerRef: c.providerRef };
+      if (c.accountId) await query(`UPDATE fund_donations SET payment_account_id = $3 WHERE id = $1 AND user_id = $2`, [row.id, dataId, c.accountId]);
+    } else if (c.outcome === "failed" || (c.outcome === "unavailable" && c.error === "simulated_payments_disabled")) res = { status: "failed", providerRef: "", error: c.error };
     else {
-      try {
-        res = await provider.chargeSaved({ paymentRef: g.payment_ref, amountMinor: Number(row.total_minor), currency: g.currency, invoiceId: row.id, description: "Recurring donation", idempotencyKey: `${row.id}:${attempt}` });
-      } catch (err) {
-        res = { status: "failed", providerRef: "", error: err instanceof Error ? err.message.slice(0, 200) : "charge_error" };
-      }
+      // No outcome yet, or the payment account cannot be used: nothing counts against the donor. Look again later.
+      const unavailable = c.outcome === "unavailable";
+      const why = unavailable ? c.error : "outcome_unknown";
+      const at = new Date(now.getTime() + (unavailable ? 24 * 3_600_000 : LEASE_MS));
+      await query(`UPDATE fund_recurring_gifts SET next_charge_at = $3, last_error = $4, lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('active', 'past_due')`, [g.id, dataId, at.toISOString(), why]);
+      if (unavailable && g.last_error !== why) await notifyTeam(dataId, "Regular gifts are not being collected", "A regular gift could not be collected because its payment account is not available. Connect the account again in Settings, Payments.", { recurring_gift_id: g.id });
+      return { outcome: "retry", at, donation: row, error: why };
     }
   }
   await query(`UPDATE fund_donations SET attempt = $3, provider_ref = COALESCE(NULLIF($4, ''), provider_ref), error = $5, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [row.id, dataId, attempt, res.providerRef, res.error ?? null]);
@@ -322,6 +338,76 @@ async function chargeClaimed(
   await emitEvent(dataId, { type: "recurring_gift.failed", entity: "fund_recurring_gift", entityId: g.id, data: { contact_id: g.contact_id, donation_id: row.id, attempt: failed, final: false, next_retry_at: at.toISOString(), reason, amount_minor: Number(row.total_minor), currency: g.currency, to: t.donor_email, name: t.donor_name } });
   await sendDonorEmail(dataId, t.donor_email, { subject: "We could not collect your gift to {{org}}", body: "Dear {{donor_name}},\n\nYour regular gift of {{amount}} did not go through. We will try again on " + at.toDateString() + ".\n\nIf your card has changed, reply to this email and we will help.\n\n{{org}}" }, { donor_name: t.donor_name, amount }, { kind: "fundraising_recurring_failed", recurring_gift_id: g.id });
   return { outcome: "retry", at, donation: row, error: reason };
+}
+
+/** A charge of this gift's open donation went through after its answer was lost, or the donor paid it by link. */
+export async function recordLateGiftCharge(dataId: string, donationId: string, providerRef: string, accountId: string | null = null): Promise<void> {
+  const d = await getDonationRow(dataId, donationId);
+  if (!d) return;
+  if (d.status === "succeeded" || d.status === "refunded") {
+    if (d.provider_ref && d.provider_ref !== providerRef) await notifyTeam(dataId, "A gift was paid twice", "A second payment came in for a gift that was already complete. Refund it with your payment provider.", { donation_id: donationId });
+    return;
+  }
+  await query(`UPDATE fund_donations SET status = 'pending', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'failed' AND finalized_at IS NULL`, [donationId, dataId]);
+  if (accountId) await query(`UPDATE fund_donations SET payment_account_id = $3 WHERE id = $1 AND user_id = $2`, [donationId, dataId, accountId]);
+  await completeDonation(dataId, donationId, { providerRef });
+  const g = d.recurring_gift_id ? await getRecurringRow(dataId, d.recurring_gift_id) : null;
+  const period = g ? periodOf(g) : null;
+  // Only while the gift still stands at the period this donation is for.
+  if (g && period && d.idempotency_key === `rg:${g.id}:${period.toISOString().slice(0, 10)}`) await advance(dataId, g, period);
+}
+
+/** A new card for the gift. A past due gift is collected with it straight away. */
+export async function applyGiftMethod(dataId: string, id: string, m: SavedMethod): Promise<void> {
+  const r = await query<{ id: string }>(
+    `UPDATE fund_recurring_gifts SET provider = $3, customer_ref = $4, payment_ref = $5, payment_account_id = $6, last_error = NULL, next_charge_at = CASE WHEN status = 'past_due' THEN NOW() ELSE next_charge_at END, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND status IN ('active', 'past_due', 'paused') RETURNING id`,
+    [id, dataId, m.providerId, m.customerRef, m.paymentRef, m.accountId]
+  );
+  if (r.length === 0) throw new FundError("not_found", "This regular gift has ended", 409);
+}
+
+/** What the donor's manage page may offer. A simulated gift has nothing to update. */
+export async function giftPayment(g: RecurringRow): Promise<{ can_save_card: boolean; can_pay: boolean; card_reason: string | null }> {
+  if (!["active", "past_due", "paused"].includes(g.status)) return { can_save_card: false, can_pay: false, card_reason: null };
+  const pay = await capabilities(g.user_id, g.currency);
+  if (pay.simulated) return { can_save_card: false, can_pay: false, card_reason: null };
+  const save = await canSaveFor(g.user_id, g.currency, g.contact_id);
+  return { can_save_card: save.supported, can_pay: g.status === "past_due" && pay.checkout.supported, card_reason: save.reason };
+}
+
+const payError = (err: unknown): FundError => {
+  if (err instanceof FundError) return err;
+  if (err instanceof PaymentsNotSetUpError || err instanceof PaymentProviderError) return new FundError("payments_unavailable", "Online payment is not available right now", 503);
+  throw err;
+};
+
+/** Page where the donor saves another card for this gift. */
+export async function startGiftCardSetup(g: RecurringRow, returnUrl: string): Promise<string> {
+  const p = await giftPayment(g);
+  if (!p.can_save_card) throw new FundError(p.card_reason ?? "not_available", "A card cannot be saved here", 409);
+  try {
+    return (await startSetup(g.user_id, { purpose: "gift_update", targetId: g.id, contactId: g.contact_id, currency: g.currency, returnUrl })).url;
+  } catch (err) {
+    throw payError(err);
+  }
+}
+
+/** Checkout for the gift that could not be collected (declined, or the bank wants the donor to confirm). */
+export async function giftPayUrl(g: RecurringRow, returnUrl: string): Promise<string> {
+  const period = periodOf(g);
+  const d = g.status === "past_due" && period ? await queryOne<{ id: string; total_minor: string; currency: string }>(`SELECT id, total_minor, currency FROM fund_donations WHERE user_id = $1 AND idempotency_key = $2 AND status = 'pending'`, [g.user_id, `rg:${g.id}:${period.toISOString().slice(0, 10)}`]) : null;
+  if (!d) throw new FundError("nothing_due", "Nothing is due on this gift", 409);
+  const unsettled = await queryOne(`SELECT id FROM payment_charges WHERE user_id = $1 AND source_kind = 'donation' AND source_id = $2 AND status IN ('open', 'unknown')`, [g.user_id, d.id]);
+  if (unsettled) throw new FundError("payment_being_checked", "An earlier payment is still being checked. Try again later.", 409);
+  try {
+    const { provider, accountId } = await providerFor(g.user_id);
+    if (!accountId) throw new PaymentsNotSetUpError();
+    // The stored reference stays the last card attempt's until the checkout is really paid.
+    return (await provider.createCheckout({ invoiceId: `${DONATION_REF_PREFIX}${d.id}`, amountMinor: Number(d.total_minor), currency: d.currency, description: "Donation", successUrl: `${returnUrl}?outcome=success`, cancelUrl: `${returnUrl}?outcome=cancel`, token: d.id })).url;
+  } catch (err) {
+    throw payError(err);
+  }
 }
 
 /**

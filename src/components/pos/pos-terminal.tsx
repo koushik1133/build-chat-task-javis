@@ -597,6 +597,7 @@ export function PosTerminal() {
         <SessionDrawer
           sessionId={session.id}
           currency={currency}
+          staffToken={cashier?.token ?? null}
           onClose={() => setDialog(null)}
           onClosed={(r) => {
             setZReport(r);

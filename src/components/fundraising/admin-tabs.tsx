@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { FileText, Landmark, Loader2, Receipt } from "lucide-react";
+import { useFormat } from "@/components/i18n/provider";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
@@ -11,8 +12,9 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill, StatusPill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { LoadMore, usePagedList } from "@/components/ui/load-more";
-import { api, fromMinor } from "@/components/finance/shared";
-import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { api } from "@/components/finance/shared";
+import { fmtDate } from "@/lib/money/format";
+import { fmtMinorMoney as fmtMoney, minorToText } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 import { DEFAULT_THANK_YOU, TEMPLATE_VARS, type ThankYouTemplates } from "@/lib/fundraising/pure";
 import type { ReceiptDTO } from "@/lib/fundraising/receipts";
@@ -228,6 +230,7 @@ export function SettingsTab({ notify }: { notify: Notify }) {
   const [tpl, setTpl] = useState<ThankYouTemplates>(DEFAULT_THANK_YOU);
   const [fee, setFee] = useState("2.9");
   const [fixed, setFixed] = useState("0.30");
+  const { currency } = useFormat();
 
   const load = useCallback(async () => {
     setError(null);
@@ -237,11 +240,11 @@ export function SettingsTab({ notify }: { notify: Notify }) {
       setPreview(r.legal_preview);
       setTpl(r.settings.thank_you);
       setFee(String(r.settings.fee_pct_bp / 100));
-      setFixed(fromMinor(r.settings.fee_fixed_minor));
+      setFixed(minorToText(r.settings.fee_fixed_minor, currency));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load settings");
     }
-  }, []);
+  }, [currency]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -259,7 +262,7 @@ export function SettingsTab({ notify }: { notify: Notify }) {
         method: "PUT",
         body: JSON.stringify({
           receipt_country: s.receipt_country, legal_name: s.legal_name, registration_number: s.registration_number, tax_id: s.tax_id, registration_valid_until: s.registration_valid_until,
-          address: s.address, signatory_name: s.signatory_name, receipt_prefix: s.receipt_prefix, legal_text: s.legal_text, fee_pct_bp: Math.round((Number(fee) || 0) * 100), fee_fixed_minor: minorOf(fixed),
+          address: s.address, signatory_name: s.signatory_name, receipt_prefix: s.receipt_prefix, legal_text: s.legal_text, fee_pct_bp: Math.round((Number(fee) || 0) * 100), fee_fixed_minor: minorOf(fixed, currency),
           gift_aid_enabled: s.gift_aid_enabled, hmrc_charity_ref: s.hmrc_charity_ref, annual_receipts: s.annual_receipts, per_gift_receipts: s.per_gift_receipts, thank_you: tpl,
         }),
       });

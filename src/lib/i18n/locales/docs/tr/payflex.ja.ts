@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexJa: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "{label} のデポジット",
+  "email.depositRequest.body": "{greeting}\n\n{label} のデポジット {amount} のお支払いをお願いします。{refundLine}\n\nお支払いはこちら: {url}\n\n{from}",
+  "email.depositRequest.refundable": "キャンセルすると返金されます。",
+  "email.depositRequest.refundableUntil": "{hours} 時間前までにキャンセルすると返金されます。",
+  "email.depositRequest.notRefundable": "キャンセルしても返金されません。",
+  "email.depositRefunded.subject": "{from} のデポジットを返金しました",
+  "email.depositRefunded.body": "{greeting}\n\n{label} のデポジットのうち {amount} を返金しました。着金まで数日かかることがあります。\n\n{from}",
+  "email.planInvite.subject": "請求書 {number} の分割払い",
+  "email.planInvite.body": "{greeting}\n\n請求書 {number} ({total}) を {count} 回に分けてお支払いいただけます。日程の確認と同意はこちら: {url}\n\n{from}",
+  "email.planReminder.subject": "請求書 {number} のお支払い日が近づいています",
+  "email.planReminder.body": "{greeting}\n\n請求書 {number} の次回分 {amount} の期日は {date} です。分割払いの確認はこちら: {url}\n\n{from}",
+  "email.planPaid.subject": "請求書 {number} のお支払いを受け取りました",
+  "email.planPaid.body": "{greeting}\n\n請求書 {number} について {amount} を受け取りました。残額: {left}。\n\n{from}",
+  "email.planFailed.subject": "請求書 {number} のお支払いが確認できません",
+  "email.planFailed.body": "{greeting}\n\n請求書 {number} の {amount} のお支払いが確認できていません。お支払いはこちら: {url}\n\n{from}",
+  "email.cardRequest.subject": "{from} にカードを保存",
+  "email.cardRequest.body": "{greeting}\n\nご予約を確保するためカードを保存してください。請求は合計 {max} まで、ページに記載された場合のみです: {url}\n\n{from}",
+  "email.cardCharged.subject": "{from} からのカード請求",
+  "email.cardCharged.body": "{greeting}\n\n保存済みカードに {amount} を請求しました。理由: {reason}\n\nお心当たりがない場合は、このメッセージにご返信ください。\n\n{from}",
+  "email.textToPay.sms": "{from}: 請求書 {number}、{amount}。お支払いはこちら: {url} 配信停止は STOP と返信してください。",
+  "email.reviewRequest.subject": "いかがでしたか? {org}",
+  "email.reviewRequest.body": "{first} 様\n\n{org} をご利用いただきありがとうございます。良かった点も悪かった点もお聞かせください。公開レビューを書くか、非公開でお知らせください:\n\n{url}\n\n配信停止: {unsub}",
+  "email.reviewRequest.sms": "{org}: いかがでしたか? レビューまたは非公開のご意見はこちら: {url} 配信停止は STOP と返信してください。",
+};

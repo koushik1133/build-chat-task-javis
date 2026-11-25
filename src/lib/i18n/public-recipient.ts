@@ -80,8 +80,22 @@ async function load(pathname: string): Promise<PublicRecipient> {
     case "give":
     case "events":
     case "careers":
+    case "homes":
+    case "stay":
     case "reviews":
+    case "f":
       return orgBySlug(a);
+    case "dine": {
+      const org = await orgBySlug(a);
+      const rest = pathname.split("?")[0].split("/").filter(Boolean);
+      if (!org.dataId || rest[2] !== "r" || !rest[3]) return org;
+      const r = await (await import("@/lib/restaurant/reservations")).resolveManageToken(org.dataId, rest[3]);
+      return r ? { dataId: org.dataId, contactId: r.contact_id, contactLanguage: null } : org;
+    }
+    case "kitchen": {
+      const share = await (await import("@/lib/share-tokens")).resolveShareToken("kitchen", a);
+      return { ...NOBODY, dataId: share?.user_id ?? null };
+    }
     case "checkin": {
       const share = await (await import("@/lib/share-tokens")).resolveShareToken("checkin", a);
       return { ...NOBODY, dataId: share?.user_id ?? null };

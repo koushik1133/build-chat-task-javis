@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailEs: SecurityMailTranslations = {
+  "email.security.wrap": "Hola:\n\n{message}\n\nCuenta: {email}\n\nSi no fuiste tú, cambia tu contraseña y cierra la sesión en todas partes: {url}",
+  "email.security.newDevice.subject": "Nuevo inicio de sesión en tu cuenta",
+  "email.security.newDevice.body": "Alguien inició sesión en tu cuenta desde un dispositivo que no habíamos visto antes: {device} (red {network}).",
+  "email.security.code.subject": "{code} es tu código de confirmación",
+  "email.security.code.body": "Tu código de confirmación es {code}. Sirve una sola vez y caduca en 10 minutos. No lo compartas con nadie.",
+  "email.security.twoStepOn.subject": "El inicio de sesión en dos pasos está activado",
+  "email.security.twoStepOn.body": "Se activó el inicio de sesión en dos pasos en tu cuenta.",
+  "email.security.twoStepOff.subject": "Se quitó el inicio de sesión en dos pasos",
+  "email.security.twoStepOff.body": "Se quitó un autenticador de tu cuenta.",
+  "email.security.recoveryUsed.subject": "Se usó un código de recuperación",
+  "email.security.recoveryUsed.body": "Se usó un código de recuperación en tu cuenta. Códigos sin usar: {left}.",
+  "email.security.codesReplaced.subject": "Se reemplazaron tus códigos de recuperación",
+  "email.security.codesReplaced.body": "Se crearon nuevos códigos de recuperación para tu cuenta. Los anteriores ya no funcionan.",
+  "email.security.resetRequested.subject": "Pediste restablecer el inicio de sesión en dos pasos",
+  "email.security.resetRequested.body": "Se pidió a {workspace} que restablezca tu inicio de sesión en dos pasos. Un administrador puede quitar ahora tu autenticador. La solicitud caduca a las 24 horas.",
+  "email.security.resetDone.subject": "Se restableció tu inicio de sesión en dos pasos",
+  "email.security.resetDone.body": "Un administrador de {workspace} restableció tu inicio de sesión en dos pasos. Se cerró la sesión en todos tus dispositivos. Configúralo de nuevo la próxima vez que inicies sesión.",
+  "email.security.signedOutAll.subject": "Se cerró tu sesión en todas partes",
+  "email.security.signedOutAll.body": "Se cerró la sesión de tu cuenta en tus otros dispositivos.",
+  "email.security.ownerTransferred.subject": "Cambió la propiedad de {workspace}",
+  "email.security.ownerTransferred.body": "La propiedad de {workspace} se transfirió a {member}.",
+};

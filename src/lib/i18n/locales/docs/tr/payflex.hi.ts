@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexHi: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "{label} के लिए अग्रिम राशि",
+  "email.depositRequest.body": "{greeting}\n\n{label} के लिए {amount} की अग्रिम राशि देय है। {refundLine}\n\nयहां चुकाएं: {url}\n\n{from}",
+  "email.depositRequest.refundable": "रद्द करने पर यह वापस मिलती है।",
+  "email.depositRequest.refundableUntil": "कम से कम {hours} घंटे पहले रद्द करने पर यह वापस मिलती है।",
+  "email.depositRequest.notRefundable": "रद्द करने पर यह वापस नहीं मिलती।",
+  "email.depositRefunded.subject": "{from} से आपकी अग्रिम राशि वापस की गई",
+  "email.depositRefunded.body": "{greeting}\n\nहमने {label} की अग्रिम राशि में से {amount} वापस कर दिए हैं। पहुंचने में कुछ दिन लग सकते हैं।\n\n{from}",
+  "email.planInvite.subject": "चालान {number} की भुगतान योजना",
+  "email.planInvite.body": "{greeting}\n\nआप चालान {number} ({total}) को {count} भुगतानों में चुका सकते हैं। समय-सारणी देखें और सहमति दें: {url}\n\n{from}",
+  "email.planReminder.subject": "चालान {number} का भुगतान जल्द देय है",
+  "email.planReminder.body": "{greeting}\n\nचालान {number} का अगला भुगतान {amount}, {date} को देय है। अपनी योजना यहां देखें: {url}\n\n{from}",
+  "email.planPaid.subject": "चालान {number} का भुगतान मिला",
+  "email.planPaid.body": "{greeting}\n\nहमें चालान {number} के लिए {amount} मिले। बाकी राशि: {left}।\n\n{from}",
+  "email.planFailed.subject": "चालान {number} का भुगतान नहीं मिला",
+  "email.planFailed.body": "{greeting}\n\nहमें चालान {number} का {amount} का भुगतान नहीं मिला है। यहां चुकाएं: {url}\n\n{from}",
+  "email.cardRequest.subject": "{from} के साथ कार्ड सहेजें",
+  "email.cardRequest.body": "{greeting}\n\nअपनी बुकिंग बनाए रखने के लिए कार्ड सहेजें। कुल {max} तक लिया जा सकता है, केवल पेज पर बताए अनुसार: {url}\n\n{from}",
+  "email.cardCharged.subject": "{from} की ओर से कार्ड शुल्क",
+  "email.cardCharged.body": "{greeting}\n\nहमने आपके सहेजे गए कार्ड से {amount} लिए। कारण: {reason}\n\nयदि यह गलत लगे तो इस संदेश का उत्तर दें।\n\n{from}",
+  "email.textToPay.sms": "{from}: चालान {number}, {amount}। यहां चुकाएं: {url} बंद करने के लिए STOP लिखें।",
+  "email.reviewRequest.subject": "हमारा काम कैसा रहा? {org}",
+  "email.reviewRequest.body": "नमस्ते {first},\n\n{org} को चुनने के लिए धन्यवाद। अनुभव अच्छा हो या बुरा, हम जानना चाहेंगे। सार्वजनिक समीक्षा लिखें या हमें निजी तौर पर बताएं:\n\n{url}\n\nसदस्यता हटाएं: {unsub}",
+  "email.reviewRequest.sms": "{org}: हमारा काम कैसा रहा? समीक्षा लिखें या निजी तौर पर बताएं: {url} बंद करने के लिए STOP लिखें।",
+};

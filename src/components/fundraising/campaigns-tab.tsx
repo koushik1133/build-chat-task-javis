@@ -8,8 +8,10 @@ import { Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill, StatusPill } from "@/components/ui/pill";
-import { api, fromMinor } from "@/components/finance/shared";
-import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { api } from "@/components/finance/shared";
+import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/capability";
+import { fmtDate } from "@/lib/money/format";
+import { fmtMinorMoney as fmtMoney, minorToText } from "@/lib/money/minor";
 import type { CampaignDTO, DesignationDTO, MatchDTO } from "@/lib/fundraising/campaigns";
 import type { PageDTO } from "@/lib/fundraising/pages";
 import { CAMPAIGN_TONE, ProgressBar, label, minorOf, type Notify } from "./shared";
@@ -130,15 +132,17 @@ function CampaignDialog({ campaign, funds, onClose, onSaved }: { campaign: Campa
   const [summary, setSummary] = useState(c?.summary ?? "");
   const [story, setStory] = useState(c?.story_md ?? "");
   const [cover, setCover] = useState(c?.cover_url ?? "");
-  const [goal, setGoal] = useState(c ? fromMinor(c.goal_minor) : "");
+  const [goal, setGoal] = useState(c ? minorToText(c.goal_minor, c.currency) : "");
   const [currency, setCurrency] = useState(c?.currency ?? "USD");
   const [status, setStatus] = useState<string>(c?.status ?? "active");
   const [starts, setStarts] = useState(c?.starts_at?.slice(0, 10) ?? "");
   const [ends, setEnds] = useState(c?.ends_at?.slice(0, 10) ?? "");
-  const [amounts, setAmounts] = useState((c?.suggested_amounts ?? [2500, 5000, 10000, 25000]).map(fromMinor).join(", "));
+  const [amounts, setAmounts] = useState((c?.suggested_amounts ?? [2500, 5000, 10000, 25000]).map((n) => minorToText(n, c?.currency ?? "USD")).join(", "));
   const [allowCustom, setAllowCustom] = useState(c?.allow_custom ?? true);
   const [monthly, setMonthly] = useState(c ? c.recurring_options.includes("month") : true);
   const [yearly, setYearly] = useState(c ? c.recurring_options.includes("year") : false);
+  const payCaps = usePaymentCapabilities();
+  const canSaveCards = payCaps?.savedMethods.supported !== false;
   const [coverFees, setCoverFees] = useState(c?.allow_cover_fees ?? true);
   const [tribute, setTribute] = useState(c?.allow_tribute ?? true);
   const [peer, setPeer] = useState(c?.allow_peer_pages ?? false);
@@ -156,11 +160,11 @@ function CampaignDialog({ campaign, funds, onClose, onSaved }: { campaign: Campa
       summary: summary.trim() || null,
       story_md: story.trim() || null,
       cover_url: cover.trim() || null,
-      goal_minor: minorOf(goal),
+      goal_minor: minorOf(goal, currency),
       status,
       starts_at: day(starts),
       ends_at: day(ends, true),
-      suggested_amounts: amounts.split(/[,\s]+/).map(minorOf).filter((n) => n > 0).slice(0, 8),
+      suggested_amounts: amounts.split(/[,\s]+/).map((a) => minorOf(a, currency)).filter((n) => n > 0).slice(0, 8),
       allow_custom: allowCustom,
       recurring_options: [monthly ? "month" : null, yearly ? "year" : null].filter(Boolean),
       allow_cover_fees: coverFees,
@@ -207,8 +211,9 @@ function CampaignDialog({ campaign, funds, onClose, onSaved }: { campaign: Campa
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-1">
           <Checkbox checked={allowCustom} onChange={(e) => setAllowCustom(e.target.checked)} label="Allow any amount" />
-          <Checkbox checked={monthly} onChange={(e) => setMonthly(e.target.checked)} label="Offer monthly giving" />
-          <Checkbox checked={yearly} onChange={(e) => setYearly(e.target.checked)} label="Offer yearly giving" />
+          <PaymentNotice needs={["checkout", "savedMethods"]} caps={payCaps} className="mb-0 sm:col-span-2" />
+          {(canSaveCards || monthly) && <Checkbox checked={monthly} onChange={(e) => setMonthly(e.target.checked)} label="Offer monthly giving" />}
+          {(canSaveCards || yearly) && <Checkbox checked={yearly} onChange={(e) => setYearly(e.target.checked)} label="Offer yearly giving" />}
           <Checkbox checked={coverFees} onChange={(e) => setCoverFees(e.target.checked)} label="Let donors cover fees" />
           <Checkbox checked={tribute} onChange={(e) => setTribute(e.target.checked)} label="Tribute gifts (in honour / memory)" />
           <Checkbox checked={peer} onChange={(e) => setPeer(e.target.checked)} label="Supporter fundraising pages" />
@@ -318,7 +323,7 @@ function CampaignDrawer({ id, onClose, onChanged, notify }: { id: string; onClos
     e.preventDefault();
     setBusy("match");
     try {
-      await api(`/api/fundraising/campaigns/${id}/matches`, { method: "POST", body: JSON.stringify({ sponsor_name: sponsor.trim(), ratio_bp: Math.round((Number(ratio) || 1) * 10000), cap_minor: minorOf(cap) }) });
+      await api(`/api/fundraising/campaigns/${id}/matches`, { method: "POST", body: JSON.stringify({ sponsor_name: sponsor.trim(), ratio_bp: Math.round((Number(ratio) || 1) * 10000), cap_minor: minorOf(cap, c?.currency ?? "USD") }) });
       setSponsor("");
       setCap("");
       await load();
@@ -405,7 +410,7 @@ function CampaignDrawer({ id, onClose, onChanged, notify }: { id: string; onClos
               <Field label="Sponsor"><Input value={sponsor} onChange={(e) => setSponsor(e.target.value)} maxLength={160} /></Field>
               <Field label="Ratio"><Input inputMode="decimal" value={ratio} onChange={(e) => setRatio(e.target.value)} /></Field>
               <Field label="Cap"><Input inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value)} /></Field>
-              <Button type="submit" touch disabled={busy === "match" || !sponsor.trim() || minorOf(cap) <= 0}>{busy === "match" && spinner} Add</Button>
+              <Button type="submit" touch disabled={busy === "match" || !sponsor.trim() || minorOf(cap, c.currency) <= 0}>{busy === "match" && spinner} Add</Button>
             </form>
           </section>
 

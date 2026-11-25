@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
-import { formatMoney } from "@/lib/money/items";
+import { fmtMinorMoney as formatMoney } from "@/lib/money/minor";
 import { getCampaign, listCampaigns } from "@/lib/fundraising/campaigns";
 import { getDonor, listDonors, segmentCounts } from "@/lib/fundraising/donors";
 import { draftAppeal } from "@/lib/fundraising/appeal";

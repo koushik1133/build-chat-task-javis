@@ -14,21 +14,21 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { api } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import { PRODUCTION_STATUS_LABELS, type ProductionStatus } from "@/lib/manufacturing/pure";
-import type { AvailabilityReport, ProductionOrderDTO } from "@/lib/manufacturing/production";
-import type { VarianceReport } from "@/lib/manufacturing/pure";
+import type { AvailabilityReport } from "@/lib/manufacturing/production";
+import type { ProductionOrderView, VarianceView } from "@/lib/manufacturing/visibility";
 import { errText, ProgressBar, SideDrawer, STATUS_TONE, useProducts, type Notice } from "./shared";
 
 const BOARD: ProductionStatus[] = ["draft", "released", "in_progress", "completed"];
 
 export function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string | null; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
-  const [orders, setOrders] = useState<ProductionOrderDTO[] | null>(null);
+  const [orders, setOrders] = useState<ProductionOrderView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"board" | "list">("board");
   const [q, setQ] = useState("");
   const [creating, setCreating] = useState(false);
   const load = useCallback(async () => {
     try {
-      setOrders((await api<{ production_orders: ProductionOrderDTO[] }>(`/api/manufacturing/orders?limit=200${q ? `&q=${encodeURIComponent(q)}` : ""}`)).production_orders);
+      setOrders((await api<{ production_orders: ProductionOrderView[] }>(`/api/manufacturing/orders?limit=200${q ? `&q=${encodeURIComponent(q)}` : ""}`)).production_orders);
       setError(null);
     } catch (e) {
       setError(errText(e, "Could not load production orders"));
@@ -125,7 +125,7 @@ export function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string
   );
 }
 
-function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (o: ProductionOrderDTO) => void }) {
+function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (o: ProductionOrderView) => void }) {
   const { products } = useProducts();
   const [productId, setProductId] = useState("");
   const [qty, setQty] = useState("1");
@@ -137,7 +137,7 @@ function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void; onCrea
     setErr(null);
     try {
       const body = { product_id: productId, qty_planned: Math.max(1, Math.trunc(Number(qty) || 1)), due_at: due ? new Date(`${due}T17:00:00`).toISOString() : null };
-      onCreated((await api<{ production_order: ProductionOrderDTO }>("/api/manufacturing/orders", { method: "POST", body: JSON.stringify(body) })).production_order);
+      onCreated((await api<{ production_order: ProductionOrderView }>("/api/manufacturing/orders", { method: "POST", body: JSON.stringify(body) })).production_order);
     } catch (e) {
       setErr(errText(e, "Could not create the order"));
     } finally {
@@ -167,10 +167,15 @@ function CreateOrderDialog({ onClose, onCreated }: { onClose: () => void; onCrea
   );
 }
 
+/** Labour money is hidden from people who may not see other people's rates. */
+function hiddenMoney(minor: number | null, currency: string): string {
+  return minor === null ? "Hidden" : fmtMoney(minor, currency);
+}
+
 function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: () => void; onChanged: () => void; notify: (n: Notice) => void }) {
-  const [o, setO] = useState<ProductionOrderDTO | null>(null);
+  const [o, setO] = useState<ProductionOrderView | null>(null);
   const [avail, setAvail] = useState<AvailabilityReport | null>(null);
-  const [variance, setVariance] = useState<VarianceReport | null>(null);
+  const [variance, setVariance] = useState<VarianceView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [good, setGood] = useState("");
@@ -179,11 +184,11 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
   const [seq, setSeq] = useState("");
   const load = useCallback(async () => {
     try {
-      const r = await api<{ production_order: ProductionOrderDTO }>(`/api/manufacturing/orders/${id}`);
+      const r = await api<{ production_order: ProductionOrderView }>(`/api/manufacturing/orders/${id}`);
       setO(r.production_order);
       const open = r.production_order.status !== "completed" && r.production_order.status !== "cancelled";
       setAvail(open ? (await api<{ availability: AvailabilityReport }>(`/api/manufacturing/orders/${id}/availability`)).availability : null);
-      setVariance(r.production_order.status === "draft" ? null : (await api<{ variance: VarianceReport }>(`/api/manufacturing/orders/${id}/variance`)).variance);
+      setVariance(r.production_order.status === "draft" ? null : (await api<{ variance: VarianceView }>(`/api/manufacturing/orders/${id}/variance`)).variance);
       setError(null);
     } catch (e) {
       setError(errText(e, "Could not load the order"));
@@ -306,9 +311,9 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
             <h3 className="mb-2 font-semibold">Costs</h3>
             <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
               <dt className="text-muted-foreground">Material</dt><dd className="tabular-nums">{fmtMoney(o.material_cost_minor, o.currency)}</dd>
-              <dt className="text-muted-foreground">Labour</dt><dd className="tabular-nums">{fmtMoney(o.labour_cost_minor, o.currency)}</dd>
-              <dt className="text-muted-foreground">Overhead</dt><dd className="tabular-nums">{fmtMoney(o.overhead_cost_minor, o.currency)}</dd>
-              <dt className="text-muted-foreground">To stock</dt><dd className="tabular-nums">{fmtMoney(o.cost_absorbed_minor, o.currency)}</dd>
+              <dt className="text-muted-foreground">Labour</dt><dd className="tabular-nums">{hiddenMoney(o.labour_cost_minor, o.currency)}</dd>
+              <dt className="text-muted-foreground">Overhead</dt><dd className="tabular-nums">{hiddenMoney(o.overhead_cost_minor, o.currency)}</dd>
+              <dt className="text-muted-foreground">To stock</dt><dd className="tabular-nums">{hiddenMoney(o.cost_absorbed_minor, o.currency)}</dd>
             </dl>
           </section>
 
@@ -320,7 +325,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
                   <thead className={THEAD}><tr><th className={TH}></th><th className={TH}>Planned</th><th className={TH}>Actual</th><th className={TH}>Variance</th></tr></thead>
                   <tbody>
                     <tr className="border-t border-border"><td className="px-3 py-1.5">Material</td><td className="px-3 py-1.5">{fmtMoney(variance.material.planned, o.currency)}</td><td className="px-3 py-1.5">{fmtMoney(variance.material.actual, o.currency)}</td><td className="px-3 py-1.5">{fmtMoney(variance.material.variance, o.currency)}{variance.material.pct !== null ? ` (${variance.material.pct}%)` : ""}</td></tr>
-                    <tr className="border-t border-border"><td className="px-3 py-1.5">Labour</td><td className="px-3 py-1.5">{fmtMoney(variance.labour.planned, o.currency)} · {variance.labour.planned_minutes}m</td><td className="px-3 py-1.5">{fmtMoney(variance.labour.actual, o.currency)} · {variance.labour.actual_minutes}m</td><td className="px-3 py-1.5">{fmtMoney(variance.labour.variance, o.currency)}</td></tr>
+                    <tr className="border-t border-border"><td className="px-3 py-1.5">Labour</td><td className="px-3 py-1.5">{fmtMoney(variance.labour.planned, o.currency)} · {variance.labour.planned_minutes}m</td><td className="px-3 py-1.5">{hiddenMoney(variance.labour.actual, o.currency)} · {variance.labour.actual_minutes}m</td><td className="px-3 py-1.5">{hiddenMoney(variance.labour.variance, o.currency)}</td></tr>
                     <tr className="border-t border-border"><td className="px-3 py-1.5">Yield</td><td className="px-3 py-1.5">{variance.yield.planned_pct}%</td><td className="px-3 py-1.5">{variance.yield.actual_pct ?? "—"}%</td><td className="px-3 py-1.5">{variance.yield.variance_pct ?? "—"}</td></tr>
                   </tbody>
                 </table>

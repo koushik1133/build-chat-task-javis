@@ -1,8 +1,9 @@
 "use client";
 
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Ban, Copy, FileCheck2, FileDown, FileMinus, Link2, Loader2, Paperclip, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
+import { Ban, CalendarClock, Copy, FileCheck2, FileDown, FileMinus, Link2, Loader2, MessageSquare, Paperclip, PiggyBank, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { Input, Select, Textarea } from "@/components/ui/input";
@@ -15,6 +16,9 @@ import { PageContainer } from "@/components/page-container";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { BLANK_ITEM, LineItemsEditor, StatusPill, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "@/components/billing/shared";
 import { RecurringTab } from "@/components/billing/recurring-tab";
+import { PlanDialog } from "@/components/payment-plans/plan-dialog";
+import { PlansTab } from "@/components/payment-plans/plans-tab";
+import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
 import { SettingsTab } from "@/components/billing/settings-tab";
 import { CreditNoteDialog, CreditNoteList, RefundDialog, type CreditNote } from "@/components/billing/credit-notes";
 import { InvoiceDiscountDialog } from "@/components/engagement/invoice-discount";
@@ -33,7 +37,7 @@ interface ProviderInfo { id: string; configured: boolean; active: boolean }
 type SyncState = "synced" | "pending" | "error";
 const SYNC_TONE: Record<SyncState, Tone> = { synced: "success", pending: "info", error: "danger" };
 
-type Tab = "quotes" | "invoices" | "recurring" | "settings";
+type Tab = "quotes" | "invoices" | "plans" | "recurring" | "settings";
 type InvoiceView = "invoices" | "credit_notes";
 type Notice = { tone: "success" | "info" | "error"; text: string };
 
@@ -58,6 +62,8 @@ export default function BillingPage() {
   const [creditFor, setCreditFor] = useState<Invoice | null>(null);
   const [discountFor, setDiscountFor] = useState<Invoice | null>(null);
   const [refundFor, setRefundFor] = useState<Invoice | null>(null);
+  const [planFor, setPlanFor] = useState<Invoice | null>(null);
+  const [termsFor, setTermsFor] = useState<Quote | null>(null);
   const [filesFor, setFilesFor] = useState<FilesTarget | null>(null);
   const [creditNotes, setCreditNotes] = useState<CreditNote[]>([]);
   const [invoiceView, setInvoiceView] = useState<InvoiceView>("invoices");
@@ -69,6 +75,7 @@ export default function BillingPage() {
 
   // Deep link from Home quick actions: /billing?new=quote|invoice opens the dialog once, then the URL is cleaned.
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("tab") === "plans") setTab("plans");
     const want = new URLSearchParams(window.location.search).get("new");
     if (want !== "quote" && want !== "invoice") return;
     setTab(want === "quote" ? "quotes" : "invoices");
@@ -158,6 +165,7 @@ export default function BillingPage() {
     () => [
       { id: "quotes" as const, label: "Quotes", count: quotes.length },
       { id: "invoices" as const, label: "Invoices", count: invoices.length },
+      { id: "plans" as const, label: "Plans" },
       { id: "recurring" as const, label: "Recurring" },
       { id: "settings" as const, label: "Settings" },
     ],
@@ -190,8 +198,7 @@ export default function BillingPage() {
         <Tabs id="billing" label="Billing section" tabs={tabs} value={tab} onChange={setTab} className="w-full sm:w-fit" />
         {active && (
           <p className="text-xs text-muted-foreground">
-            Payments: <span className="font-medium capitalize">{active.id}</span>
-            {!active.configured && " (not configured)"}
+            Payments: <Link href="/settings/payments" className="font-medium capitalize underline-offset-4 hover:underline">{active.configured ? active.id : "not set up"}</Link>
           </p>
         )}
       </div>
@@ -218,6 +225,7 @@ export default function BillingPage() {
               quotes={quotes}
               busyId={busyId}
               onFiles={(q) => setFilesFor({ kind: "quote", id: q.id, label: q.number })}
+              onTerms={(q) => setTermsFor(q)}
               onNew={() => setDialog("quote")}
               onSend={(q) =>
                 act(q.id, async () => {
@@ -257,6 +265,8 @@ export default function BillingPage() {
                 });
               }}
             />
+          ) : tab === "plans" ? (
+            <PlansTab onNotice={setNotice} onChanged={() => void load()} />
           ) : tab === "recurring" ? (
             <RecurringTab onNotice={setNotice} onInvoiceCreated={() => void load()} />
           ) : tab === "settings" ? (
@@ -307,6 +317,13 @@ export default function BillingPage() {
                   return `Pay link for ${i.number}: ${r.url}`;
                 })
               }
+              onPlan={(i) => setPlanFor(i)}
+              onTextPay={(i) =>
+                act(i.id, async () => {
+                  const r = await api<{ phone: string }>(`/api/invoices/${i.id}/text-pay`, { method: "POST" });
+                  return `Payment link for ${i.number} texted to ${r.phone}.`;
+                })
+              }
               onVoid={(i) => {
                 if (!window.confirm(`Void invoice ${i.number}? This cannot be undone.`)) return;
                 void act(i.id, async () => {
@@ -321,6 +338,30 @@ export default function BillingPage() {
         </div>
       </TabPanel>
 
+      {planFor && (
+        <PlanDialog
+          invoice={planFor}
+          onClose={() => setPlanFor(null)}
+          onDone={(msg) => {
+            setPlanFor(null);
+            setNotice({ tone: "success", text: msg });
+            setTab("plans");
+            void load();
+          }}
+        />
+      )}
+      {termsFor && (
+        <PaymentRuleDialog
+          kind="quote"
+          targetId={termsFor.id}
+          title={termsFor.number}
+          onClose={() => setTermsFor(null)}
+          onSaved={(msg) => {
+            setTermsFor(null);
+            setNotice({ tone: "success", text: msg });
+          }}
+        />
+      )}
       {filesFor && <FilesDialog target={filesFor} onClose={() => setFilesFor(null)} />}
 
       {creditFor && (
@@ -375,8 +416,8 @@ export default function BillingPage() {
 
 /* ───────────────────────── lists ───────────────────────── */
 
-function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles }: {
-  quotes: Quote[]; busyId: string | null; onNew: () => void; onFiles: (q: Quote) => void;
+function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms }: {
+  quotes: Quote[]; busyId: string | null; onNew: () => void; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   if (quotes.length === 0) {
@@ -396,14 +437,14 @@ function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecli
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Quotes">
       {quotes.map((q) => (
-        <QuoteRow key={q.id} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
+        <QuoteRow key={q.id} onTerms={onTerms} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
       ))}
     </ul>
   );
 }
 
-const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles }: {
-  q: Quote; busy: boolean; onFiles: (q: Quote) => void;
+const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms }: {
+  q: Quote; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   const canSend = ["draft", "sent", "viewed"].includes(q.status);
@@ -432,6 +473,11 @@ const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, 
         {canSend && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onSend(q)} title="Email a share link">
             <Send className="h-3.5 w-3.5" aria-hidden /> Send
+          </Button>
+        )}
+        {canSend && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onTerms(q)} title="Deposit due when the quote is accepted">
+            <PiggyBank className="h-3.5 w-3.5" aria-hidden /> Deposit
           </Button>
         )}
         {q.status !== "draft" && (
@@ -468,7 +514,8 @@ const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, 
   );
 });
 
-function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount }: {
+function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay }: {
+  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void;
   focusId?: string | null; invoices: Invoice[]; syncState: Record<string, SyncState> | null; busyId: string | null; onNew: () => void; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
@@ -490,13 +537,14 @@ function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPa
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Invoices">
       {invoices.map((i) => (
-        <InvoiceRow key={i.id} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
+        <InvoiceRow key={i.id} onPlan={onPlan} onTextPay={onTextPay} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
       ))}
     </ul>
   );
 }
 
-const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount }: {
+const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay }: {
+  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void;
   i: Invoice; focused?: boolean; sync: SyncState | null; busy: boolean; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
@@ -531,6 +579,16 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
         {open && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onPayLink(i)} title="Create and copy a payment link">
             <Link2 className="h-3.5 w-3.5" aria-hidden /> Pay link
+          </Button>
+        )}
+        {open && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onTextPay(i)} title="Text the payment link to the customer">
+            <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Text to pay
+          </Button>
+        )}
+        {open && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onPlan(i)} title="Let the customer pay in instalments">
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden /> Plan
           </Button>
         )}
         {open && (

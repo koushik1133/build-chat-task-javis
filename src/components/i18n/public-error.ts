@@ -1,5 +1,6 @@
 import type { Locale, TVars } from "@/lib/i18n/core";
 import type { MessageKey } from "@/lib/i18n";
+import { PAYMENT_ERROR_KEYS } from "@/lib/payments/reason-keys";
 
 /** JSON error envelope of the public routes: `{ error: code, detail?: text }`. */
 export interface PublicErrorBody {
@@ -25,7 +26,7 @@ export function publicErrorText(
 ): string {
   if (status === 429 || body?.error === "rate_limited") return t("public.common.tooManyRequests");
   if (locale === "en" && typeof body?.detail === "string" && body.detail) return body.detail;
-  const key = body?.error ? map[body.error] : undefined;
+  const key = body?.error ? (map[body.error] ?? PAYMENT_ERROR_KEYS[body.error]) : undefined;
   return t(key ?? fallback);
 }
 

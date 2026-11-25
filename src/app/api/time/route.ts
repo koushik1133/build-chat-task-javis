@@ -3,7 +3,7 @@ import { requireScope } from "@/lib/auth/scope";
 import { parseBody } from "@/lib/money/http";
 import { dateParam, financeErrorResponse, idParam } from "@/lib/finance/http";
 import { parseRef } from "@/lib/finance/expenses";
-import { createTimeEntry, listTimeEntries, stopTimer, TimeEntryInputSchema } from "@/lib/finance/time";
+import { createTimeEntry, hideProductionRate, listTimeEntries, stopTimer, TimeEntryInputSchema } from "@/lib/finance/time";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
 export const runtime = "nodejs";
@@ -27,9 +27,10 @@ export async function GET(req: NextRequest) {
       unbilledOnly: sp.get("unbilled") === "1",
       ...(paged ? { order: "created" as const, cursor: list.cursor, limit: list.limit + 1 } : {}),
     });
-    if (!paged) return NextResponse.json({ entries: rows, member_id: scope.userId, next_cursor: null });
+    const seesRates = scope.can("team");
+    if (!paged) return NextResponse.json({ entries: rows.map((r) => hideProductionRate(r, seesRates)), member_id: scope.userId, next_cursor: null });
     const pg = page(rows, list.limit, (r) => normaliseCursor({ created_at: r.created_at, id: r.id }));
-    return NextResponse.json({ entries: pg.data, member_id: scope.userId, next_cursor: pg.next_cursor });
+    return NextResponse.json({ entries: pg.data.map((r) => hideProductionRate(r, seesRates)), member_id: scope.userId, next_cursor: pg.next_cursor });
   } catch (err) {
     return financeErrorResponse(err, "time.GET");
   }

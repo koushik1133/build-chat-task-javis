@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { minorDigitsFor, storedMinor } from "@/lib/money/minor";
+import { getOrgSettings } from "@/lib/org-settings";
 import { query, queryOne } from "@/lib/dsql";
 import { DEFAULT_THANK_YOU, RECEIPT_COUNTRIES, type ReceiptCountry, type ThankYouTemplates } from "./pure";
 
@@ -25,6 +27,7 @@ export interface FundSettings {
 }
 
 interface Row {
+  amount_scale: number | null;
   receipt_country: string;
   legal_name: string | null;
   registration_number: string | null;
@@ -77,7 +80,7 @@ function parseTemplates(raw: string | null): ThankYouTemplates {
   }
 }
 
-const COLS = "receipt_country, legal_name, registration_number, tax_id, registration_valid_until, address, signatory_name, receipt_prefix, legal_text, fee_pct_bp, fee_fixed_minor, gift_aid_enabled, hmrc_charity_ref, annual_receipts, per_gift_receipts, thank_you_json";
+const COLS = "receipt_country, legal_name, registration_number, tax_id, registration_valid_until, address, signatory_name, receipt_prefix, legal_text, fee_pct_bp, fee_fixed_minor, gift_aid_enabled, hmrc_charity_ref, annual_receipts, per_gift_receipts, thank_you_json, amount_scale";
 
 export async function getFundSettings(dataId: string): Promise<FundSettings> {
   const r = await queryOne<Row>(`SELECT ${COLS} FROM fund_settings WHERE user_id = $1`, [dataId]);
@@ -93,7 +96,7 @@ export async function getFundSettings(dataId: string): Promise<FundSettings> {
     receipt_prefix: r.receipt_prefix || "RCPT",
     legal_text: r.legal_text,
     fee_pct_bp: Number(r.fee_pct_bp),
-    fee_fixed_minor: Number(r.fee_fixed_minor),
+    fee_fixed_minor: r.amount_scale === null ? storedMinor(Number(r.fee_fixed_minor), (await getOrgSettings(dataId).catch(() => null))?.currency ?? null, null) : Number(r.fee_fixed_minor),
     gift_aid_enabled: Boolean(r.gift_aid_enabled),
     hmrc_charity_ref: r.hmrc_charity_ref,
     annual_receipts: Boolean(r.annual_receipts),
@@ -138,13 +141,13 @@ export async function saveFundSettings(dataId: string, input: SettingsInput): Pr
   const empty = (v: string | null) => (v && v.trim() ? v.trim() : null);
   await query(
     `INSERT INTO fund_settings (user_id, receipt_country, legal_name, registration_number, tax_id, registration_valid_until, address, signatory_name, receipt_prefix, legal_text,
-       fee_pct_bp, fee_fixed_minor, gift_aid_enabled, hmrc_charity_ref, annual_receipts, per_gift_receipts, thank_you_json, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW(), NOW())
+       fee_pct_bp, fee_fixed_minor, gift_aid_enabled, hmrc_charity_ref, annual_receipts, per_gift_receipts, thank_you_json, created_at, updated_at, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, NOW(), NOW(), $18)
      ON CONFLICT (user_id) DO UPDATE SET receipt_country = EXCLUDED.receipt_country, legal_name = EXCLUDED.legal_name, registration_number = EXCLUDED.registration_number,
        tax_id = EXCLUDED.tax_id, registration_valid_until = EXCLUDED.registration_valid_until, address = EXCLUDED.address, signatory_name = EXCLUDED.signatory_name,
        receipt_prefix = EXCLUDED.receipt_prefix, legal_text = EXCLUDED.legal_text, fee_pct_bp = EXCLUDED.fee_pct_bp, fee_fixed_minor = EXCLUDED.fee_fixed_minor,
        gift_aid_enabled = EXCLUDED.gift_aid_enabled, hmrc_charity_ref = EXCLUDED.hmrc_charity_ref, annual_receipts = EXCLUDED.annual_receipts,
-       per_gift_receipts = EXCLUDED.per_gift_receipts, thank_you_json = EXCLUDED.thank_you_json, updated_at = NOW()`,
+       per_gift_receipts = EXCLUDED.per_gift_receipts, thank_you_json = EXCLUDED.thank_you_json, amount_scale = EXCLUDED.amount_scale, updated_at = NOW()`,
     [
       dataId,
       next.receipt_country,
@@ -163,6 +166,7 @@ export async function saveFundSettings(dataId: string, input: SettingsInput): Pr
       next.annual_receipts,
       next.per_gift_receipts,
       JSON.stringify(thank),
+      minorDigitsFor((await getOrgSettings(dataId).catch(() => null))?.currency ?? "USD"),
     ]
   );
   return getFundSettings(dataId);

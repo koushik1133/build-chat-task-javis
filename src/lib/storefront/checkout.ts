@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createInvoice, createPayLink } from "@/lib/money/invoices";
+import { canTakePayments } from "@/lib/payments/resolve";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import type { LineItem } from "@/lib/money/items";
 import { isInsufficientStock, reserveForOrder, releaseForOrder } from "@/lib/inventory/stock";
@@ -51,7 +52,7 @@ export const CheckoutSchema = z
 export type CheckoutInput = z.infer<typeof CheckoutSchema>;
 
 export class CheckoutError extends Error {
-  constructor(public readonly code: "empty_cart" | "unavailable" | "insufficient_stock" | "shipping_required" | "pickup_disabled" | "already_ordered" | "no_shipping_option" | "discount_invalid", message: string, public readonly detail: Record<string, unknown> = {}) {
+  constructor(public readonly code: "empty_cart" | "unavailable" | "insufficient_stock" | "shipping_required" | "pickup_disabled" | "already_ordered" | "no_shipping_option" | "discount_invalid" | "payments_unavailable", message: string, public readonly detail: Record<string, unknown> = {}) {
     super(message);
     this.name = "CheckoutError";
   }
@@ -141,6 +142,9 @@ export async function createOrderFromCart(pub: PublicStorefront, cart: CartRow, 
   const baseTotals = combineOrderTotals({ goods, shipping_minor: shipping });
   const totals = shipTax > 0 ? { ...baseTotals, tax_minor: baseTotals.tax_minor + shipTax, total_minor: baseTotals.total_minor + shipTax } : baseTotals;
   if (discount && totals.total_minor <= 0) throw new CheckoutError("discount_invalid", "Discounts cannot reduce an order to zero. Please remove a code or contact the shop.");
+
+  // Nothing is reserved for an order that could never be paid.
+  if (totals.total_minor > 0 && !(await canTakePayments(pub.dataId, sf.currency))) throw new CheckoutError("payments_unavailable", "Online payment is not available right now. Please contact the shop.");
 
   const contact = portalContactId ? { id: portalContactId, created: false } : await matchOrCreateContact(pub.dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
   // New contact, or an existing one without a language yet: remember how this shopper reads (order emails follow it).

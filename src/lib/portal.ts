@@ -9,6 +9,7 @@ import { getOrder, issueOrderLink } from "@/lib/storefront/orders";
 import { listProjects, listMilestones } from "@/lib/projects/store";
 import { projectProgress } from "@/lib/projects/progress";
 import { listDocuments } from "@/lib/documents/documents";
+import { hasPortalPayments } from "@/lib/payment-plans/portal";
 import { portalMemberships, type PortalMembership } from "@/lib/memberships/portal";
 import { portalLoyalty, type PortalLoyalty } from "@/lib/engagement/portal";
 
@@ -100,9 +101,13 @@ export interface PortalData {
   unreadMessages: number;
   /** Phase 11: customer memberships (additive). */
   memberships: PortalMembership[];
+  /** Deposits, payment plans or saved cards exist (the Payments tab loads them). */
+  hasPayments: boolean;
   /** Phase 11: loyalty points + referral code (null when the program is off). */
   loyalty: PortalLoyalty | null;
   statement: { balances: StatementBalance[]; hasStatement: boolean };
+  /** Phase 14: the contact has (or had) a lease. */
+  rental: boolean;
 }
 
 interface Options {
@@ -266,7 +271,9 @@ export async function getPortalData(dataId: string, contactId: string, opts: Opt
     documents,
     unreadMessages,
     memberships,
+    hasPayments: await safe(() => hasPortalPayments(dataId, contactId), false),
     loyalty,
     statement: { balances, hasStatement: balances.length > 0 },
+    rental: await safe(async () => (await import("@/lib/property/portal")).hasRental(dataId, contactId), false),
   };
 }

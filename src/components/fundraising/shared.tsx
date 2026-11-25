@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useDebouncedValue } from "@/components/ui/hooks";
 import type { Tone } from "@/components/ui/pill";
+import { majorToMinor } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 
 /** Shared client bits for the fundraising page (no server imports). */
@@ -102,8 +103,8 @@ export function ContactPicker({ value, onChange, id }: { value: PickedContact | 
   );
 }
 
-/** Minor units from a typed decimal ("12.5" → 1250). */
-export function minorOf(v: string): number {
+/** Minor units of `currency` from a typed decimal ("12.5" → 1250 USD, "1200" → 1200 JPY). */
+export function minorOf(v: string, currency: string): number {
   const n = Number(v.replace(/,/g, ""));
-  return Number.isFinite(n) ? Math.round(n * 100) : 0;
+  return Number.isFinite(n) ? majorToMinor(n, currency.trim().toUpperCase()) : 0;
 }

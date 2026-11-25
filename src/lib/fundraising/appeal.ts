@@ -2,7 +2,7 @@ import { z } from "zod";
 import { meteredComplete } from "@/lib/llm/metering";
 import { UNTRUSTED_PREAMBLE, wrapUntrusted } from "@/lib/ai/untrusted";
 import { businessName } from "@/lib/money/quotes";
-import { formatMoney } from "@/lib/money/items";
+import { fmtMinorMoney as formatMoney } from "@/lib/money/minor";
 import { FundError } from "./http";
 import { getCampaign } from "./campaigns";
 

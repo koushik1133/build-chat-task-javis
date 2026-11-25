@@ -16,7 +16,8 @@ import { ClaimDrawer } from "@/components/spend/claim-drawer";
 import { FinancePanel } from "@/components/spend/finance";
 import { ItemForm, type ItemFormConfig } from "@/components/spend/item-form";
 import { CLAIM_LABEL, CLAIM_TONE, STAGE_LABEL, postForm } from "@/components/spend/shared";
-import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { fmtDate } from "@/lib/money/format";
+import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 import { MILEAGE_CATEGORY, PER_DIEM_CATEGORY, RECEIPT_ACCEPT, type ClaimDTO, type ItemInput, type PolicyDTO, type ReceiptSuggestion } from "@/lib/spend/types";
 

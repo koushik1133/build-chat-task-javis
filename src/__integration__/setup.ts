@@ -215,6 +215,18 @@ export async function scopeMockFactory(): Promise<ScopeModule> {
 
 type SupabaseServerModule = typeof import("@/lib/supabase/server");
 
+/** The synthetic session: just signed in with one factor, so step-up checks pass unless a test changes it. */
+export const sessionSecurity: import("@/lib/supabase/server").SessionSecurity = {
+  hasFactor: false,
+  aal: "aal1",
+  recoveryUntil: null,
+  viaSso: false,
+  sessionId: "integration-session",
+  lastAuthAt: Date.now(),
+  lastSecondFactorAt: null,
+  stepUpUntil: null,
+};
+
 /** vi.mock factory for "@/lib/supabase/server": requireUser() returns the current scope actor. */
 export async function supabaseMockFactory(): Promise<SupabaseServerModule> {
   const requireUser = (async () => {
@@ -236,7 +248,12 @@ export async function supabaseMockFactory(): Promise<SupabaseServerModule> {
   const createAdminClient = (() => {
     throw new Error("supabase admin client not available in integration tests");
   }) as unknown as SupabaseServerModule["createAdminClient"];
-  return { requireUser, getServerSession, createClient, createAdminClient };
+  const getSessionGate = (async () => (scopeState.dataId ? "ok" : "signed_out")) as SupabaseServerModule["getSessionGate"];
+  const getSessionSecurity = (async () => {
+    if (!scopeState.dataId) return null;
+    return { ...sessionSecurity, userId: scopeState.userId };
+  }) as SupabaseServerModule["getSessionSecurity"];
+  return { requireUser, getServerSession, getSessionGate, getSessionSecurity, createClient, createAdminClient };
 }
 
 // ─── request helpers ──────────────────────────────────────────────────────────

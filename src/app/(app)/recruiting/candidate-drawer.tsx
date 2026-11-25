@@ -8,7 +8,8 @@ import { Drawer } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill, StatusPill, type Tone } from "@/components/ui/pill";
-import { api, toMinor } from "@/components/finance/shared";
+import { api } from "@/components/finance/shared";
+import { majorToMinor, minorToMajor } from "@/lib/money/minor";
 import type { AttachmentDTO } from "@/lib/attachments/types";
 import {
   HIRED_STAGE,
@@ -193,6 +194,18 @@ function Profile({ d }: { d: Detail }) {
         ))}
         {!app.cv_attachment_id && d.files.length === 0 && <span className="text-xs text-muted-foreground">No CV uploaded.</span>}
       </div>
+      {app.submitted_details && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <p className="font-medium">This application came with different details</p>
+          <p className="mt-1">They are not verified, so the candidate&apos;s record was not changed.</p>
+          <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[8rem_minmax(0,1fr)]">
+            <dt>Name</dt><dd className="break-words"><bdi>{app.submitted_details.full_name}</bdi></dd>
+            {app.submitted_details.phone && (<><dt>Phone</dt><dd dir="ltr" className="text-start">{app.submitted_details.phone}</dd></>)}
+            {app.submitted_details.location && (<><dt>Location</dt><dd className="break-words"><bdi>{app.submitted_details.location}</bdi></dd></>)}
+            {app.submitted_details.links.length > 0 && (<><dt>Links</dt><dd className="break-all">{app.submitted_details.links.join(", ")}</dd></>)}
+          </dl>
+        </div>
+      )}
       {app.cover_letter && (
         <details className="rounded-md border border-border p-2 text-sm">
           <summary className="cursor-pointer font-medium">Cover letter</summary>
@@ -437,7 +450,7 @@ function OfferSection({ d, onDone, onError }: SectionProps) {
       {offer ? (
         <div className="space-y-2 rounded-md border border-border p-3 text-sm">
           <p className="flex flex-wrap items-center gap-2"><span className="font-medium">{offer.title}</span><StatusPill status={offer.status} map={OFFER_TONE} />{offer.document_status && <span className="text-xs text-muted-foreground">e-sign: {offer.document_status}</span>}</p>
-          <p className="text-xs text-muted-foreground">{offer.start_date ? `Start ${offer.start_date}` : "Start date open"}{offer.salary_minor != null && offer.currency ? ` · ${offer.currency} ${(offer.salary_minor / 100).toLocaleString()}${offer.salary_period ? ` / ${offer.salary_period}` : ""}` : ""}</p>
+          <p className="text-xs text-muted-foreground">{offer.start_date ? `Start ${offer.start_date}` : "Start date open"}{offer.salary_minor != null && offer.currency ? ` · ${offer.currency} ${minorToMajor(offer.salary_minor, offer.currency).toLocaleString()}${offer.salary_period ? ` / ${offer.salary_period}` : ""}` : ""}</p>
           {offer.hired_staff_id && <p className="text-xs">Hired — staff profile and onboarding checklist created.</p>}
           {canManage && (
             <div className="flex flex-wrap gap-2">
@@ -458,7 +471,7 @@ function OfferSection({ d, onDone, onError }: SectionProps) {
         </div>
       )}
       {open && (
-        <form onSubmit={(e) => { e.preventDefault(); void call(`/api/recruiting/applications/${app.id}/offers`, { start_date: start || null, salary_minor: salary.trim() ? toMinor(salary) : null, currency: salary.trim() ? currency.toUpperCase() : null, salary_period: salary.trim() ? period : null, invite_role: invite || null }, "Offer drafted — review it, then send for signature."); }} className="space-y-2 rounded-md border border-border p-3">
+        <form onSubmit={(e) => { e.preventDefault(); void call(`/api/recruiting/applications/${app.id}/offers`, { start_date: start || null, salary_minor: salary.trim() ? majorToMinor(Number(salary) || 0, currency.trim().toUpperCase()) : null, currency: salary.trim() ? currency.toUpperCase() : null, salary_period: salary.trim() ? period : null, invite_role: invite || null }, "Offer drafted — review it, then send for signature."); }} className="space-y-2 rounded-md border border-border p-3">
           <div className="grid gap-2 sm:grid-cols-2">
             <Field label="Start date"><Input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
             <Field label="Salary"><Input inputMode="decimal" value={salary} onChange={(e) => setSalary(e.target.value)} /></Field>

@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexFr: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "Acompte pour {label}",
+  "email.depositRequest.body": "{greeting}\n\nUn acompte de {amount} pour {label} est dû. {refundLine}\n\nPayez-le ici : {url}\n\n{from}",
+  "email.depositRequest.refundable": "Il vous est rendu si vous annulez.",
+  "email.depositRequest.refundableUntil": "Il vous est rendu si vous annulez au moins {hours} heures avant.",
+  "email.depositRequest.notRefundable": "Il n'est pas rendu si vous annulez.",
+  "email.depositRefunded.subject": "Votre acompte chez {from} a été remboursé",
+  "email.depositRefunded.body": "{greeting}\n\nNous avons remboursé {amount} de votre acompte pour {label}. Le virement peut prendre quelques jours.\n\n{from}",
+  "email.planInvite.subject": "Échéancier de la facture {number}",
+  "email.planInvite.body": "{greeting}\n\nVous pouvez payer la facture {number} ({total}) en {count} paiements. Consultez le calendrier et acceptez ici : {url}\n\n{from}",
+  "email.planReminder.subject": "Paiement à venir pour la facture {number}",
+  "email.planReminder.body": "{greeting}\n\nLe prochain paiement de {amount} pour la facture {number} est dû le {date}. Consultez votre échéancier ici : {url}\n\n{from}",
+  "email.planPaid.subject": "Paiement reçu pour la facture {number}",
+  "email.planPaid.body": "{greeting}\n\nNous avons reçu {amount} pour la facture {number}. Reste à payer : {left}.\n\n{from}",
+  "email.planFailed.subject": "Paiement manquant pour la facture {number}",
+  "email.planFailed.body": "{greeting}\n\nNous n'avons pas reçu le paiement de {amount} pour la facture {number}. Payez-le ici : {url}\n\n{from}",
+  "email.cardRequest.subject": "Enregistrez une carte chez {from}",
+  "email.cardRequest.body": "{greeting}\n\nEnregistrez une carte pour garder votre réservation. Jusqu'à {max} au total peuvent être débités, uniquement comme décrit sur la page : {url}\n\n{from}",
+  "email.cardCharged.subject": "Débit de votre carte par {from}",
+  "email.cardCharged.body": "{greeting}\n\nNous avons débité {amount} de votre carte enregistrée. Motif : {reason}\n\nSi cela vous semble incorrect, répondez à ce message.\n\n{from}",
+  "email.textToPay.sms": "{from} : facture {number}, {amount}. Payez ici : {url} Répondez STOP pour ne plus en recevoir.",
+  "email.reviewRequest.subject": "Comment cela s'est-il passé ? {org}",
+  "email.reviewRequest.body": "Bonjour {first},\n\nMerci d'avoir choisi {org}. Nous aimerions savoir comment cela s'est passé, bien ou mal. Écrivez un avis public ou dites-le-nous en privé :\n\n{url}\n\nSe désabonner : {unsub}",
+  "email.reviewRequest.sms": "{org} : comment cela s'est-il passé ? Laissez un avis ou dites-le-nous en privé : {url} Répondez STOP pour ne plus en recevoir.",
+};

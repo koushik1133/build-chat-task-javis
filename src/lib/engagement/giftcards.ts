@@ -190,11 +190,26 @@ export async function adjustGiftCard(dataId: string, id: string, deltaMinor: num
   return res;
 }
 
+/**
+ * Void a card. The status flips first, so no new redemption can start, then what is left on the card is taken
+ * off it with one ledger row (the unique ref makes repeats and races harmless) which releases the liability in the books.
+ */
 export async function voidGiftCard(dataId: string, id: string): Promise<GiftCardDTO> {
   await query(`UPDATE gift_cards SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status <> 'void'`, [id, dataId]);
-  const c = await getGiftCard(dataId, id);
-  if (!c) throw new Error("Gift card not found");
-  return c;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const c = await getGiftCard(dataId, id);
+    if (!c) throw new Error("Gift card not found");
+    if (c.balance_minor <= 0) return c;
+    try {
+      const res = await postDelta(GIFT_CFG, dataId, id, -c.balance_minor, { kind: "void", refKind: "void", refId: id });
+      // Already released once; anything on the card since then is a refund, which stays owed.
+      if (res.duplicate) return (await getGiftCard(dataId, id)) ?? c;
+    } catch (err) {
+      // A redemption already under way took some of it: read again and release the rest.
+      if (!(err instanceof InsufficientBalanceError)) throw err;
+    }
+  }
+  throw new Error("The card balance is changing; try again");
 }
 
 /** Cron: mark cards past expires_at as expired. */
@@ -209,7 +224,8 @@ export async function expireGiftCards(limit = 100): Promise<number> {
  * Used by order cancellation and (later) returns.
  */
 export async function creditGiftCardOrIssueStoreCredit(dataId: string, input: { orderId: string; amountMinor: number; currency: string; contactId?: string | null; email?: string | null; preferCardId?: string | null }): Promise<{ cardId: string; code: string | null }> {
-  if (input.preferCardId) {
+  // Money never goes back onto a voided card: the customer gets a new one.
+  if (input.preferCardId && (await getGiftCard(dataId, input.preferCardId))?.status !== "void") {
     await refundToGiftCard(dataId, input.preferCardId, input.amountMinor, { refKind: "order_refund", refId: input.orderId });
     return { cardId: input.preferCardId, code: null };
   }

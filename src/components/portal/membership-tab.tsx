@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CreditCard, IdCard, Loader2, Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
@@ -10,6 +10,7 @@ import { useT, useTn } from "@/components/i18n/provider";
 import type { PluralKey } from "@/lib/i18n";
 import type { PortalData } from "@/lib/portal";
 import type { PortalMembership } from "@/lib/memberships/portal";
+import { cardReasonKey } from "@/lib/payments/reason-keys";
 import { EmptyNote, Section, humanize, useApiErrorText, usePortalFormat, useStatusLabel } from "./portal-ui";
 
 const TONE: Record<string, Tone> = { active: "success", trialing: "info", past_due: "danger", paused: "warning", cancelled: "neutral", expired: "neutral", incomplete: "warning" };
@@ -22,7 +23,7 @@ const INTERVAL_KEY: Record<string, PluralKey> = {
   year: "public.portal.membership.interval.year",
 };
 
-type Action = "cancel" | "keep" | "pause" | "resume" | "update_payment_method";
+type Action = "cancel" | "keep" | "pause" | "resume" | "update_payment_method" | "save_card";
 
 /** Membership self-service: plan, next charge, benefits, payment method, pause/resume, cancel at period end. */
 export function MembershipTab({ data, token, onChanged }: { data: PortalData; token: string; onChanged: () => Promise<void> }) {
@@ -54,6 +55,11 @@ export function MembershipTab({ data, token, onChanged }: { data: PortalData; to
         setNotice({ tone: "error", text: apiError(res.status, body, t("public.portal.membership.failed")) });
         return;
       }
+      const url = (body as { url?: unknown } | null)?.url;
+      if (typeof url === "string") {
+        window.location.href = url;
+        return;
+      }
       setNotice({ tone: "success", text: okText });
       await onChanged();
     } catch {
@@ -62,6 +68,30 @@ export function MembershipTab({ data, token, onChanged }: { data: PortalData; to
       setBusy(null);
     }
   }
+
+  // Back from saving a card on the payment provider's page (?setup=…&sub=…).
+  const asked = useRef(false);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const setup = q.get("setup");
+    const sub = q.get("sub");
+    if (!setup || !sub || asked.current) return;
+    asked.current = true;
+    let tries = 0;
+    const ask = async (): Promise<void> => {
+      const res = await fetch(`/api/p/portal/${token}/memberships`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "finish_card", subscription_id: sub, setup }) }).catch(() => null);
+      const body = (await res?.json().catch(() => null)) as { setup?: string } | null;
+      if (res?.ok && body?.setup === "pending" && ++tries < 12) {
+        setNotice({ tone: "success", text: t("public.card.confirming") });
+        window.setTimeout(() => void ask(), 5_000);
+        return;
+      }
+      const ok = res?.ok && body?.setup === "completed";
+      setNotice({ tone: ok ? "success" : "error", text: t(ok ? "public.portal.membership.cardSaved" : "public.card.notSaved") });
+      if (ok) await onChanged();
+    };
+    void ask();
+  }, [token, t, onChanged]);
 
   async function cancel(m: PortalMembership) {
     const ok = await confirmDialog({
@@ -135,10 +165,16 @@ export function MembershipTab({ data, token, onChanged }: { data: PortalData; to
           )}
 
           {m.status === "past_due" && <Banner tone="warn" className="mt-3">{t("public.portal.membership.pastDue")}</Banner>}
+          {m.saveCardReason && <p className="mt-3 text-xs text-muted-foreground">{t(cardReasonKey(m.saveCardReason))}</p>}
           {m.cancelAtPeriodEnd && <Banner tone="info" className="mt-3">{t("public.portal.membership.endingNotice")}</Banner>}
 
           <div className="mt-4 flex flex-wrap gap-2">
             {m.payUrl && <Button asChild size="sm" touch><a href={m.payUrl}>{t("public.portal.membership.payNow")}</a></Button>}
+            {m.canSaveCard && (
+              <Button variant="outline" size="sm" touch disabled={busy !== null} onClick={() => void run(m, "save_card", {}, "")}>
+                {busy === `${m.id}:save_card` ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <CreditCard className="h-4 w-4" aria-hidden />} {t("public.portal.membership.saveCard")}
+              </Button>
+            )}
             {m.simulatedPaymentMethod && (
               <>
                 <Button variant="outline" size="sm" touch disabled={busy !== null} onClick={() => void run(m, "update_payment_method", { simulate: "ok" }, t("public.portal.membership.testCardSaved"))}>

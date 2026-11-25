@@ -16,7 +16,7 @@ export interface SecurityHeaderEnv {
 }
 
 /** Route patterns (Next `headers()` sources) that third parties may frame. */
-export const EMBEDDABLE_ROUTE_SOURCES = ["/p/:path*", "/book/:path*", "/api/leads/widget/:path*", "/widget-demo", "/api/widget/:path*", "/api/widget.js"] as const;
+export const EMBEDDABLE_ROUTE_SOURCES = ["/p/:path*", "/book/:path*", "/f/:path*", "/api/leads/widget/:path*", "/widget-demo", "/api/widget/:path*", "/api/widget.js"] as const;
 
 const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
 
@@ -67,7 +67,8 @@ export function buildSecurityHeaders(env: SecurityHeaderEnv): Array<{ key: strin
     { key: env.cspEnforce ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only", value: buildCsp(env) },
     { key: "X-Content-Type-Options", value: "nosniff" },
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-    { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+    // Location is for this origin only (time clock location check, always behind the browser's own prompt); embedding sites never get it.
+    { key: "Permissions-Policy", value: `camera=(), microphone=(), geolocation=${env.embeddable ? "()" : "(self)"}` },
   ];
   if (!env.embeddable) headers.push({ key: "X-Frame-Options", value: "DENY" });
   if (!env.isDev) {

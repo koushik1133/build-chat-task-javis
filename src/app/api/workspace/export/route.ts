@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { recordAudit } from "@/lib/audit";
+import { requireStepUp, stepUpErrorResponse } from "@/lib/security/step-up";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { tenantExportStream, verifyResume } from "@/lib/snapshots/tenant-export";
 
@@ -21,6 +22,13 @@ export async function POST(req: NextRequest) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (scope.role !== "owner") return NextResponse.json({ error: "forbidden", detail: "Only the workspace owner can export everything." }, { status: 403 });
+  try {
+    await requireStepUp(scope, "export_all");
+  } catch (err) {
+    const res = stepUpErrorResponse(err);
+    if (res) return res;
+    throw err;
+  }
   const sp = req.nextUrl.searchParams;
   // Only a server-signed cursor (from a previous manifest) earns the roomy resume bucket; a hand-made
   // ?table=... is a fresh export and counts against the daily cap.

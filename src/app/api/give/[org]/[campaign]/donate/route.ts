@@ -37,7 +37,7 @@ async function postHandler(req: NextRequest, ctx: Ctx) {
     const c = await loadPublicCampaign(org.dataId, slug.toLowerCase());
     if (!c) return NextResponse.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
     const out = await donate(org.dataId, orgSlug.toLowerCase(), c, parsed.data, { ip, ua: req.headers.get("user-agent") });
-    return NextResponse.json(out, { status: out.status === "succeeded" ? 201 : 402, headers: NO_STORE });
+    return NextResponse.json(out, { status: out.status === "succeeded" ? 201 : out.status === "redirect" ? 200 : 402, headers: NO_STORE });
   } catch (err) {
     if (err instanceof FundError) return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status, headers: NO_STORE });
     logger.error("give donate failed", { err: err instanceof Error ? err.message : String(err) });

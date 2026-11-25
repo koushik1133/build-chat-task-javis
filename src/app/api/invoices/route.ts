@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { createInvoice, listInvoices } from "@/lib/money/invoices";
-import { describeProviders } from "@/lib/payments";
+import { capabilities } from "@/lib/payments/resolve";
 import { InvoiceBodySchema, errorResponse, parseBody } from "@/lib/money/http";
 
 export const runtime = "nodejs";
@@ -11,7 +11,8 @@ export async function GET(req: NextRequest) {
     const scope = await requireScope({ area: "billing" });
     const status = req.nextUrl.searchParams.get("status") ?? undefined;
     const invoices = await listInvoices(scope.dataId, { status });
-    return NextResponse.json({ invoices, providers: describeProviders() });
+    const pay = await capabilities(scope.dataId);
+    return NextResponse.json({ invoices, providers: [{ id: pay.provider ?? "none", configured: pay.ready, active: true }], payments: pay });
   } catch (err) {
     return errorResponse(err, "invoices.GET");
   }

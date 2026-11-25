@@ -1,13 +1,16 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
-import { activeProviderId, getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
+import { capabilities, providerFor } from "@/lib/payments/resolve";
+import { startSetup, type SavedMethod } from "@/lib/payments/setups";
+import { appOrigin } from "@/lib/share-tokens";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { likeContains } from "@/lib/like";
 import { logger } from "@/lib/log/logger";
 import { FundError } from "./http";
 import { CAMPAIGN_COLS, campaignOpen, campaignProgress, getCampaignBySlug, listDesignations, toCampaignDTO, type CampaignDTO, type CampaignRow } from "./campaigns";
-import { completeDonation, createDonationRow, failDonation } from "./donations";
+import { DONATION_REF_PREFIX, completeDonation, createDonationRow, failDonation } from "./donations";
 import { matchOrCreateDonor } from "./donors";
 import { activePageId, leaderboard, toPublicPage, type PublicPageDTO } from "./pages";
 import { RECURRING_INTERVALS, TRIBUTE_KINDS, isUkPostcode, type Progress, type RecurringInterval } from "./pure";
@@ -43,6 +46,8 @@ export interface PublicCampaign extends PublicCampaignSummary {
   fee: { pct_bp: number; fixed_minor: number };
   gift_aid_available: boolean;
   tax_id_label: string | null;
+  /** What the workspace's payment account can do right now. */
+  payment: { simulated: boolean; checkout: boolean; recurring: boolean; needs_phone: boolean };
   leaderboard: PublicPageDTO[];
   recent: Array<{ name: string; at: string; recurring: boolean }>;
 }
@@ -89,13 +94,16 @@ export async function publicCampaign(dataId: string, c: CampaignDTO, now: Date =
     ),
   ]);
   const allowed = new Set(c.fund_ids);
+  const pay = await capabilities(dataId, c.currency);
   return {
     ...summaryOf(c, now),
     story_md: c.story_md,
     suggested_amounts: c.suggested_amounts,
     allow_custom: c.allow_custom,
     min_amount_minor: c.min_amount_minor,
-    recurring_options: c.recurring_options,
+    // Regular giving needs a card on file: not offered where the account cannot keep one.
+    recurring_options: pay.savedMethods.supported ? c.recurring_options : [],
+    payment: { simulated: pay.simulated, checkout: pay.checkout.supported, recurring: pay.savedMethods.supported, needs_phone: pay.needsPhone },
     allow_cover_fees: c.allow_cover_fees,
     default_cover_fees: c.default_cover_fees,
     allow_tribute: c.allow_tribute,
@@ -160,7 +168,9 @@ export const DonateSchema = z
 export type DonateInput = z.infer<typeof DonateSchema>;
 
 export interface DonateResult {
-  status: "succeeded" | "failed";
+  /** `redirect`: the gift is paid (or its card saved) on the payment provider's page at `url`. */
+  status: "succeeded" | "failed" | "redirect";
+  url?: string;
   donation_id: string | null;
   recurring_gift_id: string | null;
   amount_minor: number;
@@ -188,16 +198,17 @@ function validate(c: CampaignDTO, settings: Awaited<ReturnType<typeof getFundSet
 }
 
 /**
- * Public donation. Payment runs through the provider's saved-method API: the simulated provider stands in
- * for the processor (test cards only, no money moves; production needs PAYMENTS_ALLOW_SIMULATED).
+ * Public donation, paid into the workspace's own account. A real provider takes the payment (or saves the card of
+ * a regular gift) on its own page; the simulated provider stands in with test cards, where that is allowed.
  */
 export async function donate(dataId: string, orgSlug: string, c: CampaignDTO, input: DonateInput, evidence: ConsentEvidence = {}, now: Date = new Date()): Promise<DonateResult> {
   const settings = await getFundSettings(dataId);
   validate(c, settings, input, now);
-  const providerId = activeProviderId();
-  if (providerId !== "simulated") throw new FundError("payments_unavailable", "Online giving is being set up. Please try again later.", 503);
-  if (!simulatedPaymentsAllowed()) throw new FundError("payments_unavailable", "Online giving is not available yet.", 503);
-  const provider = getProvider(providerId);
+  const pay = await capabilities(dataId, c.currency);
+  if (!pay.checkout.supported) throw new FundError("payments_unavailable", "Online giving is not available yet.", 503);
+  if (input.recurring !== "none" && !pay.savedMethods.supported) throw new FundError("recurring_not_allowed", "Regular giving is not offered on this campaign");
+  if (input.recurring !== "none" && pay.needsPhone && !input.donor.phone) throw new FundError("phone_required", "Enter a phone number for a regular gift");
+  const { provider, accountId } = await providerFor(dataId);
   const pageId = await activePageId(dataId, c.id, input.page ?? null);
   const name = `${input.donor.first_name} ${input.donor.last_name}`.trim();
   const contact = await matchOrCreateDonor(dataId, { name, email: input.donor.email, phone: input.donor.phone ?? null });
@@ -208,6 +219,44 @@ export async function donate(dataId: string, orgSlug: string, c: CampaignDTO, in
   const fundId = input.fund_id ?? c.default_fund_id;
   const tribute = input.tribute ? { kind: input.tribute.kind, name: input.tribute.name, notify_email: input.tribute.notify_email ?? null, message: input.tribute.message ?? null } : null;
   const key = input.idempotency_key ?? randomUUID();
+
+  if (accountId) {
+    const back = `${appOrigin()}/give/${encodeURIComponent(orgSlug)}/${encodeURIComponent(c.slug)}`;
+    const common = { campaignId: c.id, fundId, pageId, coverFees: input.cover_fees, currency: c.currency };
+    try {
+      if (input.recurring !== "none") {
+        const giftId = recurringIdFor(dataId, contact.id, key);
+        const out = await startSetup(dataId, {
+          purpose: "gift", targetId: giftId, contactId: contact.id, phone: input.donor.phone ?? null, currency: c.currency, returnUrl: back,
+          data: {
+            ...common, gift_id: giftId, org_slug: orgSlug, amount_minor: input.amount_minor, interval: input.recurring, tribute, message: input.message ?? null,
+            template: { donor_name: name, donor_email: input.donor.email, anonymous: Boolean(input.anonymous), gift_aid: giftAid, donor_tax_id: input.donor_tax_id ?? null, web_key: key },
+          },
+        });
+        return { status: "redirect", url: out.url, donation_id: null, recurring_gift_id: null, amount_minor: input.amount_minor, fee_minor: 0, total_minor: input.amount_minor, currency: c.currency, recurring: input.recurring, error: null };
+      }
+      const { row } = await createDonationRow(
+        dataId,
+        { ...common, contactId: contact.id, donorName: name, donorEmail: input.donor.email, amountMinor: input.amount_minor, method: "card", provider: provider.id, source: "web", anonymous: input.anonymous, message: input.message ?? null, tribute, giftAid, donorTaxId: input.donor_tax_id ?? null, idempotencyKey: `web:${contact.id}:${key}` },
+        settings
+      );
+      const base = { donation_id: row.id, recurring_gift_id: null, amount_minor: Number(row.amount_minor), fee_minor: Number(row.fee_minor), total_minor: Number(row.total_minor), currency: row.currency, recurring: null };
+      if (row.status !== "pending") return { ...base, status: row.status === "succeeded" ? "succeeded" : "failed", error: row.status === "succeeded" ? null : row.error };
+      const checkout = await provider.createCheckout({
+        invoiceId: `${DONATION_REF_PREFIX}${row.id}`, amountMinor: Number(row.total_minor), currency: row.currency, description: `Donation: ${c.title}`.slice(0, 120),
+        successUrl: `${back}?gift=done`, cancelUrl: `${back}?gift=cancelled`, token: row.id,
+      });
+      await query(`UPDATE fund_donations SET provider_ref = $3, payment_account_id = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending'`, [row.id, dataId, checkout.providerRef, accountId]);
+      return { ...base, status: "redirect", url: checkout.url, error: null };
+    } catch (err) {
+      if (err instanceof PaymentsNotSetUpError) throw new FundError("payments_unavailable", "Online giving is not available yet.", 503);
+      if (err instanceof PaymentProviderError) {
+        logger.warn("donation checkout failed", { code: err.code });
+        throw new FundError(err.code === "phone_required" || err.code === "amount_precision" ? err.code : "payments_unavailable", "Online giving is not available right now. Please try again later.", err.code === "phone_required" || err.code === "amount_precision" ? 400 : 503);
+      }
+      throw err;
+    }
+  }
 
   const { customerRef } = await provider.createCustomer({ contactId: contact.id, email: input.donor.email, name });
   const { paymentRef } = await provider.attachPaymentMethod({ customerRef, simulate: input.payment.simulate === "decline" ? "decline" : "ok" });
@@ -275,3 +324,40 @@ export async function donate(dataId: string, orgSlug: string, c: CampaignDTO, in
     error,
   };
 }
+
+/** The donor's card was saved: create the regular gift and collect the first one. A declined first gift ends it. */
+export async function completeGiftSignup(dataId: string, contactId: string, data: Record<string, unknown>, m: SavedMethod, now: Date = new Date()): Promise<void> {
+  const parsed = GiftSignup.safeParse(data);
+  if (!parsed.success) throw new FundError("invalid", "The sign-up details are missing", 409);
+  const d = parsed.data;
+  const created = await createRecurringGift(dataId, {
+    id: d.gift_id, contactId, campaignId: d.campaignId, fundId: d.fundId, pageId: d.pageId ?? null, amountMinor: d.amount_minor, coverFees: d.coverFees, currency: d.currency, interval: d.interval,
+    provider: m.providerId, accountId: m.accountId, customerRef: m.customerRef, paymentRef: m.paymentRef, template: d.template, startAt: now,
+  });
+  // Seen before: the first run charged (or is charging) it.
+  if (!created) return;
+  const out = await chargeGiftNow(dataId, created.gift.id, now, { manageUrl: manageUrl(d.org_slug, created.manageToken), tribute: d.tribute, message: d.message, first: true });
+  if (out.outcome === "failed") throw new FundError("card_declined", "The card was declined", 402);
+}
+
+const GiftSignup = z.object({
+  gift_id: z.string().min(1).max(100),
+  org_slug: z.string().min(1).max(100),
+  campaignId: z.string(),
+  fundId: z.string().nullable(),
+  pageId: z.string().nullable().optional(),
+  coverFees: z.boolean(),
+  currency: z.string(),
+  amount_minor: z.number().int().positive(),
+  interval: z.enum(RECURRING_INTERVALS),
+  message: z.string().nullable(),
+  tribute: z.object({ kind: z.enum(TRIBUTE_KINDS), name: z.string(), notify_email: z.string().nullable(), message: z.string().nullable() }).nullable(),
+  template: z.object({
+    donor_name: z.string(),
+    donor_email: z.string().nullable(),
+    anonymous: z.boolean(),
+    gift_aid: z.object({ title: z.string().nullable().optional(), first_name: z.string(), last_name: z.string(), house: z.string(), address: z.string().nullable().optional(), postcode: z.string() }).nullable(),
+    donor_tax_id: z.string().nullable(),
+    web_key: z.string().nullable().optional(),
+  }),
+});

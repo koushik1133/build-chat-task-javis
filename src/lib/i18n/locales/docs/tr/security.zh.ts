@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailZh: SecurityMailTranslations = {
+  "email.security.wrap": "您好：\n\n{message}\n\n账户：{email}\n\n如果不是您本人操作，请修改密码并在所有设备上退出登录：{url}",
+  "email.security.newDevice.subject": "您的账户有新的登录",
+  "email.security.newDevice.body": "有人在一台我们未见过的设备上登录了您的账户：{device}（网络 {network}）。",
+  "email.security.code.subject": "您的确认码是 {code}",
+  "email.security.code.body": "您的确认码是 {code}。仅可使用一次，10 分钟后失效。请勿告诉任何人。",
+  "email.security.twoStepOn.subject": "两步登录已开启",
+  "email.security.twoStepOn.body": "您的账户已开启两步登录。",
+  "email.security.twoStepOff.subject": "两步登录已移除",
+  "email.security.twoStepOff.body": "您的账户移除了一个身份验证器。",
+  "email.security.recoveryUsed.subject": "恢复码已被使用",
+  "email.security.recoveryUsed.body": "您的账户使用了一个恢复码。剩余未使用：{left}。",
+  "email.security.codesReplaced.subject": "您的恢复码已更换",
+  "email.security.codesReplaced.body": "已为您的账户创建新的恢复码。旧的恢复码不再有效。",
+  "email.security.resetRequested.subject": "您请求重置两步登录",
+  "email.security.resetRequested.body": "已向 {workspace} 请求重置您的两步登录。该处的管理员现在可以移除您的身份验证器。请求在 24 小时后失效。",
+  "email.security.resetDone.subject": "您的两步登录已重置",
+  "email.security.resetDone.body": "{workspace} 的管理员重置了您的两步登录。您的所有设备均已退出登录。请在下次登录时重新设置。",
+  "email.security.signedOutAll.subject": "您已在所有设备上退出登录",
+  "email.security.signedOutAll.body": "您的账户已在其他设备上退出登录。",
+  "email.security.ownerTransferred.subject": "{workspace} 的所有者已变更",
+  "email.security.ownerTransferred.body": "{workspace} 的所有权已转移给 {member}。",
+};

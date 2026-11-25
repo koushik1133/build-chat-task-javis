@@ -43,7 +43,7 @@ export async function exportCandidate(dataId: string, candidateId: string): Prom
   );
   if (!profile) return empty;
   const apps = await query<Record<string, unknown> & { id: string; answers: string }>(
-    `SELECT a.id, p.title AS job_title, a.stage, a.status, a.answers, a.cover_letter, a.cv_text, a.source, a.created_at, a.stage_changed_at
+    `SELECT a.id, p.title AS job_title, a.stage, a.status, a.answers, a.cover_letter, a.submitted_details, a.cv_text, a.source, a.created_at, a.stage_changed_at
        FROM job_applications a LEFT JOIN job_postings p ON p.id = a.posting_id AND p.user_id = a.user_id
       WHERE a.user_id = $1 AND a.candidate_id = $2 ORDER BY a.created_at DESC LIMIT 200`,
     [dataId, candidateId]
@@ -111,7 +111,7 @@ export async function eraseCandidate(dataId: string, candidateId: string, mode: 
       affected.scorecards = await count(`UPDATE scorecards SET notes = NULL, ratings = '[]', updated_at = NOW() WHERE user_id = $1 AND application_id = ANY($2)`, [dataId, appIds]);
       affected.interviews = await count(`UPDATE interviews SET location = NULL, proposed_slots = '[]', updated_at = NOW() WHERE user_id = $1 AND application_id = ANY($2)`, [dataId, appIds]);
       affected.job_applications = await count(
-        `UPDATE job_applications SET answers = '{}', cover_letter = NULL, cv_text = NULL, cv_attachment_id = NULL, ai_summary = NULL, ai_summary_at = NULL, rejection_note = NULL, updated_at = NOW() WHERE user_id = $1 AND id = ANY($2)`,
+        `UPDATE job_applications SET answers = '{}', cover_letter = NULL, submitted_details = NULL, cv_text = NULL, cv_attachment_id = NULL, ai_summary = NULL, ai_summary_at = NULL, rejection_note = NULL, updated_at = NOW() WHERE user_id = $1 AND id = ANY($2)`,
         [dataId, appIds]
       );
     }

@@ -73,6 +73,7 @@ export const events_ar: Partial<PublicMessages> = {
   "public.events.choose": "اختر…",
   "public.events.checkoutFailed": "تعذّر إتمام الدفع. يُرجى المحاولة مرة أخرى.",
   "public.events.err.soldOut": "نفدت هذه التذاكر للتو. اختر مرة أخرى للمتابعة.",
+  "public.events.err.tooManyHolds": "لديك بالفعل عدة حجوزات مفتوحة لهذه الفعالية. أكمل أحدها أو ألغِه أولًا.",
   "public.events.err.notOnSale": "التذاكر غير معروضة للبيع.",
   "public.events.err.selection": "تحقّق من التذاكر والمبالغ التي اخترتها ثم حاول مرة أخرى.",
   "public.events.err.alreadyOrdered": "تم إتمام الدفع لهذه التذاكر بالفعل.",

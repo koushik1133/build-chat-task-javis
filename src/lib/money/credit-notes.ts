@@ -4,7 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
-import { getProvider } from "@/lib/payments";
+import { refundOnce } from "@/lib/payments/refunds";
 import { CurrencySchema, LineItemsSchema, parseItems, type LineItem } from "./items";
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
 import { resolveDocumentTotals } from "./tax-rates";
@@ -267,7 +267,7 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
     if (body.amount_minor > cn.total_minor) throw new Error(`Refund exceeds the credit note total (${cn.total_minor} minor units)`);
   }
 
-  const provider = getProvider(p.provider === "manual" ? "simulated" : p.provider);
+  if (p.provider === "security_deposit") throw new Error("This was settled from a deposit. Release the deposit instead of refunding the payment.");
 
   // Claim the amount on the payment row *before* money moves: the conditional UPDATE on the
   // previous refunded total means two concurrent refunds can never both reach the provider.
@@ -278,14 +278,22 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
   );
   if (claimed.length === 0) throw new Error("Payment changed while refunding; reload and try again");
 
-  let result: Awaited<ReturnType<typeof provider.refund>>;
+  let result: { refundRef: string };
   try {
     if (p.provider === "gift_card") {
       // Gift-card payments are refunded back onto the card, never through a payment provider.
       const { refundGiftCardPayment } = await import("@/lib/engagement/giftcards");
-      result = { refundRef: await refundGiftCardPayment(dataId, p.provider_ref ?? "", body.amount_minor, invoiceId), status: "succeeded" };
+      result = { refundRef: await refundGiftCardPayment(dataId, p.provider_ref ?? "", body.amount_minor, invoiceId) };
+    } else if (p.provider === "deposit") {
+      // Paid from a deposit: the money goes back to being held for the customer, then it can be refunded or used again.
+      const { returnDepositPayment } = await import("@/lib/payment-plans/deposits");
+      result = { refundRef: await returnDepositPayment(dataId, p.provider_ref ?? "", body.amount_minor, already + body.amount_minor) };
     } else {
-      result = await provider.refund({ providerRef: p.provider_ref ?? p.id, amountMinor: body.amount_minor, currency: p.currency, invoiceId, reason: body.reason ?? null });
+      // Back through the account that took it. A lost answer keeps the claim: the sweep finds out what happened.
+      result = await refundOnce({
+        dataId, key: `payment:${p.id}:${already}`, source: { kind: "invoice", id: p.id }, invoiceId, accountId: p.payment_account_id ?? null, providerId: p.provider,
+        providerRef: p.provider_ref ?? p.id, amountMinor: body.amount_minor, currency: p.currency, reason: body.reason ?? null,
+      });
     }
   } catch (err) {
     // Provider refused: release the claim (only our own increment) so the amount stays refundable.

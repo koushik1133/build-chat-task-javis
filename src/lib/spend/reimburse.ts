@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { toCsv } from "@/lib/export/csv";
+import { minorDigitsFor, minorToText, storedMinor } from "@/lib/money/minor";
 import { SpendError } from "./errors";
 import { groupPayouts } from "./pure";
 import { listClaims } from "./store";
@@ -23,13 +24,15 @@ interface BatchRow {
   reference: string | null;
   paid_at: string | Date | null;
   created_at: string | Date;
+  amount_scale: number | null;
 }
 
 function toDTO(r: BatchRow): ReimbursementDTO {
-  return { ...r, total_minor: Number(r.total_minor), claim_count: Number(r.claim_count), paid_at: r.paid_at ? new Date(r.paid_at).toISOString() : null, created_at: new Date(r.created_at).toISOString() };
+  const { amount_scale, ...rest } = r;
+  return { ...rest, total_minor: storedMinor(Number(r.total_minor), r.currency, amount_scale), claim_count: Number(r.claim_count), paid_at: r.paid_at ? new Date(r.paid_at).toISOString() : null, created_at: new Date(r.created_at).toISOString() };
 }
 
-const COLS = `id, method, status, currency, total_minor, claim_count, reference, paid_at, created_at`;
+const COLS = `id, method, status, currency, total_minor, claim_count, reference, paid_at, created_at, amount_scale`;
 
 export async function listBatches(dataId: string, limit = 50): Promise<ReimbursementDTO[]> {
   const rows = await query<BatchRow>(`SELECT ${COLS} FROM expense_reimbursements WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2`, [dataId, Math.min(Math.max(limit, 1), 200)]);
@@ -53,10 +56,12 @@ export async function createBatch(dataId: string, input: { claim_ids: string[]; 
   if (candidates.length === 0) throw new SpendError(409, "None of those claims are approved and waiting for payment.");
   const currencies = [...new Set(candidates.map((c) => c.currency))];
   if (currencies.length > 1) throw new SpendError(400, `A batch pays one currency; these claims use ${currencies.join(", ")}.`);
+  const { convertClaim } = await import("@/lib/money/legacy-scale");
+  for (const c of candidates) await convertClaim(dataId, c.id);
   const id = randomUUID();
   await query(
-    `INSERT INTO expense_reimbursements (id, user_id, method, status, currency, total_minor, claim_count, reference, created_by) VALUES ($1, $2, $3, 'scheduled', $4, 0, 0, $5, $6)`,
-    [id, dataId, input.method, currencies[0], input.reference ?? null, actorId]
+    `INSERT INTO expense_reimbursements (id, user_id, method, status, currency, total_minor, claim_count, reference, created_by, amount_scale) VALUES ($1, $2, $3, 'scheduled', $4, 0, 0, $5, $6, $7)`,
+    [id, dataId, input.method, currencies[0], input.reference ?? null, actorId, minorDigitsFor(currencies[0])]
   );
   const claimed = await withRetry(() =>
     query<{ id: string; reimbursable_minor: string | number }>(
@@ -77,6 +82,8 @@ export async function createBatch(dataId: string, input: { claim_ids: string[]; 
 
 /** Mark a batch paid: every claim in it becomes `paid` and emits claim.paid. Idempotent per batch. */
 export async function markBatchPaid(dataId: string, id: string, input: { reference?: string | null; paid_at?: string | null }): Promise<ReimbursementDTO & { claims: ClaimDTO[] }> {
+  const { convertClaim } = await import("@/lib/money/legacy-scale");
+  for (const c of await query<{ id: string }>(`SELECT id FROM expense_claims WHERE user_id = $1 AND reimbursement_id = $2 AND amount_scale IS NULL LIMIT 500`, [dataId, id])) await convertClaim(dataId, c.id);
   const paidAt = input.paid_at ?? new Date().toISOString();
   type PaidClaim = { id: string; title: string; staff_id: string | null; reimbursable_minor: string | number; currency: string };
   let method: string | null = null;
@@ -137,7 +144,7 @@ export async function batchCsv(dataId: string, id: string): Promise<string | nul
     batch.claims.map((c) => ({ id: c.id, staff_id: c.staff_id, claimant_user_id: c.claimant_user_id, payee: c.staff_name ?? c.claimant_user_id ?? "Unknown", email: c.staff_id ? emails.get(c.staff_id) ?? null : null, reimbursable_minor: c.reimbursable_minor, currency: c.currency }))
   );
   return toCsv(
-    lines.map((l) => ({ payee: l.payee, email: l.email ?? "", staff_id: l.staff_id ?? "", amount: (l.amount_minor / 100).toFixed(2), currency: l.currency, claims: l.claim_ids.join(" "), reference: batch.reference ?? `KH-${batch.id.slice(0, 8)}`, method: batch.method })),
+    lines.map((l) => ({ payee: l.payee, email: l.email ?? "", staff_id: l.staff_id ?? "", amount: minorToText(l.amount_minor, l.currency), currency: l.currency, claims: l.claim_ids.join(" "), reference: batch.reference ?? `KH-${batch.id.slice(0, 8)}`, method: batch.method })),
     PAYOUT_CSV_COLUMNS,
     { bom: true }
   );

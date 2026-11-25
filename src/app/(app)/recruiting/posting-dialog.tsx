@@ -7,7 +7,8 @@ import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
-import { api, fromMinor, toMinor } from "@/components/finance/shared";
+import { api } from "@/components/finance/shared";
+import { majorToMinor, minorToText } from "@/lib/money/minor";
 import {
   DEFAULT_CRITERIA,
   DEFAULT_STAGES,
@@ -42,8 +43,8 @@ export function PostingDialog({ posting, meta, onClose, onSaved }: { posting: Po
   const [location, setLocation] = useState(posting?.location ?? "");
   const [type, setType] = useState<string>(posting?.employment_type ?? "full_time");
   const [remote, setRemote] = useState(posting?.remote ?? false);
-  const [salMin, setSalMin] = useState(posting?.salary_min_minor != null ? fromMinor(posting.salary_min_minor) : "");
-  const [salMax, setSalMax] = useState(posting?.salary_max_minor != null ? fromMinor(posting.salary_max_minor) : "");
+  const [salMin, setSalMin] = useState(posting?.salary_min_minor != null ? minorToText(posting.salary_min_minor, posting.salary_currency ?? "USD") : "");
+  const [salMax, setSalMax] = useState(posting?.salary_max_minor != null ? minorToText(posting.salary_max_minor, posting.salary_currency ?? "USD") : "");
   const [currency, setCurrency] = useState(posting?.salary_currency ?? "USD");
   const [period, setPeriod] = useState<string>(posting?.salary_period ?? "year");
   const [description, setDescription] = useState(posting?.description_md ?? "");
@@ -75,8 +76,8 @@ export function PostingDialog({ posting, meta, onClose, onSaved }: { posting: Po
       location: location.trim() || null,
       employment_type: type,
       remote,
-      salary_min_minor: salMin.trim() ? toMinor(salMin) : null,
-      salary_max_minor: salMax.trim() ? toMinor(salMax) : null,
+      salary_min_minor: salMin.trim() ? majorToMinor(Number(salMin) || 0, currency.trim().toUpperCase()) : null,
+      salary_max_minor: salMax.trim() ? majorToMinor(Number(salMax) || 0, currency.trim().toUpperCase()) : null,
       salary_currency: salMin.trim() || salMax.trim() ? currency.trim().toUpperCase() : null,
       salary_period: salMin.trim() || salMax.trim() ? period : null,
       description_md: description,

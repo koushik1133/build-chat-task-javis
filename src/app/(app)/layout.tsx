@@ -1,6 +1,7 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { getServerSession } from "@/lib/supabase/server";
+import { getServerSession, getSessionGate } from "@/lib/supabase/server";
+import { TWO_STEP_PATH } from "@/lib/security/two-step-policy";
 import { resolveDataId } from "@/lib/auth/session-scope";
 import { AppShell } from "@/components/app-shell";
 import { buildChannelNav } from "@/lib/nav/channel-nav";
@@ -17,6 +18,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const session = await getServerSession();
   if (!session) {
     const pathname = (await headers()).get("x-pathname") ?? "/chat";
+    const gate = await getSessionGate();
+    if (gate === "challenge") redirect(`${TWO_STEP_PATH}?next=${encodeURIComponent(pathname)}`);
+    // Signed out from another device: clear this browser's cookies too.
+    if (gate === "revoked") redirect("/login?signed_out=1");
     redirect(`/login?next=${encodeURIComponent(pathname)}`);
   }
 

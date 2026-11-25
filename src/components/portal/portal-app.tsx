@@ -13,7 +13,9 @@ import { FilesTab } from "@/components/portal/files-tab";
 import { OverviewTab } from "@/components/portal/overview-tab";
 import { BookingsTab } from "@/components/portal/bookings-tab";
 import { InvoicesTab } from "@/components/portal/invoices-tab";
+import { RentalTab } from "@/components/portal/rental-tab";
 import { OrdersTab } from "@/components/portal/orders-tab";
+import { PaymentsTab } from "@/components/portal/payments-tab";
 import { MembershipTab } from "@/components/portal/membership-tab";
 import { ProjectsTab } from "@/components/portal/projects-tab";
 import { MessagesTab } from "@/components/portal/messages-tab";
@@ -65,10 +67,15 @@ export function PortalApp({ token }: { token: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+  // Back from saving a card for a membership.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("setup") && q.get("sub")) setTab("memberships");
+  }, []);
 
   const tabs = useMemo<TabDef<PortalTabId>[]>(
     () =>
-      PORTAL_TABS.filter((id) => (id !== "rewards" || Boolean(data?.loyalty)) && (id !== "memberships" || (data?.memberships?.length ?? 0) > 0)).map((id) => ({
+      PORTAL_TABS.filter((id) => (id !== "rewards" || Boolean(data?.loyalty)) && (id !== "rental" || Boolean(data?.rental)) && (id !== "memberships" || (data?.memberships?.length ?? 0) > 0) && (id !== "payments" || Boolean(data?.hasPayments))).map((id) => ({
         id,
         label: t(PORTAL_TAB_LABEL_KEYS[id]),
         count:
@@ -111,8 +118,10 @@ export function PortalApp({ token }: { token: string }) {
         {tab === "overview" && <OverviewTab data={data} go={setTab} />}
         {tab === "bookings" && <BookingsTab data={data} token={token} onChanged={load} />}
         {tab === "invoices" && <InvoicesTab data={data} token={token} />}
+        {tab === "rental" && <RentalTab token={token} />}
         {tab === "orders" && <OrdersTab data={data} token={token} />}
         {tab === "memberships" && <MembershipTab data={data} token={token} onChanged={load} />}
+        {tab === "payments" && <PaymentsTab token={token} />}
         {tab === "projects" && <ProjectsTab data={data} />}
         {tab === "documents" && <DocumentsTab token={token} signLinks={data.documents} />}
         {tab === "files" && <FilesTab token={token} />}

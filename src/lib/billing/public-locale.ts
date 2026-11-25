@@ -20,11 +20,11 @@ export interface PublicDocLocaleContext {
 
 const EMPTY: PublicDocLocaleContext = { dataId: null, contactId: null, contactLanguage: null };
 
-export type PublicDocKind = "quote" | "invoice" | "pay" | "sign" | "plan" | "credits";
+export type PublicDocKind = "quote" | "invoice" | "pay" | "sign" | "plan" | "credits" | "deposit" | "payment_plan" | "card_request" | "review";
 
 const validToken = (token: string) => Boolean(token) && token.length <= 128 && /^[A-Za-z0-9_-]+$/.test(token);
 
-async function shareRow(kind: "quote" | "invoice" | "pay" | "sign", token: string) {
+async function shareRow(kind: "quote" | "invoice" | "pay" | "sign" | "deposit" | "payment_plan" | "card_request" | "review", token: string) {
   return queryOne<{ user_id: string; entity_id: string; recipient: string | null }>(
     `SELECT user_id, entity_id, recipient FROM share_tokens WHERE token_hash = $1 AND kind = $2 AND revoked_at IS NULL`,
     [hashToken(token), kind]
@@ -60,6 +60,16 @@ async function resolve(kind: PublicDocKind, token: string): Promise<PublicDocLoc
       const contactLanguage =
         (await getContactLanguageByEmail(share.user_id, row?.email ?? share.recipient)) ?? (await getContactLanguage(share.user_id, row?.contact_id ?? null));
       return { dataId: share.user_id, contactId: null, contactLanguage };
+    }
+    case "deposit":
+    case "payment_plan":
+    case "card_request":
+    case "review": {
+      const share = await shareRow(kind, token);
+      if (!share) return EMPTY;
+      const table = { deposit: "deposits", payment_plan: "payment_plans", card_request: "saved_payment_methods", review: "review_requests" }[kind];
+      const row = await queryOne<{ contact_id: string | null }>(`SELECT contact_id FROM ${table} WHERE id = $1 AND user_id = $2`, [share.entity_id, share.user_id]).catch(() => null);
+      return { dataId: share.user_id, contactId: row?.contact_id ?? null, contactLanguage: null };
     }
     case "plan":
     case "credits": {

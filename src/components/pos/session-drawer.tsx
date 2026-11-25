@@ -8,7 +8,7 @@ import { Input, Select } from "@/components/ui/input";
 import { formatMoney } from "@/lib/money/items";
 import { countDenominations, DEFAULT_DENOMINATIONS } from "@/lib/pos/cart";
 import type { SessionReport } from "@/lib/pos/reports";
-import { METHOD_LABEL, parseAmount, posFetch } from "./api";
+import { METHOD_LABEL, parseAmount, PosApiError, posFetch } from "./api";
 
 interface Movement {
   id: string;
@@ -20,8 +20,15 @@ interface Movement {
 
 const KIND_LABEL: Record<string, string> = { pay_in: "Pay in", pay_out: "Pay out", drop: "Safe drop" };
 
+interface Manager {
+  id: string;
+  name: string;
+  manager: boolean;
+  has_pin: boolean;
+}
+
 /** Session drawer: drawer position, pay-ins / pay-outs / drops, X report, close with a count by denomination. */
-export function SessionDrawer({ sessionId, currency, onClose, onClosed }: { sessionId: string; currency: string; onClose: () => void; onClosed: (report: SessionReport) => void }) {
+export function SessionDrawer({ sessionId, currency, staffToken = null, onClose, onClosed }: { sessionId: string; currency: string; staffToken?: string | null; onClose: () => void; onClosed: (report: SessionReport) => void }) {
   const headingId = useId();
   const m = useCallback((v: number) => formatMoney(v, currency), [currency]);
   const [report, setReport] = useState<SessionReport | null>(null);
@@ -33,6 +40,17 @@ export function SessionDrawer({ sessionId, currency, onClose, onClosed }: { sess
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [counted, setCounted] = useState("");
   const [busy, setBusy] = useState(false);
+  const [managers, setManagers] = useState<Manager[]>([]);
+  const [manager, setManager] = useState("");
+  const [pin, setPin] = useState("");
+  const [needsPin, setNeedsPin] = useState(false);
+
+  useEffect(() => {
+    posFetch<{ staff: Manager[] }>("/api/pos/staff-pin")
+      .then((r) => setManagers(r.staff.filter((s) => s.manager && s.has_pin)))
+      .catch(() => setManagers([]));
+  }, []);
+  const askPin = kind === "pay_out" && managers.length > 0;
 
   const load = useCallback(async () => {
     try {
@@ -54,15 +72,25 @@ export function SessionDrawer({ sessionId, currency, onClose, onClosed }: { sess
   const addMovement = async () => {
     const a = parseAmount(amount);
     if (!a) return setError("Enter an amount");
+    if (askPin && needsPin && (!manager || pin.length < 4)) return setError("A manager needs to choose their name and enter their PIN");
+    const approval = kind === "pay_out" && manager && pin.length >= 4 ? { approval: { staff_id: manager, pin } } : {};
     setBusy(true);
     try {
-      await posFetch(`/api/pos/sessions/${sessionId}/movements`, { json: { kind, amount_minor: a, ...(reason.trim() ? { reason: reason.trim() } : {}) } });
+      await posFetch(`/api/pos/sessions/${sessionId}/movements`, { json: { kind, amount_minor: a, ...(reason.trim() ? { reason: reason.trim() } : {}), ...(staffToken ? { staff_token: staffToken } : {}), ...approval } });
       setAmount("");
       setReason("");
+      setManager("");
+      setNeedsPin(false);
       await load();
     } catch (err) {
+      if (err instanceof PosApiError && err.code === "approval_required") {
+        setNeedsPin(true);
+        if (managers.length === 0) return setError("This pay-out needs a manager. Set a manager PIN in the POS reports page, or sign in as a manager.");
+      }
       setError(err instanceof Error ? err.message : "Could not record that");
     } finally {
+      // A PIN is never kept on the screen after a try.
+      setPin("");
       setBusy(false);
     }
   };
@@ -129,7 +157,17 @@ export function SessionDrawer({ sessionId, currency, onClose, onClosed }: { sess
                 </Select>
                 <Input aria-label="Amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12" />
                 <Input aria-label="Reason" placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} className="col-span-2 h-12" />
+                {askPin && (
+                  <>
+                    <Select aria-label="Approving manager" value={manager} onChange={(e) => setManager(e.target.value)} className="h-12">
+                      <option value="">Manager…</option>
+                      {managers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </Select>
+                    <Input aria-label="Manager PIN" type="password" inputMode="numeric" autoComplete="off" maxLength={6} placeholder="Manager PIN" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} className="h-12" />
+                  </>
+                )}
               </div>
+              {askPin && <p className="text-xs text-muted-foreground">{needsPin ? "This pay-out needs a manager: choose your name and enter your PIN." : "A manager approves a pay-out with their PIN. Small amounts within the till's limit go through without one."}</p>}
               <Button type="button" variant="secondary" className="h-12 w-full" disabled={busy} onClick={() => void addMovement()}>Record</Button>
               {movements.length > 0 && (
                 <ul className="divide-y divide-border text-sm">

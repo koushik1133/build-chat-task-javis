@@ -13,6 +13,7 @@ import { Pill, type Tone } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { PageContainer } from "@/components/page-container";
+import { BankFeeds } from "@/components/books/bank-feeds";
 import { api, fromMinor, toMinor, todayLocalISODate } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
@@ -703,6 +704,7 @@ function BankTab({ currency, notify }: { currency: string; notify: Notify }) {
         <Button touch className="ml-auto" onClick={() => setImporting(true)} disabled={banks.length === 0}><Landmark className="h-4 w-4" aria-hidden /> Import CSV</Button>
       </div>
       {statements.length === 0 ? <Empty title="No bank statements yet" text="Import a CSV export from your bank. Lines are matched against payments, bills and expenses in the books." /> : selected && <StatementView key={selected} id={selected} currency={currency} accounts={accounts} notify={notify} onChanged={load} />}
+      <BankFeeds banks={banks} notify={notify} onSynced={load} />
       {importing && <ImportDialog banks={banks} onClose={() => setImporting(false)} onDone={async (id, msg) => { setImporting(false); notify({ tone: "success", text: msg }); setSelected(id); await load(); }} notify={notify} />}
     </div>
   );

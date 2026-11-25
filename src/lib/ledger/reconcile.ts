@@ -196,7 +196,10 @@ export async function getLine(dataId: string, id: string): Promise<BankLine | nu
 
 /* ─── suggestions ──────────────────────────────────────────────────────── */
 
-/** Posted entries within ±3 days of the line that move cash and are not already matched to another line. */
+/**
+ * Posted entries within ±3 days of the line that move cash and are not already matched to another line.
+ * Till cash is not on a bank statement: it reaches the bank through a safe drop, whose bank side is what matches.
+ */
 export async function suggestMatches(dataId: string, lineId: string, limit = 5): Promise<MatchSuggestion[]> {
   const line = await getLine(dataId, lineId);
   if (!line) throw new Error("Bank line not found");
@@ -206,7 +209,7 @@ export async function suggestMatches(dataId: string, lineId: string, limit = 5):
        FROM journal_entries e
        JOIN journal_lines l ON l.entry_id = e.id AND l.user_id = e.user_id
        JOIN ledger_accounts a ON a.id = l.account_id AND a.user_id = l.user_id
-      WHERE e.user_id = $1 AND e.status = 'posted' AND e.source_kind NOT IN ('bank_transfer', 'reversal') AND a.subtype = 'bank' AND l.currency = $5
+      WHERE e.user_id = $1 AND e.status = 'posted' AND e.source_kind NOT IN ('bank_transfer', 'reversal') AND a.subtype = 'bank' AND COALESCE(a.system_key, '') <> 'cash_drawer' AND l.currency = $5
         AND e.entry_date >= $2::date AND e.entry_date <= $3::date
         AND NOT EXISTS (SELECT 1 FROM bank_lines b WHERE b.user_id = e.user_id AND b.matched_entry_id = e.id AND b.id <> $4)
       GROUP BY e.id, e.number, e.entry_date, e.memo
@@ -260,7 +263,7 @@ export async function matchLine(dataId: string, lineId: string, entryId: string,
   if (entry.status !== "posted") throw new LedgerError(409, "not_posted", "Only posted entries can be matched");
   const taken = await queryOne<{ id: string }>(`SELECT id FROM bank_lines WHERE user_id = $1 AND matched_entry_id = $2 AND id <> $3 LIMIT 1`, [dataId, entryId, lineId]);
   if (taken) throw new LedgerError(409, "entry_matched", "That entry is already matched to another bank line");
-  const bankAccs = await query<{ id: string }>(`SELECT id FROM ledger_accounts WHERE user_id = $1 AND subtype = 'bank'`, [dataId]);
+  const bankAccs = await query<{ id: string }>(`SELECT id FROM ledger_accounts WHERE user_id = $1 AND subtype = 'bank' AND COALESCE(system_key, '') <> 'cash_drawer'`, [dataId]);
   const bankIds = new Set(bankAccs.map((a) => a.id));
   const cash = new Map<string, number>();
   for (const l of entry.lines ?? []) if (bankIds.has(l.account_id)) cash.set(l.account_id, (cash.get(l.account_id) ?? 0) + l.debit_minor - l.credit_minor);

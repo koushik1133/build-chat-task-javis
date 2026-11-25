@@ -259,8 +259,8 @@ export async function resumeRun(runId: string, approvalId: string, workerId = "i
   const agent = await loadAgent(run.user_id, run.agent_id);
   if (!agent) return finalize(run, { status: "failed", error: "agent not found" });
 
-  const approval = await queryOne<{ id: string; status: ApprovalStatus; tool_name: string; input: string | null }>(
-    `SELECT id, status, tool_name, input FROM approvals WHERE id = $1 AND user_id = $2 AND run_id = $3`,
+  const approval = await queryOne<{ id: string; status: ApprovalStatus; tool_name: string; input: string | null; decided_by: string | null }>(
+    `SELECT id, status, tool_name, input, decided_by FROM approvals WHERE id = $1 AND user_id = $2 AND run_id = $3`,
     [approvalId, run.user_id, run.id]
   ).catch(() => null);
   if (!approval) return finalize(run, { status: "failed", error: "approval not found" });
@@ -285,7 +285,7 @@ export async function resumeRun(runId: string, approvalId: string, workerId = "i
         const started = Date.now();
         const result = await executeTool(
           spec,
-          { userId: run.user_id, runId: run.id, agentId: agent.id, autonomy: resolveAutonomy(agent.autonomy_level), can: canFromStored(run.principal_permissions) },
+          { userId: run.user_id, runId: run.id, agentId: agent.id, autonomy: resolveAutonomy(agent.autonomy_level), can: canFromStored(run.principal_permissions), approvedBy: approval.decided_by },
           input
         );
         await persistStep(loopRun, {

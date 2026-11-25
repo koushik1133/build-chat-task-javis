@@ -57,8 +57,8 @@ export function ItemForm({
   const [spentOn, setSpentOn] = useState(suggestion?.date ?? todayYmd());
   const [merchant, setMerchant] = useState(suggestion?.merchant ?? "");
   const [category, setCategory] = useState(config.categories[0]?.key ?? "other");
-  const [amount, setAmount] = useState(minorToInput(suggestion?.total_minor));
-  const [tax, setTax] = useState(minorToInput(suggestion?.tax_minor));
+  const [amount, setAmount] = useState(minorToInput(suggestion?.total_minor, suggestion?.currency ?? "USD"));
+  const [tax, setTax] = useState(minorToInput(suggestion?.tax_minor, suggestion?.currency ?? "USD"));
   const [currency, setCurrency] = useState(suggestion?.currency ?? config.currency);
   const [fxRate, setFxRate] = useState("");
   const [notes, setNotes] = useState("");
@@ -79,8 +79,8 @@ export function ItemForm({
     if (suggestion) {
       if (suggestion.date) setSpentOn(suggestion.date);
       if (suggestion.merchant) setMerchant(suggestion.merchant);
-      if (suggestion.total_minor !== null) setAmount(minorToInput(suggestion.total_minor));
-      if (suggestion.tax_minor !== null) setTax(minorToInput(suggestion.tax_minor));
+      if (suggestion.total_minor !== null) setAmount(minorToInput(suggestion.total_minor, suggestion.currency ?? "USD"));
+      if (suggestion.tax_minor !== null) setTax(minorToInput(suggestion.tax_minor, suggestion.currency ?? "USD"));
       if (suggestion.currency) setCurrency(suggestion.currency);
     }
   }, [suggestion]);
@@ -94,8 +94,8 @@ export function ItemForm({
     const base = { spent_on: spentOn, notes: notes.trim() || null, billable: billable && Boolean(projectId), project_id: billable && projectId ? projectId : null, receipt_attachment_id: receiptAttachmentId ?? null };
     let item: ItemInput;
     if (kind === "expense") {
-      const amt = parseMoneyInput(amount);
-      const tx = tax.trim() ? parseMoneyInput(tax) : 0;
+      const amt = parseMoneyInput(amount, currency.trim().toUpperCase());
+      const tx = tax.trim() ? parseMoneyInput(tax, currency.trim().toUpperCase()) : 0;
       if (!merchant.trim()) return setError(t("public.expenses.form.err.merchant"));
       if (!amt) return setError(t("public.expenses.form.err.amount"));
       if (tx === null) return setError(t("public.expenses.form.err.tax"));

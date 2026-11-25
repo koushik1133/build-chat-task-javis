@@ -73,6 +73,7 @@ export const events_hi: Partial<PublicMessages> = {
   "public.events.choose": "चुनें…",
   "public.events.checkoutFailed": "चेकआउट विफल रहा। कृपया फिर से कोशिश करें।",
   "public.events.err.soldOut": "वे टिकट अभी बिक गए। जारी रखने के लिए फिर से चुनें।",
+  "public.events.err.tooManyHolds": "इस इवेंट के लिए आपके पास पहले से कई आरक्षण खुले हैं। पहले किसी एक को पूरा करें या छोड़ें।",
   "public.events.err.notOnSale": "टिकट बिक्री के लिए उपलब्ध नहीं हैं।",
   "public.events.err.selection": "आपके चुने हुए टिकट और राशियां जांचें और फिर से कोशिश करें।",
   "public.events.err.alreadyOrdered": "इन टिकटों का चेकआउट पहले ही हो चुका है।",

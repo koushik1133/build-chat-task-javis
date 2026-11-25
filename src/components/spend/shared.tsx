@@ -1,5 +1,6 @@
 "use client";
 
+import { minorToText, parseMinor } from "@/lib/money/minor";
 import { AlertTriangle, Ban, Copy, CalendarX, Receipt, TrendingUp } from "lucide-react";
 import { useT } from "@/components/i18n/provider";
 import type { MessageKey } from "@/lib/i18n";
@@ -52,16 +53,10 @@ export function ViolationPills({ violations, className }: { violations: Violatio
   );
 }
 
-/** "12.50" → 1250 (empty/invalid → null). */
-export function parseMoneyInput(v: string): number | null {
-  const s = v.trim().replace(/,/g, "");
-  if (!/^\d+(\.\d{0,2})?$/.test(s)) return null;
-  return Math.round(Number(s) * 100);
-}
+/** "12.50" → minor units of the currency (empty/invalid → null). */
+export const parseMoneyInput = parseMinor;
 
-export function minorToInput(minor: number | null | undefined): string {
-  return minor === null || minor === undefined ? "" : (minor / 100).toFixed(2);
-}
+export const minorToInput = minorToText;
 
 export function todayYmd(): string {
   return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());

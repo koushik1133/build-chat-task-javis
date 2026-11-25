@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Loader2, Plus, Save, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, CreditCard, Loader2, Plus, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/page-container";
+import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
 import { cn } from "@/lib/utils";
 
 interface Rule { id?: string; weekday: number; start_minute: number; end_minute: number }
@@ -53,6 +54,7 @@ export default function CalendarPage() {
   // Booking type editor
   const [showType, setShowType] = useState(false);
   const [typeForm, setTypeForm] = useState({ name: "", slug: "", description: "", duration_minutes: 30, buffer_before: 0, buffer_after: 0, min_notice_minutes: 60, max_days_ahead: 30, price: "", currency: "USD" });
+  const [termsFor, setTermsFor] = useState<BookingType | null>(null);
   const [savingType, setSavingType] = useState(false);
 
   // Manual booking dialog
@@ -311,6 +313,7 @@ export default function CalendarPage() {
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <Button variant="ghost" size="icon" onClick={() => copyLink(t)} aria-label="Copy public link"><Copy className="h-3.5 w-3.5" /></Button>
+                        {canEdit && <Button variant="ghost" size="icon" onClick={() => setTermsFor(t)} aria-label={`Deposit and card terms for ${t.name}`} title="Deposit and card terms"><CreditCard className="h-3.5 w-3.5" aria-hidden /></Button>}
                         {canEdit && <Button variant="ghost" size="icon" onClick={() => toggleType(t)} aria-label={t.active ? "Turn off" : "Turn on"}>{t.active ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}</Button>}
                         {canEdit && <Button variant="ghost" size="icon" onClick={() => deleteType(t.id)} aria-label="Delete"><Trash2 className="h-3.5 w-3.5 text-muted-foreground" /></Button>}
                       </div>
@@ -345,6 +348,19 @@ export default function CalendarPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {termsFor && (
+        <PaymentRuleDialog
+          kind="booking_type"
+          targetId={termsFor.id}
+          title={termsFor.name}
+          onClose={() => setTermsFor(null)}
+          onSaved={(msg) => {
+            setTermsFor(null);
+            setNotice(msg);
+          }}
+        />
       )}
 
       {/* ── New booking dialog ── */}

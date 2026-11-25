@@ -1,12 +1,21 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { assertScaleReady } from "@/lib/money/legacy-scale";
+import { isLegacyScale, minorDigitsFor } from "@/lib/money/minor";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { getProvider } from "@/lib/payments";
+import { PaymentProviderError } from "@/lib/payments/errors";
+import { notifyTeam } from "@/lib/payments/notify";
+import { rememberObject } from "@/lib/payments/objects";
+import { refundOnce } from "@/lib/payments/refunds";
+import type { PaymentEvent } from "@/lib/payments/types";
 import { logger } from "@/lib/log/logger";
 import { FundError } from "./http";
-import { campaignProgress, getCampaignRow, type CampaignRow } from "./campaigns";
+import { campaignGoal, campaignProgress, getCampaignRow, type CampaignRow } from "./campaigns";
 import { refreshDonor } from "./donors";
+import { emailText } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { donorMoney, giftInterval, localiseThankYou } from "./messages";
 import { money, notifyTribute, sendDonorEmail } from "./notify";
 import { refreshPledge } from "./pledges";
 import { DONATION_METHODS, feeBreakdown, normalisePostcode, planMatches, type DonationMethod, type MatchOffer, type TributeKind } from "./pure";
@@ -66,15 +75,15 @@ export async function createDonationRow(dataId: string, d: NewDonation, settings
   const row = await queryOne<DonationRow>(
     `INSERT INTO fund_donations (id, user_id, campaign_id, fund_id, page_id, pledge_id, recurring_gift_id, contact_id, donor_name, donor_email, amount_minor, fee_minor, fee_covered, total_minor, net_minor,
        currency, method, provider, status, source, anonymous, message, tribute_kind, tribute_name, tribute_notify_email, tribute_message, gift_aid, gift_aid_title, gift_aid_first_name, gift_aid_last_name,
-       gift_aid_house, gift_aid_address, gift_aid_postcode, gift_aid_declared_at, donor_tax_id, idempotency_key, received_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'pending', $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36)
+       gift_aid_house, gift_aid_address, gift_aid_postcode, gift_aid_declared_at, donor_tax_id, idempotency_key, received_at, amount_scale)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, 'pending', $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37)
      ON CONFLICT (user_id, idempotency_key) DO NOTHING RETURNING ${DONATION_COLS}`,
     [
       randomUUID(), dataId, d.campaignId, d.fundId, d.pageId ?? null, d.pledgeId ?? null, d.recurringGiftId ?? null, d.contactId, d.donorName.slice(0, 200), d.donorEmail,
       fees.amount_minor, fees.fee_minor, fees.fee_covered, fees.total_minor, fees.net_minor, d.currency, d.method, d.provider ?? null, d.source, d.anonymous ?? false,
       d.message?.slice(0, 1000) ?? null, d.tribute?.kind ?? null, d.tribute?.name.slice(0, 200) ?? null, d.tribute?.notify_email ?? null, d.tribute?.message?.slice(0, 1000) ?? null,
       Boolean(ga), ga?.title ?? null, ga?.first_name ?? null, ga?.last_name ?? null, ga?.house ?? null, ga?.address ?? null, ga ? normalisePostcode(ga.postcode) : null, ga ? new Date().toISOString() : null,
-      d.donorTaxId ?? null, d.idempotencyKey, d.receivedAt ?? null,
+      d.donorTaxId ?? null, d.idempotencyKey, d.receivedAt ?? null, minorDigitsFor(d.currency),
     ]
   );
   if (row) return { row, created: true };
@@ -112,12 +121,12 @@ export async function applyMatches(dataId: string, d: Pick<DonationRow, "id" | "
   if (!d.campaign_id) return 0;
   let total = 0;
   for (let round = 0; round < 3; round++) {
-    const offers = await query<MatchOffer & { cap_minor: string | number; matched_minor: string | number }>(
-      `SELECT id, ratio_bp, cap_minor, matched_minor, currency, starts_at, ends_at, status FROM fund_matches WHERE user_id = $1 AND campaign_id = $2 AND status = 'active'
+    const offers = await query<MatchOffer & { cap_minor: string | number; matched_minor: string | number; amount_scale: number | null }>(
+      `SELECT id, ratio_bp, cap_minor, matched_minor, currency, starts_at, ends_at, status, amount_scale FROM fund_matches WHERE user_id = $1 AND campaign_id = $2 AND status = 'active'
         AND id NOT IN (SELECT match_id FROM fund_match_allocations WHERE donation_id = $3) ORDER BY sort ASC, created_at ASC`,
       [dataId, d.campaign_id, d.id]
     );
-    const plan = planMatches(Number(d.amount_minor), d.currency, offers.map((o) => ({ ...o, ratio_bp: Number(o.ratio_bp), cap_minor: Number(o.cap_minor), matched_minor: Number(o.matched_minor), starts_at: o.starts_at ? new Date(o.starts_at).toISOString() : null, ends_at: o.ends_at ? new Date(o.ends_at).toISOString() : null })), at);
+    const plan = planMatches(Number(d.amount_minor), d.currency, offers.filter((o) => !isLegacyScale(o.currency, o.amount_scale)).map((o) => ({ ...o, ratio_bp: Number(o.ratio_bp), cap_minor: Number(o.cap_minor), matched_minor: Number(o.matched_minor), starts_at: o.starts_at ? new Date(o.starts_at).toISOString() : null, ends_at: o.ends_at ? new Date(o.ends_at).toISOString() : null })), at);
     if (plan.length === 0) break;
     let raced = false;
     for (const p of plan) {
@@ -157,16 +166,16 @@ async function reverseMatches(dataId: string, donationId: string): Promise<void>
 /* ─── Finalisation ───────────────────────────────────────────────────── */
 
 async function checkGoal(dataId: string, campaign: CampaignRow): Promise<void> {
-  if (Number(campaign.goal_minor) <= 0 || campaign.goal_reached_at) return;
+  if (campaignGoal(campaign) <= 0 || campaign.goal_reached_at) return;
   const [p] = await campaignProgress(dataId, [campaign]);
-  if (!p || p.total_minor < Number(campaign.goal_minor)) return;
+  if (!p || p.total_minor < campaignGoal(campaign)) return;
   const flipped = await query(`UPDATE fund_campaigns SET goal_reached_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND goal_reached_at IS NULL AND goal_minor > 0 RETURNING id`, [campaign.id, dataId]);
   if (flipped.length === 0) return;
   await emitEvent(dataId, {
     type: "campaign.goal_reached",
     entity: "fund_campaign",
     entityId: campaign.id,
-    data: { title: campaign.title, slug: campaign.slug, goal_minor: Number(campaign.goal_minor), total_minor: p.total_minor, raised_minor: p.raised_minor, matched_minor: p.matched_minor, currency: campaign.currency, donors: p.donors },
+    data: { title: campaign.title, slug: campaign.slug, goal_minor: campaignGoal(campaign), total_minor: p.total_minor, raised_minor: p.raised_minor, matched_minor: p.matched_minor, currency: campaign.currency, donors: p.donors },
   });
 }
 
@@ -196,30 +205,30 @@ export async function finalizeDonation(dataId: string, d: DonationRow, extra: { 
     }
   }
 
-  const amount = money(Number(d.total_minor), d.currency);
-  const campaignName = campaign?.title ?? "our work";
   const recurring = d.recurring_gift_id ? await queryOne<{ interval: string }>(`SELECT interval FROM fund_recurring_gifts WHERE id = $1 AND user_id = $2`, [d.recurring_gift_id, dataId]) : null;
   const custom = campaign?.thank_you_subject && campaign.thank_you_body ? { subject: campaign.thank_you_subject, body: campaign.thank_you_body } : null;
-  const tpl = custom ?? (recurring ? settings.thank_you.recurring : settings.thank_you.one_time);
+  const i18n = await getRecipientI18n(dataId, { contactId: d.contact_id, email: d.donor_email });
+  const kind = recurring ? "recurring" : "one_time";
+  const { tpl, locale } = custom ? { tpl: custom, locale: "en" as const } : localiseThankYou(kind, settings.thank_you[kind], i18n.locale);
   const emailId = await sendDonorEmail(
     dataId,
     d.donor_email,
     tpl,
     {
-      donor_name: d.donor_name ?? "friend",
-      amount,
-      campaign: campaignName,
-      interval: recurring?.interval ?? "",
+      donor_name: d.donor_name ?? emailText("email.donation.friend", locale),
+      amount: donorMoney(i18n, locale, Number(d.total_minor), d.currency, money(Number(d.total_minor), d.currency)),
+      campaign: campaign?.title ?? emailText("email.donation.ourWork", locale),
+      interval: giftInterval(recurring?.interval, locale),
       receipt_url: receiptUrl ?? "",
-      receipt_line: receiptUrl && receiptNumber ? `Your receipt ${receiptNumber}: ${receiptUrl}` : "",
-      manage_url: extra.manageUrl ?? "reply to this email and we will help",
+      receipt_line: receiptUrl && receiptNumber ? emailText("email.donation.receiptLine", locale, { number: receiptNumber, url: receiptUrl }) : "",
+      manage_url: extra.manageUrl ?? emailText("email.donation.manageFallback", locale),
     },
     { kind: "fundraising_thank_you", donation_id: d.id, receipt_id: receiptId }
   );
   if (emailId && receiptId) await markReceiptEmailed(dataId, receiptId).catch(() => undefined);
 
   if (d.tribute_kind && d.tribute_name && d.tribute_notify_email) {
-    const ok = await notifyTribute(dataId, { to: d.tribute_notify_email, kind: d.tribute_kind === "memory" ? "memory" : "honour", name: d.tribute_name, donorName: d.anonymous ? "Someone" : d.donor_name ?? "Someone", campaign: campaignName, message: d.tribute_message, donationId: d.id, tpl: settings.thank_you.tribute });
+    const ok = await notifyTribute(dataId, { to: d.tribute_notify_email, kind: d.tribute_kind === "memory" ? "memory" : "honour", name: d.tribute_name, donorName: d.anonymous ? null : d.donor_name, campaign: campaign?.title ?? null, message: d.tribute_message, donationId: d.id, tpl: settings.thank_you.tribute });
     if (ok) await query(`UPDATE fund_donations SET tribute_notified_at = NOW() WHERE id = $1 AND user_id = $2`, [d.id, dataId]);
   }
 
@@ -252,24 +261,69 @@ export async function refundDonation(dataId: string, id: string, reason: string 
   if (!claimed) throw new FundError("not_refundable", "This gift changed while refunding; reload and try again", 409);
   let refundRef: string | null = null;
   if ((d.method === "card" || d.method === "simulated") && d.provider && d.provider_ref) {
+    let outcome: string;
     try {
-      const res = await getProvider(d.provider).refund({ providerRef: d.provider_ref, amountMinor: Number(d.total_minor), currency: d.currency, invoiceId: d.id, reason });
+      const res = await refundOnce({ dataId, key: `donation:${d.id}`, source: { kind: "donation", id: d.id }, accountId: d.payment_account_id, providerId: d.provider, providerRef: d.provider_ref, amountMinor: Number(d.total_minor), currency: d.currency, reason });
       refundRef = res.refundRef;
+      outcome = res.outcome;
     } catch (err) {
       await query(`UPDATE fund_donations SET status = 'succeeded', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded' AND refunded_at IS NULL`, [id, dataId]);
+      if (err instanceof PaymentProviderError) throw new FundError("refund_failed", err.message, 502);
       throw err;
     }
+    // Not confirmed: the claim stays and the sweep finishes it. It is never sent a second time.
+    if (outcome === "unknown") throw new FundError("outcome_unknown", "The refund was sent but is not confirmed yet. It is checked again automatically.", 502);
   }
+  if (!(await closeRefund(dataId, id, refundRef, reason))) throw new FundError("not_refundable", "This gift changed while refunding; reload and try again", 409);
+  return (await getDonation(dataId, id)) as DonationDTO;
+}
+
+/** The money went back: matches, receipts, pledge and donor follow. Only the first caller does it. */
+async function closeRefund(dataId: string, id: string, refundRef: string | null, reason: string | null): Promise<boolean> {
   const row = await queryOne<DonationRow>(
-    `UPDATE fund_donations SET status = 'refunded', refunded_at = NOW(), refund_ref = $3, error = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded' RETURNING ${DONATION_COLS}`,
+    `UPDATE fund_donations SET status = 'refunded', refunded_at = NOW(), refund_ref = $3, error = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded' AND refunded_at IS NULL RETURNING ${DONATION_COLS}`,
     [id, dataId, refundRef, reason ? `refund: ${reason.slice(0, 300)}` : null]
   );
-  if (!row) throw new FundError("not_refundable", "This gift changed while refunding; reload and try again", 409);
+  if (!row) return false;
   await reverseMatches(dataId, id);
   await voidReceiptsForDonation(dataId, id, `Gift refunded${reason ? `: ${reason.slice(0, 200)}` : ""}`);
   if (row.pledge_id) await refreshPledge(dataId, row.pledge_id).catch(() => undefined);
   if (row.contact_id) await refreshDonor(dataId, row.contact_id).catch(() => undefined);
-  return (await getDonation(dataId, id)) as DonationDTO;
+  return true;
+}
+
+/** The outcome of an unconfirmed refund is known now (sweep or webhook). Idempotent. */
+export async function finishDonationRefund(dataId: string, id: string, done: boolean, refundRef: string | null): Promise<void> {
+  if (done) {
+    await closeRefund(dataId, id, refundRef, null);
+    return;
+  }
+  await query(`UPDATE fund_donations SET status = 'succeeded', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded' AND refunded_at IS NULL`, [id, dataId]);
+}
+
+/* ─── Checkout payments ──────────────────────────────────────────────── */
+
+export const DONATION_REF_PREFIX = "donation:";
+
+/** Verified event of a hosted checkout for a gift; null when it is not about a gift of this workspace. */
+export async function handleDonationPaymentEvent(dataId: string, accountId: string | null, provider: string, evt: PaymentEvent): Promise<{ donationId: string } | null> {
+  if (!accountId || !evt.invoiceId?.startsWith(DONATION_REF_PREFIX)) return null;
+  const d = await getDonationRow(dataId, evt.invoiceId.slice(DONATION_REF_PREFIX.length));
+  if (!d || (d.payment_account_id && d.payment_account_id !== accountId)) return null;
+  if (evt.type === "payment.failed") {
+    // An older checkout of the same gift may expire after a newer one was opened.
+    if (d.provider_ref === evt.providerRef && !d.recurring_gift_id) await failDonation(dataId, d.id, "not_paid");
+    return { donationId: d.id };
+  }
+  if (evt.amountMinor !== Number(d.total_minor) || evt.currency !== d.currency.toUpperCase()) {
+    await notifyTeam(dataId, "A gift payment did not match", "The amount or currency paid is not what was asked for. Check it with your payment provider.", { donation_id: d.id });
+    return { donationId: d.id };
+  }
+  await query(`UPDATE fund_donations SET method = 'card', provider = $3 WHERE id = $1 AND user_id = $2 AND status IN ('pending', 'failed')`, [d.id, dataId, provider]);
+  const { recordLateGiftCharge } = await import("./recurring");
+  await recordLateGiftCharge(dataId, d.id, evt.providerRef, accountId);
+  if (evt.paymentId) await rememberObject(dataId, accountId, evt.paymentId, { kind: "donation", id: d.id });
+  return { donationId: d.id };
 }
 
 /* ─── Staff entry (offline gifts) ────────────────────────────────────── */
@@ -307,6 +361,7 @@ export async function recordStaffDonation(dataId: string, input: z.infer<typeof 
     if (!p) throw new FundError("invalid_pledge", "Pledge not found for this contact");
     if (p.currency !== input.currency) throw new FundError("currency_mismatch", `This pledge is in ${p.currency}`);
   }
+  await assertScaleReady(dataId, "fundraising", input.currency);
   const settings = await getFundSettings(dataId);
   const { row } = await createDonationRow(
     dataId,
