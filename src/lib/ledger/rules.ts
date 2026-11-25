@@ -18,7 +18,7 @@ import { round, roundSigned, UnbalancedEntryError, type AccountKey, type RuleEnt
  *   claim reimbursement DR employee payable      CR bank | payroll payable
  *   supplier bill       DR GRNI (stocked PO lines) | purchases, DR input tax   CR payable
  *   bill payment        DR payable               CR bank
- *   stock receipt       DR inventory             CR GRNI (PO) | inventory adjustments (manual)
+ *   stock receipt       DR inventory             CR GRNI (PO) | equity (opening stock) | inventory adjustments (manual)
  *   stock consumption   DR cost of goods sold    CR inventory   (weighted average cost; customer returns mirror it)
  *   production          components out / finished goods in move through inventory adjustments
  *   gift card (manual)  DR promotions            CR gift card liability; expiry releases it to other income
@@ -375,6 +375,16 @@ export interface StockMovementForPosting {
   product_name?: string | null;
 }
 
+/** The note a new product's first stock movement carries (lib/inventory/products.ts). */
+export const OPENING_STOCK_NOTE = "Opening stock";
+
+/** What a receipt is matched against. Stock already owned when the product was added is the owner's capital, never income. */
+function receiptContra(refKind: string | null | undefined): "grni" | "cogs" | "equity" | "inventory_adjustment" {
+  if (refKind === "purchase_order") return "grni";
+  if (refKind === "opening") return "equity";
+  return RETURN_REFS.has(refKind ?? "") ? "cogs" : "inventory_adjustment";
+}
+
 /** Receipts that put back goods a sale already expensed (they reverse cost of goods sold). */
 const RETURN_REFS: ReadonlySet<string> = new Set(["order", "return", "pos_sale", "pos_refund"]);
 
@@ -386,7 +396,7 @@ export function stockEntry(m: StockMovementForPosting): RuleEntry | null {
   let memo: string;
   if (m.kind === "receive") {
     memo = `Stock received: ${what}`;
-    lines = [line("inventory", "debit", value, { memo }), line(m.ref_kind === "purchase_order" ? "grni" : RETURN_REFS.has(m.ref_kind ?? "") ? "cogs" : "inventory_adjustment", "credit", value, { memo })];
+    lines = [line("inventory", "debit", value, { memo }), line(receiptContra(m.ref_kind), "credit", value, { memo })];
   } else if (m.kind === "consume") {
     const production = m.ref_kind === "production_order";
     memo = production ? `Issued to production: ${what}` : `Cost of goods sold: ${what}`;

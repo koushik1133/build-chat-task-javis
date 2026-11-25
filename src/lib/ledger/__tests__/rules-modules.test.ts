@@ -56,6 +56,8 @@ describe("module posting rules", () => {
   it("customer returns reverse cost of goods sold; production moves do not touch it", () => {
     const m = { id: "m", qty: 2, unit_cost_minor: 400, currency: "USD", date: "2026-03-01" };
     expect(net(stockEntry({ ...m, kind: "receive", ref_kind: "pos_refund" }), "cogs")).toBe(-800);
+    expect(net(stockEntry({ ...m, kind: "receive", ref_kind: "opening" }), "equity")).toBe(-800);
+    expect(net(stockEntry({ ...m, kind: "receive", ref_kind: "opening" }), "inventory_adjustment")).toBe(0);
     expect(net(stockEntry({ ...m, kind: "receive", ref_kind: "manual" }), "inventory_adjustment")).toBe(-800);
     expect(net(stockEntry({ ...m, kind: "consume", ref_kind: "production_order" }), "cogs")).toBe(0);
     expect(net(stockEntry({ ...m, kind: "consume", ref_kind: "invoice" }), "cogs")).toBe(800);

@@ -7,7 +7,7 @@ import { accountKeyMap, getLedgerSettings } from "./accounts";
 import { baseRate, findBySource, postRuleEntry, reverseEntry } from "./journal";
 import {
   billEntry, billPaymentEntry, claimPaymentEntry, commissionEntry, commissionPaymentEntry, creditNoteEntry, depositEntry, depreciationEntry, donationEntry, donationRefundEntry, expenseEntry, expenseReclassEntry, giftCardEntry, invoiceIssueEntry, payrollEntry, paymentEntry,
-  posCashEntry, posFloatEntry, posRefundEntry, posSaleEntry, posVarianceEntry, refundEntry, stockEntry,
+  OPENING_STOCK_NOTE, posCashEntry, posFloatEntry, posRefundEntry, posSaleEntry, posVarianceEntry, refundEntry, stockEntry,
   ownerPayoutEntry, ownerStatementEntry, propertyDepositEntry,
   type FxRates, type SalesLineKind,
 } from "./rules";
@@ -311,8 +311,8 @@ export async function syncBill(dataId: string, id: string, ctx: SyncContext): Pr
  * other movement the product's current weighted-average cost.
  */
 export async function syncStockMovement(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
-  const m = await queryOne<{ id: string; product_id: string; kind: string; qty: number; ref_kind: string | null; ref_id: string | null; created_at: string | Date; cost_minor: string | null; currency: string | null; name: string | null; track_stock: boolean | null }>(
-    `SELECT m.id, m.product_id, m.kind, m.qty, m.ref_kind, m.ref_id, m.created_at, p.cost_minor, p.currency, p.name, p.track_stock
+  const m = await queryOne<{ id: string; product_id: string; kind: string; qty: number; ref_kind: string | null; ref_id: string | null; note: string | null; created_at: string | Date; cost_minor: string | null; currency: string | null; name: string | null; track_stock: boolean | null }>(
+    `SELECT m.id, m.product_id, m.kind, m.qty, m.ref_kind, m.ref_id, m.note, m.created_at, p.cost_minor, p.currency, p.name, p.track_stock
        FROM stock_movements m LEFT JOIN products p ON p.id = m.product_id AND p.user_id = m.user_id WHERE m.user_id = $1 AND m.id = $2`,
     [dataId, id]
   );
@@ -328,7 +328,7 @@ export async function syncStockMovement(dataId: string, id: string, ctx: SyncCon
       currency = po?.currency ?? currency;
     }
   }
-  return post(dataId, stockEntry({ id: m.id, kind: m.kind, qty: Number(m.qty), unit_cost_minor: unit, currency, date: toYmd(m.created_at), ref_kind: m.ref_kind, product_name: m.name }), ctx);
+  return post(dataId, stockEntry({ id: m.id, kind: m.kind, qty: Number(m.qty), unit_cost_minor: unit, currency, date: toYmd(m.created_at), ref_kind: m.kind === "receive" && m.ref_kind === "manual" && m.note === OPENING_STOCK_NOTE ? "opening" : m.ref_kind, product_name: m.name }), ctx);
 }
 
 /* ─── gift cards ───────────────────────────────────────────────────────── */
