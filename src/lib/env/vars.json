@@ -88,6 +88,7 @@
     { "name": "VAPID_PRIVATE_KEY", "group": "provider", "provider": "web_push", "secret": true, "description": "Web Push VAPID private key." },
     { "name": "VAPID_SUBJECT", "group": "provider", "description": "mailto: or https: contact; falls back to NEXT_PUBLIC_APP_URL." },
     { "name": "NEXT_PUBLIC_PWA", "group": "flag", "enum": ["0", "1"], "description": "1 = register the service worker in dev builds." },
+    { "name": "SITE_CONTACT_ORG", "group": "flag", "description": "Workspace data id that receives enquiries from the public contact form. Unset = the form shows the email address instead." },
     { "name": "NEXT_PUBLIC_VITALS_SAMPLE", "group": "flag", "format": "number", "default": "0.1", "description": "Web Vitals reporting sample rate (0..1)." },
 
     { "name": "RATE_LIMIT_STORE", "group": "flag", "enum": ["memory", "db"], "default": "memory", "description": "Rate-limit backend; use db when running more than one instance." },
