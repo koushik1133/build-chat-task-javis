@@ -237,7 +237,7 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
           {summary.kpis && summary.kpis.length > 0 && (
             <section aria-labelledby="kpi-heading">
               <h2 id="kpi-heading" className="sr-only">Key numbers</h2>
-              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))]">
+              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
                 {summary.kpis.map((k) => (
                   <li key={k.key} className="min-w-0">
                     <KpiCard tile={k} />
@@ -310,7 +310,7 @@ const KpiCard = memo(function KpiCard({ tile }: { tile: KpiTile }) {
   const body = (
     <>
       <p className="truncate text-xs font-medium text-muted-foreground">{tile.label}</p>
-      <p className="mt-1.5 truncate text-2xl font-semibold tabular-nums tracking-tight">{tile.value}</p>
+      <p className="mt-1.5 text-xl font-semibold tabular-nums tracking-tight [overflow-wrap:anywhere]"><bdi>{tile.value}</bdi></p>
       {tile.hint && (
         <p className={cn("mt-1 flex min-w-0 items-center gap-1 text-xs", TONE_TEXT[tile.tone ?? "neutral"])}>
           {Icon && <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden />}

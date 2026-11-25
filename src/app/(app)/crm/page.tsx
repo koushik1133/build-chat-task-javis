@@ -336,7 +336,7 @@ export default function CrmPage() {
                           <div className="font-medium">{contact.full_name}</div>
                           <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                             {contact.email && <span className="flex items-center gap-1"><Mail className="h-3 w-3" />{contact.email}</span>}
-                            {contact.phone && <span className="flex items-center gap-1"><Phone className="h-3 w-3" />{contact.phone}</span>}
+                            {contact.phone && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /><bdi dir="ltr">{contact.phone}</bdi></span>}
                           </div>
                           {tags.length > 0 && (
                             <div className="flex gap-1 mt-1 flex-wrap">

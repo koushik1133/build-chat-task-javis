@@ -237,7 +237,7 @@ export default function CalendarPage() {
                     <div className="space-y-1.5">
                       {items.map((b) => (
                         <div key={b.id} className={cn("group rounded-md px-2 py-1.5 text-xs", STATUS_STYLE[b.status] ?? "bg-secondary")}>
-                          <div className="font-medium truncate">{fmtTime(b.starts_at, timezone)} · {b.name}</div>
+                          <div className="font-medium truncate"><bdi>{fmtTime(b.starts_at, timezone)}</bdi> · <bdi>{b.name}</bdi></div>
                           <div className="truncate opacity-80">{types.find((t) => t.id === b.booking_type_id)?.name ?? "Appointment"} · {b.source}</div>
                           {canEdit && b.status === "confirmed" && (
                             <div className="mt-1 hidden gap-1 group-hover:flex">
