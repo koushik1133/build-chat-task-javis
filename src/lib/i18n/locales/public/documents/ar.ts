@@ -12,6 +12,7 @@ export const documentsAr: Partial<Record<Key | PluralForms<Key>, string>> = {
   "public.doc.status.declined": "مرفوض",
   "public.doc.status.expired": "منتهي الصلاحية",
   "public.doc.status.paid": "مدفوع",
+  "public.doc.status.credited": "مخصوم بإشعار دائن",
   "public.doc.status.partially_paid": "مدفوع جزئيًا",
   "public.doc.status.overdue": "متأخر السداد",
   "public.doc.status.void": "ملغى",
@@ -129,6 +130,7 @@ export const documentsAr: Partial<Record<Key | PluralForms<Key>, string>> = {
   "public.invoice.paidInFull": "مدفوعة بالكامل — شكرًا لك.",
   "public.invoice.noPaymentDue": "لا يوجد مبلغ مستحق.",
   "public.invoice.paidSoFar": "المدفوع حتى الآن {amount}",
+  "public.invoice.credited": "تم خصم {amount} بإشعار دائن",
   "public.invoice.payNow": "ادفع الآن",
   "public.invoice.payError": "تعذّر بدء عملية الدفع.",
 

@@ -286,7 +286,8 @@ describeDb("phase 14 correctness", () => {
     const b = await book();
     await pay(b.invoice_id as string, 110_00, "simulated");
     await runHireAction(D(), b.id, { action: "cancel", refund_minor: 60_00 }, D());
-    expect(await inv(b.invoice_id as string)).toMatchObject({ status: "partially_paid", paid_minor: "5000", due_at: null });
+    // 50 kept and 60 credited cover the 110: settled, nothing chased.
+    expect(await inv(b.invoice_id as string)).toMatchObject({ status: "paid", paid_minor: "5000", due_at: null });
     // What is not kept was never earned.
     expect((await sql<{ t: string }>(`SELECT total_minor AS t FROM credit_notes WHERE user_id = $1 AND invoice_id = $2`, [D(), b.invoice_id])).map((x) => Number(x.t))).toEqual([60_00]);
     await booksAgree();

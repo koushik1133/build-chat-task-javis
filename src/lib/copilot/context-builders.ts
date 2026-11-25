@@ -13,6 +13,7 @@ import { wrapUntrusted } from "@/lib/ai/untrusted";
  */
 
 import { COPILOT_MODULES, type CopilotModule } from "./modules";
+import { outstandingSql } from "@/lib/money/credits";
 export { COPILOT_MODULES, type CopilotModule };
 
 const MAX_CHARS = 2500;
@@ -303,8 +304,8 @@ async function billingContext(userId: string): Promise<string> {
     `- Quotes: ${q.map((r) => `${r.status} ${r.n} (${r.total})`).join(", ") || "none"}`,
     `- Invoices: ${inv.map((r) => `${r.status} ${r.n} (${r.total})`).join(", ") || "none"}`,
   ];
-  const overdue = await rows(`SELECT id, number, total_minor, currency, due_at FROM invoices WHERE user_id = $1 AND status IN ('sent','overdue','partially_paid') AND due_at < NOW() ORDER BY due_at ASC LIMIT 6`, [userId]);
-  for (const r of overdue) lines.push(`  - OVERDUE ${r.number}: ${r.total_minor} ${r.currency}, due ${day(r.due_at)} [id ${r.id}]`);
+  const overdue = await rows(`SELECT id, number, ${outstandingSql()} AS outstanding_minor, currency, due_at FROM invoices WHERE user_id = $1 AND status IN ('sent','overdue','partially_paid') AND due_at < NOW() AND ${outstandingSql()} > 0 ORDER BY due_at ASC LIMIT 6`, [userId]);
+  for (const r of overdue) lines.push(`  - OVERDUE ${r.number}: ${r.outstanding_minor} ${r.currency} still to pay, due ${day(r.due_at)} [id ${r.id}]`);
   return lines.join("\n");
 }
 
@@ -334,7 +335,7 @@ async function recordsContext(userId: string, typeSlug?: string | null, recordId
 }
 
 async function reportsContext(userId: string): Promise<string> {
-  const paid = await queryOne<{ n: string; total: string }>(`SELECT COUNT(*)::int AS n, COALESCE(SUM(total_minor),0)::bigint AS total FROM invoices WHERE user_id = $1 AND status = 'paid' AND updated_at >= NOW() - INTERVAL '30 days'`, [userId]).catch(() => null);
+  const paid = await queryOne<{ n: string; total: string }>(`SELECT COUNT(*)::int AS n, COALESCE(SUM(paid_minor),0)::bigint AS total FROM invoices WHERE user_id = $1 AND status = 'paid' AND paid_minor > 0 AND updated_at >= NOW() - INTERVAL '30 days'`, [userId]).catch(() => null);
   const quotes = await count(`SELECT COUNT(*)::int AS n FROM quotes WHERE user_id = $1 AND status IN ('sent','draft')`, [userId]);
   const tickets = await count(`SELECT COUNT(*)::int AS n FROM tickets WHERE user_id = $1 AND status IN ('open','pending')`, [userId]);
   return [`## Reports snapshot (last 30 days)`, `- ${paid?.n ?? 0} paid invoice(s) totalling ${paid?.total ?? 0} minor units; ${quotes} open quote(s); ${tickets} open ticket(s)`, `- Use optimize.* and reports.job_costing for computed figures.`].join("\n");
@@ -371,7 +372,7 @@ async function settingsContext(userId: string): Promise<string> {
 async function homeContext(userId: string): Promise<string> {
   const base = await generalContext(userId);
   const [overdueInv, breached, dueToday] = await Promise.all([
-    count(`SELECT COUNT(*)::int AS n FROM invoices WHERE user_id = $1 AND status IN ('sent','overdue','partially_paid') AND due_at < NOW()`, [userId]),
+    count(`SELECT COUNT(*)::int AS n FROM invoices WHERE user_id = $1 AND status IN ('sent','overdue','partially_paid') AND due_at < NOW() AND ${outstandingSql()} > 0`, [userId]),
     count(`SELECT COUNT(*)::int AS n FROM tickets WHERE user_id = $1 AND status IN ('open','pending') AND (breached_first_response OR breached_resolution)`, [userId]),
     count(`SELECT COUNT(*)::int AS n FROM bookings WHERE user_id = $1 AND status <> 'cancelled' AND starts_at::date = CURRENT_DATE`, [userId]),
   ]);

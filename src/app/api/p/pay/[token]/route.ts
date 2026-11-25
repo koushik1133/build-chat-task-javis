@@ -32,7 +32,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
     if (!share) return NextResponse.json({ error: "not_found" }, { status: 404 });
     const inv = await getInvoiceById(share.entity_id);
     if (!inv) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    const outstanding = Math.max(inv.total_minor - inv.paid_minor, 0);
+    // A void invoice keeps its amount here: a lapsed hold that is paid late is reopened and settled (or refunded).
+    const outstanding = Math.max(0, inv.total_minor - inv.paid_minor - inv.credited_minor);
     const pay = await publicPayState(share.user_id, inv.currency);
     const amount = pay.simulated ? (await linkAmount(inv.id, token, outstanding)).amount : outstanding > 0 ? await payLinkAmount(inv.id, token, outstanding) : 0;
     return NextResponse.json({
@@ -76,7 +77,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
     }
     if (!pay.simulated) return NextResponse.json({ error: "not_simulated" }, { status: 400 });
     if (await unsettledCharge(share.user_id, inv.id)) throw new PaymentBeingCheckedError();
-    const outstanding = Math.max(inv.total_minor - inv.paid_minor, 0);
+    const outstanding = Math.max(0, inv.total_minor - inv.paid_minor - inv.credited_minor);
     const link = await linkAmount(inv.id, token, outstanding);
     const pending = link.providerRef
       ? { provider_ref: link.providerRef }

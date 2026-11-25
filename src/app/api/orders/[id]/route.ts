@@ -21,7 +21,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const payments = order.invoice_id ? await listPayments(order.invoice_id) : [];
     return NextResponse.json({
       order,
-      invoice: invoice ? { id: invoice.id, number: invoice.number, status: invoice.status, total_minor: invoice.total_minor, paid_minor: invoice.paid_minor } : null,
+      invoice: invoice ? { id: invoice.id, number: invoice.number, status: invoice.status, total_minor: invoice.total_minor, paid_minor: invoice.paid_minor, credited_minor: invoice.credited_minor } : null,
       payments: payments.map((p) => ({ id: p.id, provider: p.provider, provider_ref: p.provider_ref, amount_minor: Number(p.amount_minor), refunded_minor: Number(p.refunded_minor ?? 0), status: p.status, created_at: p.created_at })),
     });
   } catch (err) {

@@ -1,6 +1,7 @@
 import { query } from "@/lib/dsql";
 import { AccountingNotConfiguredError, type AccountingProvider, type DateRange, type ExportFile } from "./types";
 import { minorToText } from "@/lib/money/minor";
+import { creditedSql } from "@/lib/money/credits";
 
 /**
  * RFC 4180 CSV. Fields are quoted only when they contain a comma, a double
@@ -107,7 +108,7 @@ function stamp(range: DateRange): string {
 
 const cur = (r: { currency?: unknown }): string => (typeof r.currency === "string" && r.currency ? r.currency : "USD");
 
-export const INVOICE_HEADERS = ["InvoiceNumber", "InvoiceDate", "DueDate", "Status", "Customer", "CustomerEmail", "Currency", "Subtotal", "Tax", "Total", "Paid", "Balance", "QuoteNumber", "Notes"] as const;
+export const INVOICE_HEADERS = ["InvoiceNumber", "InvoiceDate", "DueDate", "Status", "Customer", "CustomerEmail", "Currency", "Subtotal", "Tax", "Total", "Paid", "Credited", "Balance", "QuoteNumber", "Notes"] as const;
 export const EXPENSE_HEADERS = ["Date", "Category", "Vendor", "Description", "Currency", "Amount", "Tax", "Total", "Billable", "JobKind", "JobId", "InvoiceNumber", "ReceiptUrl"] as const;
 export const PAYMENT_HEADERS = ["Date", "InvoiceNumber", "Customer", "Provider", "Reference", "Currency", "Amount", "Status"] as const;
 
@@ -117,7 +118,7 @@ export const csvProvider: AccountingProvider = {
 
   async exportInvoices(dataId, range) {
     const params: unknown[] = [dataId];
-    const sql = `SELECT i.number, i.created_at, i.due_at, i.status, i.currency, i.subtotal_minor, i.tax_minor, i.total_minor, i.paid_minor, i.notes,
+    const sql = `SELECT i.number, i.created_at, i.due_at, i.status, i.currency, i.subtotal_minor, i.tax_minor, i.total_minor, i.paid_minor, ${creditedSql("i")} AS credited_minor, i.notes,
                         c.full_name AS customer, c.email AS customer_email, q.number AS quote_number
                    FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id LEFT JOIN quotes q ON q.id = i.quote_id
                   WHERE i.user_id = $1 AND i.status <> 'draft'${rangeClause("i.created_at", params, range)}
@@ -126,7 +127,8 @@ export const csvProvider: AccountingProvider = {
     const body = toCsv(INVOICE_HEADERS, rows.map((r) => [
       r.number, dateOnly(r.created_at as string), dateOnly(r.due_at as string), r.status, r.customer, r.customer_email, r.currency,
       minorToMajor(r.subtotal_minor, cur(r)), minorToMajor(r.tax_minor, cur(r)), minorToMajor(r.total_minor, cur(r)), minorToMajor(r.paid_minor, cur(r)),
-      minorToMajor(Number(r.total_minor) - Number(r.paid_minor), cur(r)), r.quote_number, r.notes,
+      // Signed: an overpaid or credited customer is in credit there too.
+      minorToMajor(Number(r.credited_minor ?? 0), cur(r)), minorToMajor(Number(r.total_minor) - Number(r.paid_minor) - Number(r.credited_minor ?? 0), cur(r)), r.quote_number, r.notes,
     ]));
     return { filename: `invoices_${stamp(range)}.csv`, contentType: "text/csv; charset=utf-8", body, rows: rows.length };
   },

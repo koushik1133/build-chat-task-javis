@@ -11,7 +11,7 @@ import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { appOrigin, issueShareToken, resolveShareToken, revokeShareTokens } from "@/lib/share-tokens";
-import { creditGross, issueInvoice, refundInvoice, voidUnpaid } from "./billing";
+import { creditDown, issueInvoice, refundInvoice, undoSale, voidUnpaid } from "./billing";
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { assertUnitFree, claimUnit } from "./occupancy";
 import { addDays, daysBetween, nightsOf, quoteStay, refundShareBp, todayIn, ymd, type BlockInput, type CancellationPolicy, type GuestRegister, type HousekeepingPatch, type PublicStay, type RateRule, type RateRuleInput, type StaffStay, type StayActionInput, type StayQuote, type StayStatus } from "./pure";
@@ -385,7 +385,7 @@ async function settleLatePayment(dataId: string, stayId: string, invoiceId: stri
   const all = inv !== null && back === inv.paid_minor;
   await query(`UPDATE prop_stays SET refund_status = $3, refund_minor = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [stayId, dataId, all ? "refunded" : "failed", back]);
   if (all) {
-    await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [invoiceId, dataId]);
+    await undoSale(dataId, invoiceId, 0, `Stay ${s.code} cancelled`);
     await emailGuest(dataId, s, "refunded_late", { refund: back });
   }
   await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [dataId, `Late payment for stay ${s.code}`, all ? "The dates were gone, so the payment was refunded." : "The dates were gone and the refund failed. Refund it by hand."]).catch(() => undefined);
@@ -417,9 +417,10 @@ export async function cancelStay(dataId: string, stayId: string, o: { overrideMi
     back = await refundInvoice(dataId, inv.id, refund, o.reason ?? `Stay ${s.code} cancelled`);
     // Nothing is kept: the sale never was. Otherwise the part that is not kept is credited (also what was never paid).
     const kept = paid - refund;
-    if (back === refund && kept === 0) await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
+    const taxBp = (s.quote?.tax_minor ?? 0) > 0 ? unit.stay_tax_bp : 0;
+    if (back === refund && kept === 0) await undoSale(dataId, inv.id, taxBp, `Stay ${s.code} cancelled`);
     else if (back > 0) {
-      await creditFor(dataId, inv.id, inv.total_minor - kept, unit.stay_tax_bp, s);
+      await creditFor(dataId, inv.id, kept, taxBp, s);
       await query(`UPDATE invoices SET due_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
       await recomputeInvoiceStatus(inv.id);
     }
@@ -432,8 +433,8 @@ export async function cancelStay(dataId: string, stayId: string, o: { overrideMi
   return out;
 }
 
-async function creditFor(dataId: string, invoiceId: string, gross: number, taxBp: number, s: StayDTO): Promise<void> {
-  await creditGross(dataId, invoiceId, gross, (s.quote?.tax_minor ?? 0) > 0 ? taxBp : 0, `Stay ${s.code} cancelled`).catch((err) => console.error(`[property] credit note for stay ${s.id} failed:`, err instanceof Error ? err.message : err));
+async function creditFor(dataId: string, invoiceId: string, kept: number, taxBp: number, s: StayDTO): Promise<void> {
+  await creditDown(dataId, invoiceId, kept, taxBp, `Stay ${s.code} cancelled`).catch((err) => console.error(`[property] credit note for stay ${s.id} failed:`, err instanceof Error ? err.message : err));
 }
 
 export async function runStayAction(dataId: string, id: string, input: StayActionInput, actor: string): Promise<StayDTO> {

@@ -10,7 +10,18 @@ const db = vi.hoisted(() => ({
   queryOne: vi.fn<(sql: string, values?: unknown[]) => Promise<unknown>>(async () => null),
   withRetry: vi.fn(async <T,>(fn: () => Promise<T>) => fn()),
 }));
-vi.mock("@/lib/dsql", () => db);
+vi.mock("@/lib/dsql", () => ({
+  ...db,
+  // Inside a transaction the same stubs answer: one row for reads and the invoice row lock, rows for writes.
+  transaction: async (fn: (c: { query: (sql: string, p?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<void>) =>
+    fn({
+      query: async (sql: string, p?: unknown[]) => {
+        if (!sql.startsWith("SELECT") && !sql.startsWith("UPDATE invoices SET updated_at = updated_at")) return { rows: (await db.query(sql, p)) ?? [] };
+        const row = await db.queryOne(sql, p);
+        return { rows: row ? [row] : [] };
+      },
+    }),
+}));
 vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/docs/numbering", () => ({ nextDocNumber: vi.fn(async () => "INV-7") }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));

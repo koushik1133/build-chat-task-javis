@@ -40,7 +40,7 @@ export async function textPayLink(dataId: string, invoiceId: string): Promise<Te
   if (!(await rateLimitAsync(`textpay:${dataId}:${invoiceId}`, 3, 86_400_000)).allowed) throw new PayFlexError("too_many", "This invoice was texted three times today", 429);
   const link = await createPayLink(dataId, invoiceId);
   const fresh = (await getInvoice(dataId, invoiceId)) ?? inv;
-  const amount = fresh.total_minor - fresh.paid_minor;
+  const amount = fresh.outstanding_minor;
   const [i18n, from] = await Promise.all([recipientI18n(dataId, { contactId: contact.id }), businessName(dataId)]);
   const id = await enqueueNotification(dataId, {
     channel: "sms",

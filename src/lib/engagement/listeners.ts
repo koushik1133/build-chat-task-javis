@@ -46,7 +46,9 @@ export async function onPaidForEngagement(dataId: string, invoiceId: string): Pr
   }
 
   if (!inv.contact_id) return;
-  const net = Math.max(0, inv.subtotal_minor - giftCardMinor);
+  // A credit took that share off the sale: points and rewards are for what the customer really bought.
+  const credited = inv.total_minor > 0 ? Math.round((inv.subtotal_minor * Math.min(inv.credited_minor, inv.total_minor)) / inv.total_minor) : 0;
+  const net = Math.max(0, inv.subtotal_minor - credited - giftCardMinor);
   if (net > 0) {
     await earnPoints(dataId, inv.contact_id, { amountMinor: net, refKind: "invoice", refId: invoiceId, note: `Invoice ${inv.number}` }).catch((e) => console.error("[engagement] earn failed:", e));
     await qualifyReferral(dataId, inv.contact_id, net).catch((e) => console.error("[engagement] referral failed:", e));

@@ -108,7 +108,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                     <p className="flex flex-wrap items-center gap-2 text-sm"><span className="font-mono">{p.invoice_number}</span> <Pill tone={TONE[p.status] ?? "neutral"}>{label(p.status)}</Pill> {p.autopay && <Pill tone="info">Saved card</Pill>}</p>
                     <p className="mt-0.5 text-sm text-muted-foreground">
                       {p.contact_name ?? "No contact"} · paid {fmtMoney(p.paid_minor, p.currency)} of {fmtMoney(p.total_minor, p.currency)}
-                      {next && open && ` · next ${fmtMoney(next.amount_minor, p.currency)} on ${fmtDate(next.due_at)}`}
+                      {next && open && ` · next ${fmtMoney(next.due_minor, p.currency)} on ${fmtDate(next.due_at)}`}
                       {next?.error && next.error !== "awaiting_payment" && ` · ${next.error.replace(/_/g, " ")}`}
                     </p>
                   </div>

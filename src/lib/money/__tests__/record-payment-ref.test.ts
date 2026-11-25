@@ -12,6 +12,17 @@ vi.mock("@/lib/dsql", () => ({
   query: (...args: unknown[]) => query(...args),
   queryOne: (...args: unknown[]) => queryOne(...args),
   withRetry: (fn: () => unknown) => fn(),
+  // Inside a transaction the same stubs answer: a single row for reads and for the invoice row lock, rows for writes.
+  transaction: async (fn: (c: { query: (sql: string, p?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<void>) =>
+    fn({
+      query: async (sql: string, p?: unknown[]) => {
+        if (sql.startsWith("UPDATE invoices SET updated_at = updated_at")) sql = sql.replace("UPDATE invoices SET updated_at = updated_at", "SELECT FROM invoices");
+        else if (!sql.startsWith("SELECT")) return { rows: (await query(sql, p)) ?? [] };
+        else if (sql.includes("AS paid")) sql = sql.replace("FROM invoices i", "FROM i");
+        const row = await queryOne(sql, p);
+        return { rows: row ? [row] : [] };
+      },
+    }),
   isUndefinedColumn: () => false,
 }));
 vi.mock("@/lib/inventory/stock", () => ({ consumeForInvoice: vi.fn(async () => []) }));

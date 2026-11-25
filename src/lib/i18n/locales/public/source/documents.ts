@@ -17,6 +17,7 @@ export const documents = {
   "public.doc.status.declined": "Declined",
   "public.doc.status.expired": "Expired",
   "public.doc.status.paid": "Paid",
+  "public.doc.status.credited": "Credited",
   "public.doc.status.partially_paid": "Partially paid",
   "public.doc.status.overdue": "Overdue",
   "public.doc.status.void": "Void",
@@ -141,6 +142,7 @@ export const documents = {
   "public.invoice.paidInFull": "Paid in full — thank you.",
   "public.invoice.noPaymentDue": "No payment due.",
   "public.invoice.paidSoFar": "Paid so far {amount}",
+  "public.invoice.credited": "Credited {amount}",
   "public.invoice.payNow": "Pay now",
   "public.invoice.payError": "Could not start payment.",
 

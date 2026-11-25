@@ -3,6 +3,7 @@ import type { QueryResultRow } from "pg";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { tableExists } from "@/lib/table-exists";
+import { creditedSql, crossedOverpayment } from "@/lib/money/credits";
 import type { ChargeRow } from "./charges";
 import { unsettledCharge } from "./charges";
 import { notifyTeam } from "./notify";
@@ -61,7 +62,7 @@ export async function checkOverpayment(dataId: string, invoiceId: string): Promi
   const live = await queryOne<{ status: string }>(`SELECT status FROM invoices WHERE id = $1 AND user_id = $2`, [invoiceId, dataId]);
   if (!live || live.status === "void") return;
   if (await unsettledCharge(dataId, invoiceId)) return;
-  let made: Array<{ id: string; payment_id: string; amount: number; currency: string; number: string }> = [];
+  let made: Array<{ id: string; payment_id: string; amount: number; currency: string; number: string; credited: boolean }> = [];
   await withRetry(() =>
     transaction(async (c) => {
       made = [];
@@ -69,7 +70,15 @@ export async function checkOverpayment(dataId: string, invoiceId: string): Promi
       const inv = (await c.query<{ total_minor: string; paid_minor: string; number: string; contact_id: string | null }>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 AND user_id = $2 AND status <> 'void' RETURNING total_minor, paid_minor, number, contact_id`, [invoiceId, dataId])).rows[0];
       if (!inv) return;
       const open = (await c.query<HoldRow & QueryResultRow>(`SELECT ${COLS} FROM payment_holds WHERE user_id = $1 AND invoice_id = $2 AND status IN ('checking', 'held', 'resolving')`, [dataId, invoiceId])).rows;
-      let excess = Number(inv.paid_minor) - Number(inv.total_minor);
+      // Credits count from when they were written: what came in after that is money nobody owed any more.
+      const credits = (await c.query<{ total_minor: string; created_at: string | Date }>(`SELECT n.total_minor, n.created_at FROM credit_notes n JOIN invoices i ON i.id = n.invoice_id AND i.user_id = n.user_id AND i.currency = n.currency WHERE n.invoice_id = $1 AND n.user_id = $2 AND n.status <> 'draft'`, [invoiceId, dataId])).rows;
+      const pays = credits.length === 0 ? [] : (await c.query<{ id: string; amount_minor: string; refunded_minor: string | null; created_at: string | Date }>(`SELECT id, amount_minor, refunded_minor, created_at FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' ORDER BY created_at DESC, id DESC`, [invoiceId])).rows;
+      let excess = crossedOverpayment(
+        Number(inv.total_minor),
+        Number(inv.paid_minor),
+        pays.map((p) => ({ id: p.id, at: new Date(p.created_at).getTime(), net_minor: Number(p.amount_minor) - Number(p.refunded_minor ?? 0) })),
+        credits.map((n) => ({ at: new Date(n.created_at).getTime(), amount_minor: Number(n.total_minor) }))
+      );
       excess -= open.filter((h) => h.status !== "checking").reduce((s, h) => s + Number(h.amount_minor), 0);
       if (excess <= 0) return;
       for (const p of (await c.query<PaidRow>(ONLINE_SQL, [invoiceId])).rows) {
@@ -84,13 +93,13 @@ export async function checkOverpayment(dataId: string, invoiceId: string): Promi
         );
         if (!res.rows[0]) continue;
         excess -= amount;
-        made.push({ id: res.rows[0].id, payment_id: p.id, amount, currency: p.currency, number: inv.number });
+        made.push({ id: res.rows[0].id, payment_id: p.id, amount, currency: p.currency, number: inv.number, credited: credits.length > 0 });
       }
     })
   );
   for (const m of made) {
     await emitEvent(dataId, { type: "payment.overpaid", entity: "invoice", entityId: invoiceId, data: { hold_id: m.id, payment_id: m.payment_id, amount_minor: m.amount, currency: m.currency, number: m.number } });
-    await notifyTeam(dataId, `Invoice ${m.number} was paid twice`, "More came in than was owed. The extra amount is held: refund it or keep it as a deposit for the customer, under Settings, Payments.", { hold_id: m.id, invoice_id: invoiceId });
+    await notifyTeam(dataId, m.credited ? `Invoice ${m.number}: more came in than was owed` : `Invoice ${m.number} was paid twice`, "More came in than was owed. The extra amount is held: refund it or keep it as a deposit for the customer, under Settings, Payments.", { hold_id: m.id, invoice_id: invoiceId });
   }
   // Nothing is unsettled any more: whatever was only being checked turned out fine.
   await query(`UPDATE payment_holds SET status = 'cleared', resolved_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND invoice_id = $2 AND status = 'checking'`, [dataId, invoiceId]);
@@ -176,6 +185,13 @@ export async function listHolds(dataId: string, opts: { open?: boolean; limit?: 
   }));
 }
 
+/** Money on an invoice that is held for a decision. */
+export async function openHoldTotal(dataId: string, invoiceId: string): Promise<number> {
+  if (!(await tableExists("payment_holds"))) return 0;
+  const r = await queryOne<{ s: string | null }>(`SELECT SUM(amount_minor) AS s FROM payment_holds WHERE user_id = $1 AND invoice_id = $2 AND status IN ('held', 'resolving')`, [dataId, invoiceId]);
+  return Number(r?.s ?? 0);
+}
+
 /** Refund the extra, or keep it as a deposit the customer can use or get back later. Claimed first, so two clicks do it once. */
 export async function resolveHold(dataId: string, id: string, action: "refund" | "credit", actor: string): Promise<HoldDTO> {
   if (!(await tableExists("payment_holds"))) throw new HoldError("not_found", "Not found", 404);
@@ -188,8 +204,8 @@ export async function resolveHold(dataId: string, id: string, action: "refund" |
   const back = (): Promise<unknown> => query(`UPDATE payment_holds SET status = 'held', resolved_by = NULL, updated_at = NOW() WHERE id = $1 AND status = 'resolving'`, [id]);
   const amount = Number(h.amount_minor);
   // Refunded on the invoice in the meantime: the extra is not there any more, and giving it back again would be the customer's money twice.
-  const now = h.reason === "overpaid" && h.invoice_id ? await queryOne<{ extra: string }>(`SELECT paid_minor - total_minor AS extra FROM invoices WHERE id = $1 AND user_id = $2`, [h.invoice_id, dataId]) : null;
-  if (now && Number(now.extra) < amount) {
+  const now = h.reason === "overpaid" && h.invoice_id ? await queryOne<{ extra: string; free: string | null }>(`SELECT paid_minor + ${creditedSql()} - total_minor AS extra, (SELECT p.amount_minor - COALESCE(p.refunded_minor, 0) FROM invoice_payments p WHERE p.id = $3 AND p.invoice_id = invoices.id) AS free FROM invoices WHERE id = $1 AND user_id = $2`, [h.invoice_id, dataId, h.payment_id]) : null;
+  if (now && (Number(now.extra) < amount || (now.free !== null && Number(now.free) < amount))) {
     await query(`UPDATE payment_holds SET status = 'cleared', resolved_at = NOW(), updated_at = NOW() WHERE id = $1 AND status = 'resolving'`, [id]);
     throw new HoldError("not_overpaid", "The extra money has already gone back.", 409);
   }

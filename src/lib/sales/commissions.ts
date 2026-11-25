@@ -18,6 +18,7 @@ import {
   type StatementLine,
   type Tier,
 } from "./types";
+import { creditedSql } from "@/lib/money/credits";
 
 /**
  * Sales commissions on paid invoices.
@@ -178,29 +179,33 @@ export async function accrueOrg(dataId: string, limit = 200): Promise<AccrueResu
     );
     if (ins) out.earned++;
   }
-  // 4. Refunds take back the same share. A refund is claimed on the payment before the provider answers and released
-  //    if it refuses, so only refunds that have settled for a few minutes count. Money that came in twice and went back
-  //    once takes nothing: the sale is still paid in full.
-  const refunded = await query<{ id: string; plan_id: string; member_user_id: string; invoice_id: string; deal_id: string | null; base_minor: string; currency: string; total_minor: string; refunded: string; at: string | Date | null; clawed: string; n: string; now_key: string }>(
-    `SELECT e.id, e.plan_id, e.member_user_id, e.invoice_id, e.deal_id, e.base_minor, e.currency, i.total_minor, r.refunded, r.at,
+  // 4. Refunds and credit notes take back their share, also a credit note from before the invoice was paid. A refund is
+  //    claimed on the payment before the provider answers and released if it refuses, so only refunds that have settled
+  //    for a few minutes count. Money that came in twice and went back once takes nothing: the sale is still paid in
+  //    full. A credit note and the refund that pays it out are one loss, not two.
+  const refunded = await query<{ id: string; plan_id: string; member_user_id: string; invoice_id: string; deal_id: string | null; base_minor: string; currency: string; total_minor: string; lost: string; at: string | Date | null; clawed: string; n: string; now_key: string }>(
+    `SELECT e.id, e.plan_id, e.member_user_id, e.invoice_id, e.deal_id, e.base_minor, e.currency, r.total AS total_minor, r.lost, GREATEST(r.at, e.earned_at) AS at,
             COALESCE((SELECT SUM(-c.base_minor) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id), 0) AS clawed,
             (SELECT COUNT(*) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id) AS n,
-            to_char(COALESCE(r.at, NOW()) AT TIME ZONE $3, 'YYYY-MM') AS now_key
-       FROM sales_commission_entries e JOIN invoices i ON i.id = e.invoice_id AND i.user_id = e.user_id
-       JOIN (SELECT x.invoice_id, LEAST(x.refunded, GREATEST(0, x.total - x.kept)) AS refunded, x.at FROM (
-              SELECT p.invoice_id, MAX(j.total_minor) AS total, SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)) AS kept, MAX(p.refunded_at) AS at,
-                     SUM(CASE WHEN p.refunded_at <= NOW() - INTERVAL '5 minutes' THEN COALESCE(p.refunded_minor, 0) ELSE 0 END) AS refunded
-                FROM invoice_payments p JOIN invoices j ON j.id = p.invoice_id WHERE j.user_id = $1 AND p.status = 'succeeded'
-                 AND EXISTS (SELECT 1 FROM invoice_payments q WHERE q.invoice_id = p.invoice_id AND q.status = 'succeeded' AND COALESCE(q.refunded_minor, 0) > 0) GROUP BY p.invoice_id) x) r ON r.invoice_id = e.invoice_id
-      WHERE e.user_id = $1 AND e.kind = 'earn' AND e.base_minor > 0 AND i.total_minor > 0
-        AND ROUND(e.base_minor::numeric * LEAST(r.refunded, i.total_minor) / i.total_minor) > COALESCE((SELECT SUM(-c.base_minor) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id), 0)
+            to_char(COALESCE(GREATEST(r.at, e.earned_at), NOW()) AT TIME ZONE $3, 'YYYY-MM') AS now_key
+       FROM sales_commission_entries e
+       JOIN (SELECT x.invoice_id, x.total, GREATEST(x.refunded_at, x.credited_at) AS at,
+                    LEAST(x.total, GREATEST(x.credited, LEAST(x.refunded + x.credited, GREATEST(0, x.total - x.kept)))) AS lost FROM (
+              SELECT j.id AS invoice_id, j.total_minor AS total, ${creditedSql("j")} AS credited, q.kept, q.refunded, q.refunded_at,
+                     (SELECT MAX(n.issued_at) FROM credit_notes n WHERE n.invoice_id = j.id AND n.user_id = j.user_id AND n.status <> 'draft') AS credited_at
+                FROM invoices j JOIN (
+                     SELECT p.invoice_id, SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)) AS kept, MAX(p.refunded_at) AS refunded_at,
+                            SUM(CASE WHEN p.refunded_at <= NOW() - INTERVAL '5 minutes' THEN COALESCE(p.refunded_minor, 0) ELSE 0 END) AS refunded
+                       FROM invoice_payments p JOIN invoices k ON k.id = p.invoice_id WHERE k.user_id = $1 AND p.status = 'succeeded' GROUP BY p.invoice_id) q ON q.invoice_id = j.id
+               WHERE j.user_id = $1 AND j.total_minor > 0) x WHERE x.refunded > 0 OR x.credited > 0) r ON r.invoice_id = e.invoice_id
+      WHERE e.user_id = $1 AND e.kind = 'earn' AND e.base_minor > 0
+        AND ROUND(e.base_minor::numeric * r.lost / r.total) > COALESCE((SELECT SUM(-c.base_minor) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id), 0)
       LIMIT $2`,
     [dataId, cap, tz]
   );
   for (const r of refunded) {
     const total = Number(r.total_minor);
-    const target = Math.round((Number(r.base_minor) * Math.min(Number(r.refunded), total)) / total);
-    const take = target - Number(r.clawed);
+    const take = Math.round((Number(r.base_minor) * Math.min(Number(r.lost), total)) / total) - Number(r.clawed);
     if (take <= 0) continue;
     // Numbered key: two runs reading the same state write the same key, and only one gets in.
     const ins = await queryOne<{ id: string }>(

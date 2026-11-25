@@ -123,7 +123,7 @@ async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, ch
     await onInvoicePaid(dataId, inv.id);
     return { outcome: "already_paid" };
   }
-  const outstanding = inv.total_minor - inv.paid_minor;
+  const outstanding = inv.outstanding_minor;
   const attempt = Number(charge.attempt) + 1;
   if (sub.payment_ref) {
     // Stable until the provider gives a definite answer, so an interrupted charge is looked up and not repeated.
@@ -140,7 +140,7 @@ async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, ch
       description: `${plan.name} membership`,
       stillOwed: async () => {
         const cur = await getInvoice(dataId, inv.id);
-        return Boolean(cur && cur.status !== "void" && cur.status !== "paid" && cur.total_minor - cur.paid_minor === outstanding);
+        return Boolean(cur && cur.status !== "void" && cur.status !== "paid" && cur.outstanding_minor === outstanding);
       },
     });
     if (res.outcome === "unknown" || res.outcome === "busy") return { outcome: "checking", error: "outcome_unknown" };
@@ -395,11 +395,13 @@ export async function onInvoicePaid(dataId: string, invoiceId: string): Promise<
       }),
     });
   } else {
+    // What was really paid: an invoice settled by a credit note brought less, or nothing.
+    const paid = (await getInvoice(dataId, invoiceId))?.paid_minor;
     await emitEvent(dataId, {
       type: "membership.renewed",
       entity: "subscription",
       entityId: sub.id,
-      data: { contact_id: sub.contact_id, amount_minor: Number(charge.amount_minor), currency: charge.currency, period_start: iso(periodStart), period_end: iso(periodEnd), recovered: sub.status === "past_due" },
+      data: { contact_id: sub.contact_id, amount_minor: Math.min(Number(charge.amount_minor), paid ?? Number(charge.amount_minor)), currency: charge.currency, period_start: iso(periodStart), period_end: iso(periodEnd), recovered: sub.status === "past_due" },
     });
   }
   return true;

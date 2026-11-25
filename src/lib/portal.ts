@@ -12,6 +12,7 @@ import { listDocuments } from "@/lib/documents/documents";
 import { hasPortalPayments } from "@/lib/payment-plans/portal";
 import { portalMemberships, type PortalMembership } from "@/lib/memberships/portal";
 import { portalLoyalty, type PortalLoyalty } from "@/lib/engagement/portal";
+import { creditedSql, outstandingOf } from "@/lib/money/credits";
 
 /**
  * Client portal read model. Only whitelisted fields leave this module so a
@@ -48,6 +49,8 @@ export interface PortalInvoice {
   currency: string;
   totalMinor: number;
   paidMinor: number;
+  /** Credit notes on this invoice. */
+  creditedMinor: number;
   dueAt: string | null;
   createdAt: string;
   path: string | null;
@@ -164,8 +167,8 @@ export async function getPortalData(dataId: string, contactId: string, opts: Opt
       );
     }, [] as PortalQuote[]),
     safe(async () => {
-      const rows = await query<{ id: string; number: string; status: string; currency: string; total_minor: string | number; paid_minor: string | number; due_at: string | null; created_at: string }>(
-        `SELECT id, number, status, currency, total_minor, paid_minor, due_at, created_at FROM invoices
+      const rows = await query<{ id: string; number: string; status: string; currency: string; total_minor: string | number; paid_minor: string | number; credited_minor: string | number; due_at: string | null; created_at: string }>(
+        `SELECT id, number, status, currency, total_minor, paid_minor, ${creditedSql()} AS credited_minor, due_at, created_at FROM invoices
           WHERE user_id = $1 AND contact_id = $2 AND status <> 'draft' ORDER BY created_at DESC LIMIT 50`,
         [dataId, contactId]
       );
@@ -179,7 +182,8 @@ export async function getPortalData(dataId: string, contactId: string, opts: Opt
               path = null;
             }
           }
-          return { id: i.id, number: i.number, status: i.status, currency: i.currency, totalMinor: Number(i.total_minor), paidMinor: Number(i.paid_minor), dueAt: i.due_at, createdAt: i.created_at, path, payable: i.status !== "paid" && i.status !== "void" && Number(i.total_minor) - Number(i.paid_minor) > 0, outstandingMinor: Math.max(Number(i.total_minor) - Number(i.paid_minor), 0) };
+          const outstandingMinor = outstandingOf({ status: i.status, total_minor: Number(i.total_minor), paid_minor: Number(i.paid_minor), credited_minor: Number(i.credited_minor) });
+          return { id: i.id, number: i.number, status: i.status, currency: i.currency, totalMinor: Number(i.total_minor), paidMinor: Number(i.paid_minor), creditedMinor: Number(i.credited_minor), dueAt: i.due_at, createdAt: i.created_at, path, payable: i.status !== "paid" && outstandingMinor > 0, outstandingMinor };
         })
       );
     }, [] as PortalInvoice[]),

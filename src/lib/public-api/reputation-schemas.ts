@@ -80,6 +80,6 @@ export const PaymentPlan = z.object({
   completed_at: When.nullable(),
   cancelled_at: When.nullable(),
   cancel_reason: z.string().nullable(),
-  instalments: z.array(z.object({ id: Id, seq: z.number().int(), due_at: When, amount_minor: Money, currency: Currency, status: z.enum(INSTALMENT_STATUSES), attempts: z.number().int(), error: z.string().nullable(), paid_at: When.nullable() })),
+  instalments: z.array(z.object({ id: Id, seq: z.number().int(), due_at: When, amount_minor: Money, due_minor: Money.describe("Still to pay of it: payments and credits are off"), currency: Currency, status: z.enum(INSTALMENT_STATUSES), attempts: z.number().int(), error: z.string().nullable(), paid_at: When.nullable() })),
 });
 export const PaymentPlanListQuery = ListQuery.extend({ status: z.enum(PLAN_STATUSES).optional(), contact_id: Id.optional(), invoice_id: Id.optional() });

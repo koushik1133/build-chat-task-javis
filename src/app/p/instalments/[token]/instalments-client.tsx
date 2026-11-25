@@ -10,7 +10,7 @@ import { docDate, docErrorMessage, docMoney, docStatusLabel, PublicApiError } fr
 import { useFormat } from "@/components/i18n/provider";
 import { cardReasonKey } from "@/lib/payments/reason-keys";
 
-interface Item { seq: number; due_at: string; amount_minor: number; status: string }
+interface Item { seq: number; due_at: string; amount_minor: number; due_minor: number; status: string }
 interface Plan { business: string; invoice_number: string; status: string; total_minor: number; paid_minor: number; remaining_minor: number; currency: string; autopay: boolean; instalments: Item[]; consent_text: string | null; simulated: boolean; can_pay: boolean; can_save: boolean; save_reason: string | null }
 
 const TONE: Record<string, Tone> = { paid: "success", failed: "danger", processing: "info", scheduled: "neutral", cancelled: "neutral" };
@@ -99,7 +99,7 @@ export function InstalmentsClient({ token, setup }: { token: string; setup: stri
               <span className="text-muted-foreground">{docDate(i.due_at, i18n)}</span>
             </span>
             <span className="flex items-center gap-2 tabular-nums">
-              {money(i.amount_minor)} <Pill tone={TONE[i.status] ?? "neutral"}>{label(i.status)}</Pill>
+              {money(i.due_minor || i.amount_minor)} <Pill tone={TONE[i.status] ?? "neutral"}>{label(i.status)}</Pill>
             </span>
           </li>
         ))}

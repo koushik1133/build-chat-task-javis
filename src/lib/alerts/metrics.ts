@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { cronAgeMinutes } from "@/lib/metrics/collect";
+import { outstandingSql } from "@/lib/money/credits";
 
 /** Metric samplers for alert rules. Org metrics are always filtered by user_id = data id. */
 
@@ -14,7 +15,7 @@ const SAMPLERS: Record<string, (dataId: string, win: number) => Promise<number |
   sla_breaches_open: async (d) => ((await tableExists("tickets")) ? n(`SELECT COUNT(*) AS n FROM tickets WHERE user_id = $1 AND status IN ('open','pending') AND (breached_first_response OR breached_resolution)`, [d]) : null),
   webhook_dead: async (d, w) => ((await tableExists("webhook_deliveries")) ? n(`SELECT COUNT(*) AS n FROM webhook_deliveries WHERE user_id = $1 AND status = 'dead' AND created_at >= NOW() - ($2 || ' minutes')::interval`, [d, String(w)]) : null),
   accounting_sync_errors: async (d, w) => ((await tableExists("accounting_sync_log")) ? n(`SELECT COUNT(*) AS n FROM accounting_sync_log WHERE user_id = $1 AND status = 'error' AND created_at >= NOW() - ($2 || ' minutes')::interval`, [d, String(w)]) : null),
-  invoices_past_due: async (d) => n(`SELECT COUNT(*) AS n FROM invoices WHERE user_id = $1 AND status IN ('sent','partially_paid','overdue') AND due_at < NOW()`, [d]),
+  invoices_past_due: async (d) => n(`SELECT COUNT(*) AS n FROM invoices WHERE user_id = $1 AND status IN ('sent','partially_paid','overdue') AND due_at < NOW() AND ${outstandingSql()} > 0`, [d]),
   ai_budget_pct: async (d) => {
     const b = await queryOne<{ cap: string | number | null }>(`SELECT monthly_cap_micros AS cap FROM ai_budgets WHERE user_id = $1`, [d]).catch(() => null);
     const cap = Number(b?.cap ?? 0);

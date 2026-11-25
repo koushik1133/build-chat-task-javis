@@ -1,4 +1,5 @@
 import { minorToMajor } from "@/lib/money/minor";
+import { outstandingOf } from "@/lib/money/credits";
 /**
  * Cash-flow forecast — pure math, client-safe (no DB imports).
  *
@@ -19,6 +20,8 @@ export interface CashflowInvoice {
   status: string;
   total_minor: number;
   paid_minor: number;
+  /** Issued credit notes. */
+  credited_minor?: number;
   due_at: string | null;
   sent_at: string | null;
   created_at: string;
@@ -246,7 +249,7 @@ export function cashflowForecast(inputs: CashflowInputs, opts: CashflowOptions =
   const byContactOpen = new Map<string, number>();
   for (const inv of inputs.invoices) {
     if (!["sent", "partially_paid", "overdue"].includes(inv.status)) continue;
-    const remaining = Math.max(0, Math.round(Number(inv.total_minor) - Number(inv.paid_minor)));
+    const remaining = Math.round(outstandingOf({ total_minor: Number(inv.total_minor), paid_minor: Number(inv.paid_minor), credited_minor: Number(inv.credited_minor ?? 0) }));
     if (remaining <= 0) continue;
     receivablesOpen += remaining;
     const key = inv.contact_id ?? "__none__";

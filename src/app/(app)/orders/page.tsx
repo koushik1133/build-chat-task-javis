@@ -26,6 +26,7 @@ import { ORDER_STATUS_LABEL, ORDER_STATUSES, formatAddress, type OrderStatus } f
 import type { OrderDTO } from "@/lib/storefront/orders";
 import type { StorefrontDTO } from "@/lib/storefront/settings";
 import type { StorefrontProductDTO } from "@/lib/storefront/catalog";
+import { shownStatus } from "@/lib/money/credits";
 
 type Tab = "orders" | "storefront";
 type Filter = "all" | OrderStatus;
@@ -36,7 +37,7 @@ type Notice = { tone: "success" | "error"; text: string };
 
 interface OrderDetail {
   order: OrderDTO;
-  invoice: { id: string; number: string; status: string; total_minor: number; paid_minor: number } | null;
+  invoice: { id: string; number: string; status: string; total_minor: number; paid_minor: number; credited_minor: number } | null;
   payments: Array<{ id: string; provider: string; provider_ref: string | null; amount_minor: number; refunded_minor: number; status: string; created_at: string }>;
 }
 
@@ -330,7 +331,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payment</h3>
             {detail.invoice ? (
               <p>
-                Invoice <Link href={`/billing?invoice=${encodeURIComponent(detail.invoice.id)}`} className="rounded font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{detail.invoice.number}</Link> · <StatusPill status={detail.invoice.status} /> · paid {fmtMoney(detail.invoice.paid_minor, o.currency)} of {fmtMoney(detail.invoice.total_minor, o.currency)}
+                Invoice <Link href={`/billing?invoice=${encodeURIComponent(detail.invoice.id)}`} className="rounded font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{detail.invoice.number}</Link> · <StatusPill status={shownStatus(detail.invoice)} /> · paid {fmtMoney(detail.invoice.paid_minor, o.currency)} of {fmtMoney(detail.invoice.total_minor, o.currency)}{detail.invoice.credited_minor > 0 ? `, credited ${fmtMoney(detail.invoice.credited_minor, o.currency)}` : ""}
               </p>
             ) : (
               <p className="text-muted-foreground">No invoice linked.</p>

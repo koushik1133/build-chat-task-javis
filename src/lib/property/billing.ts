@@ -29,10 +29,32 @@ export async function issueInvoice(dataId: string, o: { marker: string; contactI
   return (await getInvoice(dataId, inv.id)) ?? inv;
 }
 
-/** Void an invoice nobody has paid anything on. False when money already moved. */
+/** Close an invoice nobody has paid anything on: void, or credited for the rest when part of it was credited before. False when money already moved. */
 export async function voidUnpaid(dataId: string, invoiceId: string): Promise<boolean> {
+  const inv = await getInvoice(dataId, invoiceId);
+  if (!inv) return false;
+  if (inv.credited_minor > 0) {
+    if (inv.paid_minor > 0 || inv.status === "void") return false;
+    await creditDown(dataId, invoiceId, 0, inv.items[0]?.tax_rate_bp ?? 0, `Invoice ${inv.number} cancelled`);
+    return true;
+  }
   const rows = await withRetry(() => query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('draft', 'sent', 'overdue') AND paid_minor = 0 RETURNING id`, [invoiceId, dataId]));
   return rows.length > 0;
+}
+
+/** Credit an invoice so that `keep` is what it is worth. What was credited before counts; nothing happens when it is already there. */
+export async function creditDown(dataId: string, invoiceId: string, keep: number, taxBp: number, label: string): Promise<void> {
+  const inv = await getInvoice(dataId, invoiceId);
+  if (!inv || inv.status === "void" || inv.status === "draft") return;
+  const gross = inv.total_minor - keep - inv.credited_minor;
+  if (gross > 0) await creditGross(dataId, invoiceId, gross, taxBp, label);
+}
+
+/** The sale never was and all its money went back: void it, or credit the rest when it carries a credit note. */
+export async function undoSale(dataId: string, invoiceId: string, taxBp: number, label: string): Promise<void> {
+  const inv = await getInvoice(dataId, invoiceId);
+  if (inv && inv.credited_minor > 0) await creditDown(dataId, invoiceId, 0, taxBp, label);
+  else await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND paid_minor = 0`, [invoiceId, dataId]);
 }
 
 /**

@@ -8,9 +8,8 @@ import type { LineItem } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { orgTimezone } from "@/lib/calendar/booking";
 import { zonedParts } from "@/lib/calendar/slots";
-import { listCreditNotes } from "@/lib/money/credit-notes";
 import { getInvoice } from "@/lib/money/invoices";
-import { creditGross, issueInvoice, refundInvoice, voidUnpaid } from "./billing";
+import { creditDown, issueInvoice, refundInvoice, undoSale, voidUnpaid } from "./billing";
 import { depositFor, ensureDeposit, releaseDeposit, type DepositDTO } from "./deposits";
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { hireExtras, priceHire, ymd, type HireActionInput, type HireBookingInput, type HireItemInput, type HireItemPatch, type HirePrice, type HireStatus } from "./pure";
@@ -325,9 +324,9 @@ export async function finishRefund(dataId: string, id: string): Promise<void> {
   const want = Math.max(0, inv.paid_minor - kept);
   const back = want > 0 ? await refundInvoice(dataId, inv.id, want, `Hire ${b.number} cancelled`) : 0;
   const whole = back === want;
-  if (whole && kept === 0) await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND paid_minor = 0`, [inv.id, dataId]);
-  else if ((await listCreditNotes(dataId, { invoice_id: inv.id, limit: 1 })).length === 0 && inv.total_minor > kept) {
-    await creditGross(dataId, inv.id, inv.total_minor - kept, inv.items[0]?.tax_rate_bp ?? 0, `Hire ${b.number} cancelled`).catch((err: unknown) => console.error(`[property] credit note for hire ${id} failed:`, err instanceof Error ? err.message : err));
+  if (whole && kept === 0) await undoSale(dataId, inv.id, inv.items[0]?.tax_rate_bp ?? 0, `Hire ${b.number} cancelled`);
+  else if (inv.total_minor > kept) {
+    await creditDown(dataId, inv.id, kept, inv.items[0]?.tax_rate_bp ?? 0, `Hire ${b.number} cancelled`).catch((err: unknown) => console.error(`[property] credit note for hire ${id} failed:`, err instanceof Error ? err.message : err));
     await query(`UPDATE invoices SET due_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
   }
   await query(`UPDATE hire_bookings SET refund_status = $3, refund_minor = COALESCE(refund_minor, 0) + $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND refund_status = 'refunding'`, [id, dataId, whole ? "refunded" : "failed", back]);

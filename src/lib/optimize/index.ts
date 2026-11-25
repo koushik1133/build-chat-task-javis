@@ -7,6 +7,7 @@ import { cashflowForecast, type CashflowForecast, type CashflowInputs, type Cash
 import { capacityPlan, type CapacityInputs, type CapacityOptions, type CapacityPlan } from "./capacity";
 import { pricingSuggestion, type PricingHistoryQuote, type PricingItem, type PricingSuggestion } from "./pricing";
 import { minorToMajor, minorToText } from "@/lib/money/minor";
+import { creditedSql } from "@/lib/money/credits";
 
 /**
  * Server side of the optimisation AI: load real rows for a workspace, run the
@@ -26,8 +27,8 @@ export async function loadCashflowInputs(dataId: string, now = new Date()): Prom
   const safe = async <T>(p: Promise<T[]>): Promise<T[]> => p.catch(() => []);
 
   const [invoices, hasExpenses, quotes, bookings] = await Promise.all([
-    safe(query<{ id: string; number: string; contact_id: string | null; status: string; total_minor: string | number; paid_minor: string | number; due_at: string | null; sent_at: string | null; created_at: string; paid_at: string | null; currency: string }>(
-      `SELECT id, number, contact_id, status, total_minor, paid_minor, due_at, sent_at, created_at, paid_at, currency
+    safe(query<{ id: string; number: string; contact_id: string | null; status: string; total_minor: string | number; paid_minor: string | number; credited_minor: string | number; due_at: string | null; sent_at: string | null; created_at: string; paid_at: string | null; currency: string }>(
+      `SELECT id, number, contact_id, status, total_minor, paid_minor, ${creditedSql()} AS credited_minor, due_at, sent_at, created_at, paid_at, currency
          FROM invoices WHERE user_id = $1 AND (status IN ('sent', 'partially_paid', 'overdue') OR (status = 'paid' AND paid_at >= $2))
         ORDER BY created_at DESC LIMIT 1000`,
       [dataId, since]
@@ -53,7 +54,7 @@ export async function loadCashflowInputs(dataId: string, now = new Date()): Prom
   const currency = invoices[0]?.currency ?? "USD";
   return {
     currency,
-    invoices: invoices.map((r) => ({ ...r, total_minor: Number(r.total_minor), paid_minor: Number(r.paid_minor) })),
+    invoices: invoices.map((r) => ({ ...r, total_minor: Number(r.total_minor), paid_minor: Number(r.paid_minor), credited_minor: Number(r.credited_minor) })),
     expenses: expenses.map((r) => ({ id: r.id, vendor: r.vendor, category: r.category, amount_minor: Number(r.amount_minor) + Number(r.tax_minor || 0), spent_at: r.spent_at })),
     quotes: quotes.map((r) => ({ ...r, total_minor: Number(r.total_minor) })),
     bookings: bookings.map((r) => ({ ...r, price_minor: r.price_minor === null ? null : Number(r.price_minor) })),

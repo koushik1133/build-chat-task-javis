@@ -5,6 +5,7 @@ import { minorDigitsFor, minorToMajor, type PostalAddress } from "@/lib/i18n/for
 import { pdf as PDF_EN } from "@/lib/i18n/locales/docs/source/pdf";
 import { CONSENT_TEXT } from "./consent-text";
 import { PdfDocument, measureText, type PdfFont, type PdfPage, type Rgb } from "./writer";
+import { outstandingOf } from "@/lib/money/credits";
 
 /**
  * Quote / invoice PDF renderers (pure: no DB, no clock).
@@ -97,6 +98,8 @@ export interface InvoiceDocInput {
   tax_minor: number;
   total_minor: number;
   paid_minor: number;
+  /** Issued credit notes. */
+  credited_minor?: number;
   due_at: string | null;
   notes: string | null;
   contact_name: string | null;
@@ -651,18 +654,20 @@ export function renderInvoicePdf(invoice: InvoiceDocInput, branding: DocBranding
   drawParty(flow, d.t("pdf.common.billedTo"), customerLines(invoice.contact_name, invoice.contact_email, invoice.parties, d));
   drawItemsTable(flow, invoice.items, invoice.currency, invoice.parties?.rate_labels, d);
   flow.gap(6);
-  const outstanding = Math.max(invoice.total_minor - invoice.paid_minor, 0);
+  const credited = invoice.credited_minor ?? 0;
+  const outstanding = outstandingOf(invoice);
   const rows: Array<[string, string, boolean?]> = [
     [d.t("pdf.common.subtotal"), d.money(invoice.subtotal_minor, invoice.currency)],
     ...taxRows(invoice.tax_minor, invoice.currency, invoice.tax_breakdown, d),
     [d.t("pdf.common.total"), d.money(invoice.total_minor, invoice.currency), true],
   ];
-  if (invoice.paid_minor > 0) {
-    rows.push([d.t("pdf.common.paid"), d.money(invoice.paid_minor, invoice.currency)]);
+  if (invoice.paid_minor > 0 || credited > 0) {
+    if (credited > 0) rows.push([d.t("pdf.statement.credited"), d.money(credited, invoice.currency)]);
+    if (invoice.paid_minor > 0) rows.push([d.t("pdf.common.paid"), d.money(invoice.paid_minor, invoice.currency)]);
     rows.push([d.t("pdf.invoice.balanceDue"), d.money(outstanding, invoice.currency), true]);
   }
   drawTotals(flow, rows, d);
-  if (invoice.status === "paid" && invoice.paid_at) {
+  if (invoice.status === "paid" && invoice.paid_at && invoice.paid_minor > 0) {
     flow.ensure(20);
     flow.page.text(flow.margin, flow.y, d.t("pdf.invoice.paidInFull", { date: d.date(invoice.paid_at) }), { size: 10, font: "Helvetica-Bold", color: [0.05, 0.45, 0.25] });
     flow.gap(20);

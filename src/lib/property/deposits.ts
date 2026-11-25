@@ -8,6 +8,7 @@ import { issueInvoice } from "./billing";
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { ymd, type DepositRelease } from "./pure";
 import { iso, type Ts } from "./store";
+import { creditedSql } from "@/lib/money/credits";
 
 /**
  * Deposits are other people's money: the deposit invoice credits the "deposits held" liability
@@ -157,7 +158,7 @@ export async function releaseDeposit(dataId: string, depositId: string, input: z
     const inv = await getInvoice(dataId, input.invoice_id);
     if (!inv || inv.contact_id !== d.contact_id || inv.id === d.invoice_id) throw notFound("Invoice");
     if (inv.currency !== d.currency) throw new PropertyError("currency", "The invoice is in a different currency", 409);
-    const open = inv.total_minor - inv.paid_minor;
+    const open = inv.outstanding_minor;
     if (["draft", "void", "paid"].includes(inv.status) || open <= 0) throw new PropertyError("nothing_due", "Nothing is due on that invoice", 409);
     amount = Math.min(amount, open);
     invoiceId = inv.id;
@@ -216,7 +217,7 @@ async function settleReturned(dataId: string, invoiceId: string | null, entryId:
     return;
   }
   const paid = `(SELECT COALESCE(SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)), 0) FROM invoice_payments p WHERE p.invoice_id = invoices.id AND p.status = 'succeeded')`;
-  await withRetry(() => query(`UPDATE invoices SET paid_minor = ${paid}, status = CASE WHEN ${paid} >= total_minor THEN 'paid' ELSE status END, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status <> 'void'`, [invoiceId, dataId]));
+  await withRetry(() => query(`UPDATE invoices SET paid_minor = ${paid}, status = CASE WHEN ${paid} + ${creditedSql()} >= total_minor THEN 'paid' ELSE status END, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status <> 'void'`, [invoiceId, dataId]));
 }
 
 async function giveBackClaim(dataId: string, depositId: string, entryId: string, unused: number, used: number): Promise<void> {

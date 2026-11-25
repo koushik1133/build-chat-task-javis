@@ -306,7 +306,7 @@ export async function applyDepositsToInvoice(dataId: string, invoiceId: string):
       continue;
     }
     const fresh = await getInvoice(dataId, invoiceId);
-    const outstanding = fresh ? fresh.total_minor - fresh.paid_minor : 0;
+    const outstanding = fresh?.outstanding_minor ?? 0;
     const amount = Math.min(depositRemaining(nums(d)), outstanding);
     if (amount <= 0) continue;
     const claimed = await claimApply(dataId, d.id, invoiceId, amount);

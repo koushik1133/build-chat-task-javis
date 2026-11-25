@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { logger } from "@/lib/log/logger";
+import { creditedSql, outstandingOf } from "@/lib/money/credits";
 import { PaymentBeingCheckedError, createPayLink, getInvoice, recordPayment } from "@/lib/money/invoices";
 import { emailDate, emailMoney } from "@/lib/money/email-locale";
 import { businessName } from "@/lib/money/quotes";
@@ -18,7 +19,7 @@ import { tableExists } from "@/lib/table-exists";
 import { chargeableMethod, consentBundle, removeMethod, savePlanMethod, type ConsentEvidenceInput } from "./cards";
 import { PayFlexError, isUniqueViolation } from "./errors";
 import { sendPlanFailed, sendPlanInvite, sendPlanPaid, sendPlanReminder } from "./notify";
-import { DAY_MS, INTERVAL_UNITS, PLAN_OPEN_STATUSES, PLAN_REMINDER_DAYS, coveredCount, dueDates, instalmentCharge, nextRetryAt, splitAmount, type InstalmentStatus, type IntervalUnit, type PlanStatus } from "./pure";
+import { DAY_MS, INTERVAL_UNITS, PLAN_OPEN_STATUSES, PLAN_REMINDER_DAYS, coveredCount, dueDates, instalmentCharge, instalmentsDue, nextRetryAt, reachedCount, splitAmount, type InstalmentStatus, type IntervalUnit, type PlanStatus } from "./pure";
 
 /**
  * Payment plans: an invoice paid in instalments.
@@ -34,7 +35,7 @@ import { DAY_MS, INTERVAL_UNITS, PLAN_OPEN_STATUSES, PLAN_REMINDER_DAYS, covered
 
 const LOCK_MS = 10 * 60_000;
 
-export interface InstalmentDTO { id: string; seq: number; due_at: string; amount_minor: number; currency: string; status: InstalmentStatus; attempts: number; error: string | null; paid_at: string | null }
+export interface InstalmentDTO { id: string; seq: number; due_at: string; amount_minor: number; /** Still to pay of it: payments and credits on the invoice are off. */ due_minor: number; currency: string; status: InstalmentStatus; attempts: number; error: string | null; paid_at: string | null }
 export interface PlanDTO {
   id: string;
   invoice_id: string;
@@ -64,13 +65,13 @@ interface PlanRow {
   id: string; user_id: string; invoice_id: string; contact_id: string | null; status: PlanStatus; total_minor: string | number; currency: string; base_paid_minor: string | number; instalment_count: number; interval_unit: IntervalUnit;
   method_id: string | null; autopay: boolean; consent_text: string | null; consent_at: string | Date | null; next_action_at: string | Date | null; lock_until: string | Date | null; lock_ref: string | null; payoff_attempt: number;
   completed_at: string | Date | null; cancelled_at: string | Date | null; cancel_reason: string | null; created_at: string | Date;
-  invoice_number: string; invoice_status: string; invoice_total: string | number; invoice_paid: string | number; contact_name: string | null; contact_email: string | null;
+  invoice_number: string; invoice_status: string; invoice_total: string | number; invoice_paid: string | number; invoice_credited: string | number; contact_name: string | null; contact_email: string | null;
 }
 interface ItemRow { id: string; seq: number; due_at: string | Date; amount_minor: string | number; currency: string; status: InstalmentStatus; attempts: number; charge_minor: string | number | null; error: string | null; paid_at: string | Date | null; reminded_at: string | Date | null }
 
 const SEL = `SELECT p.id, p.user_id, p.invoice_id, p.contact_id, p.status, p.total_minor, p.currency, p.base_paid_minor, p.instalment_count, p.interval_unit, p.method_id, p.autopay, p.consent_text, p.consent_at, p.next_action_at,
   p.lock_until, p.lock_ref, p.payoff_attempt, p.completed_at, p.cancelled_at, p.cancel_reason, p.created_at,
-  i.number AS invoice_number, i.status AS invoice_status, i.total_minor AS invoice_total, i.paid_minor AS invoice_paid, c.full_name AS contact_name, c.email AS contact_email
+  i.number AS invoice_number, i.status AS invoice_status, i.total_minor AS invoice_total, i.paid_minor AS invoice_paid, ${creditedSql("i")} AS invoice_credited, c.full_name AS contact_name, c.email AS contact_email
   FROM payment_plans p JOIN invoices i ON i.id = p.invoice_id AND i.user_id = p.user_id LEFT JOIN crm_contacts c ON c.id = p.contact_id AND c.user_id = p.user_id`;
 const iso = (v: string | Date | null): string | null => (v ? new Date(v).toISOString() : null);
 
@@ -80,15 +81,19 @@ async function planRow(id: string, dataId?: string): Promise<PlanRow | null> {
 async function itemRows(planId: string): Promise<ItemRow[]> {
   return query<ItemRow>(`SELECT id, seq, due_at, amount_minor, currency, status, attempts, charge_minor, error, paid_at, reminded_at FROM payment_plan_instalments WHERE plan_id = $1 ORDER BY seq ASC LIMIT 60`, [planId]);
 }
+const invoiceLeft = (p: PlanRow): number => outstandingOf({ status: p.invoice_status, total_minor: Number(p.invoice_total), paid_minor: Number(p.invoice_paid), credited_minor: Number(p.invoice_credited) });
+const openItem = (i: Pick<ItemRow, "status">): boolean => i.status === "scheduled" || i.status === "failed" || i.status === "processing";
+
 function toDTO(p: PlanRow, items: ItemRow[]): PlanDTO {
   const total = Number(p.total_minor);
   const paid = Math.min(total, Math.max(0, Number(p.invoice_paid) - Number(p.base_paid_minor)));
+  const due = instalmentsDue(items.map((i) => Number(i.amount_minor)), Number(p.invoice_paid) - Number(p.base_paid_minor), invoiceLeft(p));
   return {
     id: p.id, invoice_id: p.invoice_id, invoice_number: p.invoice_number, invoice_status: p.invoice_status, contact_id: p.contact_id, contact_name: p.contact_name, contact_email: p.contact_email, status: p.status,
-    total_minor: total, paid_minor: paid, remaining_minor: Math.max(0, Math.min(total - paid, Number(p.invoice_total) - Number(p.invoice_paid))), currency: p.currency, instalment_count: Number(p.instalment_count), interval_unit: p.interval_unit,
+    total_minor: total, paid_minor: paid, remaining_minor: Math.max(0, Math.min(total - paid, invoiceLeft(p))), currency: p.currency, instalment_count: Number(p.instalment_count), interval_unit: p.interval_unit,
     autopay: Boolean(p.autopay) && Boolean(p.method_id), consent_text: p.consent_text, consent_at: iso(p.consent_at), next_action_at: iso(p.next_action_at), created_at: new Date(p.created_at).toISOString(), completed_at: iso(p.completed_at),
     cancelled_at: iso(p.cancelled_at), cancel_reason: p.cancel_reason,
-    instalments: items.map((r) => ({ id: r.id, seq: Number(r.seq), due_at: new Date(r.due_at).toISOString(), amount_minor: Number(r.amount_minor), currency: r.currency, status: r.status, attempts: Number(r.attempts), error: r.error, paid_at: iso(r.paid_at) })),
+    instalments: items.map((r, n) => ({ id: r.id, seq: Number(r.seq), due_at: new Date(r.due_at).toISOString(), amount_minor: Number(r.amount_minor), due_minor: openItem(r) ? due[n] : 0, currency: r.currency, status: r.status, attempts: Number(r.attempts), error: r.error, paid_at: iso(r.paid_at) })),
   };
 }
 
@@ -147,7 +152,7 @@ export async function createPlan(dataId: string, input: PlanInput, actor: string
   // A deposit the customer already paid comes off first, so the plan only covers what is left.
   const { applyDepositsToInvoice } = await import("./deposits");
   if ((await applyDepositsToInvoice(dataId, inv.id)) > 0) inv = (await getInvoice(dataId, inv.id)) ?? inv;
-  const outstanding = inv.total_minor - inv.paid_minor;
+  const outstanding = inv.outstanding_minor;
   if (outstanding <= 0) throw new PayFlexError("nothing_due", "Nothing is outstanding on this invoice", 409);
   let amounts: number[];
   try {
@@ -329,7 +334,7 @@ async function chargeDue(p: PlanRow, now: Date, opts: { first?: boolean } = {}):
   const amounts = items.map((i) => Number(i.amount_minor));
   const paid = inv.paid_minor - Number(p.base_paid_minor);
   // A re-run of an interrupted charge repeats exactly the same amount under the same key.
-  const amount = item.status === "processing" && item.charge_minor !== null ? Number(item.charge_minor) : instalmentCharge(amounts, Number(item.seq), paid, inv.total_minor - inv.paid_minor);
+  const amount = item.status === "processing" && item.charge_minor !== null ? Number(item.charge_minor) : instalmentCharge(amounts, Number(item.seq), paid, inv.outstanding_minor);
   if (amount <= 0) {
     await reconcilePlan(p.user_id, p.invoice_id);
     return { outcome: "nothing_due", amount: 0 };
@@ -356,7 +361,7 @@ async function chargeDue(p: PlanRow, now: Date, opts: { first?: boolean } = {}):
     stillOwed: async () => {
       const cur = await getInvoice(p.user_id, p.invoice_id);
       if (!cur || cur.status === "void" || cur.status === "paid") return false;
-      return instalmentCharge(amounts, Number(item.seq), cur.paid_minor - Number(p.base_paid_minor), cur.total_minor - cur.paid_minor) === amount;
+      return instalmentCharge(amounts, Number(item.seq), cur.paid_minor - Number(p.base_paid_minor), cur.outstanding_minor) === amount;
     },
   });
   if (res.outcome === "unknown") {
@@ -416,7 +421,7 @@ export async function reconcilePlan(dataId: string, invoiceId: string): Promise<
   if (!(await tableExists("payment_plans"))) return;
   const p = await queryOne<PlanRow>(`${SEL} WHERE p.user_id = $1 AND p.invoice_id = $2 AND p.status = ANY($3::text[]) LIMIT 1`, [dataId, invoiceId, [...PLAN_OPEN_STATUSES]]);
   if (!p) return;
-  const settled = p.invoice_status === "paid" || Number(p.invoice_paid) >= Number(p.invoice_total);
+  const settled = p.invoice_status === "paid" || invoiceLeft(p) <= 0;
   if (p.invoice_status === "void") {
     await endPlan(p, "cancelled", "Invoice voided");
     return;
@@ -424,14 +429,20 @@ export async function reconcilePlan(dataId: string, invoiceId: string): Promise<
   // Nobody is charging this plan right now: instalments left without an outcome take the one that is known by now.
   if (!p.lock_until || new Date(p.lock_until).getTime() < Date.now()) await releaseSettledItems(p);
   const items = await itemRows(p.id);
-  const covered = settled ? items.length : coveredCount(items.map((i) => Number(i.amount_minor)), Number(p.invoice_paid) - Number(p.base_paid_minor));
+  const amounts = items.map((i) => Number(i.amount_minor));
+  const paid = Number(p.invoice_paid) - Number(p.base_paid_minor);
+  // Settled by money: every instalment is paid. Settled by a credit: only those some money went to, the rest end with the plan.
+  const byMoney = Number(p.invoice_paid) >= Number(p.invoice_total);
+  const covered = !settled ? coveredCount(amounts, paid) : byMoney ? items.length : reachedCount(amounts, paid);
   for (const i of items) {
     if (Number(i.seq) > covered || i.status === "paid" || i.status === "cancelled" || i.status === "processing") continue;
     const flipped = await query<{ id: string }>(`UPDATE payment_plan_instalments SET status = 'paid', paid_at = NOW(), error = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('scheduled', 'failed') RETURNING id`, [i.id]);
-    if (flipped.length > 0) await emitEvent(dataId, { type: "payment_plan.instalment_paid", entity: "payment_plan", entityId: p.id, data: { invoice_id: invoiceId, contact_id: p.contact_id, seq: Number(i.seq), amount_minor: Number(i.amount_minor), currency: p.currency } });
+    if (flipped.length > 0) await emitEvent(dataId, { type: "payment_plan.instalment_paid", entity: "payment_plan", entityId: p.id, data: { invoice_id: invoiceId, contact_id: p.contact_id, seq: Number(i.seq), amount_minor: settled && !byMoney ? Math.min(Number(i.amount_minor), Math.max(0, paid - amounts.slice(0, Number(i.seq) - 1).reduce((a, b) => a + b, 0))) : Number(i.amount_minor), currency: p.currency } });
   }
   if (settled) {
-    await endPlan(p, "completed", null);
+    // A plan no money came in on did not complete: the invoice was credited instead.
+    if (byMoney || paid > 0) await endPlan(p, "completed", byMoney ? null : "Invoice credited");
+    else await endPlan(p, "cancelled", "Invoice credited");
     return;
   }
   // A late payment catches the plan up again.
@@ -487,7 +498,7 @@ export async function payOffPlan(dataId: string, id: string, now: Date = new Dat
     await settleProcessing(p, now);
     const inv = await getInvoice(dataId, p.invoice_id);
     if (!inv) throw new PayFlexError("not_found", "Invoice not found", 404);
-    const amount = inv.total_minor - inv.paid_minor;
+    const amount = inv.outstanding_minor;
     if (amount <= 0) {
       await reconcilePlan(dataId, p.invoice_id);
       return (await getPlan(dataId, id)) as PlanDTO;
@@ -501,11 +512,17 @@ export async function payOffPlan(dataId: string, id: string, now: Date = new Dat
     const res = await chargeSavedOnce({
       dataId, key: `${p.id}:payoff:${p.payoff_attempt}:${charge}`, source: { kind: "payoff", id: p.id }, invoiceId: p.invoice_id, accountId: method.accountId, providerId: method.provider, paymentRef: method.paymentRef,
       amountMinor: charge, currency: p.currency, description: `Remaining balance of invoice ${p.invoice_number}`,
+      stillOwed: async () => ((await getInvoice(dataId, p.invoice_id))?.outstanding_minor ?? 0) >= charge,
     });
     // Outcome unknown: the next try asks for the same payment again instead of charging.
     if (res.outcome === "busy") throw new PayFlexError("busy", "An earlier payment is still being checked; try again later", 409);
     if (res.outcome === "unknown") throw new PayFlexError("outcome_unknown", "The payment could not be confirmed yet. Try again in a few minutes.", 502);
     if (res.outcome === "unavailable") throw new PayFlexError("provider_unavailable", "Payment is not available right now", 501);
+    // Never charged, and less is owed now: the next try asks for what is left.
+    if (res.outcome === "superseded") {
+      await reconcilePlan(dataId, p.invoice_id);
+      throw new PayFlexError("amount_changed", "The balance changed. Check the plan and try again.", 409);
+    }
     if (res.outcome !== "succeeded") {
       await query(`UPDATE payment_plans SET payoff_attempt = payoff_attempt + 1 WHERE id = $1`, [p.id]);
       throw new PayFlexError(res.outcome === "failed" && res.error === "authentication_required" ? "authentication_required" : "card_declined", "The card was declined", 402);
@@ -540,7 +557,7 @@ export async function nextPayUrl(dataId: string, id: string): Promise<string | n
   const inv = await getInvoice(dataId, plan.invoice_id);
   if (!item || !inv) return null;
   const p = await planRow(id, dataId);
-  const amount = instalmentCharge(plan.instalments.map((i) => i.amount_minor), item.seq, inv.paid_minor - Number(p?.base_paid_minor ?? 0), inv.total_minor - inv.paid_minor);
+  const amount = instalmentCharge(plan.instalments.map((i) => i.amount_minor), item.seq, inv.paid_minor - Number(p?.base_paid_minor ?? 0), inv.outstanding_minor);
   if (amount <= 0) return null;
   try {
     return (await createPayLink(dataId, plan.invoice_id, { amountMinor: amount })).url;
@@ -595,7 +612,7 @@ async function stepPlan(p: PlanRow, now: Date, out: PlanSweepResult): Promise<vo
   }
   const dueAt = new Date(item.due_at);
   if (dueAt.getTime() > now.getTime()) {
-    if (!item.reminded_at && dueAt.getTime() - PLAN_REMINDER_DAYS * DAY_MS <= now.getTime()) await remind(p, item, now, out);
+    if (!item.reminded_at && dueAt.getTime() - PLAN_REMINDER_DAYS * DAY_MS <= now.getTime()) await remind(p, item, itemDue(p, items, item), now, out);
     await schedule(p.id, now);
     return;
   }
@@ -624,14 +641,19 @@ async function stepPlan(p: PlanRow, now: Date, out: PlanSweepResult): Promise<vo
   const bumped = await query<{ id: string }>(`UPDATE payment_plan_instalments SET status = 'failed', attempts = $2, error = 'awaiting_payment', updated_at = NOW() WHERE id = $1 AND attempts = $3 AND status IN ('scheduled', 'failed') RETURNING id`, [item.id, attempts, item.attempts]);
   if (bumped.length === 0) return;
   out.failed++;
-  await onFailure(p, { id: item.id, seq: item.seq, due_at: item.due_at, attempts }, Number(item.amount_minor), "awaiting_payment", now);
+  await onFailure(p, { id: item.id, seq: item.seq, due_at: item.due_at, attempts }, itemDue(p, items, item), "awaiting_payment", now);
 }
 
-async function remind(p: PlanRow, item: ItemRow, now: Date, out: PlanSweepResult): Promise<void> {
+/** What an instalment asks for now. */
+function itemDue(p: PlanRow, items: ItemRow[], item: ItemRow): number {
+  return instalmentsDue(items.map((i) => Number(i.amount_minor)), Number(p.invoice_paid) - Number(p.base_paid_minor), invoiceLeft(p))[items.indexOf(item)] ?? 0;
+}
+
+async function remind(p: PlanRow, item: ItemRow, amount: number, now: Date, out: PlanSweepResult): Promise<void> {
   const claimed = await query<{ id: string }>(`UPDATE payment_plan_instalments SET reminded_at = $2 WHERE id = $1 AND reminded_at IS NULL RETURNING id`, [item.id, now.toISOString()]);
   if (claimed.length === 0) return;
   const link = await planLink(p.user_id, { id: p.id, contact_email: p.contact_email });
-  await sendPlanReminder(p.user_id, { id: p.id, contact_id: p.contact_id, invoice_number: p.invoice_number, currency: p.currency, total_minor: Number(p.total_minor), instalment_count: Number(p.instalment_count) }, Number(item.amount_minor), item.due_at, link.url).catch(() => false);
+  await sendPlanReminder(p.user_id, { id: p.id, contact_id: p.contact_id, invoice_number: p.invoice_number, currency: p.currency, total_minor: Number(p.total_minor), instalment_count: Number(p.instalment_count) }, amount, item.due_at, link.url).catch(() => false);
   out.reminded++;
 }
 

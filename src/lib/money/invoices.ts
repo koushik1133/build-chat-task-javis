@@ -1,11 +1,12 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry, isUndefinedColumn } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry, isUndefinedColumn } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { hashToken, issueShareToken } from "@/lib/share-tokens";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { emitEvent } from "@/lib/events/bus";
 import { PaymentsNotSetUpError } from "@/lib/payments/errors";
 import type { PaymentEvent } from "@/lib/payments/types";
+import { creditedSql, outstandingOf, refundDueOf } from "./credits";
 import { parseItems, type LineItem } from "./items";
 import { emailDate, emailMoney, recipientI18n } from "./email-locale";
 import { emailText, renderEmail } from "@/lib/i18n/email";
@@ -36,6 +37,8 @@ export interface InvoiceRow {
   tax_minor: string | number;
   total_minor: string | number;
   paid_minor: string | number;
+  /** Issued credit notes (joined in, not a column). */
+  credited_minor?: string | number | null;
   due_at: string | null;
   items: string | null;
   notes: string | null;
@@ -63,6 +66,12 @@ export interface InvoiceDTO {
   tax_minor: number;
   total_minor: number;
   paid_minor: number;
+  /** Issued credit notes on this invoice. Never money received. */
+  credited_minor: number;
+  /** What is still to pay: total, less paid, less credited. */
+  outstanding_minor: number;
+  /** Paid beyond the credited total: owed back to the customer. */
+  refund_due_minor: number;
   due_at: string | null;
   terms_days: number | null;
   reminder_count: number;
@@ -96,10 +105,11 @@ export interface PaymentRow {
 type JoinedRow = InvoiceRow & { contact_name: string | null; contact_email: string | null };
 
 const SELECT_JOINED = `
-  SELECT i.*, c.full_name AS contact_name, c.email AS contact_email
+  SELECT i.*, ${creditedSql("i")} AS credited_minor, c.full_name AS contact_name, c.email AS contact_email
     FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id`;
 
 function toDTO(r: JoinedRow): InvoiceDTO {
+  const money = { status: r.status, total_minor: Number(r.total_minor), paid_minor: Number(r.paid_minor), credited_minor: Number(r.credited_minor ?? 0) };
   return {
     id: r.id,
     contact_id: r.contact_id,
@@ -111,8 +121,11 @@ function toDTO(r: JoinedRow): InvoiceDTO {
     currency: r.currency,
     subtotal_minor: Number(r.subtotal_minor),
     tax_minor: Number(r.tax_minor),
-    total_minor: Number(r.total_minor),
-    paid_minor: Number(r.paid_minor),
+    total_minor: money.total_minor,
+    paid_minor: money.paid_minor,
+    credited_minor: money.credited_minor,
+    outstanding_minor: outstandingOf(money),
+    refund_due_minor: refundDueOf(money),
     due_at: r.due_at,
     terms_days: r.terms_days === null || r.terms_days === undefined ? null : Number(r.terms_days),
     reminder_count: Number(r.reminder_count ?? 0),
@@ -239,6 +252,7 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
   if (!inv) throw new Error("Invoice not found");
   if (inv.status === "void" || inv.status === "paid") throw new Error(`Invoice is ${inv.status} and cannot be edited`);
   if (input.items && inv.paid_minor > 0) throw new Error("Line items cannot change after a payment was recorded");
+  if (inv.credited_minor > 0 && (input.items || (input.currency !== undefined && input.currency.toUpperCase() !== inv.currency.toUpperCase()))) throw new Error("Line items and currency cannot change after a credit note was issued");
 
   const sets: string[] = ["updated_at = NOW()"];
   const params: unknown[] = [id, dataId];
@@ -273,38 +287,45 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
   return out;
 }
 
-/** Derive status from paid vs total and due date. Never touches draft/void. */
-export function deriveStatus(inv: { status: InvoiceStatus; total_minor: number; paid_minor: number; due_at: string | null }): InvoiceStatus {
+/** Derive status from paid and credited vs total and due date. Never touches draft/void. `paid` means nothing is left to pay. */
+export function deriveStatus(inv: { status: InvoiceStatus; total_minor: number; paid_minor: number; credited_minor?: number; due_at: string | null }): InvoiceStatus {
   if (inv.status === "draft" || inv.status === "void") return inv.status;
-  if (inv.total_minor > 0 && inv.paid_minor >= inv.total_minor) return "paid";
+  if (inv.total_minor > 0 && inv.paid_minor + (inv.credited_minor ?? 0) >= inv.total_minor) return "paid";
   if (inv.paid_minor > 0) return "partially_paid";
   if (inv.due_at && new Date(inv.due_at).getTime() < Date.now()) return "overdue";
   return "sent";
 }
 
+type StatusRow = { user_id: string; status: InvoiceStatus; total_minor: string; due_at: string | null; items: string | null; quote_id: string | null; paid_minor: string; paid_at: string | Date | null };
+
 export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus | null> {
-  const out = await withRetry(async () => {
-    const row = await queryOne<{ user_id: string; status: InvoiceStatus; total_minor: string; due_at: string | null; items: string | null; quote_id: string | null; paid_minor: string }>(
-      `SELECT user_id, status, total_minor, due_at, items, quote_id, paid_minor FROM invoices WHERE id = $1`,
-      [id]
-    );
-    if (!row) return null;
-    const sum = await queryOne<{ paid: string | null }>(
-      `SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) AS paid FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded'`,
-      [id]
-    );
-    const paid = Number(sum?.paid ?? 0);
-    const next = deriveStatus({ status: row.status, total_minor: Number(row.total_minor), paid_minor: paid, due_at: row.due_at });
-    await query(
-      `UPDATE invoices SET paid_minor = $2, status = $3, paid_at = CASE WHEN $3 = 'paid' THEN COALESCE(paid_at, NOW()) ELSE paid_at END, updated_at = NOW()
-        WHERE id = $1`,
-      [id, paid, next]
-    );
-    return { next, row, paid };
-  });
+  let out: { next: InvoiceStatus; row: StatusRow; paid: number } | null = null as { next: InvoiceStatus; row: StatusRow; paid: number } | null;
+  await withRetry(() =>
+    transaction(async (c) => {
+      out = null;
+      // The row first: a payment and a credit note that land together are both counted by whoever comes second.
+      const row = (await c.query<StatusRow>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 RETURNING user_id, status, total_minor, due_at, items, quote_id, paid_minor, paid_at`, [id])).rows[0];
+      if (!row) return;
+      const sums = (
+        await c.query<{ paid: string | null; credited: string | null }>(
+          `SELECT (SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS paid, ${creditedSql("i")} AS credited FROM invoices i WHERE i.id = $1`,
+          [id]
+        )
+      ).rows[0];
+      const paid = Number(sums?.paid ?? 0);
+      const next = deriveStatus({ status: row.status, total_minor: Number(row.total_minor), paid_minor: paid, credited_minor: Number(sums?.credited ?? 0), due_at: row.due_at });
+      // `paid_at` is when money settled it: an invoice that was only credited has none.
+      await c.query(
+        `UPDATE invoices SET paid_minor = $2, status = $3, paid_at = CASE WHEN $4::boolean THEN COALESCE(paid_at, NOW()) ELSE paid_at END, updated_at = NOW() WHERE id = $1`,
+        [id, paid, next, next === "paid" && paid > 0]
+      );
+      out = { next, row, paid };
+    })
+  );
   if (!out) return null;
-  const { next, row } = out;
-  if (out.paid !== Number(row.paid_minor ?? 0) || (next === "paid" && row.status !== "paid")) {
+  const { next, row, paid } = out;
+  const before = Number(row.paid_minor ?? 0);
+  if (paid !== before || (next === "paid" && row.status !== "paid")) {
     try {
       // Payment plans: tick off the instalments this payment covers (idempotent).
       const { reconcilePlan } = await import("@/lib/payment-plans/plans");
@@ -313,7 +334,10 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
       console.error(`[invoices] payment plan hook failed for ${id}:`, err);
     }
   }
-  if (next === "paid" && row.status !== "paid") {
+  // What was sold goes out when the money is in. An invoice settled by credit alone brought none, and a credit that
+  // settles one that was paid before (money back, then a credit note) must not hand the goods over again.
+  const sold = paid > 0 && (paid >= Number(row.total_minor) || paid > before || !row.paid_at);
+  if (next === "paid" && row.status !== "paid" && sold) {
     void emitEvent(row.user_id, { type: "invoice.paid", entity: "invoice", entityId: id, data: { total_minor: Number(row.total_minor), quote_id: row.quote_id } });
     // Stock lifecycle: goods leave the shelf once the invoice is paid. Idempotent
     // per invoice inside consumeForInvoice; a failure (insufficient stock, missing
@@ -415,8 +439,8 @@ export async function sendInvoice(
     message: opts.message?.trim() ? opts.message.trim() + "\n\n" : "",
     from,
     number: inv.number,
-    // What is left to pay: a deposit paid before the invoice went out is already off.
-    amount: emailMoney(i18n, Math.max(0, inv.total_minor - (out?.paid_minor ?? inv.paid_minor)), inv.currency),
+    // What is left to pay: deposits paid before it went out and credits are already off.
+    amount: emailMoney(i18n, (out ?? inv).outstanding_minor, inv.currency),
     url: link.url,
     dueLine: dueAt ? emailText("email.invoiceSent.dueLine", i18n.locale, { date: emailDate(i18n, dueAt) }) : "",
   });
@@ -435,7 +459,17 @@ export async function voidInvoice(dataId: string, id: string): Promise<InvoiceDT
   const inv = await getInvoice(dataId, id);
   if (!inv) throw new Error("Invoice not found");
   if (inv.status === "paid") throw new Error("A paid invoice cannot be voided");
-  await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [id, dataId]);
+  await withRetry(() =>
+    transaction(async (c) => {
+      // Row first, so a credit note issued at the same moment is seen. Voiding takes the whole sale out of the books;
+      // with a credit note on it part of the sale would be taken out twice.
+      const row = (await c.query<{ status: string }>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 AND user_id = $2 RETURNING status`, [id, dataId])).rows[0];
+      if (row?.status === "paid") throw new Error("A paid invoice cannot be voided");
+      const credited = (await c.query<{ s: string }>(`SELECT ${creditedSql("i")} AS s FROM invoices i WHERE i.id = $1`, [id])).rows[0];
+      if (row?.status !== "void" && Number(credited?.s ?? 0) > 0) throw new Error("This invoice has a credit note. Credit the rest instead of voiding it");
+      await c.query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [id, dataId]);
+    })
+  );
   try {
     // Deposits applied here go back to the customer's account; a payment plan on it ends.
     const { returnDepositsFromInvoice } = await import("@/lib/payment-plans/deposits");
@@ -702,7 +736,7 @@ export async function createPayLink(dataId: string, id: string, opts: { /** Coll
 async function payableAmount(dataId: string, inv: InvoiceDTO, part?: number): Promise<number> {
   if (inv.status === "void") throw new Error("Invoice is void");
   if (inv.status === "paid") throw new Error("Invoice is already paid");
-  const balance = inv.total_minor - inv.paid_minor;
+  const balance = inv.outstanding_minor;
   if (balance <= 0) throw new Error("Nothing outstanding on this invoice");
   if (part !== undefined && (!Number.isInteger(part) || part <= 0)) throw new Error("The amount must be more than zero");
   const { unsettledCharge } = await import("@/lib/payments/charges");
@@ -729,7 +763,7 @@ export async function payLinkAmount(invoiceId: string, token: string, outstandin
 export async function startLinkCheckout(dataId: string, invoiceId: string, token: string): Promise<{ url: string }> {
   const inv = await getInvoice(dataId, invoiceId);
   if (!inv) throw new Error("Invoice not found");
-  const balance = inv.total_minor - inv.paid_minor;
+  const balance = inv.outstanding_minor;
   const amount = await payableAmount(dataId, inv, balance > 0 ? await payLinkAmount(inv.id, token, balance) : undefined);
   const { providerFor } = await import("@/lib/payments/resolve");
   const { provider, accountId } = await providerFor(dataId);

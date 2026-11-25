@@ -15,7 +15,7 @@ export interface CreditNote {
   id: string; number: string; status: string; currency: string; total_minor: number; reason: string | null;
   invoice_id: string | null; invoice_number: string | null; contact_name: string | null; issued_at: string | null; created_at: string;
 }
-export interface InvoiceLite { id: string; number: string; currency: string; items: LineItem[]; total_minor: number; paid_minor: number; contact_name: string | null }
+export interface InvoiceLite { id: string; number: string; currency: string; items: LineItem[]; total_minor: number; paid_minor: number; credited_minor: number; outstanding_minor: number; contact_name: string | null }
 interface Payment { id: string; provider: string; amount_minor: number; currency: string; status: string; created_at: string; refunded_minor: number }
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
@@ -83,6 +83,8 @@ export function CreditNoteDialog({ invoice, onClose, onCreated }: { invoice: Inv
   const opts = useMemo(() => ({ inclusive, rounding }), [inclusive, rounding]);
   const totals = useDocTotals(full ? invoice.items : items, rates, opts);
   const [touched, setTouched] = useState(false);
+  const creditable = Math.max(0, invoice.total_minor - invoice.credited_minor);
+  const giveBack = Math.max(0, Math.min(totals.total_minor, totals.total_minor - invoice.outstanding_minor));
   // Inline validation for a partial credit: at least one described line, a positive total, never more than was invoiced.
   const itemsError = full
     ? null
@@ -90,8 +92,8 @@ export function CreditNoteDialog({ invoice, onClose, onCreated }: { invoice: Inv
       ? "Add at least one line item."
       : totals.total_minor <= 0
         ? "The credit must be more than " + fmtMoney(0, invoice.currency) + "."
-        : totals.total_minor > invoice.total_minor
-          ? `The credit cannot exceed the invoiced ${fmtMoney(invoice.total_minor, invoice.currency)}.`
+        : totals.total_minor > creditable
+          ? `The credit cannot exceed ${fmtMoney(creditable, invoice.currency)}, what is left to credit on this invoice.`
           : null;
 
   async function submit(e: React.FormEvent) {
@@ -117,8 +119,9 @@ export function CreditNoteDialog({ invoice, onClose, onCreated }: { invoice: Inv
       <form onSubmit={submit} className="space-y-4">
         {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
         <p className="text-sm text-muted-foreground">
-          {invoice.contact_name ?? "No contact"} · invoiced {fmtMoney(invoice.total_minor, invoice.currency)}{invoice.paid_minor > 0 ? ` · paid ${fmtMoney(invoice.paid_minor, invoice.currency)}` : ""}
+          {invoice.contact_name ?? "No contact"} · invoiced {fmtMoney(invoice.total_minor, invoice.currency)}{invoice.paid_minor > 0 ? ` · paid ${fmtMoney(invoice.paid_minor, invoice.currency)}` : ""}{invoice.credited_minor > 0 ? ` · credited ${fmtMoney(invoice.credited_minor, invoice.currency)}` : ""} · owed {fmtMoney(invoice.outstanding_minor, invoice.currency)}
         </p>
+        {giveBack > 0 && <Banner tone="info">{fmtMoney(giveBack, invoice.currency)} of this credit is money the customer already paid. Use Refund on the invoice to give it back.</Banner>}
         <Checkbox label="Credit the full invoice" checked={full} onChange={(e) => setFull(e.target.checked)} />
         {!full && (
           <div>

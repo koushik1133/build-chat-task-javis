@@ -98,6 +98,28 @@ export function instalmentCharge(amounts: readonly number[], seq: number, paidSo
   return Math.max(0, Math.min(amounts[seq - 1] ?? 0, owed, outstandingMinor));
 }
 
+/** What each instalment still asks for, in order. A credit on the invoice comes off the last ones. */
+export function instalmentsDue(amounts: readonly number[], paidSoFarMinor: number, outstandingMinor: number): number[] {
+  let left = Math.max(0, outstandingMinor);
+  return amounts.map((_, i) => {
+    const due = instalmentCharge(amounts, i + 1, paidSoFarMinor, left);
+    left -= due;
+    return due;
+  });
+}
+
+/** How many leading instalments got any of a paid amount. Once nothing is left to pay these are the ones that were paid. */
+export function reachedCount(amounts: readonly number[], paidMinor: number): number {
+  let sum = 0;
+  let n = 0;
+  for (const a of amounts) {
+    if (paidMinor <= sum) break;
+    sum += a;
+    n++;
+  }
+  return n;
+}
+
 /** How many leading instalments a paid amount fully covers. */
 export function coveredCount(amounts: readonly number[], paidMinor: number): number {
   let sum = 0;

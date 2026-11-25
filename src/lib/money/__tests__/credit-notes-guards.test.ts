@@ -6,7 +6,18 @@ const db = vi.hoisted(() => ({
   queryOne: vi.fn<(sql: string, values?: unknown[]) => Promise<unknown>>(async () => null),
   withRetry: vi.fn(async <T,>(fn: () => Promise<T>) => fn()),
 }));
-vi.mock("@/lib/dsql", () => db);
+vi.mock("@/lib/dsql", () => ({
+  ...db,
+  // Inside a transaction the same stubs answer: one row for reads and the invoice row lock, rows for writes.
+  transaction: async (fn: (c: { query: (sql: string, p?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<void>) =>
+    fn({
+      query: async (sql: string, p?: unknown[]) => {
+        if (!sql.startsWith("SELECT") && !sql.startsWith("UPDATE invoices SET updated_at = updated_at")) return { rows: (await db.query(sql, p)) ?? [] };
+        const row = await db.queryOne(sql, p);
+        return { rows: row ? [row] : [] };
+      },
+    }),
+}));
 vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/docs/numbering", () => ({ nextDocNumber: vi.fn(async () => "CN-1") }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
@@ -51,11 +62,11 @@ describe("credit note guards", () => {
 
   it("re-checks the invoice cap when issuing a draft (several drafts cannot each pass create-time)", async () => {
     db.queryOne.mockResolvedValueOnce(cnRow()); // getCreditNote
-    invoices.getInvoice.mockResolvedValue(inv);
+    db.queryOne.mockResolvedValueOnce(inv); // the invoice row, locked
     db.queryOne.mockResolvedValueOnce({ total: "800" }); // creditedAgainstInvoice (excluding cn1)
     await expect(issueCreditNote("org1", "cn1")).rejects.toThrow(/exceeds the invoice total/);
     expect(db.query.mock.calls.filter(([sql]) => /UPDATE credit_notes SET status/.test(sql))).toHaveLength(0);
-    const sumCall = db.queryOne.mock.calls[1];
+    const sumCall = db.queryOne.mock.calls[2];
     expect(sumCall[0]).toMatch(/user_id = \$2/);
     expect(sumCall[1]).toEqual(["inv1", "org1", "cn1"]);
   });
@@ -63,6 +74,7 @@ describe("credit note guards", () => {
   it("issues when the remaining headroom covers the note", async () => {
     db.queryOne.mockResolvedValueOnce(cnRow());
     invoices.getInvoice.mockResolvedValue(inv);
+    db.queryOne.mockResolvedValueOnce(inv);
     db.queryOne.mockResolvedValueOnce({ total: "700" });
     db.query.mockResolvedValueOnce([{ id: "cn1" }]); // flip
     db.queryOne.mockResolvedValueOnce(cnRow({ status: "applied" }));

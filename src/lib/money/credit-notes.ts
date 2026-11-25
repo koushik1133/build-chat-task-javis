@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
@@ -9,6 +9,7 @@ import { CurrencySchema, LineItemsSchema, parseItems, type LineItem } from "./it
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
 import { resolveDocumentTotals } from "./tax-rates";
 import { getBillingSettings } from "./settings";
+import { fmtMoney } from "./format";
 import { getInvoice, listPayments, recomputeInvoiceStatus, type PaymentRow } from "./invoices";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 
@@ -17,8 +18,9 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
  * refunds of recorded payments through the active payment provider.
  *
  * A credit note is drafted, then issued. Issuing against an invoice marks it
- * `applied` (it reduces the customer's balance on statements); a later refund
- * that references the note marks it `refunded`.
+ * `applied`: from then on it lowers what is owed on that invoice (see ./credits)
+ * and on the customer's account. A later refund that references the note marks
+ * it `refunded`.
  */
 
 export type CreditNoteStatus = "draft" | "issued" | "applied" | "refunded";
@@ -160,6 +162,7 @@ export async function createCreditNote(dataId: string, input: CreditNoteInput): 
     inv = await getInvoice(dataId, input.invoice_id);
     if (!inv) throw new Error("Invoice not found");
     if (inv.status === "draft") throw new Error("Issue the invoice before crediting it");
+    if (inv.status === "void") throw new Error("Invoice is void");
     if (!items) items = inv.items;
     contactId = contactId ?? inv.contact_id;
     // The cap below compares minor units, which only means something in the invoice's currency.
@@ -191,19 +194,28 @@ export async function issueCreditNote(dataId: string, id: string): Promise<Credi
   const cn = await getCreditNote(dataId, id);
   if (!cn) throw new Error("Credit note not found");
   if (cn.status !== "draft") throw new Error(`Credit note is already ${cn.status}`);
-  if (cn.invoice_id) {
-    // Re-check the cap at issue time: several drafts can each pass the create-time check.
-    const inv = await getInvoice(dataId, cn.invoice_id);
-    if (!inv) throw new Error("Invoice not found");
-    const prior = await creditedAgainstInvoice(dataId, inv.id, cn.id);
-    if (prior + cn.total_minor > inv.total_minor) throw new Error("Credit exceeds the invoice total");
-  }
   const next: CreditNoteStatus = cn.invoice_id ? "applied" : "issued";
-  const flipped = await query<{ id: string }>(
-    `UPDATE credit_notes SET status = $3, issued_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'draft' RETURNING id`,
-    [id, dataId, next]
+  const invoiceId = cn.invoice_id;
+  let flipped = false;
+  await withRetry(() =>
+    transaction(async (c) => {
+      flipped = false;
+      if (invoiceId) {
+        // The invoice row first: notes issued at the same time, a void and a payment each see the ones before them.
+        // The cap is checked again here, because several drafts can each pass the check made when they were written.
+        const inv = (await c.query<{ status: string; total_minor: string; currency: string }>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 AND user_id = $2 RETURNING status, total_minor, currency`, [invoiceId, dataId])).rows[0];
+        if (!inv) throw new Error("Invoice not found");
+        if (inv.status === "void") throw new Error("Invoice is void");
+        if (inv.currency.toUpperCase() !== cn.currency.toUpperCase()) throw new Error(`Credit note currency ${cn.currency} does not match invoice currency ${inv.currency}`);
+        const prior = (await c.query<{ total: string | null }>(`SELECT SUM(total_minor) AS total FROM credit_notes WHERE invoice_id = $1 AND user_id = $2 AND status <> 'draft' AND id <> $3`, [invoiceId, dataId, id])).rows[0];
+        if (Number(prior?.total ?? 0) + cn.total_minor > Number(inv.total_minor)) throw new Error("Credit exceeds the invoice total");
+      }
+      const r = await c.query(`UPDATE credit_notes SET status = $3, issued_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'draft' RETURNING id`, [id, dataId, next]);
+      flipped = r.rows.length > 0;
+    })
   );
-  if (flipped.length === 0) throw new Error("Credit note was already issued");
+  if (!flipped) throw new Error("Credit note was already issued");
+  if (invoiceId) await afterCredit(dataId, invoiceId, cn);
   const out = await getCreditNote(dataId, id);
   await emitEvent(dataId, {
     type: "credit_note.issued",
@@ -212,6 +224,30 @@ export async function issueCreditNote(dataId: string, id: string): Promise<Credi
     data: { number: cn.number, invoice_id: cn.invoice_id, contact_id: cn.contact_id, total_minor: cn.total_minor, currency: cn.currency, status: next, reason: cn.reason },
   });
   return out ?? { ...cn, status: next, issued_at: new Date().toISOString() };
+}
+
+/**
+ * The invoice owes less now: settle it when nothing is left, let its payment plan know, and hold money that came in
+ * while the note was being written. The note itself stands whatever happens here: the overdue run settles the
+ * invoice later, and every amount asked for is worked out from the note.
+ */
+async function afterCredit(dataId: string, invoiceId: string, cn: CreditNoteDTO): Promise<void> {
+  try {
+    await recomputeInvoiceStatus(invoiceId);
+    const { reconcilePlan } = await import("@/lib/payment-plans/plans");
+    await reconcilePlan(dataId, invoiceId);
+    const { checkOverpayment, openHoldTotal } = await import("@/lib/payments/holds");
+    await checkOverpayment(dataId, invoiceId);
+    const inv = await getInvoice(dataId, invoiceId);
+    // Credit on money already received: it is owed back. Nothing is sent back by itself.
+    const due = inv ? Math.min(cn.total_minor, inv.refund_due_minor - (await openHoldTotal(dataId, invoiceId))) : 0;
+    if (inv && due > 0) {
+      const { notifyTeam } = await import("@/lib/payments/notify");
+      await notifyTeam(dataId, `Credit note ${cn.number}: money to give back`, `Invoice ${inv.number} was already paid. ${fmtMoney(due, inv.currency)} is owed back to the customer: refund it on the invoice.`, { invoice_id: inv.id, credit_note_id: cn.id, href: `/billing?invoice=${encodeURIComponent(inv.id)}` });
+    }
+  } catch (err) {
+    console.error(`[credit-notes] follow up of ${cn.id} on invoice ${invoiceId} failed:`, err);
+  }
 }
 
 export async function deleteDraftCreditNote(dataId: string, id: string): Promise<boolean> {
@@ -238,6 +274,26 @@ export interface RefundOutcome {
   payment: PaymentRow;
   refund_ref: string;
   invoice_status: string | null;
+}
+
+/**
+ * The note's money went back through a payment of this invoice. A note that named no invoice belongs to this one from
+ * now on: the refund lowered what was paid here, and without the note the customer would be asked for it again.
+ */
+async function markRefunded(dataId: string, cn: CreditNoteDTO, invoiceId: string, currency: string): Promise<void> {
+  const place = !cn.invoice_id && cn.currency.toUpperCase() === currency.toUpperCase();
+  await withRetry(() =>
+    transaction(async (c) => {
+      let target: string | null = null;
+      if (place) {
+        const inv = (await c.query<{ status: string; total_minor: string; contact_id: string | null }>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 AND user_id = $2 RETURNING status, total_minor, contact_id`, [invoiceId, dataId])).rows[0];
+        const prior = (await c.query<{ total: string | null }>(`SELECT SUM(total_minor) AS total FROM credit_notes WHERE invoice_id = $1 AND user_id = $2 AND status <> 'draft'`, [invoiceId, dataId])).rows[0];
+        const same = !cn.contact_id || cn.contact_id === inv?.contact_id;
+        if (inv && inv.status !== "void" && same && Number(prior?.total ?? 0) + cn.total_minor <= Number(inv.total_minor)) target = invoiceId;
+      }
+      await c.query(`UPDATE credit_notes SET status = 'refunded', invoice_id = COALESCE(invoice_id, $3), updated_at = NOW() WHERE id = $1 AND user_id = $2`, [cn.id, dataId, target]);
+    })
+  );
 }
 
 /**
@@ -305,7 +361,7 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
     throw err;
   }
   await query(`UPDATE invoice_payments SET refund_ref = $2 WHERE id = $1`, [p.id, result.refundRef]);
-  if (cn) await query(`UPDATE credit_notes SET status = 'refunded', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [cn.id, dataId]);
+  if (cn) await markRefunded(dataId, cn, inv.id, p.currency);
   const status = await recomputeInvoiceStatus(invoiceId);
   await emitEvent(dataId, {
     type: "payment.refunded",

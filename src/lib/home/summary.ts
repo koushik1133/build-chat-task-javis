@@ -21,6 +21,7 @@ import {
   type NeedsYouItem,
   type TimelineItem,
 } from "./kpis";
+import { outstandingSql } from "@/lib/money/credits";
 
 /**
  * One-round-trip aggregation for /home. Every section is guarded: a missing
@@ -241,13 +242,13 @@ async function buildNeedsYou(scope: SummaryScope, nowIso: string, currency: stri
   }
   if (scope.can("billing")) {
     jobs.push(safe("overdue invoices", async () => {
-      const rows = await query<{ id: string; number: string; total_minor: string | number; paid_minor: string | number; due_at: string; currency: string }>(
-        `SELECT id, number, total_minor, paid_minor, due_at, currency FROM invoices WHERE user_id = $1 AND status IN ('sent', 'partially_paid', 'overdue') AND due_at IS NOT NULL AND due_at < $2
+      const rows = await query<{ id: string; number: string; outstanding: string | number; due_at: string; currency: string }>(
+        `SELECT id, number, ${outstandingSql()} AS outstanding, due_at, currency FROM invoices WHERE user_id = $1 AND status IN ('sent', 'partially_paid', 'overdue') AND due_at IS NOT NULL AND due_at < $2 AND ${outstandingSql()} > 0
           ORDER BY due_at ASC LIMIT 5`,
         [dataId, nowIso]
       );
       for (const r of rows) {
-        const owed = Number(r.total_minor) - Number(r.paid_minor);
+        const owed = Number(r.outstanding);
         const days = Math.max(1, Math.floor((Date.parse(nowIso) - Date.parse(iso(r.due_at))) / 86_400_000));
         items.push({ kind: "invoice", id: r.id, title: `Invoice ${r.number} overdue`, detail: `${formatMinor(owed, r.currency || currency)} · ${days} day${days === 1 ? "" : "s"} late`, href: `/billing?invoice=${encodeURIComponent(r.id)}`, rank: 2 });
       }

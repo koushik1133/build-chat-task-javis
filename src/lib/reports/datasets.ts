@@ -1,5 +1,6 @@
 import type { Area } from "@/lib/auth/roles";
 import type { FieldDef } from "@/lib/records/types";
+import { creditedSql, outstandingSql } from "@/lib/money/credits";
 
 /**
  * Report datasets: the only tables, columns and expressions the report
@@ -72,7 +73,7 @@ export const STATIC_DATASETS: Record<string, Dataset> = {
   },
   invoices: {
     key: "invoices", label: "Invoices", description: "Invoices issued, paid and outstanding.", from: "invoices", table: "invoices", scopeColumn: "user_id", area: "billing", defaultDate: "created_at", currencyColumn: "currency",
-    fields: [dim("id", "Invoice"), dim("number", "Number"), dim("status", "Status"), dim("contact_id", "Contact"), dim("currency", "Currency"), money("subtotal_minor", "Subtotal"), money("tax_minor", "Tax"), money("total_minor", "Total"), money("paid_minor", "Paid"), money("outstanding_minor", "Outstanding", "(total_minor - COALESCE(paid_minor, 0))"), date("created_at", "Created"), date("sent_at", "Sent"), date("due_at", "Due"), date("paid_at", "Paid at")],
+    fields: [dim("id", "Invoice"), dim("number", "Number"), dim("status", "Status"), dim("contact_id", "Contact"), dim("currency", "Currency"), money("subtotal_minor", "Subtotal"), money("tax_minor", "Tax"), money("total_minor", "Total"), money("paid_minor", "Paid"), money("credited_minor", "Credited", creditedSql()), money("outstanding_minor", "Outstanding", outstandingSql()), date("created_at", "Created"), date("sent_at", "Sent"), date("due_at", "Due"), date("paid_at", "Paid at")],
   },
   orders: {
     key: "orders", label: "Orders", description: "Storefront orders by status, customer and value.", from: "orders", table: "orders", scopeColumn: "user_id", area: "billing", defaultDate: "created_at", currencyColumn: "currency",
@@ -337,7 +338,7 @@ export const STATIC_DATASETS: Record<string, Dataset> = {
   },
   prop_charges: {
     key: "prop_charges", label: "Rent and tenant charges", description: "Rent, late fees and other charges with what is paid and still owed, for revenue per unit and arrears.", from: "prop_charges ch JOIN prop_units u ON u.id = ch.unit_id AND u.user_id = ch.user_id JOIN prop_properties p ON p.id = ch.property_id AND p.user_id = ch.user_id LEFT JOIN invoices i ON i.id = ch.invoice_id AND i.user_id = ch.user_id", table: "prop_charges", scopeColumn: "ch.user_id", area: "billing", defaultDate: "due_date", currencyColumn: "ch.currency", where: "ch.status NOT IN ('void', 'waived')",
-    fields: [dim("id", "Charge", "ch.id"), dim("kind", "Kind", "ch.kind"), dim("property", "Property", "p.name"), dim("unit", "Unit", "u.name"), dim("lease_id", "Lease", "ch.lease_id"), dim("contact_id", "Tenant", "ch.contact_id"), dim("status", "Status", "ch.status"), dim("invoice_status", "Invoice status", "i.status"), dim("currency", "Currency", "ch.currency"), money("amount_minor", "Amount", "ch.amount_minor"), money("paid_minor", "Paid", "COALESCE(i.paid_minor, 0)"), money("owed_minor", "Owed", "(CASE WHEN i.status IN ('sent', 'partially_paid', 'overdue') THEN i.total_minor - i.paid_minor ELSE 0 END)"), date("due_date", "Due", "ch.due_date"), date("created_at", "Created", "ch.created_at")],
+    fields: [dim("id", "Charge", "ch.id"), dim("kind", "Kind", "ch.kind"), dim("property", "Property", "p.name"), dim("unit", "Unit", "u.name"), dim("lease_id", "Lease", "ch.lease_id"), dim("contact_id", "Tenant", "ch.contact_id"), dim("status", "Status", "ch.status"), dim("invoice_status", "Invoice status", "i.status"), dim("currency", "Currency", "ch.currency"), money("amount_minor", "Amount", "ch.amount_minor"), money("paid_minor", "Paid", "COALESCE(i.paid_minor, 0)"), money("owed_minor", "Owed", `(CASE WHEN i.status IN ('sent', 'partially_paid', 'overdue') THEN ${outstandingSql("i")} ELSE 0 END)`), date("due_date", "Due", "ch.due_date"), date("created_at", "Created", "ch.created_at")],
   },
   prop_stays: {
     key: "prop_stays", label: "Stays", description: "Nightly bookings by property, unit, status and source with nights, guests and revenue.", from: "prop_stays s JOIN prop_units u ON u.id = s.unit_id AND u.user_id = s.user_id JOIN prop_properties p ON p.id = s.property_id AND p.user_id = s.user_id", table: "prop_stays", scopeColumn: "s.user_id", area: "billing", defaultDate: "check_in", currencyColumn: "s.currency",

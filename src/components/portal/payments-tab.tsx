@@ -76,7 +76,7 @@ export function PaymentsTab({ token }: { token: string }) {
               {p.instalments.map((i) => (
                 <li key={i.id} className="flex flex-wrap justify-between gap-2">
                   <span className="text-muted-foreground">{f.dateOnly(i.due_at)}</span>
-                  <span className="tabular-nums">{f.money(i.amount_minor, i.currency)} <Pill tone={TONE[i.status] ?? "neutral"}>{i.status === "scheduled" || i.status === "processing" ? t("public.instalments.scheduled") : statusLabel(i.status)}</Pill></span>
+                  <span className="tabular-nums">{f.money(i.due_minor || i.amount_minor, i.currency)} <Pill tone={TONE[i.status] ?? "neutral"}>{i.status === "scheduled" || i.status === "processing" ? t("public.instalments.scheduled") : statusLabel(i.status)}</Pill></span>
                 </li>
               ))}
             </ul>

@@ -12,7 +12,7 @@ import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/cap
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { dueDates, splitAmount, type IntervalUnit } from "@/lib/payment-plans/pure";
 
-export interface PlanInvoice { id: string; number: string; currency: string; total_minor: number; paid_minor: number; contact_name: string | null }
+export interface PlanInvoice { id: string; number: string; currency: string; total_minor: number; paid_minor: number; outstanding_minor: number; contact_name: string | null }
 
 /** Split an invoice into instalments. The customer agrees on their own page before anything is charged. */
 export function PlanDialog({ invoice, onClose, onDone }: { invoice: PlanInvoice; onClose: () => void; onDone: (msg: string) => void }) {
@@ -24,7 +24,7 @@ export function PlanDialog({ invoice, onClose, onDone }: { invoice: PlanInvoice;
   const [busy, setBusy] = useState(false);
   const caps = usePaymentCapabilities(invoice.currency);
   const [error, setError] = useState<string | null>(null);
-  const outstanding = Math.max(0, invoice.total_minor - invoice.paid_minor);
+  const outstanding = invoice.outstanding_minor;
 
   const preview = useMemo(() => {
     const n = Math.round(Number(count));

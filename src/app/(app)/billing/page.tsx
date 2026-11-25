@@ -23,6 +23,7 @@ import { SettingsTab } from "@/components/billing/settings-tab";
 import { CreditNoteDialog, CreditNoteList, RefundDialog, type CreditNote } from "@/components/billing/credit-notes";
 import { InvoiceDiscountDialog } from "@/components/engagement/invoice-discount";
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
+import { shownStatus } from "@/lib/money/credits";
 
 interface Contact { id: string; full_name: string; email: string | null; company: string | null }
 interface Quote {
@@ -30,7 +31,7 @@ interface Quote {
   contact_email: string | null; items: LineItem[]; valid_until: string | null; created_at: string; sent_at: string | null;
 }
 interface Invoice {
-  id: string; number: string; status: string; currency: string; total_minor: number; paid_minor: number; contact_name: string | null;
+  id: string; number: string; status: string; currency: string; total_minor: number; paid_minor: number; credited_minor: number; outstanding_minor: number; refund_due_minor: number; contact_name: string | null;
   contact_email: string | null; items: LineItem[]; due_at: string | null; created_at: string; quote_id: string | null; reminder_count: number;
 }
 interface ProviderInfo { id: string; configured: boolean; active: boolean }
@@ -558,13 +559,16 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm">{i.number}</span>
-            <StatusPill status={i.status} />
+            <StatusPill status={shownStatus(i)} />
             {sync && <Pill tone={SYNC_TONE[sync]} title="Accounting sync">{sync === "synced" ? "Synced" : sync === "error" ? "Sync error" : "Pending"}</Pill>}
           </div>
           <p className="mt-0.5 truncate text-sm text-muted-foreground">
             {i.contact_name ?? "No contact"}
             {i.contact_email ? ` · ${i.contact_email}` : ""} · due {fmtDate(i.due_at)}
             {i.paid_minor > 0 && ` · paid ${fmtMoney(i.paid_minor, i.currency)}`}
+            {i.credited_minor > 0 && ` · credited ${fmtMoney(i.credited_minor, i.currency)}`}
+            {i.credited_minor > 0 && i.outstanding_minor > 0 && ` · owed ${fmtMoney(i.outstanding_minor, i.currency)}`}
+            {i.refund_due_minor > 0 && ` · ${fmtMoney(i.refund_due_minor, i.currency)} to give back`}
             {i.status === "overdue" && i.reminder_count > 0 && ` · ${i.reminder_count} reminder${i.reminder_count === 1 ? "" : "s"} sent`}
           </p>
         </div>

@@ -6,6 +6,17 @@ vi.mock("@/lib/dsql", () => ({
   query: (...args: unknown[]) => query(...args),
   queryOne: (...args: unknown[]) => queryOne(...args),
   withRetry: (fn: () => unknown) => fn(),
+  // Inside a transaction the same stubs answer: a single row for reads and for the invoice row lock, rows for writes.
+  transaction: async (fn: (c: { query: (sql: string, p?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<void>) =>
+    fn({
+      query: async (sql: string, p?: unknown[]) => {
+        if (sql.startsWith("UPDATE invoices SET updated_at = updated_at")) sql = sql.replace("UPDATE invoices SET updated_at = updated_at", "SELECT FROM invoices");
+        else if (!sql.startsWith("SELECT")) return { rows: (await query(sql, p)) ?? [] };
+        else if (sql.includes("AS paid")) sql = sql.replace("FROM invoices i", "FROM i");
+        const row = await queryOne(sql, p);
+        return { rows: row ? [row] : [] };
+      },
+    }),
 }));
 const consumeForInvoice = vi.fn();
 vi.mock("@/lib/inventory/stock", () => ({ consumeForInvoice: (...a: unknown[]) => consumeForInvoice(...a) }));
@@ -62,7 +73,7 @@ describe("recomputeInvoiceStatus → stock consumption", () => {
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
     await expect(recomputeInvoiceStatus("inv1")).resolves.toBe("paid");
     const upd = query.mock.calls.find(([sql]) => String(sql).includes("UPDATE invoices SET paid_minor"));
-    expect(upd?.[1]).toEqual(["inv1", 1000, "paid"]);
+    expect(upd?.[1]).toEqual(["inv1", 1000, "paid", true]);
     spy.mockRestore();
   });
 });

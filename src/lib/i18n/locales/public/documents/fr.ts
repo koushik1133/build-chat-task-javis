@@ -9,6 +9,7 @@ export const documentsFr: Partial<Record<keyof typeof documents, string>> = {
   "public.doc.status.declined": "Refusé",
   "public.doc.status.expired": "Expiré",
   "public.doc.status.paid": "Payé",
+  "public.doc.status.credited": "Crédité",
   "public.doc.status.partially_paid": "Partiellement payé",
   "public.doc.status.overdue": "En retard",
   "public.doc.status.void": "Annulé",
@@ -126,6 +127,7 @@ export const documentsFr: Partial<Record<keyof typeof documents, string>> = {
   "public.invoice.paidInFull": "Payée en totalité — merci.",
   "public.invoice.noPaymentDue": "Aucun paiement dû.",
   "public.invoice.paidSoFar": "Déjà payé : {amount}",
+  "public.invoice.credited": "Crédité : {amount}",
   "public.invoice.payNow": "Payer maintenant",
   "public.invoice.payError": "Impossible de lancer le paiement.",
 

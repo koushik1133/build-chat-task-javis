@@ -6,6 +6,7 @@ import { Pill } from "@/components/ui/pill";
 import { useT } from "@/components/i18n/provider";
 import type { PortalData } from "@/lib/portal";
 import { EmptyNote, Section, usePortalFormat, useStatusLabel } from "./portal-ui";
+import { shownStatus } from "@/lib/money/credits";
 
 const TONE = { paid: "success", overdue: "danger", partial: "warning", partially_paid: "warning", sent: "info" } as const;
 
@@ -37,12 +38,13 @@ export function InvoicesTab({ data, token }: { data: PortalData; token: string }
               <li key={i.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
                 <div className="min-w-0">
                   <div className="font-medium">
-                    {i.number} <Pill tone={TONE[i.status as keyof typeof TONE] ?? "neutral"} className="ms-2">{statusLabel(i.status)}</Pill>
+                    {i.number} <Pill tone={TONE[i.status as keyof typeof TONE] ?? "neutral"} className="ms-2">{statusLabel(shownStatus({ status: i.status, paid_minor: i.paidMinor, credited_minor: i.creditedMinor }))}</Pill>
                   </div>
                   <div className="text-xs text-muted-foreground">
                     {[
                       f.money(i.totalMinor, i.currency),
                       i.paidMinor > 0 ? t("public.portal.invoices.paidAmount", { amount: f.money(i.paidMinor, i.currency) }) : null,
+                      i.creditedMinor > 0 ? t("public.invoice.credited", { amount: f.money(i.creditedMinor, i.currency) }) : null,
                       i.dueAt ? t("public.portal.invoices.due", { date: f.dateOnly(i.dueAt) }) : null,
                     ].filter(Boolean).join(" · ")}
                   </div>

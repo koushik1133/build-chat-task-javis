@@ -166,7 +166,7 @@ export async function applyGiftCardToInvoice(dataId: string, invoiceId: string, 
   if (!inv) throw new Error("Invoice not found");
   if (inv.status === "void" || inv.status === "draft") throw new Error("Invoice cannot take payments yet");
   if (inv.currency.toUpperCase() !== card.currency.toUpperCase()) throw new Error("Gift card currency does not match the invoice");
-  const outstanding = Math.max(0, inv.total_minor - inv.paid_minor);
+  const outstanding = inv.outstanding_minor;
   const want = Math.min(outstanding, maxMinor ?? outstanding);
   if (want <= 0) return { applied: 0, invoiceStatus: inv.status };
   const ref = { refKind: "invoice", refId: `${invoiceId}:${card.id}` };

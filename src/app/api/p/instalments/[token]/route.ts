@@ -19,7 +19,7 @@ async function view(dataId: string, p: PlanDTO, lang: string | null) {
   const save = p.contact_id ? await canSaveFor(dataId, p.currency, p.contact_id) : { supported: false, reason: "no_customer" };
   return {
     business: await businessName(dataId), invoice_number: p.invoice_number, status: p.status, total_minor: p.total_minor, paid_minor: p.paid_minor, remaining_minor: p.remaining_minor, currency: p.currency, autopay: p.autopay,
-    instalments: p.instalments.map((i) => ({ seq: i.seq, due_at: i.due_at, amount_minor: i.amount_minor, status: i.status })),
+    instalments: p.instalments.map((i) => ({ seq: i.seq, due_at: i.due_at, amount_minor: i.amount_minor, due_minor: i.due_minor, status: i.status })),
     consent_text: p.status === "proposed" ? await planConsentText(dataId, p, lang) : p.consent_text,
     simulated: pay.simulated, can_pay: pay.checkout.supported, can_save: save.supported, save_reason: save.reason,
   };

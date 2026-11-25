@@ -73,6 +73,10 @@ export interface PublicInvoice {
   tax_minor: number;
   total_minor: number;
   paid_minor: number;
+  /** Credit notes on the invoice. */
+  credited_minor: number;
+  /** What is still to pay. */
+  outstanding_minor: number;
   /** Part of `paid_minor` that came from a deposit. */
   deposit_minor: number;
   due_at: string | null;
@@ -93,6 +97,8 @@ export async function toPublicInvoice(inv: InvoiceDTO, ownerId: string): Promise
     tax_minor: inv.tax_minor,
     total_minor: inv.total_minor,
     paid_minor: inv.paid_minor,
+    credited_minor: inv.credited_minor,
+    outstanding_minor: inv.outstanding_minor,
     deposit_minor: await depositPaid(inv.id),
     due_at: inv.due_at,
     notes: inv.notes,

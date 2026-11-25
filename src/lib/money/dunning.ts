@@ -7,6 +7,7 @@ import { businessName } from "./quotes";
 import { emailDate, emailGreeting, emailMoney, recipientI18n } from "./email-locale";
 import { emailText, renderEmail } from "@/lib/i18n/email";
 import { getBillingSettings, DEFAULT_DUNNING_SCHEDULE } from "./settings";
+import { creditedSql, outstandingSql } from "./credits";
 
 /**
  * Payment terms follow-up ("dunning").
@@ -51,10 +52,11 @@ export interface OverdueResult {
 
 export async function markOverdue(limit = 200): Promise<OverdueResult> {
   const cap = Math.min(Math.max(Math.floor(limit), 1), 1000);
-  const due = await query<{ id: string; user_id: string; number: string; due_at: string; total_minor: string; paid_minor: string; currency: string }>(
-    `SELECT id, user_id, number, due_at, total_minor, paid_minor, currency FROM invoices
-      WHERE status IN ('sent', 'partially_paid') AND due_at IS NOT NULL AND due_at < NOW()
-      ORDER BY due_at ASC LIMIT $1`,
+  await settleCredited(cap);
+  const due = await query<{ id: string; user_id: string; number: string; due_at: string; outstanding: string; currency: string }>(
+    `SELECT i.id, i.user_id, i.number, i.due_at, ${outstandingSql("i")} AS outstanding, i.currency FROM invoices i
+      WHERE i.status IN ('sent', 'partially_paid') AND i.due_at IS NOT NULL AND i.due_at < NOW() AND ${outstandingSql("i")} > 0
+      ORDER BY i.due_at ASC LIMIT $1`,
     [cap]
   );
   const out: OverdueResult = { scanned: due.length, marked: 0 };
@@ -69,10 +71,26 @@ export async function markOverdue(limit = 200): Promise<OverdueResult> {
       type: "invoice.overdue",
       entity: "invoice",
       entityId: row.id,
-      data: { number: row.number, due_at: row.due_at, outstanding_minor: Number(row.total_minor) - Number(row.paid_minor), currency: row.currency },
+      data: { number: row.number, due_at: row.due_at, outstanding_minor: Number(row.outstanding), currency: row.currency },
     });
   }
   return out;
+}
+
+/** Invoices that payments and credit notes cover between them but that were never settled (an interrupted issue, or a note from before credits counted). */
+async function settleCredited(limit: number): Promise<void> {
+  const rows = await query<{ id: string; user_id: string }>(
+    `SELECT DISTINCT i.id, i.user_id FROM credit_notes n JOIN invoices i ON i.id = n.invoice_id AND i.user_id = n.user_id
+      WHERE n.status <> 'draft' AND i.status IN ('sent', 'partially_paid', 'overdue') AND i.total_minor > 0 AND i.total_minor - COALESCE(i.paid_minor, 0) - ${creditedSql("i")} <= 0 LIMIT $1`,
+    [limit]
+  );
+  if (rows.length === 0) return;
+  const [{ recomputeInvoiceStatus }, { reconcilePlan }] = await Promise.all([import("./invoices"), import("@/lib/payment-plans/plans")]);
+  for (const r of rows) {
+    await recomputeInvoiceStatus(r.id)
+      .then(() => reconcilePlan(r.user_id, r.id))
+      .catch((err: unknown) => console.error(`[dunning] settling credited invoice ${r.id} failed:`, err instanceof Error ? err.message : err));
+  }
 }
 
 export interface ReminderResult {
@@ -86,8 +104,7 @@ interface Candidate {
   user_id: string;
   number: string;
   due_at: string;
-  total_minor: string;
-  paid_minor: string;
+  outstanding: string;
   currency: string;
   reminder_count: number | string | null;
   contact_id?: string | null;
@@ -101,11 +118,11 @@ export async function sendReminders(limit = 100, now = new Date()): Promise<Remi
   const out: ReminderResult = { scanned: 0, sent: 0, skipped_opt_out: 0 };
   const hasOptOut = await tableExists("crm_contacts");
   const rows = await query<Candidate>(
-    `SELECT i.id, i.user_id, i.number, i.due_at, i.total_minor, i.paid_minor, i.currency, i.reminder_count, i.contact_id,
+    `SELECT i.id, i.user_id, i.number, i.due_at, ${outstandingSql("i")} AS outstanding, i.currency, i.reminder_count, i.contact_id,
             c.email AS contact_email, c.full_name AS contact_name${hasOptOut ? ", c.invoice_reminders_opt_out AS opt_out" : ", NULL::boolean AS opt_out"}
        FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id
       WHERE i.status IN ('sent', 'partially_paid', 'overdue') AND i.due_at IS NOT NULL
-        AND i.due_at < $2 AND (i.last_reminder_at IS NULL OR i.last_reminder_at < $3)
+        AND ${outstandingSql("i")} > 0 AND i.due_at < $2 AND (i.last_reminder_at IS NULL OR i.last_reminder_at < $3)
       ORDER BY i.due_at ASC LIMIT $1`,
     // Widest pre-due window the schedule allows is 60 days; never remind twice within 20h.
     [cap, new Date(now.getTime() + 60 * DAY_MS).toISOString(), new Date(now.getTime() - 20 * 3_600_000).toISOString()]
@@ -148,7 +165,7 @@ export async function sendReminders(limit = 100, now = new Date()): Promise<Remi
       from = await businessName(r.user_id);
       nameCache.set(r.user_id, from);
     }
-    const outstanding = Number(r.total_minor) - Number(r.paid_minor);
+    const outstanding = Number(r.outstanding);
     const link = await issueShareToken(r.user_id, "invoice", r.id, 60, { recipient: to });
     const dueDate = new Date(r.due_at);
     const late = now.getTime() > dueDate.getTime();
