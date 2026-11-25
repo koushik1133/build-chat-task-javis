@@ -8,6 +8,7 @@ import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { PROJECT_STATUSES, PROJECT_STATUS_LABEL, type BillingMode, type ProjectDTO, type ProjectStatus } from "@/lib/projects/pure";
 import { jsonFetch, type MemberOption } from "./shared";
+import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 
 export function EditProjectDialog({ project, members, onClose, onSaved }: { project: ProjectDTO; members: MemberOption[]; onClose: () => void; onSaved: (p: ProjectDTO) => void }) {
   const [name, setName] = useState(project.name);
@@ -16,10 +17,10 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
   const [status, setStatus] = useState<ProjectStatus>(project.status);
   const [startsOn, setStartsOn] = useState(project.starts_on ?? "");
   const [dueOn, setDueOn] = useState(project.due_on ?? "");
-  const [budget, setBudget] = useState(String(project.budget_minor / 100));
+  const [budget, setBudget] = useState(String(minorToMajor(project.budget_minor, project.currency)));
   const [currency, setCurrency] = useState(project.currency);
   const [billing, setBilling] = useState<BillingMode>(project.billing_mode);
-  const [rate, setRate] = useState(String(project.hourly_rate_minor / 100));
+  const [rate, setRate] = useState(String(minorToMajor(project.hourly_rate_minor, project.currency)));
   const [owner, setOwner] = useState(project.owner_member_id ?? "");
   const [color, setColor] = useState(project.color ?? "#6366f1");
   const [busy, setBusy] = useState(false);
@@ -39,10 +40,10 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
           status,
           starts_on: startsOn || null,
           due_on: dueOn || null,
-          budget_minor: Math.round((Number(budget) || 0) * 100),
+          budget_minor: inputMinor(budget, currency.trim() || "USD"),
           currency: currency.trim().toUpperCase() || "USD",
           billing_mode: billing,
-          hourly_rate_minor: Math.round((Number(rate) || 0) * 100),
+          hourly_rate_minor: inputMinor(rate, currency.trim() || "USD"),
           owner_member_id: owner || null,
           color: color || null,
         }),
@@ -104,7 +105,7 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Budget">
-            <Input type="number" min={0} step="0.01" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
+            <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
           </Field>
           <Field label="Currency">
             <Input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
@@ -118,7 +119,7 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
           </Field>
         </div>
         <Field label="Hourly rate" hint="Used for time entries logged without a rate.">
-          <Input type="number" min={0} step="0.01" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+          <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
         </Field>
         <Field label="Description">
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={20_000} />

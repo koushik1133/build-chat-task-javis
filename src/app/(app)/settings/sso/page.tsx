@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useState } from "react";
 import { BadgeCheck, Check, Copy, KeyRound, Loader2, Plus, RefreshCw, ShieldCheck, Trash2, Globe2 } from "lucide-react";
 import { fetchWithStepUp } from "@/components/security/step-up";
@@ -170,7 +171,7 @@ export default function SsoSettingsPage() {
   }
 
   const canEdit = data?.canEdit ?? false;
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = useOrigin();
   const supabaseUrl = data?.sso.supabaseUrl ?? "";
   const live = data?.tokens.filter((t) => !t.revoked_at) ?? [];
   const verifiedDomains = domains.filter((d) => d.verified_at);

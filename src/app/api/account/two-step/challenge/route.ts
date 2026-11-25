@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
     const { user, security } = await requireAccount({ pending: true });
     await limit(`challenge:${user.id}`, 30, 3_600_000);
     const body = await readBody(req, Body);
-    if (security.aal !== "aal2") await verifyTotp(user.id, body.code);
+    if (security.aal !== "aal2") await verifyTotp(user.id, security.sessionId, body.code);
     return NextResponse.json({ ok: true }, { headers: { "cache-control": "no-store" } });
   } catch (err) {
     return accountErrorResponse(err, "account.two-step.challenge");

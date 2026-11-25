@@ -417,7 +417,7 @@ describeDb("property, rentals and stays", () => {
   it("shows check-in instructions and the address only after payment; the guest register is saved", async () => {
     const before = await guest(booked.booking_path);
     expect(before.body.stay).toMatchObject({ status: "held", instructions: null, address: null });
-    expect(before.body.stay.pay_path).toContain("/p/i/");
+    expect(before.body.stay.pay_path).toContain("/p/pay/");
     await guest(booked.booking_path, { action: "register", guests: [{ full_name: "Gia" }] }, 409);
     expect((await payStay(booked.pay_url)).body.status).toBe("paid");
     const after = await guest(booked.booking_path);

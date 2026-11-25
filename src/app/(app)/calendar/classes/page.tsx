@@ -18,6 +18,8 @@ import type { ResourceDTO } from "@/lib/scheduling/resources";
 import type { TypeConfig } from "@/lib/scheduling/availability";
 import type { SessionPackRow } from "@/lib/scheduling/packs";
 import { RESOURCE_KINDS, STAFF_MODES_LABEL } from "./labels";
+import { inputMinor } from "@/lib/money/minor";
+import { useFormat } from "@/components/i18n/provider";
 
 type Tab = "classes" | "resources" | "staffing" | "packs";
 type Notice = { tone: "success" | "error" | "warn"; text: string };
@@ -666,6 +668,7 @@ function PacksTab({ types, onNotice }: { types: BookingType[]; onNotice: (n: Not
   const [sessions, setSessions] = useState("10");
   const [typeId, setTypeId] = useState("");
   const [price, setPrice] = useState("");
+  const org = useFormat().currency;
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -679,8 +682,8 @@ function PacksTab({ types, onNotice }: { types: BookingType[]; onNotice: (n: Not
     e.preventDefault();
     setBusy(true);
     try {
-      const priceMinor = price ? Math.round(Number(price) * 100) : 0;
-      const r = await api<{ pack: SessionPackRow }>("/api/scheduling/packs", { method: "POST", body: JSON.stringify({ contact_id: contactId.trim(), sessions: Math.max(1, Number(sessions) || 1), booking_type_id: typeId || null, ...(priceMinor > 0 ? { price_minor: priceMinor } : {}) }) });
+      const priceMinor = price ? inputMinor(price, org) : 0;
+      const r = await api<{ pack: SessionPackRow }>("/api/scheduling/packs", { method: "POST", body: JSON.stringify({ contact_id: contactId.trim(), sessions: Math.max(1, Number(sessions) || 1), booking_type_id: typeId || null, ...(priceMinor > 0 ? { price_minor: priceMinor, currency: org } : {}) }) });
       onNotice({ tone: "success", text: r.pack.invoice_id ? "Pack created with a draft invoice." : "Pack granted." });
       setContactId("");
       await load();

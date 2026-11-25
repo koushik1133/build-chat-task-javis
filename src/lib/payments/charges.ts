@@ -139,6 +139,19 @@ async function attempt(input: ChargeOnceInput): Promise<ChargeOnceResult> {
     row = { ...mine, payment_ref: mine.payment_ref || input.paymentRef };
     resume = true;
     maybeSent = prior.status !== "not_charged";
+    if (maybeSent && ((row.payment_account_id ?? null) !== bound.accountId || row.provider !== bound.provider.id)) {
+      const seen = await askEarlierAccount(row);
+      if (seen) return seen;
+    }
+    if ((row.payment_account_id ?? null) !== bound.accountId || row.provider !== bound.provider.id) {
+      await query(`UPDATE payment_charges SET payment_account_id = $2, provider = $3, payment_ref = $4, updated_at = NOW() WHERE id = $1`, [row.id, bound.accountId, bound.provider.id, input.paymentRef]);
+      row = { ...row, payment_account_id: bound.accountId, provider: bound.provider.id, payment_ref: input.paymentRef };
+    }
+  }
+  // Two charges claimed at the same moment each see the other here: neither goes out, and the next try starts over.
+  if (input.invoiceId && !maybeSent && (await unsettledCharge(input.dataId, input.invoiceId, input.key))) {
+    await setStatus(row.id, "not_charged", { error: "busy" });
+    return { outcome: "busy" };
   }
 
   const p = bound.provider;
@@ -153,6 +166,13 @@ async function attempt(input: ChargeOnceInput): Promise<ChargeOnceResult> {
       if (input.stillOwed && !(await input.stillOwed())) {
         await setStatus(row.id, "not_charged", { error: "superseded" });
         return { outcome: "superseded" };
+      }
+      // The earlier try was with a card the customer has replaced or taken off file since: that card is not charged again.
+      if (maybeSent && row.payment_ref !== input.paymentRef) {
+        if (Date.now() - new Date(row.created_at).getTime() <= GIVE_UP_MS) throw new PaymentProviderError("unknown", "card_changed", "The earlier try is still being checked");
+        if (!input.paymentRef) throw new PaymentProviderError("rejected", "card_removed", "The card is not on file any more");
+        await query(`UPDATE payment_charges SET payment_ref = $2, updated_at = NOW() WHERE id = $1`, [row.id, input.paymentRef]);
+        row = { ...row, payment_ref: input.paymentRef };
       }
     }
     const res = await p.chargeSaved({
@@ -181,6 +201,23 @@ async function attempt(input: ChargeOnceInput): Promise<ChargeOnceResult> {
     await setStatus(row.id, maybeSent ? "unknown" : "not_charged", { error: code });
     return maybeSent ? { outcome: "unknown" } : { outcome: "unavailable", error: code };
   }
+}
+
+/** The interrupted try went through another account than the card on file now: only that account knows. Null: it never happened there. */
+async function askEarlierAccount(row: ChargeRow): Promise<ChargeOnceResult | null> {
+  try {
+    const { provider } = await providerForAccount(row.user_id, row.payment_account_id, row.provider);
+    const seen = await provider.lookupCharge({ paymentRef: row.payment_ref, idempotencyKey: row.charge_key, since: new Date(row.created_at) });
+    if (seen.status === "succeeded" || seen.status === "failed") {
+      await setStatus(row.id, seen.status, { providerRef: seen.providerRef, error: seen.status === "failed" ? (seen.error ?? "declined") : null });
+      return seen.status === "succeeded" ? { outcome: "succeeded", providerId: row.provider, accountId: row.payment_account_id, providerRef: seen.providerRef ?? "" } : { outcome: "failed", error: seen.error ?? "declined" };
+    }
+    if (seen.status === "none" && Date.now() - new Date(row.created_at).getTime() > GIVE_UP_MS) return null;
+  } catch (err) {
+    logger.warn("charge could not be checked with its own account", { charge_id: row.id, code: err instanceof PaymentProviderError ? err.code : "error" });
+  }
+  await setStatus(row.id, "unknown", { error: "other_account" });
+  return { outcome: "unknown" };
 }
 
 /** A charge on this invoice whose outcome is not known yet: do not take another payment for it. */
@@ -212,7 +249,7 @@ export async function settleCharge(row: ChargeRow, res: { status: "succeeded" | 
       }
     } else if (row.source_kind === "donation" || row.source_kind === "gift") {
       const { recordLateGiftCharge } = await import("@/lib/fundraising/recurring");
-      await recordLateGiftCharge(row.user_id, row.source_id, ref);
+      await recordLateGiftCharge(row.user_id, row.source_id, ref, row.payment_account_id);
     }
   }
   if (row.source_kind === "instalment" && row.invoice_id) {
@@ -262,5 +299,18 @@ export async function settleUnknownCharges(limit = 50, now: Date = new Date()): 
       logger.warn("unknown charge could not be checked", { charge_id: mine.id, code: err instanceof PaymentProviderError ? err.code : "error" });
     }
   }
+  out.settled += await recordForgottenCharges(limit, now);
   return out;
+}
+
+/** The card was charged but the process died before the invoice heard of it: record it, so nobody asks for the money again. */
+async function recordForgottenCharges(limit: number, now: Date): Promise<number> {
+  const held = (await tableExists("payment_holds")) ? `AND NOT EXISTS (SELECT 1 FROM payment_holds h WHERE h.user_id = c.user_id AND h.dedupe_key = 'charge:' || c.id)` : "";
+  const rows = await query<ChargeRow>(
+    `SELECT ${COLS.split(", ").map((x) => `c.${x}`).join(", ")} FROM payment_charges c WHERE c.status = 'succeeded' AND c.invoice_id IS NOT NULL AND c.provider_ref IS NOT NULL AND c.updated_at < $1 AND c.updated_at > $2
+        AND NOT EXISTS (SELECT 1 FROM invoice_payments p WHERE p.invoice_id = c.invoice_id AND p.provider = c.provider AND p.provider_ref = c.provider_ref AND p.status = 'succeeded') ${held} ORDER BY c.updated_at ASC LIMIT $3`,
+    [new Date(now.getTime() - 10 * 60_000).toISOString(), new Date(now.getTime() - 3 * 86_400_000).toISOString(), Math.min(limit, 200)]
+  );
+  for (const r of rows) await settleCharge(r, { status: "succeeded", providerRef: r.provider_ref }).catch((err: unknown) => logger.error("charge could not be recorded", { charge_id: r.id, err: err instanceof Error ? err.message : String(err) }));
+  return rows.length;
 }

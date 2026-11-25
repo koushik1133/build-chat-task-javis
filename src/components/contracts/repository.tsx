@@ -27,7 +27,7 @@ import {
   type SavedViewDTO,
 } from "@/lib/contracts/types";
 import { ContractDrawer } from "./drawer";
-import { ContractStatusPill, errText, inputToMinor, useMembers, type Notify } from "./shared";
+import { ContractStatusPill, errText, inputToMinor, minorToInput, useMembers, type Notify } from "./shared";
 
 const EMPTY: ContractFilters = { status: null, type: null, counterparty_kind: null, tag: null, ending_within_days: null };
 
@@ -298,7 +298,7 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
     if (f.title) setTitle(f.title);
     if (f.contract_type) setType(f.contract_type);
     if (f.counterparty_name) setCpName(f.counterparty_name);
-    if (f.value_minor !== undefined) setValue((f.value_minor / 100).toFixed(2));
+    if (f.value_minor !== undefined) setValue(minorToInput(f.value_minor, f.currency || currency));
     if (f.currency) setCurrency(f.currency);
     if (f.start_date) setStart(f.start_date);
     if (f.end_date) setEnd(f.end_date);
@@ -328,7 +328,7 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
           counterparty_name: cpName.trim() || null,
           counterparty_email: cpEmail.trim() || null,
           contract_type: type,
-          value_minor: inputToMinor(value),
+          value_minor: inputToMinor(value, currency.trim().toUpperCase() || "USD"),
           currency: currency.trim().toUpperCase() || "USD",
           start_date: start || null,
           end_date: end || null,

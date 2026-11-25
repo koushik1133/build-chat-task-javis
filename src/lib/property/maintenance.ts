@@ -185,9 +185,19 @@ async function assign(dataId: string, m: MaintenanceDTO, input: Extract<Maintena
   return need(dataId, m.id);
 }
 
+async function chargeTenant(dataId: string, m: MaintenanceDTO, cost: number): Promise<MaintenanceDTO> {
+  const ch = await createCharge(dataId, { leaseId: m.lease_id as string, kind: "maintenance", key: `repair:${m.id}`, description: `Repair: ${m.title}`, amountMinor: cost, dueDate: ymd(new Date()) });
+  await query(`UPDATE prop_maintenance SET charge_id = $3 WHERE id = $1 AND user_id = $2`, [m.id, dataId, ch.id]);
+  return need(dataId, m.id);
+}
+
 /** Close with the real cost. The expense and the tenant's charge are made once, whoever clicks. */
 async function complete(dataId: string, m: MaintenanceDTO, cost: number, actor: string): Promise<MaintenanceDTO> {
-  if (m.status === "done") throw new PropertyError("conflict", "This request is already done", 409);
+  if (m.status === "done") {
+    // Interrupted after the repair was closed: the tenant's charge (once, by its key) is all that is missing.
+    if (m.bill_to === "tenant" && m.lease_id && m.cost_minor > 0 && !m.charge_id) return chargeTenant(dataId, m, m.cost_minor);
+    throw new PropertyError("conflict", "This request is already done", 409);
+  }
   if (["declined", "cancelled"].includes(m.status)) throw new PropertyError("conflict", "This request is closed", 409);
   if (m.limit_minor > 0 && cost > m.limit_minor && cost > m.approved_minor) {
     await applyEstimate(dataId, m, cost);
@@ -206,10 +216,7 @@ async function complete(dataId: string, m: MaintenanceDTO, cost: number, actor: 
       await query(`UPDATE prop_maintenance SET status = 'scheduled', completed_at = NULL, cost_minor = 0, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND expense_id IS NULL`, [m.id, dataId]).catch(() => undefined);
       throw err;
     }
-    if (m.bill_to === "tenant" && m.lease_id) {
-      const ch = await createCharge(dataId, { leaseId: m.lease_id, kind: "maintenance", key: `repair:${m.id}`, description: `Repair: ${m.title}`, amountMinor: cost, dueDate: ymd(new Date()) });
-      await query(`UPDATE prop_maintenance SET charge_id = $3 WHERE id = $1 AND user_id = $2`, [m.id, dataId, ch.id]);
-    }
+    if (m.bill_to === "tenant" && m.lease_id) await chargeTenant(dataId, m, cost);
   }
   if (m.ticket_id) {
     const { setStatus } = await import("@/lib/helpdesk/tickets");

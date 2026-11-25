@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { parseCsv } from "@/lib/import/parse";
 import { getTaxRate } from "@/lib/money/tax-rates";
@@ -9,6 +9,7 @@ import { getEntry, postEntry, reverseEntry, type PostLine } from "./journal";
 import { bankLineKeys, guessBankColumns, mapBankRows, rankMatches, MATCH_WINDOW_DAYS, type BankColumnMap, type MatchSuggestion } from "./pure";
 import { splitInclusive } from "./rules";
 import { LedgerError, addDaysYmd, toYmd } from "./types";
+import { minorDigitsFor } from "@/lib/money/minor";
 
 /**
  * Bank reconciliation: CSV statement import (dedupe by a per-account line
@@ -116,7 +117,7 @@ export async function importStatement(dataId: string, input: ImportInput): Promi
   if (mapping.date < 0 || (mapping.amount < 0 && mapping.debit < 0 && mapping.credit < 0)) {
     throw new LedgerError(422, "unmapped_columns", "Could not find the date and amount columns. Choose them in the column mapping.");
   }
-  const mapped = mapBankRows(parsed.rows, mapping, { dateOrder: input.date_order });
+  const mapped = mapBankRows(parsed.rows, mapping, { dateOrder: input.date_order, decimals: minorDigitsFor(acc.currency ?? settings.base_currency) });
   const preview = mapped.rows.slice(0, 10).map((r) => ({ posted_at: r.posted_at, description: r.description, amount_minor: r.amount_minor, reference: r.reference }));
   const base: ImportResult = { statement: null, headers: parsed.headers, mapping, parsed: mapped.rows.length, inserted: 0, duplicates: 0, errors: mapped.errors, preview };
   if (input.dry_run || mapped.rows.length === 0) return base;
@@ -128,7 +129,26 @@ export async function importStatement(dataId: string, input: ImportInput): Promi
     const rows = await query<{ hash: string }>(`SELECT hash FROM bank_lines WHERE user_id = $1 AND account_id = $2 AND hash = ANY($3::text[])`, [dataId, acc.id, hashes.slice(i, i + 500)]);
     for (const r of rows) existing.add(r.hash);
   }
-  const fresh = mapped.rows.map((r, i) => ({ ...r, hash: hashes[i] })).filter((r) => !existing.has(r.hash));
+  const unseen = mapped.rows.map((r, i) => ({ ...r, hash: hashes[i] })).filter((r) => !existing.has(r.hash));
+  // A bank feed may have brought the same days in already: each feed line stands for one row of the file.
+  const lineKey = (d: string, a: number, t: string | null) => `${d}|${a}|${(t ?? "").toLowerCase().replace(/\s+/g, " ").trim()}`;
+  const fromFeed = new Map<string, number>();
+  const days = [...new Set(unseen.map((r) => r.posted_at))];
+  for (const f of days.length
+    ? await query<{ posted_at: string | Date; amount_minor: string; description: string | null }>(
+        `SELECT l.posted_at, l.amount_minor, l.description FROM bank_lines l JOIN bank_statements s ON s.id = l.statement_id AND s.user_id = l.user_id WHERE l.user_id = $1 AND l.account_id = $2 AND s.feed_account_id IS NOT NULL AND l.posted_at = ANY($3::date[]) LIMIT 10000`,
+        [dataId, acc.id, days]
+      )
+    : []) {
+    const k = lineKey(toYmd(f.posted_at), Number(f.amount_minor), f.description);
+    fromFeed.set(k, (fromFeed.get(k) ?? 0) + 1);
+  }
+  const fresh = unseen.filter((r) => {
+    const k = lineKey(r.posted_at, r.amount_minor, r.description || null);
+    const left = fromFeed.get(k) ?? 0;
+    if (left > 0) fromFeed.set(k, left - 1);
+    return left === 0;
+  });
   const withBalance = mapped.rows.filter((r) => r.balance_minor !== null);
   // Newest-first exports list the closing line first; put them in time order so same-day lines sort right.
   if (withBalance.length > 1 && withBalance[0].posted_at > withBalance[withBalance.length - 1].posted_at) withBalance.reverse();
@@ -253,6 +273,23 @@ async function claimLine(dataId: string, lineId: string, from: MatchStatus, to: 
   return rows.length > 0;
 }
 
+/** Two lines matched to one entry at the same moment meet on the entry's row, so only one gets it. */
+async function claimMatch(dataId: string, lineId: string, entryId: string): Promise<boolean> {
+  let ok = false;
+  await withRetry(() =>
+    transaction(async (c) => {
+      ok = false;
+      const entry = await c.query(`UPDATE journal_entries SET status = status WHERE user_id = $1 AND id = $2 AND status = 'posted' RETURNING id`, [dataId, entryId]);
+      if (entry.rows.length === 0) throw new LedgerError(409, "not_posted", "Only posted entries can be matched");
+      const taken = await c.query(`SELECT id FROM bank_lines WHERE user_id = $1 AND matched_entry_id = $2 AND id <> $3 LIMIT 1`, [dataId, entryId, lineId]);
+      if (taken.rows.length > 0) throw new LedgerError(409, "entry_matched", "That entry is already matched to another bank line");
+      const r = await c.query(`UPDATE bank_lines SET match_status = 'matched', matched_entry_id = $3 WHERE user_id = $1 AND id = $2 AND match_status = 'unmatched' AND locked = FALSE RETURNING id`, [dataId, lineId, entryId]);
+      ok = r.rows.length > 0;
+    })
+  );
+  return ok;
+}
+
 export async function matchLine(dataId: string, lineId: string, entryId: string, actorId?: string | null): Promise<BankLine> {
   const line = await getLine(dataId, lineId);
   if (!line) throw new Error("Bank line not found");
@@ -269,7 +306,7 @@ export async function matchLine(dataId: string, lineId: string, entryId: string,
   for (const l of entry.lines ?? []) if (bankIds.has(l.account_id)) cash.set(l.account_id, (cash.get(l.account_id) ?? 0) + l.debit_minor - l.credit_minor);
   const total = [...cash.values()].reduce((a, b) => a + b, 0);
   if (total !== line.amount_minor) throw new LedgerError(422, "amount_mismatch", `The entry moves ${total} but the bank line is ${line.amount_minor}`);
-  if (!(await claimLine(dataId, lineId, "unmatched", "matched", entryId))) throw new LedgerError(409, "already_matched", "The line was matched by someone else");
+  if (!(await claimMatch(dataId, lineId, entryId))) throw new LedgerError(409, "already_matched", "The line was matched by someone else");
 
   // Cash recorded on clearing / another bank account: move it into this bank account.
   const transfer: PostLine[] = [];

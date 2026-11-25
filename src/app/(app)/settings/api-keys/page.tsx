@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { KeyRound, Loader2, Plus, Copy, Check, Trash2, RefreshCw, ShieldCheck } from "lucide-react";
@@ -164,7 +165,7 @@ export default function ApiKeysPage() {
   const [revoking, setRevoking] = useState(false);
   const nextSignal = useAbortable();
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = useOrigin();
   const mcpUrl = `${origin}/api/mcp`;
   const apiUrl = `${origin}/api/v1`;
 

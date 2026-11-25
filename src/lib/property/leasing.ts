@@ -12,8 +12,8 @@ import { ensureLeaseDeposit, moveDeposit } from "./deposits";
 import { notFound, PropertyError } from "./errors";
 import { assertUnitFree, claimUnit } from "./occupancy";
 import { addDays, APPLICATION_CONSENT_TEXT, daysBetween, ymd, type ApplicationDecision, type ApplicationStatus, type LateFeeKind, type LeaseActionInput, type LeaseInput, type LeaseStatus, type PublicApplication } from "./pure";
-import { generateRentCharges } from "./rent";
-import { assertContact, iso, isoOrNull, matchOrCreateContact, requireUnit, setClause, type Ts, type UnitDTO } from "./store";
+import { creditRentAfterEnd, generateRentCharges } from "./rent";
+import { assertContact, intakeContact, iso, isoOrNull, matchOrCreateContact, requireUnit, setClause, type Ts, type UnitDTO } from "./store";
 
 /** Leasing: enquiries and applications (always decided by a person), leases, e-sign, notice and renewal. */
 
@@ -71,13 +71,15 @@ export async function getApplication(dataId: string, id: string): Promise<Applic
 
 /** Public enquiry / application for a listed unit. Nothing scores or rejects it: it waits for a person. */
 export async function submitApplication(dataId: string, unit: UnitDTO, input: z.infer<typeof PublicApplication>, evidence: { ip: string | null; ua: string | null }): Promise<{ id: string; contactId: string }> {
-  const contactId = await matchOrCreateContact(dataId, { name: input.full_name, email: input.email, phone: input.phone ?? null, tag: "lettings" });
+  const contact = await intakeContact(dataId, { name: input.full_name, email: input.email, phone: input.phone ?? null, tag: "lettings" });
+  const contactId = contact.id;
   const id = randomUUID();
   await query(
     `INSERT INTO prop_applications (id, user_id, unit_id, kind, status, contact_id, full_name, email, phone, message, move_in_date, household_size, employment, income_minor, consent_text, consent_at) VALUES ($1,$2,$3,$4,'new',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,NOW())`,
     [id, dataId, unit.id, input.kind, contactId, input.full_name, input.email, input.phone ?? null, input.message ?? null, input.move_in_date ?? null, input.household_size ?? null, input.employment ?? null, input.income_minor ?? null, APPLICATION_CONSENT_TEXT]
   );
-  await recordConsent(dataId, { kind: "contact", id: contactId }, "transactional", "granted", "form", { ...evidence, text: APPLICATION_CONSENT_TEXT }).catch((err) => console.error("[property] consent record failed:", err));
+  // The agreement is kept on the application. It reaches the contact only when this form created it: anyone can type someone else's address.
+  if (contact.created) await recordConsent(dataId, { kind: "contact", id: contactId }, "transactional", "granted", "form", { ...evidence, text: APPLICATION_CONSENT_TEXT }).catch((err) => console.error("[property] consent record failed:", err));
   void emitEvent(dataId, { type: "property.application_received", entity: "prop_application", entityId: id, data: { kind: input.kind, unit_id: unit.id, unit: unit.name, contact_id: contactId } });
   await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [dataId, input.kind === "application" ? "New rental application" : "New rental enquiry", `${input.full_name} · ${unit.property_name}, ${unit.name}`]).catch(() => undefined);
   return { id, contactId };
@@ -314,6 +316,9 @@ export async function runLeaseAction(dataId: string, id: string, input: LeaseAct
       const earliest = addDays(input.given_on, lease.notice_days);
       if (input.end_date < earliest) throw new PropertyError("notice_too_short", `The notice period is ${lease.notice_days} days, so the last day cannot be before ${earliest}`, 409, { earliest });
       await moveLease(dataId, lease, ["active", "notice"], "notice", { notice_by: input.by, notice_given_on: input.given_on, end_date: input.end_date });
+      // Rent not billed yet is planned again for the shorter term; rent already billed past the last day is credited.
+      await generateRentCharges(dataId, id);
+      await creditRentAfterEnd(dataId, id);
       return requireLease(dataId, id);
     }
     case "renew": {

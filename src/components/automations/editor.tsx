@@ -217,7 +217,8 @@ export function AutomationEditor({ id }: { id: string }) {
 
       <Tabs id="automation-tabs" label="Automation sections" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
 
-      <TabPanel id="build" value={tab}>
+      {tab === "build" && (
+      <TabPanel id="automation-tabs" value={tab}>
         <div className="space-y-6">
           <section className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2" aria-labelledby="sec-basics">
             <h2 id="sec-basics" className="sr-only">Basics</h2>
@@ -413,8 +414,10 @@ export function AutomationEditor({ id }: { id: string }) {
           </section>
         </div>
       </TabPanel>
+      )}
 
-      <TabPanel id="test" value={tab}>
+      {tab === "test" && (
+      <TabPanel id="automation-tabs" value={tab}>
         <div className="space-y-4">
           <Banner tone="info">A test renders every step against the sample event and reports what would happen. Nothing is executed or sent.</Banner>
           {planErr && <Banner tone="error">{planErr}</Banner>}
@@ -455,8 +458,10 @@ export function AutomationEditor({ id }: { id: string }) {
           )}
         </div>
       </TabPanel>
+      )}
 
-      <TabPanel id="runs" value={tab}>
+      {tab === "runs" && (
+      <TabPanel id="automation-tabs" value={tab}>
         {isNew ? (
           <Empty title="Save the automation first" text="Runs appear here once the automation has fired." />
         ) : runsErr ? (
@@ -498,6 +503,7 @@ export function AutomationEditor({ id }: { id: string }) {
           </TableScroller>
         )}
       </TabPanel>
+      )}
 
       {openRun && (
         <RunDrawer

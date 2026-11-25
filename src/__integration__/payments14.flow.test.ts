@@ -319,7 +319,8 @@ describeDb("workspace payment accounts", () => {
     await send(randomUUID(), WH.a, evt, 404);
     expect((await inv(id))?.status).toBe("sent");
 
-    const all = await Promise.all([1, 2, 3].map(() => send(accA, WH.a, evt)));
+    // A delivery that meets one still being applied is asked to come back, so a crash of the first loses nothing.
+    const all = await Promise.all([1, 2, 3].map(() => send(accA, WH.a, evt, [200, 409])));
     expect(all.filter((x) => x.invoiceId === id)).toHaveLength(1);
     expect((await send(accA, WH.a, evt)).replay).toBe(true);
     // Same checkout under a new event id: still one payment.

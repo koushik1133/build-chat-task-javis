@@ -13,7 +13,7 @@ import { formatMoney } from "@/lib/money/items";
 import { getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
 import { getStorefront } from "@/lib/storefront/settings";
 import { emailText, renderEmail } from "@/lib/i18n/email";
-import { formatNumber } from "@/lib/i18n/format";
+import { formatMoney as formatLocaleMoney } from "@/lib/i18n/format";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
 import type { I18nBundle } from "@/lib/i18n/public";
 import type { TVars } from "@/lib/i18n/core";
@@ -161,7 +161,7 @@ type MailLocale = Pick<I18nBundle, "locale" | "tag">;
 
 /** Amount inside a customer email: the legacy formatter for English, else the recipient's locale (same minor-unit maths). */
 function moneyFor(minor: number, currency: string, l: MailLocale): string {
-  return l.locale === "en" ? formatMoney(minor, currency) : formatNumber(minor / 100, l.tag, { style: "currency", currency });
+  return l.locale === "en" ? formatMoney(minor, currency) : formatLocaleMoney(minor, currency, l.tag);
 }
 
 /** Email the order's customer in their language (`vars` may use the resolved locale for fragments/amounts). */

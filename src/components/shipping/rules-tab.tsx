@@ -15,19 +15,20 @@ type Notice = { tone: "success" | "error"; text: string };
 const KIND_LABEL: Record<RuleKind, string> = { flat: "Flat rate", weight_tiers: "Weight tiers", free_over: "Free over amount", carrier_calculated: "Carrier calculated" };
 
 interface Draft { id: string | null; name: string; kind: RuleKind; countries: string; active: boolean; price: string; threshold: string; tiers: string; markup: string }
-const blank = (): Draft => ({ id: null, name: "", kind: "flat", countries: "", active: true, price: "5.00", threshold: "50.00", tiers: "500:4.00, 2000:7.00", markup: "0" });
+const amt = (n: number, currency: string): string => fromMinor(toMinor(String(n), currency), currency);
+const blank = (currency: string): Draft => ({ id: null, name: "", kind: "flat", countries: "", active: true, price: amt(5, currency), threshold: amt(50, currency), tiers: `500:${amt(4, currency)}, 2000:${amt(7, currency)}`, markup: "0" });
 
-function toConfig(d: Draft): Record<string, unknown> {
-  if (d.kind === "flat") return { price_minor: toMinor(d.price) };
-  if (d.kind === "free_over") return { threshold_minor: toMinor(d.threshold) };
+function toConfig(d: Draft, currency: string): Record<string, unknown> {
+  if (d.kind === "flat") return { price_minor: toMinor(d.price, currency) };
+  if (d.kind === "free_over") return { threshold_minor: toMinor(d.threshold, currency) };
   if (d.kind === "carrier_calculated") return { markup_pct: Number(d.markup) || 0 };
-  const tiers = d.tiers.split(",").map((t) => t.trim().split(":")).filter((p) => p.length === 2).map(([g, p]) => ({ up_to_grams: Math.round(Number(g)), price_minor: toMinor(p) }));
+  const tiers = d.tiers.split(",").map((t) => t.trim().split(":")).filter((p) => p.length === 2).map(([g, p]) => ({ up_to_grams: Math.round(Number(g)), price_minor: toMinor(p, currency) }));
   return { tiers, over_price_minor: tiers.length ? Math.max(...tiers.map((t) => t.price_minor)) : 0 };
 }
-function fromRule(r: ShippingRule): Draft {
+function fromRule(r: ShippingRule, currency: string): Draft {
   const c = r.config;
-  const tiers = Array.isArray(c.tiers) ? (c.tiers as Array<{ up_to_grams: number; price_minor: number }>).map((t) => `${t.up_to_grams}:${fromMinor(t.price_minor)}`).join(", ") : "";
-  return { id: r.id, name: r.name, kind: r.kind, countries: r.countries.join(", "), active: r.active, price: fromMinor(Number(c.price_minor) || 0), threshold: fromMinor(Number(c.threshold_minor) || 0), tiers, markup: String(c.markup_pct ?? 0) };
+  const tiers = Array.isArray(c.tiers) ? (c.tiers as Array<{ up_to_grams: number; price_minor: number }>).map((t) => `${t.up_to_grams}:${fromMinor(t.price_minor, currency)}`).join(", ") : "";
+  return { id: r.id, name: r.name, kind: r.kind, countries: r.countries.join(", "), active: r.active, price: fromMinor(Number(c.price_minor) || 0, currency), threshold: fromMinor(Number(c.threshold_minor) || 0, currency), tiers, markup: String(c.markup_pct ?? 0) };
 }
 
 export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
@@ -35,11 +36,15 @@ export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
+  // Rules carry no currency of their own: they are in the shop's.
+  const [currency, setCurrency] = useState("USD");
   const [sample, setSample] = useState({ country: "US", subtotal: "40.00", weight: "800" });
   const [settings, setSettings] = useState<{ return_window_days: number; shipping_tax_bp: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
+      const shop = await api<{ storefront: { currency: string } }>("/api/storefront").catch(() => null);
+      if (shop) setCurrency(shop.storefront.currency);
       setRules((await api<{ rules: ShippingRule[] }>("/api/shipping/rules")).rules);
       setSettings(await api("/api/shipping/settings"));
       setError(null);
@@ -51,13 +56,13 @@ export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
     void load();
   }, [load]);
 
-  const preview = useMemo(() => evaluateRules(rules ?? [], { country: sample.country, subtotal_minor: toMinor(sample.subtotal), weight_grams: Number(sample.weight) || 0 }), [rules, sample]);
+  const preview = useMemo(() => evaluateRules(rules ?? [], { country: sample.country, subtotal_minor: toMinor(sample.subtotal, currency), weight_grams: Number(sample.weight) || 0 }), [rules, sample, currency]);
 
   async function save() {
     if (!draft) return;
     setBusy(true);
     try {
-      const body = JSON.stringify({ name: draft.name, kind: draft.kind, config: toConfig(draft), countries: draft.countries.split(",").map((c) => c.trim()).filter(Boolean), active: draft.active, sort: 0 });
+      const body = JSON.stringify({ name: draft.name, kind: draft.kind, config: toConfig(draft, currency), countries: draft.countries.split(",").map((c) => c.trim()).filter(Boolean), active: draft.active, sort: 0 });
       await api(draft.id ? `/api/shipping/rules/${draft.id}` : "/api/shipping/rules", { method: draft.id ? "PUT" : "POST", body });
       setDraft(null);
       notify({ tone: "success", text: "Rule saved." });
@@ -87,12 +92,12 @@ export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
     <div className="space-y-6">
       <Banner tone="info">With no active rules, checkout keeps using the flat shipping charge and pickup option from your storefront settings.</Banner>
       <section className="space-y-3" aria-label="Shipping rules">
-        <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Rules</h2><Button type="button" size="sm" touch onClick={() => setDraft(blank())}><Plus className="mr-1.5 h-4 w-4" aria-hidden />Add rule</Button></div>
+        <div className="flex items-center justify-between"><h2 className="text-sm font-semibold">Rules</h2><Button type="button" size="sm" touch onClick={() => setDraft(blank(currency))}><Plus className="mr-1.5 h-4 w-4" aria-hidden />Add rule</Button></div>
         {rules.length === 0 ? <Empty title="No shipping rules" text="Add a flat rate, weight tiers, a free-shipping threshold or live carrier rates." /> : (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {rules.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
-                <button type="button" onClick={() => setDraft(fromRule(r))} className="min-h-11 rounded text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">{r.name}</button>
+                <button type="button" onClick={() => setDraft(fromRule(r, currency))} className="min-h-11 rounded text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">{r.name}</button>
                 <span className="text-muted-foreground">{KIND_LABEL[r.kind]}{r.countries.length ? ` · ${r.countries.join(", ")}` : " · everywhere"}{r.active ? "" : " · off"}</span>
                 <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-label={`Delete rule ${r.name}`} onClick={() => void remove(r)}><Trash2 className="h-4 w-4" aria-hidden /></Button>
               </li>

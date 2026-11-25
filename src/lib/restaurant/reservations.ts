@@ -304,7 +304,7 @@ export async function changeReservation(dataId: string, id: string, patch: z.inf
     try {
       await inTx(async (tx) => {
         const row = await tx.one<ReservationRow>(
-          `UPDATE rest_reservations SET party = $3, starts_at = $4, ends_at = $5, table_ids = $6, staff_note = CASE WHEN $7::boolean THEN $8 ELSE staff_note END, pacing_key = $9, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('pending_deposit', 'booked', 'confirmed') RETURNING ${RESERVATION_COLS}`,
+          `UPDATE rest_reservations SET party = $3, starts_at = $4, ends_at = $5, table_ids = $6, staff_note = CASE WHEN $7::boolean THEN $8 ELSE staff_note END, pacing_key = $9, reminder_sent_at = CASE WHEN starts_at <> $4::timestamptz THEN NULL ELSE reminder_sent_at END, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('pending_deposit', 'booked', 'confirmed') RETURNING ${RESERVATION_COLS}`,
           [id, dataId, party, start.toISOString(), end.toISOString(), JSON.stringify(tableIds), patch.staff_note !== undefined, patch.staff_note ?? null, start.toISOString()]
         );
         if (!row) throw new RestaurantError(409, "not_open", "Only upcoming reservations can be changed");
@@ -399,7 +399,6 @@ export async function sweepReservations(now: Date, limit = 100): Promise<{ expir
   const due = await query<{ id: string; user_id: string }>(`SELECT id, user_id FROM rest_reservations WHERE status = 'pending_deposit' AND hold_expires_at < $1 ORDER BY hold_expires_at ASC LIMIT $2`, [now.toISOString(), limit]);
   for (const r of due) if (await release(r.user_id, r.id, "expired", ["pending_deposit"]).catch(() => null)) out.expired++;
 
-  const upcoming = await query<ReservationRow>(`SELECT ${RESERVATION_COLS} FROM rest_reservations WHERE status IN ('booked', 'confirmed') AND reminder_sent_at IS NULL AND starts_at > $1 AND starts_at <= $2 ORDER BY starts_at ASC LIMIT $3`, [now.toISOString(), new Date(now.getTime() + 168 * 3_600_000).toISOString(), limit * 5]);
   const hours = new Map<string, { remind: number; noShow: number }>();
   const limits = async (dataId: string): Promise<{ remind: number; noShow: number }> => {
     const hit = hours.get(dataId);
@@ -409,24 +408,37 @@ export async function sweepReservations(now: Date, limit = 100): Promise<{ expir
     hours.set(dataId, v);
     return v;
   };
-  for (const row of upcoming) {
-    if (out.reminded >= limit) break;
-    const { remind } = await limits(row.user_id);
-    const startMs = new Date(row.starts_at).getTime();
-    if (remind <= 0 || startMs - now.getTime() > remind * 3_600_000) continue;
-    const claimed = await withRetry(() => query<{ id: string }>(`UPDATE rest_reservations SET reminder_sent_at = NOW() WHERE id = $1 AND reminder_sent_at IS NULL AND status IN ('booked', 'confirmed') RETURNING id`, [row.id]));
-    // Booked inside the reminder window: the confirmation is the reminder.
-    if (claimed.length === 0 || startMs - new Date(row.created_at).getTime() < remind * 3_600_000) continue;
-    const r = toReservationDTO(row);
-    await mailGuest(row.user_id, r, "reminder", await manageLink(row.user_id, r));
-    out.reminded++;
+  // Page by page: workspaces without reminders leave their rows unmarked and must not hide the others.
+  const page = limit * 5;
+  let after: { at: string; id: string } | null = { at: now.toISOString(), id: "" };
+  for (let i = 0; after && out.reminded < limit && i < 20; i++) {
+    const upcoming: ReservationRow[] = await query<ReservationRow>(`SELECT ${RESERVATION_COLS} FROM rest_reservations WHERE status IN ('booked', 'confirmed') AND reminder_sent_at IS NULL AND (starts_at, id) > ($1::timestamptz, $4) AND starts_at > $5 AND starts_at <= $2 ORDER BY starts_at ASC, id ASC LIMIT $3`, [after.at, new Date(now.getTime() + 168 * 3_600_000).toISOString(), page, after.id, now.toISOString()]);
+    const tail: ReservationRow | undefined = upcoming.length === page ? upcoming[upcoming.length - 1] : undefined;
+    after = tail ? { at: new Date(tail.starts_at).toISOString(), id: tail.id } : null;
+    for (const row of upcoming) {
+      if (out.reminded >= limit) break;
+      const { remind } = await limits(row.user_id);
+      const startMs = new Date(row.starts_at).getTime();
+      if (remind <= 0 || startMs - now.getTime() > remind * 3_600_000) continue;
+      const claimed = await withRetry(() => query<{ id: string }>(`UPDATE rest_reservations SET reminder_sent_at = NOW() WHERE id = $1 AND reminder_sent_at IS NULL AND status IN ('booked', 'confirmed') RETURNING id`, [row.id]));
+      // Booked inside the reminder window: the confirmation is the reminder.
+      if (claimed.length === 0 || startMs - new Date(row.created_at).getTime() < remind * 3_600_000) continue;
+      const r = toReservationDTO(row);
+      await mailGuest(row.user_id, r, "reminder", await manageLink(row.user_id, r));
+      out.reminded++;
+    }
   }
 
-  const overdue = await query<{ id: string; user_id: string; starts_at: string | Date }>(`SELECT id, user_id, starts_at FROM rest_reservations WHERE status IN ('booked', 'confirmed') AND starts_at < $1 AND starts_at > $2 ORDER BY starts_at ASC LIMIT $3`, [now.toISOString(), new Date(now.getTime() - 2 * 86_400_000).toISOString(), limit * 5]);
-  for (const r of overdue) {
-    const { noShow } = await limits(r.user_id);
-    if (noShow <= 0 || now.getTime() - new Date(r.starts_at).getTime() < noShow * 60_000) continue;
-    if (await markNoShow(r.user_id, r.id, now).then(() => true).catch(() => false)) out.no_shows++;
+  let from: { at: string; id: string } | null = { at: new Date(now.getTime() - 2 * 86_400_000).toISOString(), id: "" };
+  for (let i = 0; from && out.no_shows < limit && i < 20; i++) {
+    const overdue: Array<{ id: string; user_id: string; starts_at: string | Date }> = await query<{ id: string; user_id: string; starts_at: string | Date }>(`SELECT id, user_id, starts_at FROM rest_reservations WHERE status IN ('booked', 'confirmed') AND starts_at < $1 AND (starts_at, id) > ($2::timestamptz, $4) ORDER BY starts_at ASC, id ASC LIMIT $3`, [now.toISOString(), from.at, page, from.id]);
+    const tail: { id: string; starts_at: string | Date } | undefined = overdue.length === page ? overdue[overdue.length - 1] : undefined;
+    from = tail ? { at: new Date(tail.starts_at).toISOString(), id: tail.id } : null;
+    for (const r of overdue) {
+      const { noShow } = await limits(r.user_id);
+      if (noShow <= 0 || now.getTime() - new Date(r.starts_at).getTime() < noShow * 60_000) continue;
+      if (await markNoShow(r.user_id, r.id, now).then(() => true).catch(() => false)) out.no_shows++;
+    }
   }
   return out;
 }

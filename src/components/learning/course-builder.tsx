@@ -17,6 +17,7 @@ import type { CourseDTO, LessonDTO, SectionDTO } from "@/lib/learning/courses";
 import type { QuizStaffDTO } from "@/lib/learning/builder";
 import { QuizEditor } from "./quiz-editor";
 import { api, errText, fmtDay, type Notice } from "./shared";
+import { inputMinor } from "@/lib/money/minor";
 
 interface BuilderData {
   course: CourseDTO;
@@ -363,7 +364,7 @@ function PricingCard({ course, op, onUnlink }: { course: CourseDTO; op: Op; onUn
           <Button size="sm" variant="outline" touch onClick={onUnlink}>Make free</Button>
         </div>
       ) : (
-        <form className="space-y-2" onSubmit={async (e) => { e.preventDefault(); if (await op({ op: "create_product", amount_minor: Math.round((Number(amount) || 0) * 100), currency: currency.trim().toUpperCase() }, "Price set — the course is now on your storefront.")) setAmount(""); }}>
+        <form className="space-y-2" onSubmit={async (e) => { e.preventDefault(); if (await op({ op: "create_product", amount_minor: inputMinor(amount, currency.trim().toUpperCase()), currency: currency.trim().toUpperCase() }, "Price set — the course is now on your storefront.")) setAmount(""); }}>
           <p className="text-sm text-muted-foreground">{course.membership_plan_ids.length > 0 ? "Included with a membership." : "Free."} Set a price to sell it on your storefront.</p>
           <div className="grid grid-cols-[minmax(0,1fr)_5rem] gap-2">
             <Field label="Price"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="49.00" /></Field>

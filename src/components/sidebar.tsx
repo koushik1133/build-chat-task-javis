@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LogOut,
   Plus,
@@ -18,13 +18,15 @@ import {
 import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { APP_NAV_TOP, NAV_GROUPS, type AppNavItem } from "@/lib/app-nav";
+import { APP_NAV, APP_NAV_TOP, NAV_GROUPS } from "@/lib/app-nav";
 import { channelHref, iconFor } from "@/lib/channels/registry";
 import type { ChannelNavItem } from "@/lib/nav/channel-nav";
 import { PinnedNav } from "@/components/pinned-nav";
 import { useNavRefreshSignal } from "@/lib/nav/nav-refresh";
 import { KERNELHUB_NAME, KERNELHUB_TAGLINE } from "@/lib/brand";
-import { NavGroupLabel, NavLabel } from "@/components/i18n/nav-label";
+import { NavGroup, NavLinks } from "@/components/nav-group";
+import { activeNavHref } from "@/lib/nav/active";
+import { NavGroupLabel } from "@/components/i18n/nav-label";
 
 type Chat = { id: string; title: string; updated_at: string };
 type OrgOption = { id: string; name: string; slug: string; role: string; isOwner?: boolean };
@@ -157,46 +159,21 @@ export function Sidebar({
     );
   }
 
-  function NavLinks({ items }: { items: AppNavItem[] }) {
-    return (
-      <nav className="space-y-0.5 px-2">
-        {items.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(href + "/");
-          return (
-            <Link
-              key={href}
-              href={href}
-              onClick={onNavigate}
-              title={label}
-              className={cn(
-                "nav-item group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150",
-                active
-                  ? "nav-item-active bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
-              )}
-            >
-              <span
-                className={cn(
-                  "absolute start-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary transition-opacity duration-150",
-                  active ? "opacity-100" : "opacity-0 group-hover:opacity-40"
-                )}
-                aria-hidden
-              />
-              <Icon
-                className={cn(
-                  "h-[18px] w-[18px] shrink-0 transition-all duration-150",
-                  active
-                    ? "text-primary"
-                    : "text-muted-foreground group-hover:scale-105 group-hover:text-foreground"
-                )}
-              />
-              <span className="truncate"><NavLabel href={href} fallback={label} /></span>
-            </Link>
-          );
-        })}
-      </nav>
-    );
-  }
+  const activeHref = activeNavHref(pathname, [...APP_NAV.map((i) => i.href), ...channels.map((c) => channelHref(c.id))]);
+
+  // Keep the current page in view: the list is longer than the screen.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const list = scrollRef.current;
+      const el = list?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!list || !el) return;
+      const a = list.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      if (b.top < a.top + 8 || b.bottom > a.bottom - 8) list.scrollTop += b.top - a.top - a.height / 3;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [activeHref]);
 
   return (
     <aside
@@ -207,7 +184,7 @@ export function Sidebar({
     >
       <div className="border-b border-border px-4 py-4">
         <div className="flex items-start justify-between gap-2">
-          <Link href="/chat" onClick={onNavigate} className="flex min-w-0 flex-1 items-start gap-2.5">
+          <Link href="/home" onClick={onNavigate} className="flex min-w-0 flex-1 items-start gap-2.5">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 ring-1 ring-primary/25 transition-transform duration-150 hover:scale-105">
               <Sparkles className="h-4 w-4 text-primary" />
             </div>
@@ -267,14 +244,17 @@ export function Sidebar({
         </div>
       )}
 
-      <div className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden py-2">
-        <NavLinks items={APP_NAV_TOP} />
+      <div ref={scrollRef} className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden py-2">
+        <NavLinks items={APP_NAV_TOP} activeHref={activeHref} onNavigate={onNavigate} label="Main" />
         <PinnedNav onNavigate={onNavigate} />
 
         {/* Channels — built from the user's connected accounts */}
         <NavGroupHeading title="Channels" />
         {channels.length > 0 ? (
           <NavLinks
+            activeHref={activeHref}
+            onNavigate={onNavigate}
+            label="Channels"
             items={channels.map((c) => ({
               href: channelHref(c.id),
               label: c.label,
@@ -295,12 +275,11 @@ export function Sidebar({
           </nav>
         )}
 
-        {NAV_GROUPS.map((group) => (
-          <div key={group.title}>
-            <NavGroupHeading title={group.title} />
-            <NavLinks items={group.items} />
-          </div>
-        ))}
+        <div className="mt-2">
+          {NAV_GROUPS.map((group) => (
+            <NavGroup key={group.title} title={group.title} items={group.items} activeHref={activeHref} onNavigate={onNavigate} defaultOpen={group.title === "Engage"} />
+          ))}
+        </div>
 
 
         <div className="mt-4 px-3">
@@ -349,6 +328,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={toggleTheme}
+            aria-label={dark ? "Light mode" : "Dark mode"}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
           >
             {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}

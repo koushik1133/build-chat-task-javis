@@ -7,6 +7,7 @@ import { getRegister, PosError } from "@/lib/pos/registers";
 import { completeSale, priceSale, type PosActor, type QuoteInput, type SaleDTO } from "@/lib/pos/sales";
 import { currentSession } from "@/lib/pos/sessions";
 import { inTx, parseList, RestaurantError } from "./db";
+import { returnLeftoverDeposits } from "./deposit-returns";
 import { usableDeposit } from "./deposits";
 import { closeGuestLinks } from "./reservations";
 import { toSaleLines, type ChosenModifier } from "./pure";
@@ -186,19 +187,19 @@ export async function closeIfSettled(dataId: string, tabId: string): Promise<boo
   const sum = await queryOne<{ total: string | null; tips: string | null }>(`SELECT SUM(total_minor) AS total, SUM(tip_minor) AS tips FROM rest_bills WHERE user_id = $1 AND tab_id = $2 AND status = 'paid'`, [dataId, tabId]);
   void emitEvent(dataId, { type: "restaurant.tab_closed", entity: "rest_tab", entityId: tabId, data: { kind: t.kind, covers: Number(t.covers), total_minor: Number(sum?.total ?? 0), tip_minor: Number(sum?.tips ?? 0), currency: t.currency, minutes: Math.round((Date.now() - new Date(t.opened_at).getTime()) / 60_000) } });
   if (t.reservation_id) await closeGuestLinks(t.reservation_id);
+  await returnLeftoverDeposits(dataId, tabId);
   return true;
 }
 
 /** Bills left in `paying` by a request that died: finish the ones whose sale went through, reopen the rest. */
 export async function recoverBills(now: Date, limit = 50): Promise<number> {
-  const rows = await query<{ id: string; user_id: string; tab_id: string; sale_id: string | null; sale_status: string | null; total_minor: string | null; tip_minor: string | null }>(
-    `SELECT b.id, b.user_id, b.tab_id, s.id AS sale_id, s.status AS sale_status, s.total_minor, s.tip_minor FROM rest_bills b LEFT JOIN pos_sales s ON s.user_id = b.user_id AND s.client_uuid = b.id
-      WHERE b.status = 'paying' AND b.paying_at < $1 ORDER BY b.paying_at ASC LIMIT $2`,
+  const rows = await query<{ id: string; user_id: string; tab_id: string; sale_id: string | null; total_minor: string | null; tip_minor: string | null }>(
+    `SELECT b.id, b.user_id, b.tab_id, s.id AS sale_id, s.total_minor, s.tip_minor FROM rest_bills b LEFT JOIN pos_sales s ON s.user_id = b.user_id AND s.client_uuid = b.id
+      WHERE b.status = 'paying' AND b.paying_at < $1 AND COALESCE(s.status, '') <> 'processing' ORDER BY b.paying_at ASC LIMIT $2`,
     [new Date(now.getTime() - 5 * 60_000).toISOString(), limit]
   );
   let n = 0;
   for (const r of rows) {
-    if (r.sale_status === "processing") continue;
     const done = r.sale_id
       ? await query(`UPDATE rest_bills SET status = 'paid', sale_id = $3, total_minor = $4, tip_minor = $5, paid_at = COALESCE(paid_at, NOW()), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'paying' RETURNING id`, [r.id, r.user_id, r.sale_id, Number(r.total_minor ?? 0), Number(r.tip_minor ?? 0)])
       : await query(`UPDATE rest_bills SET status = 'open', paying_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'paying' RETURNING id`, [r.id, r.user_id]);

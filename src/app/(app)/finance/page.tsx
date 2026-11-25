@@ -11,7 +11,7 @@ import { LoadMore } from "@/components/ui/load-more";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { computeTotalsClient, type LineItem } from "@/components/billing/shared";
-import { api, Banner, Dialog, DialogFooter, Empty, Field, fmtMinutes, fmtTime, fromMinor, Loading, TabPanel, Tabs, todayLocalISODate, toMinor } from "@/components/finance/shared";
+import { api, Banner, Dialog, DialogFooter, Empty, Field, fmtMinutes, fmtTime, fromMinor, Loading, minorStep, TabPanel, Tabs, todayLocalISODate, toMinor } from "@/components/finance/shared";
 
 interface Expense {
   id: string; category: string; vendor: string | null; description: string | null; amount_minor: number; tax_minor: number; total_minor: number; currency: string;
@@ -623,8 +623,8 @@ function FormError({ error, onDismiss }: { error: string | null; onDismiss: () =
 
 function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense | null; docs: Docs; onClose: () => void; onSaved: (m: string) => void }) {
   const [f, setF] = useState({
-    category: expense?.category ?? "general", vendor: expense?.vendor ?? "", description: expense?.description ?? "", amount: fromMinor(expense?.amount_minor ?? 0),
-    tax: fromMinor(expense?.tax_minor ?? 0), currency: expense?.currency ?? "USD", date: expense ? expense.spent_at.slice(0, 10) : todayLocalISODate(),
+    category: expense?.category ?? "general", vendor: expense?.vendor ?? "", description: expense?.description ?? "", amount: fromMinor(expense?.amount_minor ?? 0, expense?.currency ?? "USD"),
+    tax: fromMinor(expense?.tax_minor ?? 0, expense?.currency ?? "USD"), currency: expense?.currency ?? "USD", date: expense ? expense.spent_at.slice(0, 10) : todayLocalISODate(),
     receipt: expense?.receipt_url ?? "", refKind: expense?.ref_kind ?? "", refId: expense?.ref_id ?? "", billable: expense?.billable ?? false,
   });
   const [saving, setSaving] = useState(false);
@@ -642,7 +642,7 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
         spent_at: new Date(f.date + "T12:00:00").toISOString(), receipt_url: f.receipt.trim() || null,
         ref_kind: f.refKind || null, ref_id: f.refKind ? f.refId.trim() || null : null, billable: f.billable,
       };
-      if (!locked) Object.assign(body, { amount_minor: toMinor(f.amount), tax_minor: toMinor(f.tax), currency: f.currency.toUpperCase() });
+      if (!locked) Object.assign(body, { amount_minor: toMinor(f.amount, f.currency), tax_minor: toMinor(f.tax, f.currency), currency: f.currency.toUpperCase() });
       await api(expense ? `/api/expenses/${expense.id}` : "/api/expenses", { method: expense ? "PATCH" : "POST", body: JSON.stringify(body) });
       onSaved(expense ? "Expense updated." : "Expense logged.");
     } catch (err) {
@@ -657,10 +657,10 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Amount (before tax)" required>
-            <Input data-autofocus required type="number" inputMode="decimal" min={0} step="0.01" value={f.amount} disabled={locked} onChange={(e) => set("amount", e.target.value)} />
+            <Input data-autofocus required type="number" inputMode="decimal" min={0} step={minorStep(f.currency)} value={f.amount} disabled={locked} onChange={(e) => set("amount", e.target.value)} />
           </Field>
           <Field label="Tax">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={f.tax} disabled={locked} onChange={(e) => set("tax", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(f.currency)} value={f.tax} disabled={locked} onChange={(e) => set("tax", e.target.value)} />
           </Field>
           <Field label="Currency">
             <Input maxLength={3} value={f.currency} disabled={locked} onChange={(e) => set("currency", e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" />
@@ -709,7 +709,7 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
   const [f, setF] = useState({
     description: entry?.description ?? "", date: entry ? entry.started_at.slice(0, 10) : todayLocalISODate(),
     start: entry ? new Date(entry.started_at).toTimeString().slice(0, 5) : "09:00", minutes: String(entry?.minutes ?? 60),
-    rate: fromMinor(entry?.rate_minor ?? 0), currency: entry?.currency ?? "USD", refKind: entry?.ref_kind ?? "", refId: entry?.ref_id ?? "", billable: entry?.billable ?? true,
+    rate: fromMinor(entry?.rate_minor ?? 0, entry?.currency ?? "USD"), currency: entry?.currency ?? "USD", refKind: entry?.ref_kind ?? "", refId: entry?.ref_id ?? "", billable: entry?.billable ?? true,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -722,7 +722,7 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
     setError(null);
     try {
       const body: Record<string, unknown> = {
-        description: f.description.trim() || null, rate_minor: toMinor(f.rate), currency: f.currency.toUpperCase(),
+        description: f.description.trim() || null, rate_minor: toMinor(f.rate, f.currency), currency: f.currency.toUpperCase(),
         ref_kind: f.refKind || null, ref_id: f.refKind ? f.refId.trim() || null : null, billable: f.billable,
       };
       if (locked) {
@@ -785,7 +785,7 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
             </>
           )}
           <Field label="Hourly rate" hint="Used for job costing and billing">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={f.rate} disabled={locked} onChange={(e) => set("rate", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(f.currency)} value={f.rate} disabled={locked} onChange={(e) => set("rate", e.target.value)} />
           </Field>
           <Field label="Currency">
             <Input maxLength={3} value={f.currency} disabled={locked} onChange={(e) => set("currency", e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" />
@@ -895,7 +895,7 @@ function ChangeOrderDialog({ co, docs, onClose, onSaved }: { co: ChangeOrder | n
               </label>
               <label className="col-span-4 sm:col-span-2">
                 <span className="sr-only">Line {i + 1} unit price</span>
-                <Input type="number" inputMode="decimal" step="0.01" value={fromMinor(it.unit_minor)} onChange={(e) => setItem(i, { unit_minor: toMinor(e.target.value) })} />
+                <Input type="number" inputMode="decimal" step={minorStep(currency)} value={fromMinor(it.unit_minor, currency)} onChange={(e) => setItem(i, { unit_minor: toMinor(e.target.value, currency) })} />
               </label>
               <div className="col-span-4 flex gap-1 sm:col-span-2">
                 <label className="min-w-0 flex-1">

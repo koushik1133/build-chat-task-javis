@@ -179,14 +179,19 @@ export async function accrueOrg(dataId: string, limit = 200): Promise<AccrueResu
     if (ins) out.earned++;
   }
   // 4. Refunds take back the same share. A refund is claimed on the payment before the provider answers and released
-  //    if it refuses, so only refunds that have settled for a few minutes count.
+  //    if it refuses, so only refunds that have settled for a few minutes count. Money that came in twice and went back
+  //    once takes nothing: the sale is still paid in full.
   const refunded = await query<{ id: string; plan_id: string; member_user_id: string; invoice_id: string; deal_id: string | null; base_minor: string; currency: string; total_minor: string; refunded: string; at: string | Date | null; clawed: string; n: string; now_key: string }>(
     `SELECT e.id, e.plan_id, e.member_user_id, e.invoice_id, e.deal_id, e.base_minor, e.currency, i.total_minor, r.refunded, r.at,
             COALESCE((SELECT SUM(-c.base_minor) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id), 0) AS clawed,
             (SELECT COUNT(*) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id) AS n,
             to_char(COALESCE(r.at, NOW()) AT TIME ZONE $3, 'YYYY-MM') AS now_key
        FROM sales_commission_entries e JOIN invoices i ON i.id = e.invoice_id AND i.user_id = e.user_id
-       JOIN (SELECT p.invoice_id, SUM(COALESCE(p.refunded_minor, 0)) AS refunded, MAX(p.refunded_at) AS at FROM invoice_payments p JOIN invoices j ON j.id = p.invoice_id WHERE j.user_id = $1 AND p.status = 'succeeded' AND COALESCE(p.refunded_minor, 0) > 0 AND p.refunded_at <= NOW() - INTERVAL '5 minutes' GROUP BY p.invoice_id) r ON r.invoice_id = e.invoice_id
+       JOIN (SELECT x.invoice_id, LEAST(x.refunded, GREATEST(0, x.total - x.kept)) AS refunded, x.at FROM (
+              SELECT p.invoice_id, MAX(j.total_minor) AS total, SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)) AS kept, MAX(p.refunded_at) AS at,
+                     SUM(CASE WHEN p.refunded_at <= NOW() - INTERVAL '5 minutes' THEN COALESCE(p.refunded_minor, 0) ELSE 0 END) AS refunded
+                FROM invoice_payments p JOIN invoices j ON j.id = p.invoice_id WHERE j.user_id = $1 AND p.status = 'succeeded'
+                 AND EXISTS (SELECT 1 FROM invoice_payments q WHERE q.invoice_id = p.invoice_id AND q.status = 'succeeded' AND COALESCE(q.refunded_minor, 0) > 0) GROUP BY p.invoice_id) x) r ON r.invoice_id = e.invoice_id
       WHERE e.user_id = $1 AND e.kind = 'earn' AND e.base_minor > 0 AND i.total_minor > 0
         AND ROUND(e.base_minor::numeric * LEAST(r.refunded, i.total_minor) / i.total_minor) > COALESCE((SELECT SUM(-c.base_minor) FROM sales_commission_entries c WHERE c.user_id = e.user_id AND c.kind = 'clawback' AND c.ref_entry_id = e.id), 0)
       LIMIT $2`,
@@ -212,7 +217,7 @@ export async function accrueOrg(dataId: string, limit = 200): Promise<AccrueResu
 export async function accrueCommissions(limit = 200): Promise<AccrueResult> {
   const orgs = await query<{ user_id: string }>(`SELECT DISTINCT user_id FROM sales_commission_assignments ORDER BY user_id LIMIT 2000`);
   const out: AccrueResult = { earned: 0, clawed: 0 };
-  const start = orgs.length ? Math.floor(Date.now() / 60_000) % orgs.length : 0;
+  const start = orgs.length ? Math.floor(Math.random() * orgs.length) : 0;
   for (const o of [...orgs.slice(start), ...orgs.slice(0, start)]) {
     const r = await accrueOrg(o.user_id, limit).catch((err: unknown) => {
       console.error(`[sales] commission accrual for ${o.user_id} failed:`, err);

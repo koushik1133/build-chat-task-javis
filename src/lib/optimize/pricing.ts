@@ -49,6 +49,8 @@ export interface ItemSuggestion {
 }
 
 export interface PricingSuggestion {
+  /** Currency of the prices, when the caller gave it. */
+  currency?: string;
   generatedAt: string;
   items: ItemSuggestion[];
   overall: { quotes: number; won: number; lost: number; winRate: number };

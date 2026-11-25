@@ -14,6 +14,7 @@ import type { TimeEntryDTO } from "@/lib/finance/time";
 import type { ProjectBudget, ProjectDTO } from "@/lib/projects/pure";
 import type { Notice } from "./types";
 import { cap, hours, isoToLocal, jsonFetch, localToIso } from "./shared";
+import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 
 const EXPENSE_CATEGORIES = ["general", "materials", "subcontractor", "travel", "fuel", "equipment", "software", "marketing", "meals", "fees", "other"] as const;
 
@@ -206,7 +207,7 @@ function LogTimeDialog({ project, onClose, onSaved }: { project: ProjectDTO; onC
   const [started, setStarted] = useState(isoToLocal(new Date(Date.now() - 3_600_000).toISOString()));
   const [minutes, setMinutes] = useState("60");
   const [description, setDescription] = useState("");
-  const [rate, setRate] = useState(project.hourly_rate_minor ? String(project.hourly_rate_minor / 100) : "");
+  const [rate, setRate] = useState(project.hourly_rate_minor ? String(minorToMajor(project.hourly_rate_minor, project.currency)) : "");
   const [billable, setBillable] = useState(project.billing_mode === "hourly");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -223,7 +224,7 @@ function LogTimeDialog({ project, onClose, onSaved }: { project: ProjectDTO; onC
           description: description.trim() || null,
           started_at: localToIso(started) ?? new Date().toISOString(),
           minutes: Math.max(1, Math.round(Number(minutes) || 0)),
-          rate_minor: Math.round((Number(rate) || 0) * 100),
+          rate_minor: inputMinor(rate, project.currency),
           currency: project.currency,
           billable,
         }),
@@ -256,7 +257,7 @@ function LogTimeDialog({ project, onClose, onSaved }: { project: ProjectDTO; onC
           <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
         </Field>
         <Field label={`Hourly rate (${project.currency})`} hint="Leave blank to use the project rate in budget maths.">
-          <Input type="number" min={0} step="0.01" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+          <Input type="number" min={0} step={minorStep(project.currency)} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
         </Field>
         <Checkbox label="Billable to the client" checked={billable} onChange={(e) => setBillable(e.target.checked)} />
         <DialogFooter>
@@ -293,8 +294,8 @@ function ExpenseDialog({ project, onClose, onSaved }: { project: ProjectDTO; onC
           category,
           vendor: vendor.trim() || null,
           description: description.trim() || null,
-          amount_minor: Math.round((Number(amount) || 0) * 100),
-          tax_minor: Math.round((Number(tax) || 0) * 100),
+          amount_minor: inputMinor(amount, project.currency),
+          tax_minor: inputMinor(tax, project.currency),
           currency: project.currency,
           spent_at: new Date(`${spent}T12:00:00`).toISOString(),
           ref_kind: "project",
@@ -332,10 +333,10 @@ function ExpenseDialog({ project, onClose, onSaved }: { project: ProjectDTO; onC
             <Input type="date" value={spent} onChange={(e) => setSpent(e.target.value)} required />
           </Field>
           <Field label={`Amount (${project.currency})`} required>
-            <Input type="number" min={0} step="0.01" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            <Input type="number" min={0} step={minorStep(project.currency)} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </Field>
           <Field label="Tax">
-            <Input type="number" min={0} step="0.01" inputMode="decimal" value={tax} onChange={(e) => setTax(e.target.value)} />
+            <Input type="number" min={0} step={minorStep(project.currency)} inputMode="decimal" value={tax} onChange={(e) => setTax(e.target.value)} />
           </Field>
         </div>
         <Field label="Vendor">

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
-import { emailText } from "@/lib/i18n/email";
+import { emailText, renderEmail, renderSms } from "@/lib/i18n/email";
 import type { I18nBundle } from "@/lib/i18n/public";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { createInvoice } from "@/lib/money/invoices";
@@ -456,17 +456,23 @@ export async function cancelSession(dataId: string, sessionId: string, reason?: 
   await query(`UPDATE waitlist_entries SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND session_id = $2 AND status IN ('waiting','offered')`, [dataId, sessionId]);
   await query(`UPDATE class_sessions SET booked_count = 0, waitlist_count = 0 WHERE user_id = $1 AND id = $2`, [dataId, sessionId]);
   const type = await getBookingType(dataId, session.booking_type_id);
-  const when = fmtWhen(session.starts_at, type ? await calendarTimezone(dataId, type) : "UTC");
+  const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
   for (const seat of seats) {
-    if (seat.email) {
-      await enqueueNotification(dataId, {
-        channel: "email",
-        recipient: seat.email,
-        subject: `Cancelled: ${type?.name ?? "Class"} on ${when}`,
-        body: `Hi ${seat.name},\n\n${type?.name ?? "The class"} on ${when} has been cancelled.${reason ? `\n\nReason: ${reason}` : ""}${seat.pack_id ? "\n\nYour session credit has been returned." : ""}\n`,
-        data: { sessionId, kind: "class.session_cancelled" },
-      }).catch(() => undefined);
-    }
+    if (!seat.email) continue;
+    const i18n = await getRecipientI18n(dataId, { contactId: seat.contact_id, email: seat.email });
+    const vars = {
+      name: seat.name,
+      when: fmtWhen(session.starts_at, timezone, i18n),
+      reasonLine: reason ? emailText("email.classCancelled.reasonLine", i18n.locale, { reason }) : "",
+      creditLine: seat.pack_id ? emailText("email.classCancelled.creditLine", i18n.locale) : "",
+    };
+    await enqueueNotification(dataId, {
+      channel: "email",
+      recipient: seat.email,
+      subject: renderEmail("classCancelled", i18n.locale, { ...vars, class: type?.name ?? emailText("email.class.name", i18n.locale) }).subject,
+      body: renderEmail("classCancelled", i18n.locale, { ...vars, class: type?.name ?? emailText("email.classCancelled.fallback", i18n.locale) }).body,
+      data: { sessionId, kind: "class.session_cancelled", locale: i18n.locale },
+    }).catch(() => undefined);
   }
   return { ...session, booked_count: 0, waitlist_count: 0 };
 }
@@ -565,7 +571,6 @@ export async function promoteWaitlist(dataId: string, sessionId: string, now = n
     const type = await getBookingType(dataId, session.booking_type_id);
     const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
     const slug = await orgSlugFor(dataId);
-    const when = fmtWhen(session.starts_at, timezone);
     for (const id of plan.offer) {
       const token = newToken();
       // Never hold a seat past the start of the class.
@@ -578,13 +583,17 @@ export async function promoteWaitlist(dataId: string, sessionId: string, now = n
       if (!entry) continue;
       offered.push(id);
       const link = `${appOrigin()}/book/${slug ?? "org"}/classes?claim=${token}`;
-      const text = `A seat opened up in ${type?.name ?? "the class"} on ${when}. Claim it within ${minutes} minutes: ${link}`;
+      const i18n = await getRecipientI18n(dataId, { contactId: entry.contact_id, email: entry.email });
+      const vars = { name: entry.name, when: fmtWhen(session.starts_at, timezone, i18n), minutes, url: link };
+      const inline = type?.name ?? emailText("email.class.nameInline", i18n.locale);
       if (entry.email) {
-        await enqueueNotification(dataId, { channel: "email", recipient: entry.email, subject: `A seat opened up: ${type?.name ?? "Class"} on ${when}`, body: `Hi ${entry.name},\n\n${text}\n\nAfter that the seat goes to the next person on the waitlist.\n`, data: { waitlistEntryId: id, sessionId, kind: "waitlist.offer" } }).catch(() => undefined);
+        const subject = renderEmail("waitlistOffer", i18n.locale, { ...vars, class: type?.name ?? emailText("email.class.name", i18n.locale) }).subject;
+        const body = renderEmail("waitlistOffer", i18n.locale, { ...vars, class: inline }).body;
+        await enqueueNotification(dataId, { channel: "email", recipient: entry.email, subject, body, data: { waitlistEntryId: id, sessionId, kind: "waitlist.offer", locale: i18n.locale } }).catch(() => undefined);
       }
       // The link can spend a prepaid credit, so a text only goes to a number that is already this contact's own.
       if (entry.phone && (await phoneIsContacts(dataId, entry))) {
-        await enqueueNotification(dataId, { channel: "sms", recipient: entry.phone, body: text, data: { waitlistEntryId: id, sessionId, kind: "waitlist.offer" } }).catch(() => undefined);
+        await enqueueNotification(dataId, { channel: "sms", recipient: entry.phone, body: renderSms("waitlistOffer", i18n.locale, { ...vars, class: inline }), data: { waitlistEntryId: id, sessionId, kind: "waitlist.offer", locale: i18n.locale } }).catch(() => undefined);
       }
       await emitEvent(dataId, { type: "waitlist.offered", entity: "waitlist_entry", entityId: id, data: { sessionId, name: entry.name, expiresAt: expires.toISOString() } });
     }
@@ -733,11 +742,15 @@ export async function remindUpcomingClasses(now = new Date(), limit = 100): Prom
     if (!claimed[0]) continue;
     sessions += 1;
     const type = await getBookingType(s.user_id, s.booking_type_id);
-    const when = fmtWhen(s.starts_at, type ? await calendarTimezone(s.user_id, type) : "UTC");
+    const timezone = type ? await calendarTimezone(s.user_id, type) : "UTC";
     const seats = await query<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND status = 'booked' AND email IS NOT NULL LIMIT 1000`, [s.user_id, s.id]);
     for (const seat of seats) {
       if (!seat.email) continue;
-      await enqueueNotification(s.user_id, { channel: "email", recipient: seat.email, subject: `Reminder: ${type?.name ?? "Class"} on ${when}`, body: `Hi ${seat.name},\n\nA reminder that ${type?.name ?? "your class"} starts ${when}. See you there.\n`, data: { sessionId: s.id, classBookingId: seat.id, kind: "class.reminder" } }).catch(() => undefined);
+      const i18n = await getRecipientI18n(s.user_id, { contactId: seat.contact_id, email: seat.email });
+      const vars = { name: seat.name, when: fmtWhen(s.starts_at, timezone, i18n) };
+      const subject = renderEmail("classReminder", i18n.locale, { ...vars, class: type?.name ?? emailText("email.class.name", i18n.locale) }).subject;
+      const body = renderEmail("classReminder", i18n.locale, { ...vars, class: type?.name ?? emailText("email.class.yours", i18n.locale) }).body;
+      await enqueueNotification(s.user_id, { channel: "email", recipient: seat.email, subject, body, data: { sessionId: s.id, classBookingId: seat.id, kind: "class.reminder", locale: i18n.locale } }).catch(() => undefined);
       reminders += 1;
     }
   }

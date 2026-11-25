@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Loader2, Users } from "lucide-react";
 import { useT } from "@/components/i18n/provider";
+import { fmtMinorMoney } from "@/lib/money/minor";
 
 interface PublicSession {
   id: string;
@@ -34,11 +35,7 @@ function fmtWhen(iso: string, tz?: string): string {
 
 function fmtPrice(minor: number | null, currency: string | null): string | null {
   if (!minor || !currency) return null;
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
-  } catch {
-    return null;
-  }
+  return fmtMinorMoney(minor, currency);
 }
 
 export function ClassesClient({ org, claimToken, confirmToken }: { org: string; claimToken: string | null; confirmToken: string | null }) {

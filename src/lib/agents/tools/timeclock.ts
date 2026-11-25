@@ -42,6 +42,7 @@ registerTool<z.infer<typeof Empty>>({
   input: Empty,
   parameters: { type: "object", properties: {} },
   scope: "read",
+  untrustedOutput: true,
   preview: () => "Pending missed punch requests",
   async run(ctx) {
     try {

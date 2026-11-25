@@ -397,13 +397,13 @@ function CancelDialog({ order, onClose, onDone, notify }: { order: OrderDTO; onC
 }
 
 function RefundDialog({ order, refundable, onClose, onDone, notify }: { order: OrderDTO; refundable: number; onClose: () => void; onDone: (o: OrderDTO) => void; notify: (n: Notice) => void }) {
-  const [amount, setAmount] = useState(fromMinor(refundable));
+  const [amount, setAmount] = useState(fromMinor(refundable, order.currency));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   async function go() {
     setBusy(true);
     try {
-      const minor = toMinor(amount);
+      const minor = toMinor(amount, order.currency);
       const r = await api<{ order: OrderDTO; refunded_minor: number }>(`/api/orders/${order.id}/refund`, { method: "POST", body: JSON.stringify({ amount_minor: minor, reason: reason || null }) });
       notify({ tone: "success", text: `Refunded ${fmtMoney(r.refunded_minor, order.currency)} on ${order.number}.` });
       onDone(r.order);
@@ -415,12 +415,12 @@ function RefundDialog({ order, refundable, onClose, onDone, notify }: { order: O
   return (
     <Dialog title={`Refund ${order.number}`} description="The refund goes back through the original payment provider." onClose={onClose}>
       <div className="space-y-3">
-        <Field label={`Amount (${order.currency})`} required hint={`Up to ${fmtMoney(refundable, order.currency)}.`} error={toMinor(amount) > refundable ? "That is more than was paid." : null}><Input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
+        <Field label={`Amount (${order.currency})`} required hint={`Up to ${fmtMoney(refundable, order.currency)}.`} error={toMinor(amount, order.currency) > refundable ? "That is more than was paid." : null}><Input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
         <Field label="Reason (optional)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} /></Field>
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" touch onClick={onClose} disabled={busy}>Close</Button>
-        <Button type="button" touch onClick={() => void go()} disabled={busy || toMinor(amount) <= 0 || toMinor(amount) > refundable} aria-busy={busy || undefined}>{busy ? spinner : null}Refund</Button>
+        <Button type="button" touch onClick={() => void go()} disabled={busy || toMinor(amount, order.currency) <= 0 || toMinor(amount, order.currency) > refundable} aria-busy={busy || undefined}>{busy ? spinner : null}Refund</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -447,7 +447,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
       setSf(s.storefront);
       setPublicUrl(s.public_url);
       setProducts(p.products);
-      setDraft({ title: s.storefront.title ?? "", slug: s.storefront.slug, intro_md: s.storefront.intro_md ?? "", terms_md: s.storefront.terms_md ?? "", currency: s.storefront.currency, collect_shipping: s.storefront.collect_shipping, shipping_flat: fromMinor(s.storefront.shipping_flat_minor), pickup_enabled: s.storefront.pickup_enabled, max_qty: String(s.storefront.settings.max_qty_per_line) });
+      setDraft({ title: s.storefront.title ?? "", slug: s.storefront.slug, intro_md: s.storefront.intro_md ?? "", terms_md: s.storefront.terms_md ?? "", currency: s.storefront.currency, collect_shipping: s.storefront.collect_shipping, shipping_flat: fromMinor(s.storefront.shipping_flat_minor, s.storefront.currency), pickup_enabled: s.storefront.pickup_enabled, max_qty: String(s.storefront.settings.max_qty_per_line) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the storefront.");
     } finally {
@@ -483,7 +483,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
         terms_md: draft.terms_md || null,
         currency: draft.currency.toUpperCase(),
         collect_shipping: draft.collect_shipping,
-        shipping_flat_minor: toMinor(draft.shipping_flat),
+        shipping_flat_minor: toMinor(draft.shipping_flat, draft.currency),
         pickup_enabled: draft.pickup_enabled,
         settings: { max_qty_per_line: Math.max(1, Number(draft.max_qty) || 20) },
       },

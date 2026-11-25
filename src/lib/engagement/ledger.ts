@@ -1,10 +1,10 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { queryOne, transaction, withRetry } from "@/lib/dsql";
 
 /**
  * Optimistic balance + unique-ref ledger shared by loyalty points and gift
  * cards (same pattern as src/lib/credits/ledger.ts): read the balance, apply a
- * conditional UPDATE on the expected value, then append the ledger row. A
+ * conditional UPDATE on the expected value and append the ledger row, in one transaction. A
  * (user, kind, ref_kind, ref_id) triple posts at most once (checked up front
  * and enforced by a unique index), so retries and replays are harmless.
  */
@@ -67,27 +67,35 @@ export async function postDelta(cfg: LedgerCfg, dataId: string, accountId: strin
     const expected = Number(cur.b);
     const after = expected + amount;
     if (after < 0) throw new InsufficientBalanceError(expected);
-    const updated = await withRetry(() =>
-      queryOne<{ id: string }>(`UPDATE ${cfg.account} SET ${cfg.balanceCol} = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND ${cfg.balanceCol} = $4 RETURNING id`, [accountId, dataId, after, expected])
-    );
-    if (!updated) {
-      await sleep(15 * 2 ** attempt + Math.floor(Math.random() * 15));
-      continue;
-    }
     const id = randomUUID();
+    let moved = false;
     try {
-      if (cfg.hasNote) {
-        await query(`INSERT INTO ${cfg.ledger} (id, user_id, ${cfg.accountFk}, kind, ${cfg.amountCol}, balance_after, ref_kind, ref_id, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, dataId, accountId, entry.kind, amount, after, entry.refKind ?? null, entry.refId ?? null, entry.note?.slice(0, 500) ?? null]);
-      } else {
-        await query(`INSERT INTO ${cfg.ledger} (id, user_id, ${cfg.accountFk}, kind, ${cfg.amountCol}, balance_after, ref_kind, ref_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [id, dataId, accountId, entry.kind, amount, after, entry.refKind ?? null, entry.refId ?? null]);
-      }
+      // The balance and the row that explains it are written together: a crash leaves both or neither.
+      await withRetry(() =>
+        transaction(async (c) => {
+          moved = false;
+          const updated = await c.query(`UPDATE ${cfg.account} SET ${cfg.balanceCol} = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND ${cfg.balanceCol} = $4 RETURNING id`, [accountId, dataId, after, expected]);
+          if (updated.rows.length === 0) return;
+          if (cfg.hasNote) {
+            await c.query(`INSERT INTO ${cfg.ledger} (id, user_id, ${cfg.accountFk}, kind, ${cfg.amountCol}, balance_after, ref_kind, ref_id, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, dataId, accountId, entry.kind, amount, after, entry.refKind ?? null, entry.refId ?? null, entry.note?.slice(0, 500) ?? null]);
+          } else {
+            await c.query(`INSERT INTO ${cfg.ledger} (id, user_id, ${cfg.accountFk}, kind, ${cfg.amountCol}, balance_after, ref_kind, ref_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [id, dataId, accountId, entry.kind, amount, after, entry.refKind ?? null, entry.refId ?? null]);
+          }
+          moved = true;
+        })
+      );
     } catch (err) {
-      await query(`UPDATE ${cfg.account} SET ${cfg.balanceCol} = ${cfg.balanceCol} - $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [accountId, dataId, amount]).catch((e) => console.error("[engagement] failed to compensate balance:", e));
       if (pgCode(err) === "23505") {
         const again = await findExisting(cfg, dataId, entry);
         if (again) return again;
       }
       throw err;
+    }
+    if (!moved) {
+      await sleep(15 * 2 ** attempt + Math.floor(Math.random() * 15));
+      const now = await findExisting(cfg, dataId, entry);
+      if (now) return now;
+      continue;
     }
     return { id, balanceAfter: after, duplicate: false };
   }

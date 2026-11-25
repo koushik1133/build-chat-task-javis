@@ -3,6 +3,7 @@ import { query } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import type { Mapping } from "./mapping";
 import type { ImportField, ImportTarget, NormalisedRow } from "./targets";
+import { minorDigitsFor } from "@/lib/money/minor";
 
 /**
  * Coerce, validate, de-duplicate and insert CSV rows for a target.
@@ -29,8 +30,8 @@ const MAX_ERRORS = 200;
 
 // ── Coercion ─────────────────────────────────────────────────────────────────
 
-/** "$1,234.56" → 123456; "1.234,56" → 123456; "(12.00)" → -1200; "12" → 1200. */
-export function toMoneyMinor(raw: string): number | null {
+/** "$1,234.56" → 123456; "1.234,56" → 123456; "(12.00)" → -1200; "12" → 1200. "1,200" JPY → 1200, "1.5" KWD → 1500. */
+export function toMoneyMinor(raw: string, currency = "USD"): number | null {
   let v = raw.trim();
   if (!v) return null;
   let negative = false;
@@ -70,10 +71,11 @@ export function toMoneyMinor(raw: string): number | null {
     major = v.replace(/[.,]/g, "");
   }
   if (!/^\d*$/.test(major) || !/^\d*$/.test(minor)) return null;
-  const cents = (minor + "00").slice(0, 2);
-  const extra = minor.slice(2);
-  let result = Number(major || "0") * 100 + Number(cents);
-  if (extra && Number(extra[0]) >= 5) result += 1; // round half up on the 3rd decimal
+  const digits = minorDigitsFor(currency);
+  const cents = minor.padEnd(digits, "0").slice(0, digits);
+  const extra = minor.slice(digits);
+  let result = Number(major || "0") * 10 ** digits + Number(cents || "0");
+  if (extra && Number(extra[0]) >= 5) result += 1; // round half up on the first decimal that does not fit
   if (!Number.isFinite(result)) return null;
   return negative ? -result : result;
 }
@@ -137,7 +139,7 @@ export function toTags(raw: string): string[] {
   ).slice(0, 50);
 }
 
-export function coerceValue(raw: string, field: ImportField): { value: NormalisedRow[string]; error?: string } {
+export function coerceValue(raw: string, field: ImportField, currency = "USD"): { value: NormalisedRow[string]; error?: string } {
   const v = (raw ?? "").trim();
   if (v === "") return { value: null };
   switch (field.type) {
@@ -156,7 +158,7 @@ export function coerceValue(raw: string, field: ImportField): { value: Normalise
       return num === null ? { value: null, error: `"${v}" is not a number` } : { value: num };
     }
     case "money": {
-      const minor = toMoneyMinor(v);
+      const minor = toMoneyMinor(v, currency);
       return minor === null ? { value: null, error: `"${v}" is not an amount` } : { value: minor };
     }
     case "boolean": {
@@ -273,8 +275,11 @@ export async function runImport(
     const rowNo = i + 1;
     const row: NormalisedRow = {};
     let bad = false;
+    const currencyAt = fieldToIndex.find((f) => f.field.key === "currency");
+    const code = currencyAt ? (raw[currencyAt.index] ?? "").trim().toUpperCase() : "";
+    const currency = /^[A-Z]{3}$/.test(code) ? code : "USD";
     for (const { field, index } of fieldToIndex) {
-      const { value, error } = coerceValue(raw[index] ?? "", field);
+      const { value, error } = coerceValue(raw[index] ?? "", field, currency);
       if (error) {
         pushError({ row: rowNo, field: field.key, message: error });
         if (field.required) bad = true;

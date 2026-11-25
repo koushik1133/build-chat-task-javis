@@ -14,7 +14,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { canTransition, formatAddress, ORDER_STATUS_LABEL, parseShippingAddress, type OrderStatus, type ShippingAddress } from "./pure";
 import { getStorefront } from "./settings";
 import { emailText, renderEmail } from "@/lib/i18n/email";
-import { formatNumber } from "@/lib/i18n/format";
+import { formatMoney as formatLocaleMoney } from "@/lib/i18n/format";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
 import type { I18nBundle } from "@/lib/i18n/public";
 import type { Locale } from "@/lib/i18n/core";
@@ -307,7 +307,7 @@ async function shopName(dataId: string, locale: Locale = "en"): Promise<string> 
 /** Amount inside a customer email: the legacy formatter for English, else the recipient's locale (same minor-unit maths). */
 function moneyFor(minor: number, currency: string, i18n?: Pick<I18nBundle, "locale" | "tag">): string {
   if (!i18n || i18n.locale === "en") return formatMoney(minor, currency);
-  return formatNumber(minor / 100, i18n.tag, { style: "currency", currency });
+  return formatLocaleMoney(minor, currency, i18n.tag);
 }
 
 function itemLines(o: OrderDTO, i18n?: Pick<I18nBundle, "locale" | "tag">): string {

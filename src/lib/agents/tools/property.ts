@@ -22,6 +22,7 @@ registerTool<z.infer<typeof RentRollInput>>({
   input: RentRollInput,
   parameters: { type: "object", properties: { property_id: { type: "string", description: "One property" }, arrears_only: { type: "boolean", description: "Only units behind on rent" }, vacant_only: { type: "boolean", description: "Only units without a tenant" } } },
   scope: "read",
+  untrustedOutput: true,
   preview: () => "Read the rent roll",
   async run(ctx, input) {
     try {

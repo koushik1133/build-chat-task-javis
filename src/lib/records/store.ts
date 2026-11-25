@@ -257,7 +257,7 @@ export interface CreateRecordInput {
 export async function createRecord(dataId: string, type: RecordType, input: CreateRecordInput): Promise<RecordItem> {
   const title = String(input.title ?? "").trim().slice(0, 300);
   if (!title) throw new RecordValidationError(["title is required"]);
-  const data = validateRecordData(type.fields, input.data ?? {});
+  const data = validateRecordData(type.fields, input.data ?? {}, false, input.currency ?? "USD");
   const stage = resolveStage(type.stages, input.stage);
   const d = derived(type, data);
   const id = randomUUID();
@@ -305,7 +305,7 @@ export interface UpdateRecordInput {
 export async function updateRecord(dataId: string, type: RecordType, id: string, input: UpdateRecordInput): Promise<RecordItem> {
   const existing = await getRecord(dataId, id);
   if (!existing || existing.type_id !== type.id) throw new Error("Record not found");
-  const partial = input.data === undefined ? {} : validateRecordData(type.fields, input.data, true);
+  const partial = input.data === undefined ? {} : validateRecordData(type.fields, input.data, true, input.currency ?? existing.currency ?? "USD");
   const data: RecordData = { ...existing.data, ...partial };
   const title = input.title === undefined ? existing.title : String(input.title).trim().slice(0, 300);
   if (!title) throw new RecordValidationError(["title is required"]);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useModal } from "@/components/ui/hooks";
 import Link from "next/link";
 import { Archive, BarChart3, Camera, Minus, PauseCircle, Plus, ScanLine, Search, ShoppingCart, Trash2, UserRound, Users, Wallet, WifiOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +17,7 @@ import type { RegisterDTO } from "@/lib/pos/registers";
 import type { SessionReport } from "@/lib/pos/reports";
 import type { SaleDTO } from "@/lib/pos/sales";
 import type { SessionDTO } from "@/lib/pos/sessions";
+import { minorPlaceholder, minorToText } from "@/lib/money/minor";
 import { isNetworkError, METHOD_LABEL, parseAmount, posFetch, PosApiError, safeStorage } from "./api";
 import { SessionDrawer } from "./session-drawer";
 import { TenderDialog, type TenderQuote } from "./tender-dialog";
@@ -521,16 +523,7 @@ export function PosTerminal() {
         </Button>
       </div>
       {sheet && (
-        <div className="fixed inset-0 z-40 lg:hidden">
-          <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close cart" onClick={() => setSheet(false)} />
-          <div role="dialog" aria-modal="true" aria-label="Cart" className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-2xl bg-background shadow-xl">
-            <div className="flex items-center justify-between border-b border-border px-3 py-1">
-              <span className="font-semibold">Current sale</span>
-              <CloseButton onClick={() => setSheet(false)} label="Close cart" />
-            </div>
-            {cartPanel}
-          </div>
-        </div>
+        <CartSheet onClose={() => setSheet(false)}>{cartPanel}</CartSheet>
       )}
 
       {dialog === "tender" && (
@@ -665,7 +658,7 @@ function OpenSession({ register, registers, onSwitch, onOpened }: { register: Re
   const [error, setError] = useState<string | null>(null);
   const open = async () => {
     try {
-      const r = await posFetch<{ session: SessionDTO }>("/api/pos/sessions", { json: { register_id: register.id, opening_float_minor: parseAmount(float || "0") ?? 0 } });
+      const r = await posFetch<{ session: SessionDTO }>("/api/pos/sessions", { json: { register_id: register.id, opening_float_minor: parseAmount(float || "0", register.currency) ?? 0 } });
       onOpened(r.session);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not open the session");
@@ -676,7 +669,7 @@ function OpenSession({ register, registers, onSwitch, onOpened }: { register: Re
       <h1 className="text-xl font-semibold">Open {register.name}</h1>
       {error && <Banner tone="error">{error}</Banner>}
       <label className="block text-sm" htmlFor="pos-float">Opening float (cash in the drawer)</label>
-      <Input id="pos-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} placeholder="0.00" className="h-14 text-lg" />
+      <Input id="pos-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} placeholder={minorPlaceholder(register.currency)} className="h-14 text-lg" />
       <Button type="submit" className="h-14 w-full text-base">Open session</Button>
       {registers.length > 1 && <Button type="button" variant="ghost" className="h-12 w-full" onClick={() => onSwitch(null)}>Switch register</Button>}
     </form>
@@ -688,13 +681,13 @@ function OpenSession({ register, registers, onSwitch, onOpened }: { register: Re
 function DiscountDialog({ currency, item, cartDiscount, onClose, onSave }: { currency: string; item: CartItem | null; cartDiscount: DiscountSpec | null; onClose: () => void; onSave: (p: Partial<CartItem>) => void }) {
   const current = item ? item.discount : cartDiscount;
   const [type, setType] = useState<"percent" | "amount">(current?.type ?? "percent");
-  const [value, setValue] = useState(current ? (current.type === "amount" ? (current.value / 100).toFixed(2) : String(current.value)) : "");
-  const [price, setPrice] = useState(item?.override_minor !== null && item?.override_minor !== undefined ? (item.override_minor / 100).toFixed(2) : "");
+  const [value, setValue] = useState(current ? (current.type === "amount" ? minorToText(current.value, currency) : String(current.value)) : "");
+  const [price, setPrice] = useState(item?.override_minor !== null && item?.override_minor !== undefined ? minorToText(item.override_minor, currency) : "");
   const [note, setNote] = useState(item?.note ?? "");
   const save = () => {
-    const v = type === "percent" ? Number(value) : parseAmount(value);
+    const v = type === "percent" ? Number(value) : parseAmount(value, currency);
     const discount: DiscountSpec | null = value.trim() && v && v > 0 ? { type, value: type === "percent" ? Math.min(100, v) : v } : null;
-    const override = price.trim() ? parseAmount(price) : null;
+    const override = price.trim() ? parseAmount(price, currency) : null;
     onSave(item ? { discount, override_minor: override, note: note.trim() || null } : { discount });
   };
   return (
@@ -710,7 +703,7 @@ function DiscountDialog({ currency, item, cartDiscount, onClose, onSave }: { cur
         {item && item.product_id && (
           <>
             <label className="block text-sm" htmlFor="pos-override">Price override (needs a manager)</label>
-            <Input id="pos-override" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={(item.unit_minor / 100).toFixed(2)} className="h-12" />
+            <Input id="pos-override" inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} placeholder={minorToText(item.unit_minor, currency)} className="h-12" />
           </>
         )}
         {item && (
@@ -1025,5 +1018,23 @@ export function ZReportBody({ report, m }: { report: SessionReport; m: (v: numbe
         <dt className="font-semibold">Variance</dt><dd className="text-right font-semibold tabular-nums">{report.session.variance_minor === null ? "–" : m(report.session.variance_minor)}</dd>
       </dl>
     </>
+  );
+}
+
+/** Phone cart: a modal sheet with the focus kept inside. */
+function CartSheet({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(ref, onClose, { initialFocus: "container" });
+  return (
+    <div className="fixed inset-0 z-40 lg:hidden">
+      <button type="button" tabIndex={-1} className="absolute inset-0 bg-black/40" aria-label="Close cart" onClick={onClose} />
+      <div ref={ref} role="dialog" aria-modal="true" aria-label="Cart" tabIndex={-1} className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-2xl bg-background shadow-xl outline-none">
+        <div className="flex items-center justify-between border-b border-border px-3 py-1">
+          <span className="font-semibold">Current sale</span>
+          <CloseButton onClick={onClose} label="Close cart" />
+        </div>
+        {children}
+      </div>
+    </div>
   );
 }

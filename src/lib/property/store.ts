@@ -57,16 +57,21 @@ export async function assertStaff(dataId: string, id: string): Promise<void> {
 
 /** Match by email (case-insensitive) or create a CRM contact. */
 export async function matchOrCreateContact(dataId: string, input: { name: string; email: string; phone?: string | null; tag: string }): Promise<string> {
+  return (await intakeContact(dataId, input)).id;
+}
+
+/** `created` false: someone typed an address we already know, which proves nothing about who they are. */
+export async function intakeContact(dataId: string, input: { name: string; email: string; phone?: string | null; tag: string }): Promise<{ id: string; created: boolean }> {
   const email = input.email.trim().toLowerCase();
   const existing = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND lower(email) = $2 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`, [dataId, email]);
-  if (existing) return existing.id;
+  if (existing) return { id: existing.id, created: false };
   const id = randomUUID();
   await query(
     `INSERT INTO crm_contacts (id, user_id, domain, full_name, email, phone, tags, lifecycle, notes, last_contact) VALUES ($1, $2, 'general', $3, $4, $5, $6, 'customer', NULL, NOW())`,
     [id, dataId, input.name.trim().slice(0, 200), email, input.phone?.trim() || null, JSON.stringify([input.tag])]
   );
   void emitEvent(dataId, { type: "crm.contact.created", entity: "contact", entityId: id, data: { source: "property" } });
-  return id;
+  return { id, created: true };
 }
 
 /* ─── properties ────────────────────────────────────────────────────────── */

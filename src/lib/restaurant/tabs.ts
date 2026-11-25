@@ -485,6 +485,7 @@ export async function cancelTab(dataId: string, tabId: string, actorId: string |
     await tx.rows(`UPDATE rest_reservations SET status = 'completed', updated_at = NOW() WHERE user_id = $1 AND tab_id = $2 AND status = 'seated'`, [dataId, tabId]);
   });
   void recordAudit({ dataId, userId: actorId }, { action: "restaurant.tab.cancelled", entity: "rest_tab", entityId: tabId });
+  await (await import("./deposit-returns")).returnLeftoverDeposits(dataId, tabId);
   return mustTab(dataId, tabId);
 }
 

@@ -8,7 +8,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty } from "@/components/ui/feedback";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
-import { minorToText, parseMinor } from "@/lib/money/minor";
+import { minorStep, minorToText, parseMinor } from "@/lib/money/minor";
 import { LineItemsEditor, StatusPill, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "./shared";
 
 export interface CreditNote {
@@ -231,7 +231,7 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
               error={amountTouched ? amountError : null}
               required
             >
-              <Input type="number" inputMode="decimal" min={0.01} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmountTouched(true)} />
+              <Input type="number" inputMode="decimal" min={0} step={selected ? minorStep(selected.currency) : "any"} value={amount} onChange={(e) => setAmount(e.target.value)} onBlur={() => setAmountTouched(true)} />
             </Field>
             {notes.length > 0 && (
               <Field label="Link to credit note" hint="Marks the note as refunded">

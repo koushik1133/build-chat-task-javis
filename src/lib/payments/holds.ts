@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import type { QueryResultRow } from "pg";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { tableExists } from "@/lib/table-exists";
@@ -45,16 +46,11 @@ export class HoldError extends Error {
   }
 }
 
-interface PaidRow { id: string; provider: string; provider_ref: string | null; payment_account_id: string | null; amount_minor: string; refunded_minor: string | null; currency: string }
+interface PaidRow extends QueryResultRow { id: string; provider: string; provider_ref: string | null; payment_account_id: string | null; amount_minor: string; refunded_minor: string | null; currency: string }
 
 /** Online payments of an invoice, newest first. Only these can be given back through a provider. */
-async function onlinePayments(invoiceId: string): Promise<PaidRow[]> {
-  return query<PaidRow>(
-    `SELECT id, provider, provider_ref, payment_account_id, amount_minor, refunded_minor, currency FROM invoice_payments
-      WHERE invoice_id = $1 AND status = 'succeeded' AND provider IN ('stripe', 'razorpay', 'simulated') AND (provider_ref IS NULL OR provider_ref NOT LIKE '%#returned:%') ORDER BY created_at DESC, id DESC`,
-    [invoiceId]
-  );
-}
+const ONLINE_SQL = `SELECT id, provider, provider_ref, payment_account_id, amount_minor, refunded_minor, currency FROM invoice_payments
+      WHERE invoice_id = $1 AND status = 'succeeded' AND provider IN ('stripe', 'razorpay', 'simulated') AND (provider_ref IS NULL OR provider_ref NOT LIKE '%#returned:%') ORDER BY created_at DESC, id DESC`;
 
 /**
  * Compare what came in with what was owed. Called after every payment and whenever an unsettled charge settles.
@@ -62,30 +58,39 @@ async function onlinePayments(invoiceId: string): Promise<PaidRow[]> {
  */
 export async function checkOverpayment(dataId: string, invoiceId: string): Promise<void> {
   if (!(await tableExists("payment_holds"))) return;
-  const inv = await queryOne<{ total_minor: string; paid_minor: string; currency: string; number: string; contact_id: string | null; status: string }>(`SELECT total_minor, paid_minor, currency, number, contact_id, status FROM invoices WHERE id = $1 AND user_id = $2`, [invoiceId, dataId]);
-  if (!inv || inv.status === "void") return;
+  const live = await queryOne<{ status: string }>(`SELECT status FROM invoices WHERE id = $1 AND user_id = $2`, [invoiceId, dataId]);
+  if (!live || live.status === "void") return;
   if (await unsettledCharge(dataId, invoiceId)) return;
-  const open = await query<HoldRow>(`SELECT ${COLS} FROM payment_holds WHERE user_id = $1 AND invoice_id = $2 AND status IN ('checking', 'held', 'resolving')`, [dataId, invoiceId]);
-  let excess = Number(inv.paid_minor) - Number(inv.total_minor);
-  excess -= open.filter((h) => h.status !== "checking").reduce((s, h) => s + Number(h.amount_minor), 0);
-  if (excess > 0) {
-    for (const p of await onlinePayments(invoiceId)) {
-      if (excess <= 0) break;
-      if (open.some((h) => h.payment_id === p.id && h.status !== "checking")) continue;
-      const amount = Math.min(excess, Number(p.amount_minor) - Number(p.refunded_minor ?? 0));
-      if (amount <= 0) continue;
-      const row = await withRetry(() =>
-        queryOne<{ id: string }>(
+  let made: Array<{ id: string; payment_id: string; amount: number; currency: string; number: string }> = [];
+  await withRetry(() =>
+    transaction(async (c) => {
+      made = [];
+      // One check at a time per invoice: two at once would each hold a different payment for the same extra money.
+      const inv = (await c.query<{ total_minor: string; paid_minor: string; number: string; contact_id: string | null }>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 AND user_id = $2 AND status <> 'void' RETURNING total_minor, paid_minor, number, contact_id`, [invoiceId, dataId])).rows[0];
+      if (!inv) return;
+      const open = (await c.query<HoldRow & QueryResultRow>(`SELECT ${COLS} FROM payment_holds WHERE user_id = $1 AND invoice_id = $2 AND status IN ('checking', 'held', 'resolving')`, [dataId, invoiceId])).rows;
+      let excess = Number(inv.paid_minor) - Number(inv.total_minor);
+      excess -= open.filter((h) => h.status !== "checking").reduce((s, h) => s + Number(h.amount_minor), 0);
+      if (excess <= 0) return;
+      for (const p of (await c.query<PaidRow>(ONLINE_SQL, [invoiceId])).rows) {
+        if (excess <= 0) break;
+        if (open.some((h) => h.payment_id === p.id && h.status !== "checking")) continue;
+        const amount = Math.min(excess, Number(p.amount_minor) - Number(p.refunded_minor ?? 0));
+        if (amount <= 0) continue;
+        const res = await c.query<{ id: string }>(
           `INSERT INTO payment_holds (id, user_id, dedupe_key, invoice_id, payment_id, contact_id, amount_minor, currency, status, reason) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'held','overpaid')
            ON CONFLICT (user_id, dedupe_key) DO UPDATE SET status = 'held', amount_minor = $7, reason = 'overpaid', updated_at = NOW() WHERE payment_holds.status IN ('checking', 'cleared') RETURNING id`,
           [randomUUID(), dataId, `payment:${p.id}`, invoiceId, p.id, inv.contact_id, amount, p.currency]
-        )
-      );
-      if (!row) continue;
-      excess -= amount;
-      await emitEvent(dataId, { type: "payment.overpaid", entity: "invoice", entityId: invoiceId, data: { hold_id: row.id, payment_id: p.id, amount_minor: amount, currency: p.currency, number: inv.number } });
-      await notifyTeam(dataId, `Invoice ${inv.number} was paid twice`, "More came in than was owed. The extra amount is held: refund it or keep it as a deposit for the customer, under Settings, Payments.", { hold_id: row.id, invoice_id: invoiceId });
-    }
+        );
+        if (!res.rows[0]) continue;
+        excess -= amount;
+        made.push({ id: res.rows[0].id, payment_id: p.id, amount, currency: p.currency, number: inv.number });
+      }
+    })
+  );
+  for (const m of made) {
+    await emitEvent(dataId, { type: "payment.overpaid", entity: "invoice", entityId: invoiceId, data: { hold_id: m.id, payment_id: m.payment_id, amount_minor: m.amount, currency: m.currency, number: m.number } });
+    await notifyTeam(dataId, `Invoice ${m.number} was paid twice`, "More came in than was owed. The extra amount is held: refund it or keep it as a deposit for the customer, under Settings, Payments.", { hold_id: m.id, invoice_id: invoiceId });
   }
   // Nothing is unsettled any more: whatever was only being checked turned out fine.
   await query(`UPDATE payment_holds SET status = 'cleared', resolved_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND invoice_id = $2 AND status = 'checking'`, [dataId, invoiceId]);
@@ -182,6 +187,12 @@ export async function resolveHold(dataId: string, id: string, action: "refund" |
   }
   const back = (): Promise<unknown> => query(`UPDATE payment_holds SET status = 'held', resolved_by = NULL, updated_at = NOW() WHERE id = $1 AND status = 'resolving'`, [id]);
   const amount = Number(h.amount_minor);
+  // Refunded on the invoice in the meantime: the extra is not there any more, and giving it back again would be the customer's money twice.
+  const now = h.reason === "overpaid" && h.invoice_id ? await queryOne<{ extra: string }>(`SELECT paid_minor - total_minor AS extra FROM invoices WHERE id = $1 AND user_id = $2`, [h.invoice_id, dataId]) : null;
+  if (now && Number(now.extra) < amount) {
+    await query(`UPDATE payment_holds SET status = 'cleared', resolved_at = NOW(), updated_at = NOW() WHERE id = $1 AND status = 'resolving'`, [id]);
+    throw new HoldError("not_overpaid", "The extra money has already gone back.", 409);
+  }
   let ref: string;
   try {
     if (action === "refund") ref = await refundHold(dataId, h, amount);
@@ -194,7 +205,8 @@ export async function resolveHold(dataId: string, id: string, action: "refund" |
     throw err;
   }
   await query(`UPDATE payment_holds SET status = $2, resolution_ref = $3, resolved_at = NOW(), updated_at = NOW() WHERE id = $1 AND status = 'resolving'`, [id, action === "refund" ? "refunded" : "credited", ref]);
-  return (await listHolds(dataId, { open: false, limit: 200 })).find((x) => x.id === id) as HoldDTO;
+  const inv = h.invoice_id ? await queryOne<{ number: string; contact_name: string | null }>(`SELECT i.number, c.full_name AS contact_name FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id AND c.user_id = i.user_id WHERE i.id = $1 AND i.user_id = $2`, [h.invoice_id, dataId]) : null;
+  return { id: h.id, invoice_id: h.invoice_id, invoice_number: inv?.number ?? null, contact_id: h.contact_id, contact_name: inv?.contact_name ?? null, amount_minor: amount, currency: h.currency, status: action === "refund" ? "refunded" : "credited", reason: h.reason, can_credit: Boolean(h.payment_id), created_at: new Date(h.created_at).toISOString() };
 }
 
 async function refundHold(dataId: string, h: HoldRow, amount: number): Promise<string> {

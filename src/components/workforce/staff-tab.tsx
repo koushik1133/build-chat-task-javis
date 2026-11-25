@@ -12,6 +12,7 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { EMPLOYMENT_TYPES, type StaffDTO } from "@/lib/workforce/pure";
 import type { Notice } from "@/app/(app)/workforce/page";
 import { jsonFetch, money } from "./shared";
+import { inputMinor, minorStep, minorToText } from "@/lib/money/minor";
 
 const EMPLOYMENT_LABEL: Record<StaffDTO["employment_type"], string> = { full_time: "Full-time", part_time: "Part-time", contractor: "Contractor" };
 
@@ -126,7 +127,7 @@ function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onCl
     phone: staff?.phone ?? "",
     role_title: staff?.role_title ?? "",
     employment_type: staff?.employment_type ?? ("full_time" as StaffDTO["employment_type"]),
-    rate: staff ? (staff.hourly_rate_minor / 100).toFixed(2) : "",
+    rate: staff ? minorToText(staff.hourly_rate_minor, staff.currency) : "",
     currency: staff?.currency ?? "USD",
     weekly_hours: staff?.weekly_hours ?? 40,
     skills: staff?.skills.join(", ") ?? "",
@@ -162,7 +163,7 @@ function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onCl
         phone: form.phone.trim() || null,
         role_title: form.role_title.trim() || null,
         employment_type: form.employment_type,
-        hourly_rate_minor: Math.round((Number(form.rate) || 0) * 100),
+        hourly_rate_minor: inputMinor(form.rate, form.currency.trim() || "USD"),
         currency: form.currency.trim().toUpperCase() || "USD",
         weekly_hours: Number(form.weekly_hours) || 0,
         skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
@@ -207,7 +208,7 @@ function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onCl
             <Input type="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} maxLength={40} />
           </Field>
           <Field label="Hourly rate">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={form.rate} onChange={(e) => set("rate", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(form.currency.trim() || "USD")} value={form.rate} onChange={(e) => set("rate", e.target.value)} />
           </Field>
           <Field label="Currency" hint="3-letter code">
             <Input value={form.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} maxLength={3} autoCapitalize="characters" />

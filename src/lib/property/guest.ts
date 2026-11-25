@@ -1,6 +1,5 @@
 import { query, queryOne } from "@/lib/dsql";
-import { getInvoice } from "@/lib/money/invoices";
-import { issueShareToken } from "@/lib/share-tokens";
+import { createPayLink, getInvoice } from "@/lib/money/invoices";
 import { policyRefund, listGuests, stayByToken, type StayDTO, type StayGuest } from "./stays";
 import { todayIn } from "./pure";
 import { orgFor, requireUnit } from "./store";
@@ -60,11 +59,15 @@ export async function guestView(token: string): Promise<{ dataId: string; stayId
   };
 }
 
-/** The invoice page for a hold that is still running, so a guest who closed the checkout can finish paying. */
+/**
+ * The payment page for a hold that is still running, so a guest who closed the checkout can finish paying. Never the
+ * invoice itself: the guest typed the address, and the invoice and its PDF carry the details on file for it.
+ */
 async function payPath(dataId: string, stay: StayDTO): Promise<string | null> {
   if (!stay.invoice_id) return null;
-  const live = await query<{ n: string }>(`SELECT COUNT(*) AS n FROM share_tokens WHERE user_id = $1 AND kind = 'invoice' AND entity_id = $2 AND revoked_at IS NULL AND expires_at > NOW()`, [dataId, stay.invoice_id]);
+  const live = await query<{ n: string }>(`SELECT COUNT(*) AS n FROM share_tokens WHERE user_id = $1 AND kind = 'pay' AND entity_id = $2 AND revoked_at IS NULL AND expires_at > NOW()`, [dataId, stay.invoice_id]);
   // Bounded: reloading the page must not mint links without end.
   if (Number(live[0]?.n ?? 0) > 20) return null;
-  return (await issueShareToken(dataId, "invoice", stay.invoice_id, 1)).path;
+  const link = await createPayLink(dataId, stay.invoice_id).catch(() => null);
+  return link ? new URL(link.url).pathname : null;
 }

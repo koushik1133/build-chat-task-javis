@@ -6,7 +6,8 @@ import { Banner, Loading } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { formatMoney } from "@/lib/money/items";
-import { countDenominations, DEFAULT_DENOMINATIONS } from "@/lib/pos/cart";
+import { denominationsFor, minorPlaceholder, minorToText } from "@/lib/money/minor";
+import { countDenominations } from "@/lib/pos/cart";
 import type { SessionReport } from "@/lib/pos/reports";
 import { METHOD_LABEL, parseAmount, PosApiError, posFetch } from "./api";
 
@@ -67,10 +68,10 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
   }, [load]);
 
   const fromCount = countDenominations(counts);
-  const countedMinor = counted.trim() ? parseAmount(counted) : fromCount > 0 ? fromCount : null;
+  const countedMinor = counted.trim() ? parseAmount(counted, currency) : fromCount > 0 ? fromCount : null;
 
   const addMovement = async () => {
-    const a = parseAmount(amount);
+    const a = parseAmount(amount, currency);
     if (!a) return setError("Enter an amount");
     if (askPin && needsPin && (!manager || pin.length < 4)) return setError("A manager needs to choose their name and enter their PIN");
     const approval = kind === "pay_out" && manager && pin.length >= 4 ? { approval: { staff_id: manager, pin } } : {};
@@ -155,7 +156,7 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
                   <option value="pay_in">Pay in</option>
                   <option value="drop">Safe drop</option>
                 </Select>
-                <Input aria-label="Amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12" />
+                <Input aria-label="Amount" inputMode="decimal" placeholder={minorPlaceholder(currency)} value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12" />
                 <Input aria-label="Reason" placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} className="col-span-2 h-12" />
                 {askPin && (
                   <>
@@ -182,7 +183,7 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
               <h3 id={`${headingId}-close`} className="font-medium">Close session</h3>
               <p className="text-xs text-muted-foreground">Count by denomination, or type the total.</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {DEFAULT_DENOMINATIONS.map((d) => (
+                {denominationsFor(currency).map((d) => (
                   <label key={d} className="flex items-center justify-between gap-2 text-sm" htmlFor={`${headingId}-d${d}`}>
                     <span className="tabular-nums">{m(d)}</span>
                     <Input id={`${headingId}-d${d}`} inputMode="numeric" className="h-12 w-16 text-right" value={counts[String(d)] ? String(counts[String(d)]) : ""} onChange={(e) => setCounts((c) => ({ ...c, [String(d)]: Number(e.target.value.replace(/\D/g, "")) || 0 }))} />
@@ -190,7 +191,7 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
                 ))}
               </div>
               <label className="block text-sm" htmlFor={`${headingId}-counted`}>Counted total {fromCount > 0 ? `(from count: ${m(fromCount)})` : ""}</label>
-              <Input id={`${headingId}-counted`} inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} placeholder={fromCount > 0 ? (fromCount / 100).toFixed(2) : "0.00"} className="h-12" />
+              <Input id={`${headingId}-counted`} inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} placeholder={fromCount > 0 ? minorToText(fromCount, currency) : minorPlaceholder(currency)} className="h-12" />
               {countedMinor !== null && (
                 <p className="text-sm" aria-live="polite">
                   Variance <strong className={countedMinor - report.cash.expected_cash_minor < 0 ? "text-destructive" : ""}>{m(countedMinor - report.cash.expected_cash_minor)}</strong>

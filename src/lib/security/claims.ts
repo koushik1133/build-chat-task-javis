@@ -9,10 +9,10 @@ export interface SessionClaims {
   email: string | null;
   sessionId: string | null;
   aal: "aal1" | "aal2";
-  /** When the person last proved who they are (latest `amr` entry), epoch ms. */
+  /** When the session began (earliest `amr` entry), epoch ms. */
+  signedInAt: number | null;
+  /** When the person last proved who they are with the first factor, epoch ms. A second factor is never counted here. */
   lastAuthAt: number | null;
-  /** Latest proof with the second factor, epoch ms. */
-  lastSecondFactorAt: number | null;
   viaSso: boolean;
 }
 
@@ -37,7 +37,7 @@ export function decodeSessionClaims(token: string | null | undefined): SessionCl
   if (typeof p.sub !== "string" || !p.sub) return null;
   const amr = Array.isArray(p.amr) ? p.amr : [];
   let lastAuthAt: number | null = null;
-  let lastSecondFactorAt: number | null = null;
+  let signedInAt: number | null = null;
   let viaSso = false;
   for (const raw of amr) {
     const method = typeof raw === "string" ? raw : raw && typeof raw === "object" ? String((raw as { method?: unknown }).method ?? "") : "";
@@ -46,18 +46,26 @@ export function decodeSessionClaims(token: string | null | undefined): SessionCl
     // A refreshed token is not a fresh proof of identity.
     if (method === "token_refresh" || !Number.isFinite(ts)) continue;
     const ms = ts * 1000;
+    if (signedInAt === null || ms < signedInAt) signedInAt = ms;
+    // Anyone holding the session can add and use a factor of their own, so it proves nothing about the first factor.
+    if (method === "totp" || method.startsWith("mfa/")) continue;
     if (lastAuthAt === null || ms > lastAuthAt) lastAuthAt = ms;
-    if ((method === "totp" || method.startsWith("mfa/")) && (lastSecondFactorAt === null || ms > lastSecondFactorAt)) lastSecondFactorAt = ms;
   }
   return {
     userId: p.sub,
     email: typeof p.email === "string" && p.email ? p.email : null,
     sessionId: typeof p.session_id === "string" && p.session_id ? p.session_id : null,
     aal: p.aal === "aal2" ? "aal2" : "aal1",
+    signedInAt,
     lastAuthAt,
-    lastSecondFactorAt,
     viaSso,
   };
+}
+
+/** Ids of the verified factors of an authoritative (`auth.getUser()`) user object. */
+export function verifiedFactorIds(user: { factors?: unknown } | null | undefined): string[] {
+  const f = user?.factors;
+  return Array.isArray(f) ? f.filter((x) => x && typeof x === "object" && (x as { status?: unknown }).status === "verified").map((x) => String((x as { id?: unknown }).id ?? "")) : [];
 }
 
 /** Verified factors of an authoritative (`auth.getUser()`) user object. */

@@ -17,7 +17,8 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const scope = await requireScope({ area: "billing", edit: false });
     const { id } = await ctx.params;
     const application = await getApplication(scope.dataId, id);
-    return application ? NextResponse.json({ application }) : NextResponse.json({ error: "not_found" }, { status: 404 });
+    const seen = application && !scope.can("billing", true) ? { ...application, income_minor: null, employment: null } : application;
+    return seen ? NextResponse.json({ application: seen }) : NextResponse.json({ error: "not_found" }, { status: 404 });
   } catch (err) {
     return propertyErrorResponse(err, "property.applications.[id].GET");
   }

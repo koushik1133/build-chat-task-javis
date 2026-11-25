@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
     // A borrowed or stolen session must not be able to lock the owner out with its own authenticator.
     await requireStepUp({ userId: user.id, orgId: "" }, "two_step_change");
     if (security.hasFactor && security.aal !== "aal2") throw new AccountError("remove_lost_first", 409, "You signed in with a recovery code. Remove the lost authenticator first.");
-    return NextResponse.json(await startEnrolment(body.name ?? ""), { headers: { "cache-control": "no-store" } });
+    return NextResponse.json(await startEnrolment(user.id, body.name ?? ""), { headers: { "cache-control": "no-store" } });
   } catch (err) {
     return accountErrorResponse(err, "account.two-step.enroll");
   }

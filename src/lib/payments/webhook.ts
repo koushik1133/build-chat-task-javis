@@ -30,6 +30,7 @@ import type { PaymentEvent, ProviderSignal, VerifyWebhookResult } from "./types"
 export type WebhookOutcome =
   | { status: 401; body: { error: string } }
   | { status: 404; body: { error: string } }
+  | { status: 409; body: { error: string } }
   | { status: 200; body: { ok: true; replay?: boolean; ignored?: boolean; invoiceId?: string; invoiceStatus?: string | null; creditPurchaseId?: string; credited?: boolean; planInvoiceId?: string; planActivated?: boolean; depositId?: string; donationId?: string; applied?: string } }
   | { status: 500; body: { error: string } };
 
@@ -42,31 +43,56 @@ function isDuplicate(err: unknown): boolean {
   return code === "23505" || String(cause?.code ?? "") === "23505";
 }
 
-/** First writer wins; null for a replay. */
-async function claimEvent(provider: string, eventId: string, payload: string, accountId: string | null): Promise<string | null> {
-  const seen = await queryOne(`SELECT id FROM payment_events WHERE provider = $1 AND provider_event_id = $2`, [provider, eventId]);
-  if (seen) return null;
+/** A delivery whose process died is run again after this. Applying an event is idempotent. */
+const EVENT_STALE_MS = 2 * 60_000;
+
+/** First writer wins; `busy` while another delivery is being applied, so the provider comes back. */
+async function claimEvent(provider: string, eventId: string, payload: string, accountId: string | null): Promise<{ id: string } | "replay" | "busy"> {
+  let tracked = true;
+  const find = async (): Promise<{ id: string; state: string | null } | null> => {
+    try {
+      return await queryOne<{ id: string; state: string | null }>(`SELECT id, state FROM payment_events WHERE provider = $1 AND provider_event_id = $2`, [provider, eventId]);
+    } catch (err) {
+      if (!isUndefinedColumn(err)) throw err;
+      tracked = false;
+      return queryOne<{ id: string; state: string | null }>(`SELECT id, NULL AS state FROM payment_events WHERE provider = $1 AND provider_event_id = $2`, [provider, eventId]);
+    }
+  };
+  const taken = async (row: { id: string; state: string | null }): Promise<{ id: string } | "replay" | "busy"> => {
+    if (row.state !== "open") return "replay";
+    const again = await queryOne<{ id: string }>(`UPDATE payment_events SET processed_at = NOW() WHERE id = $1 AND state = 'open' AND processed_at < $2 RETURNING id`, [row.id, new Date(Date.now() - EVENT_STALE_MS).toISOString()]);
+    return again ?? "busy";
+  };
+  const seen = await find();
+  if (seen) return taken(seen);
   const id = randomUUID();
   try {
     try {
-      await query(`INSERT INTO payment_events (id, provider, provider_event_id, payload, payment_account_id) VALUES ($1, $2, $3, $4, $5)`, [id, provider, eventId, payload, accountId]);
+      if (tracked) await query(`INSERT INTO payment_events (id, provider, provider_event_id, payload, payment_account_id, state) VALUES ($1, $2, $3, $4, $5, 'open')`, [id, provider, eventId, payload, accountId]);
+      else if (accountId) await query(`INSERT INTO payment_events (id, provider, provider_event_id, payload, payment_account_id) VALUES ($1, $2, $3, $4, $5)`, [id, provider, eventId, payload, accountId]);
+      else await query(`INSERT INTO payment_events (id, provider, provider_event_id, payload) VALUES ($1, $2, $3, $4)`, [id, provider, eventId, payload]);
     } catch (err) {
       if (!isUndefinedColumn(err) || accountId) throw err;
       await query(`INSERT INTO payment_events (id, provider, provider_event_id, payload) VALUES ($1, $2, $3, $4)`, [id, provider, eventId, payload]);
     }
-    return id;
+    return { id };
   } catch (err) {
-    if (isDuplicate(err)) return null;
-    throw err;
+    if (!isDuplicate(err)) throw err;
+    const other = await find();
+    return other ? taken(other) : "replay";
   }
 }
 
 /** Run once per event. A failure gives the slot back, so the provider's retry can succeed. */
 async function once(provider: string, eventId: string, payload: string, accountId: string | null, run: () => Promise<WebhookOutcome>): Promise<WebhookOutcome> {
-  const rowId = await claimEvent(provider, eventId, payload, accountId);
-  if (!rowId) return OK_REPLAY;
+  const claim = await claimEvent(provider, eventId, payload, accountId);
+  if (claim === "replay") return OK_REPLAY;
+  if (claim === "busy") return { status: 409, body: { error: "in_progress" } };
+  const rowId = claim.id;
   try {
-    return await run();
+    const out = await run();
+    await query(`UPDATE payment_events SET state = 'done' WHERE id = $1`, [rowId]).catch(() => undefined);
+    return out;
   } catch (err) {
     await query(`DELETE FROM payment_events WHERE id = $1`, [rowId]).catch(() => undefined);
     console.error(`[payments] apply failed for ${provider}:${eventId}`, err instanceof Error ? err.message : err);
@@ -172,6 +198,8 @@ async function applySignal(account: AccountRow, s: ProviderSignal): Promise<Webh
   if (s.kind === "charge") {
     const row = await chargeByKey(dataId, account.id, s.chargeKey);
     if (!row) return null;
+    // Charged, and the process that did it may have died before telling the invoice. Recording twice is harmless.
+    if (row.status === "succeeded" && s.status === "succeeded" && row.invoice_id) await settleCharge(row, { status: "succeeded", providerRef: row.provider_ref ?? s.providerRef });
     if (row.status === "succeeded" || (row.status === "failed" && s.status === "failed")) return done("charge");
     // A failed attempt that is still being sent belongs to whoever is sending it; a success is safe to record twice.
     if (s.status === "failed") {

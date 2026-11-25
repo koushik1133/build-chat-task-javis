@@ -8590,3 +8590,50 @@ ALTER TABLE fund_recurring_gifts ADD COLUMN IF NOT EXISTS payment_account_id TEX
 
 ALTER TABLE payment_events ADD COLUMN IF NOT EXISTS payment_account_id TEXT;
 
+-- aws/phase14/review-accounts.sql
+CREATE TABLE IF NOT EXISTS account_factors (
+  factor_id     TEXT PRIMARY KEY,
+  user_id       TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'pending',
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  confirmed_at  TIMESTAMPTZ
+);
+CREATE INDEX ASYNC IF NOT EXISTS idx_account_factors_user ON account_factors (user_id, status);
+ALTER TABLE account_sessions ADD COLUMN IF NOT EXISTS second_factor_at TIMESTAMPTZ;
+ALTER TABLE account_security ADD COLUMN IF NOT EXISTS signed_out_before TIMESTAMPTZ;
+ALTER TABLE account_security ADD COLUMN IF NOT EXISTS signed_out_except TEXT;
+
+-- aws/phase14/review-correct.sql
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS reminded_for TIMESTAMPTZ;
+CREATE INDEX ASYNC IF NOT EXISTS idx_bookings_status_starts ON bookings (status, starts_at);
+ALTER TABLE prop_charges ADD COLUMN IF NOT EXISTS credited_minor BIGINT;
+ALTER TABLE hire_bookings ADD COLUMN IF NOT EXISTS refund_status TEXT;
+ALTER TABLE hire_bookings ADD COLUMN IF NOT EXISTS refund_minor BIGINT;
+ALTER TABLE hire_bookings ADD COLUMN IF NOT EXISTS kept_minor BIGINT;
+ALTER TABLE bank_lines ADD COLUMN IF NOT EXISTS feed_hash TEXT;
+
+-- aws/phase14/review-money.sql
+ALTER TABLE payment_events ADD COLUMN IF NOT EXISTS state TEXT;
+CREATE TABLE IF NOT EXISTS rest_deposit_returns (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  reservation_id TEXT NOT NULL,
+  open_key TEXT NOT NULL,
+  invoice_id TEXT NOT NULL,
+  card_id TEXT NOT NULL,
+  payment_id TEXT,
+  amount_minor BIGINT NOT NULL,
+  currency TEXT NOT NULL,
+  status TEXT NOT NULL,
+  gift_ref TEXT,
+  refund_ref TEXT,
+  error TEXT,
+  attempts INTEGER NOT NULL,
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_deposit_returns_open ON rest_deposit_returns (user_id, open_key);
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_deposit_returns_status ON rest_deposit_returns (status, updated_at);
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_deposit_returns_reservation ON rest_deposit_returns (user_id, reservation_id);
+CREATE INDEX ASYNC IF NOT EXISTS idx_rest_reservations_deposit ON rest_reservations (deposit_status, updated_at);

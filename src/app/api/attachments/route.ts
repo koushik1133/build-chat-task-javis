@@ -6,7 +6,7 @@ import { rateLimitAsync } from "@/lib/request-limits";
 import { errorResponse } from "@/lib/money/http";
 import { AttachmentError, entityExists, isEntityKind, listAttachments, uploadAttachment } from "@/lib/attachments/store";
 import { cappedRequest, isBodyTooLarge } from "@/lib/attachments/body-limit";
-import { AREA_FOR_ENTITY, ATTACHMENT_ENTITY_KINDS, ATTACHMENT_VISIBILITIES, MAX_ATTACHMENT_BYTES, type AttachmentEntityKind } from "@/lib/attachments/types";
+import { AREA_FOR_ENTITY, ATTACHMENT_ENTITY_KINDS, ATTACHMENT_VISIBILITIES, MAX_ATTACHMENT_BYTES, VIEW_NEEDS_EDIT, type AttachmentEntityKind } from "@/lib/attachments/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +16,7 @@ const Query = z.object({ entity_kind: z.enum(ATTACHMENT_ENTITY_KINDS), entity_id
 const Meta = z.object({ entity_kind: z.enum(ATTACHMENT_ENTITY_KINDS), entity_id: z.string().min(1).max(100), visibility: z.enum(ATTACHMENT_VISIBILITIES).optional() }).strict();
 
 function forbidden(scope: Scope, kind: AttachmentEntityKind, edit: boolean): NextResponse | null {
-  return scope.can(AREA_FOR_ENTITY[kind], edit) ? null : NextResponse.json({ error: "forbidden", detail: `Your role cannot ${edit ? "edit" : "view"} ${AREA_FOR_ENTITY[kind]}.` }, { status: 403 });
+  return scope.can(AREA_FOR_ENTITY[kind], edit || VIEW_NEEDS_EDIT.has(kind)) ? null : NextResponse.json({ error: "forbidden", detail: `Your role cannot ${edit ? "edit" : "view"} ${AREA_FOR_ENTITY[kind]}.` }, { status: 403 });
 }
 
 /** GET /api/attachments?entity_kind=&entity_id= */

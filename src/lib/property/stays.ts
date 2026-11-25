@@ -4,16 +4,14 @@ import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
-import { createCreditNote, refundPayment } from "@/lib/money/credit-notes";
-import { createPayLink, getInvoice, listPayments, recomputeInvoiceStatus } from "@/lib/money/invoices";
+import { createPayLink, getInvoice, recomputeInvoiceStatus } from "@/lib/money/invoices";
 import { canTakePayments } from "@/lib/payments/resolve";
 import type { LineItem } from "@/lib/money/items";
-import { getBillingSettings } from "@/lib/money/settings";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { appOrigin, issueShareToken, resolveShareToken, revokeShareTokens } from "@/lib/share-tokens";
-import { issueInvoice, voidUnpaid } from "./billing";
+import { creditGross, issueInvoice, refundInvoice, voidUnpaid } from "./billing";
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { assertUnitFree, claimUnit } from "./occupancy";
 import { addDays, daysBetween, nightsOf, quoteStay, refundShareBp, todayIn, ymd, type BlockInput, type CancellationPolicy, type GuestRegister, type HousekeepingPatch, type PublicStay, type RateRule, type RateRuleInput, type StaffStay, type StayActionInput, type StayQuote, type StayStatus } from "./pure";
@@ -393,23 +391,6 @@ async function settleLatePayment(dataId: string, stayId: string, invoiceId: stri
   await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [dataId, `Late payment for stay ${s.code}`, all ? "The dates were gone, so the payment was refunded." : "The dates were gone and the refund failed. Refund it by hand."]).catch(() => undefined);
 }
 
-async function refundInvoice(dataId: string, invoiceId: string, amount: number, reason: string): Promise<number> {
-  let left = amount;
-  for (const p of await listPayments(invoiceId)) {
-    if (left <= 0) break;
-    const free = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
-    if (p.status !== "succeeded" || free <= 0 || p.provider === "security_deposit") continue;
-    const part = Math.min(free, left);
-    try {
-      await refundPayment(dataId, invoiceId, { paymentId: p.id, amount_minor: part, reason });
-      left -= part;
-    } catch (err) {
-      console.error(`[property] refund of payment ${p.id} failed:`, err instanceof Error ? err.message : err);
-    }
-  }
-  return amount - left;
-}
-
 /* ─── cancel ────────────────────────────────────────────────────────────── */
 
 export function policyRefund(s: Pick<StayDTO, "policy" | "check_in">, paidMinor: number, today: string): number {
@@ -434,9 +415,11 @@ export async function cancelStay(dataId: string, stayId: string, o: { overrideMi
   if (mine && refund === 0) await query(`UPDATE prop_stays SET refund_status = 'none', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [stayId, dataId]);
   if (mine && inv && refund > 0) {
     back = await refundInvoice(dataId, inv.id, refund, o.reason ?? `Stay ${s.code} cancelled`);
-    if (back > 0 && back === inv.total_minor && back === paid) await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
+    // Nothing is kept: the sale never was. Otherwise the part that is not kept is credited (also what was never paid).
+    const kept = paid - refund;
+    if (back === refund && kept === 0) await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
     else if (back > 0) {
-      await creditFor(dataId, inv.id, back, unit.stay_tax_bp, s);
+      await creditFor(dataId, inv.id, inv.total_minor - kept, unit.stay_tax_bp, s);
       await query(`UPDATE invoices SET due_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
       await recomputeInvoiceStatus(inv.id);
     }
@@ -450,17 +433,7 @@ export async function cancelStay(dataId: string, stayId: string, o: { overrideMi
 }
 
 async function creditFor(dataId: string, invoiceId: string, gross: number, taxBp: number, s: StayDTO): Promise<void> {
-  const inclusive = (await getBillingSettings(dataId)).prices_include_tax;
-  const taxed = (s.quote?.tax_minor ?? 0) > 0 && taxBp > 0;
-  const items: LineItem[] = [];
-  if (!taxed || inclusive) items.push({ description: `Stay ${s.code} cancelled`, qty: 1, unit_minor: gross, tax_rate_bp: taxed ? taxBp : 0 });
-  else {
-    const net = Math.round((gross * 10_000) / (10_000 + taxBp));
-    const rest = gross - net - Math.floor((net * taxBp) / 10_000 + 0.5);
-    items.push({ description: `Stay ${s.code} cancelled`, qty: 1, unit_minor: net, tax_rate_bp: taxBp });
-    if (rest !== 0) items.push({ description: "Rounding", qty: 1, unit_minor: rest, tax_rate_bp: 0 });
-  }
-  await createCreditNote(dataId, { invoice_id: invoiceId, items, reason: `Stay ${s.code} cancelled`, issue: true }).catch((err) => console.error(`[property] credit note for stay ${s.id} failed:`, err instanceof Error ? err.message : err));
+  await creditGross(dataId, invoiceId, gross, (s.quote?.tax_minor ?? 0) > 0 ? taxBp : 0, `Stay ${s.code} cancelled`).catch((err) => console.error(`[property] credit note for stay ${s.id} failed:`, err instanceof Error ? err.message : err));
 }
 
 export async function runStayAction(dataId: string, id: string, input: StayActionInput, actor: string): Promise<StayDTO> {
@@ -598,6 +571,8 @@ export async function expireStayHolds(limit = 200): Promise<number> {
       if (await releaseStay(s.user_id, s.id, "expired", ["held"])) n++;
     } catch (err) {
       console.error(`[property] hold ${s.id} expiry failed:`, err instanceof Error ? err.message : err);
+      // To the back of the queue; tried again soon.
+      await query(`UPDATE prop_stays SET hold_expires_at = NOW() + INTERVAL '10 minutes' WHERE id = $1 AND user_id = $2 AND status = 'held' AND hold_expires_at < NOW()`, [s.id, s.user_id]).catch(() => undefined);
     }
   }
   return n;

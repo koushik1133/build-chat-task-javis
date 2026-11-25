@@ -6,8 +6,12 @@ import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
 import type { LineItem } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
-import { issueInvoice, voidUnpaid } from "./billing";
-import { depositFor, ensureDeposit, type DepositDTO } from "./deposits";
+import { orgTimezone } from "@/lib/calendar/booking";
+import { zonedParts } from "@/lib/calendar/slots";
+import { listCreditNotes } from "@/lib/money/credit-notes";
+import { getInvoice } from "@/lib/money/invoices";
+import { creditGross, issueInvoice, refundInvoice, voidUnpaid } from "./billing";
+import { depositFor, ensureDeposit, releaseDeposit, type DepositDTO } from "./deposits";
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { hireExtras, priceHire, ymd, type HireActionInput, type HireBookingInput, type HireItemInput, type HireItemPatch, type HirePrice, type HireStatus } from "./pure";
 import { assertContact, iso, isoOrNull, matchOrCreateContact, parseJson, setClause, type Ts } from "./store";
@@ -200,20 +204,23 @@ export interface HireBookingDTO {
   in_condition: Record<string, unknown> | null;
   extra_minor: number;
   damage_minor: number;
+  /** After a cancellation: refunding | refunded | failed | none; null when nothing was paid. */
+  refund_status: string | null;
+  refund_minor: number;
   notes: string | null;
   created_at: string;
 }
-type BRow = Omit<HireBookingDTO, "status" | "starts_at" | "ends_at" | "quote" | "total_minor" | "out_at" | "out_reading" | "out_condition" | "in_at" | "in_reading" | "in_condition" | "extra_minor" | "damage_minor" | "created_at"> & {
-  status: string; starts_at: Ts; ends_at: Ts; quote: string | null; total_minor: string; out_at: Ts | null; out_reading: string | null; out_condition: string | null; in_at: Ts | null; in_reading: string | null; in_condition: string | null; extra_minor: string; damage_minor: string; created_at: Ts;
+type BRow = Omit<HireBookingDTO, "refund_minor" | "status" | "starts_at" | "ends_at" | "quote" | "total_minor" | "out_at" | "out_reading" | "out_condition" | "in_at" | "in_reading" | "in_condition" | "extra_minor" | "damage_minor" | "created_at"> & {
+  status: string; starts_at: Ts; ends_at: Ts; quote: string | null; total_minor: string; out_at: Ts | null; out_reading: string | null; out_condition: string | null; in_at: Ts | null; in_reading: string | null; in_condition: string | null; extra_minor: string; damage_minor: string; refund_minor: string | null; created_at: Ts;
 };
 const B_SELECT = `SELECT b.id, b.number, b.item_id, h.name AS item_name, h.kind AS item_kind, h.usage_unit, b.qty, b.contact_id, b.customer_name, b.customer_email, b.customer_phone, b.status, b.starts_at, b.ends_at, b.quote, b.currency, b.total_minor, b.invoice_id, i.status AS invoice_status, b.final_invoice_id,
-  b.deposit_id, b.out_at, b.out_reading, b.out_condition, b.in_at, b.in_reading, b.in_condition, b.extra_minor, b.damage_minor, b.notes, b.created_at
+  b.deposit_id, b.out_at, b.out_reading, b.out_condition, b.in_at, b.in_reading, b.in_condition, b.extra_minor, b.damage_minor, b.refund_status, b.refund_minor, b.notes, b.created_at
   FROM hire_bookings b JOIN hire_items h ON h.id = b.item_id AND h.user_id = b.user_id LEFT JOIN invoices i ON i.id = b.invoice_id AND i.user_id = b.user_id`;
 function toBooking(r: BRow): HireBookingDTO {
   return {
     ...r, qty: Number(r.qty), status: r.status as HireStatus, starts_at: iso(r.starts_at), ends_at: iso(r.ends_at), quote: r.quote ? (parseJson<HirePrice | Record<string, never>>(r.quote, {}) as HirePrice) : null, total_minor: Number(r.total_minor), out_at: isoOrNull(r.out_at), out_reading: r.out_reading === null ? null : Number(r.out_reading),
     out_condition: r.out_condition ? parseJson<Record<string, unknown>>(r.out_condition, {}) : null, in_at: isoOrNull(r.in_at), in_reading: r.in_reading === null ? null : Number(r.in_reading), in_condition: r.in_condition ? parseJson<Record<string, unknown>>(r.in_condition, {}) : null,
-    extra_minor: Number(r.extra_minor), damage_minor: Number(r.damage_minor), created_at: iso(r.created_at),
+    extra_minor: Number(r.extra_minor), damage_minor: Number(r.damage_minor), refund_minor: Number(r.refund_minor ?? 0), created_at: iso(r.created_at),
   };
 }
 export async function listHireBookings(dataId: string, opts: { status?: string | null; itemId?: string | null; cursor?: Cursor | null; limit?: number } = {}): Promise<HireBookingDTO[]> {
@@ -236,6 +243,20 @@ async function need(dataId: string, id: string): Promise<HireBookingDTO> {
   return b;
 }
 
+/**
+ * The start to price from. "Monday 9:00 to Tuesday 9:00" is one day on the customer's clock, also when the clocks
+ * change in between; a hire shorter than a day is charged for the hours that really passed.
+ */
+export function pricingStart(from: Date, to: Date, timezone: string): Date {
+  const elapsed = to.getTime() - from.getTime();
+  if (elapsed < 23 * 3_600_000) return from;
+  const wall = (d: Date): number => {
+    const p = zonedParts(d, timezone);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  };
+  return new Date(to.getTime() - (wall(to) - wall(from)));
+}
+
 /** Reserve, then bill the hire and ask for the deposit. */
 export async function createHireBooking(dataId: string, input: z.infer<typeof HireBookingInput>, actor: string): Promise<HireBookingDTO> {
   const item = await getHireItem(dataId, input.item_id);
@@ -244,7 +265,7 @@ export async function createHireBooking(dataId: string, input: z.infer<typeof Hi
   const to = new Date(input.ends_at);
   if (from.getTime() < Date.now() - 86_400_000) throw new PropertyError("dates_invalid", "The start is in the past", 422);
   const qty = input.qty ?? 1;
-  const price = priceHire(item, from, to, qty);
+  const price = priceHire(item, pricingStart(from, to, await orgTimezone(dataId)), to, qty);
   if (!price) throw new PropertyError("not_priced", "This item has no rate for that time", 422);
   const contactId = input.contact_id ? (await assertContact(dataId, input.contact_id)).id : await matchOrCreateContact(dataId, { name: input.customer_name, email: input.customer_email, phone: input.customer_phone ?? null, tag: "hire" });
   const id = randomUUID();
@@ -275,19 +296,64 @@ export async function createHireBooking(dataId: string, input: z.infer<typeof Hi
   return need(dataId, id);
 }
 
-async function cancelReserved(dataId: string, id: string): Promise<boolean> {
+async function cancelReserved(dataId: string, id: string, refundMinor?: number, actor = "system"): Promise<boolean> {
   const rows = await withRetry(() => query<{ invoice_id: string | null }>(`UPDATE hire_bookings SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'reserved' RETURNING invoice_id`, [id, dataId]));
   if (rows.length === 0) return false;
-  if (rows[0].invoice_id) await voidUnpaid(dataId, rows[0].invoice_id);
+  if (rows[0].invoice_id && !(await voidUnpaid(dataId, rows[0].invoice_id))) await claimRefund(dataId, id, rows[0].invoice_id, refundMinor);
   const dep = await depositFor(dataId, "hire", id);
   if (dep?.invoice_id && dep.received_minor === 0) await voidUnpaid(dataId, dep.invoice_id);
+  else if (dep && dep.held_minor > 0) await returnDeposit(dataId, dep, actor);
   return true;
+}
+
+/** Decide once what goes back of a paid hire; `finishRefund` can then be repeated until it is done. */
+async function claimRefund(dataId: string, id: string, invoiceId: string, refundMinor?: number): Promise<void> {
+  const inv = await getInvoice(dataId, invoiceId);
+  if (!inv || inv.paid_minor <= 0) return;
+  const back = Math.min(inv.paid_minor, refundMinor ?? inv.paid_minor);
+  const kept = inv.paid_minor - back;
+  const won = await withRetry(() => query(`UPDATE hire_bookings SET refund_status = $3, kept_minor = $4, refund_minor = 0, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND refund_status IS NULL RETURNING id`, [id, dataId, back > 0 ? "refunding" : "none", kept]));
+  if (won.length > 0 && back > 0) await finishRefund(dataId, id);
+}
+
+/** Refund down to what the business keeps, then close the invoice: void when nothing is kept, a credit note otherwise. */
+export async function finishRefund(dataId: string, id: string): Promise<void> {
+  const b = await queryOne<{ number: string; invoice_id: string | null; kept_minor: string | null }>(`SELECT number, invoice_id, kept_minor FROM hire_bookings WHERE id = $1 AND user_id = $2 AND refund_status = 'refunding'`, [id, dataId]);
+  const inv = b?.invoice_id ? await getInvoice(dataId, b.invoice_id) : null;
+  if (!b || !inv) return;
+  const kept = Number(b.kept_minor ?? 0);
+  const want = Math.max(0, inv.paid_minor - kept);
+  const back = want > 0 ? await refundInvoice(dataId, inv.id, want, `Hire ${b.number} cancelled`) : 0;
+  const whole = back === want;
+  if (whole && kept === 0) await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND paid_minor = 0`, [inv.id, dataId]);
+  else if ((await listCreditNotes(dataId, { invoice_id: inv.id, limit: 1 })).length === 0 && inv.total_minor > kept) {
+    await creditGross(dataId, inv.id, inv.total_minor - kept, inv.items[0]?.tax_rate_bp ?? 0, `Hire ${b.number} cancelled`).catch((err: unknown) => console.error(`[property] credit note for hire ${id} failed:`, err instanceof Error ? err.message : err));
+    await query(`UPDATE invoices SET due_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [inv.id, dataId]);
+  }
+  await query(`UPDATE hire_bookings SET refund_status = $3, refund_minor = COALESCE(refund_minor, 0) + $4, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND refund_status = 'refunding'`, [id, dataId, whole ? "refunded" : "failed", back]);
+  if (!whole) await notify(dataId, `Refund for hire ${b.number} needs attention`, "The payment did not go back in full. Refund the rest by hand from the invoice.");
+}
+
+async function notify(dataId: string, title: string, body: string): Promise<void> {
+  await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [dataId, title, body]).catch(() => undefined);
+}
+
+/** The deposit of a hire that will not happen: back through the provider, or by hand when it was paid by bank or cash. */
+async function returnDeposit(dataId: string, dep: DepositDTO, actor: string): Promise<void> {
+  try {
+    await releaseDeposit(dataId, dep.id, { kind: "refund", method: "provider", amount_minor: dep.held_minor, note: "Hire cancelled" }, actor);
+    const left = await depositFor(dataId, "hire", dep.ref_id);
+    if (!left || left.held_minor === 0) return;
+  } catch (err) {
+    console.warn(`[property] deposit ${dep.id} was not returned automatically:`, err instanceof Error ? err.message : err);
+  }
+  await notify(dataId, "A hire deposit has to go back", "The hire was cancelled and its deposit could not be returned online. Release it by bank or cash.");
 }
 
 export async function runHireAction(dataId: string, id: string, input: HireActionInput, actor: string): Promise<{ booking: HireBookingDTO; deposit: DepositDTO | null }> {
   const b = await need(dataId, id);
   if (input.action === "cancel") {
-    if (!(await cancelReserved(dataId, id))) throw new PropertyError("conflict", "Only a reserved booking can be cancelled", 409);
+    if (!(await cancelReserved(dataId, id, input.refund_minor, actor))) throw new PropertyError("conflict", "Only a reserved booking can be cancelled", 409);
   } else if (input.action === "check_out") await checkOut(dataId, b, input, actor);
   else await checkIn(dataId, b, input, actor);
   return { booking: await need(dataId, id), deposit: await depositFor(dataId, "hire", id) };
@@ -321,7 +387,7 @@ async function checkIn(dataId: string, b: HireBookingDTO, input: Extract<HireAct
   if (item.usage_unit && b.out_reading !== null && input.reading == null) throw new PropertyError("reading_required", "Enter the reading", 422);
   const now = new Date();
   const used = input.reading != null && b.out_reading !== null ? input.reading - b.out_reading : null;
-  const x = hireExtras(item, { starts_at: new Date(b.starts_at), ends_at: new Date(b.ends_at), returned_at: now, used });
+  const x = hireExtras(item, { starts_at: pricingStart(new Date(b.starts_at), new Date(b.ends_at), await orgTimezone(dataId)), ends_at: new Date(b.ends_at), returned_at: now, used, qty: b.qty });
   const damage = input.damage_minor ?? 0;
   const moved = await withRetry(() =>
     query<{ checkout_id: string | null }>(`UPDATE hire_bookings SET status = 'returned', in_at = $3, in_reading = $4, in_condition = $5, extra_minor = $6, damage_minor = $7, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'out' RETURNING checkout_id`, [b.id, dataId, now.toISOString(), input.reading ?? null, JSON.stringify({ ...input.condition, damage_note: input.damage_note ?? null, by: actor }), x.overage_minor + x.late_minor, damage])
@@ -336,9 +402,41 @@ async function checkIn(dataId: string, b: HireBookingDTO, input: Extract<HireAct
   if (x.overage_minor > 0) lines.push({ description: `Extra ${item.usage_unit ?? "use"}: ${x.overage_units}`, qty: 1, unit_minor: x.overage_minor, tax_rate_bp: item.tax_bp });
   if (x.late_minor > 0) lines.push({ description: `Late return: ${x.late_hours} hour${x.late_hours === 1 ? "" : "s"}`, qty: 1, unit_minor: x.late_minor, tax_rate_bp: item.tax_bp });
   if (damage > 0) lines.push({ description: `Damage${input.damage_note ? `: ${input.damage_note}` : ""}`.slice(0, 500), qty: 1, unit_minor: damage, tax_rate_bp: 0 });
-  if (lines.length > 0) {
-    const inv = await issueInvoice(dataId, { marker: `prop-hire-final:${b.id}`, contactId: b.contact_id, currency: b.currency, dueDate: ymd(now), send: true, notes: `Hire ${b.number}`, items: lines });
-    await query(`UPDATE hire_bookings SET final_invoice_id = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [b.id, dataId, inv.id]);
-  }
+  if (lines.length > 0) await finalInvoice(dataId, b, lines, now);
   void emitEvent(dataId, { type: "hire.returned", entity: "hire_booking", entityId: b.id, data: { number: b.number, item_id: b.item_id, extra_minor: x.overage_minor + x.late_minor, damage_minor: damage, currency: b.currency, contact_id: b.contact_id } });
+}
+
+async function finalInvoice(dataId: string, b: Pick<HireBookingDTO, "id" | "number" | "contact_id" | "currency">, lines: LineItem[], now: Date): Promise<void> {
+  const inv = await issueInvoice(dataId, { marker: `prop-hire-final:${b.id}`, contactId: b.contact_id, currency: b.currency, dueDate: ymd(now), send: true, notes: `Hire ${b.number}`, items: lines });
+  await query(`UPDATE hire_bookings SET final_invoice_id = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [b.id, dataId, inv.id]);
+}
+
+/** Cron: returns whose extras were not billed and cancellations whose refund was interrupted. */
+export async function resumeHires(now: Date = new Date(), limit = 50): Promise<{ billed: number; refunds: number }> {
+  const out = { billed: 0, refunds: 0 };
+  const before = new Date(now.getTime() - 15 * 60_000).toISOString();
+  const open = await query<{ id: string; user_id: string; status: string }>(
+    `SELECT id, user_id, status FROM hire_bookings WHERE updated_at < $1 AND ((status = 'returned' AND final_invoice_id IS NULL AND extra_minor + damage_minor > 0) OR (status = 'cancelled' AND refund_status = 'refunding')) ORDER BY updated_at ASC LIMIT $2`,
+    [before, limit]
+  );
+  for (const r of open) {
+    try {
+      if (r.status === "cancelled") {
+        await finishRefund(r.user_id, r.id);
+        out.refunds++;
+        continue;
+      }
+      const b = await need(r.user_id, r.id);
+      const item = await getHireItem(r.user_id, b.item_id);
+      const lines: LineItem[] = [];
+      if (b.extra_minor > 0) lines.push({ description: "Extra use and late return", qty: 1, unit_minor: b.extra_minor, tax_rate_bp: item?.tax_bp ?? 0 });
+      if (b.damage_minor > 0) lines.push({ description: "Damage", qty: 1, unit_minor: b.damage_minor, tax_rate_bp: 0 });
+      await finalInvoice(r.user_id, b, lines, now);
+      out.billed++;
+    } catch (err) {
+      console.error(`[property] hire ${r.id} could not be finished:`, err instanceof Error ? err.message : err);
+      await query(`UPDATE hire_bookings SET updated_at = NOW() WHERE id = $1`, [r.id]).catch(() => undefined);
+    }
+  }
+  return out;
 }

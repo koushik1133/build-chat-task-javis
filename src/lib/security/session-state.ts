@@ -18,6 +18,13 @@ export interface SessionState {
   lastSeenAt: number | null;
   recoveryUntil: number | null;
   stepUpUntil: number | null;
+  /** When this session proved the second factor through this app. The token's own `aal2` is not enough. */
+  secondFactorAt: number | null;
+  /** Authenticators added through this app. */
+  factorIds: string[];
+  /** "Sign out everywhere": sessions that began earlier are refused, except one. */
+  signedOutBefore: number | null;
+  signedOutExcept: string | null;
 }
 
 /**
@@ -26,10 +33,12 @@ export interface SessionState {
  */
 export async function loadSessionState(userId: string, sessionId: string | null): Promise<SessionState | null> {
   try {
-    const r = await queryOne<{ enabled: string | null; session_id: string | null; last_seen_at: string | null; revoked_at: string | null; recovery_until: string | null; step_up_until: string | null }>(
-      `SELECT (SELECT two_step_enabled_at FROM account_security WHERE user_id = $1) AS enabled,
-              s.session_id, s.last_seen_at, s.revoked_at, s.recovery_until, s.step_up_until
-         FROM (SELECT 1 AS one) x LEFT JOIN account_sessions s ON s.session_id = $2 AND s.user_id = $1`,
+    const r = await queryOne<{ enabled: string | null; session_id: string | null; last_seen_at: string | null; revoked_at: string | null; recovery_until: string | null; step_up_until: string | null; second_factor_at: string | null; factor_ids: string | null; signed_out_before: string | null; signed_out_except: string | null }>(
+      `SELECT a.two_step_enabled_at AS enabled, a.signed_out_before, a.signed_out_except,
+              (SELECT STRING_AGG(f.factor_id, ',') FROM account_factors f WHERE f.user_id = $1 AND f.status = 'active') AS factor_ids,
+              s.session_id, s.last_seen_at, s.revoked_at, s.recovery_until, s.step_up_until, s.second_factor_at
+         FROM (SELECT 1 AS one) x LEFT JOIN account_security a ON a.user_id = $1
+              LEFT JOIN account_sessions s ON s.session_id = $2 AND s.user_id = $1`,
       [userId, sessionId ?? ""]
     );
     if (!r) return null;
@@ -40,6 +49,10 @@ export async function loadSessionState(userId: string, sessionId: string | null)
       lastSeenAt: ms(r.last_seen_at),
       recoveryUntil: ms(r.recovery_until),
       stepUpUntil: ms(r.step_up_until),
+      secondFactorAt: ms(r.second_factor_at),
+      factorIds: r.factor_ids ? r.factor_ids.split(",") : [],
+      signedOutBefore: ms(r.signed_out_before),
+      signedOutExcept: r.signed_out_except,
     };
   } catch (err) {
     if (!isMissingTable(err)) console.error("[security] session state unavailable:", err instanceof Error ? err.message : err);
@@ -72,7 +85,38 @@ export async function grantRecovery(userId: string, sessionId: string, now = Dat
 
 /** Dropping the second factor also drops every grant that stood in for it. */
 export async function clearGrants(userId: string): Promise<void> {
-  await query(`UPDATE account_sessions SET recovery_until = NULL, step_up_until = NULL WHERE user_id = $1`, [userId]);
+  await query(`UPDATE account_sessions SET recovery_until = NULL, step_up_until = NULL, second_factor_at = NULL WHERE user_id = $1`, [userId]);
+}
+
+/** The second factor was proved through this app, in this session. */
+export async function recordSecondFactor(userId: string, sessionId: string): Promise<void> {
+  await ensureSessionRow(userId, sessionId);
+  await query(`UPDATE account_sessions SET second_factor_at = NOW() WHERE session_id = $1 AND user_id = $2 AND revoked_at IS NULL`, [sessionId, userId]);
+}
+
+/* ─── Authenticators added through this app ───────────────────────────────── */
+
+export async function activeFactorIds(userId: string): Promise<Set<string>> {
+  return new Set((await query<{ factor_id: string }>(`SELECT factor_id FROM account_factors WHERE user_id = $1 AND status = 'active'`, [userId])).map((r) => r.factor_id));
+}
+
+/** A set-up this app started (after a step up). Abandoned ones are forgotten. */
+export async function noteFactorStarted(userId: string, factorId: string): Promise<void> {
+  await query(`DELETE FROM account_factors WHERE user_id = $1 AND status = 'pending'`, [userId]);
+  await query(`INSERT INTO account_factors (factor_id, user_id, status) VALUES ($1, $2, 'pending') ON CONFLICT (factor_id) DO NOTHING`, [factorId, userId]);
+}
+
+export async function factorStartedHere(userId: string, factorId: string): Promise<boolean> {
+  return Boolean(await queryOne(`SELECT factor_id FROM account_factors WHERE factor_id = $1 AND user_id = $2`, [factorId, userId]));
+}
+
+export async function confirmFactor(userId: string, factorId: string): Promise<void> {
+  const rows = await withRetry(() => query<{ factor_id: string }>(`UPDATE account_factors SET status = 'active', confirmed_at = COALESCE(confirmed_at, NOW()) WHERE factor_id = $1 AND user_id = $2 RETURNING factor_id`, [factorId, userId]));
+  if (rows.length !== 1) throw new Error("the authenticator is not on record");
+}
+
+export async function forgetFactors(userId: string, factorId: string | null): Promise<void> {
+  await query(`DELETE FROM account_factors WHERE user_id = $1 AND ($2::text IS NULL OR factor_id = $2)`, [userId, factorId]);
 }
 
 /* ─── Guess counter (authenticator and recovery codes share it) ───────────── */

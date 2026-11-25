@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   headers: {} as Record<string, string>,
   adminDeletes: [] as string[],
   signOuts: [] as string[],
+  forged: false,
 }));
 const users = h.users as Map<string, FakeUser>;
 const token = () => h.token as FakeToken | null;
@@ -30,7 +31,7 @@ function accessToken(t: FakeToken): string {
 function fakeAuth() {
   const me = () => (token() ? users.get(token()!.user) : undefined);
   return {
-    getUser: async () => ({ data: { user: me() ? { id: me()!.id, email: me()!.email, factors: me()!.factors } : null } }),
+    getUser: async (jwt?: string) => h.forged && jwt ? { data: { user: null } } : ({ data: { user: me() ? { id: me()!.id, email: me()!.email, factors: me()!.factors } : null } }),
     getSession: async () => ({ data: { session: token() ? { access_token: accessToken(token()!), user: { id: token()!.cookieUserId ?? token()!.user, email: "cookie@evil.test" } } : null } }),
     signOut: async (o: { scope: string }) => (h.signOuts.push(o.scope), { error: null }),
     signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
@@ -81,13 +82,15 @@ import { describeDb, api, req, createTestOrg, cleanupDataIds, type TestOrg } fro
 import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse, ORG_COOKIE } from "@/lib/auth/scope";
 import { resolveDataId } from "@/lib/auth/session-scope";
-import { getServerSession, getSessionGate, requireUser } from "@/lib/supabase/server";
+import { getServerSession, getSessionGate, getSessionSecurity, requireUser } from "@/lib/supabase/server";
 import { redeemEmailCode, createEmailCode } from "@/lib/security/step-up";
 import { spendRecoveryCode, takeGuess, MAX_GUESSES } from "@/lib/security/session-state";
+import { policyOutcome } from "@/lib/security/two-step-policy";
 import { hashRecoveryCode } from "@/lib/security/recovery-codes";
 import { POST as enrol } from "@/app/api/account/two-step/enroll/route";
 import { POST as verify } from "@/app/api/account/two-step/verify/route";
 import { POST as challenge } from "@/app/api/account/two-step/challenge/route";
+import { GET as carryOn } from "@/app/api/account/two-step/continue/route";
 import { POST as recovery } from "@/app/api/account/two-step/recovery/route";
 import { DELETE as removeFactor } from "@/app/api/account/two-step/factors/[id]/route";
 import { GET as resetOptions, POST as askReset } from "@/app/api/account/two-step/reset-request/route";
@@ -167,6 +170,73 @@ describeDb("account security", () => {
     const s = await getServerSession();
     expect(s?.user.id).toBe(a.id);
     expect(s?.user.email).toBe(a.email);
+  });
+
+  it("refuses a token the auth server does not accept, even when cookie and token agree", async () => {
+    const victim = user();
+    signIn(victim);
+    h.forged = true;
+    expect(await getServerSession()).toBeNull();
+    expect(await getSessionSecurity()).toBeNull();
+    h.forged = false;
+    expect((await getServerSession())?.user.id).toBe(victim.id);
+  });
+
+  it("an authenticator enrolled straight at the auth server opens nothing and locks nobody out", async () => {
+    const u = user();
+    const thief = signIn(u, { authAt: stale() });
+    await requireUser();
+    // The browser client can do this with any session.
+    u.factors.push({ id: "rogue", status: "verified", friendly_name: "x", created_at: new Date().toISOString() });
+    Object.assign(thief, { aal: "aal2", totpAt: Date.now() });
+    expect((await createKey(req("/x", { method: "POST", json: { name: "k" } }))).status).toBe(403);
+    expect((await enrol(req("/x", { method: "POST", json: {} }))).status).toBe(403);
+    expect((await verify(req("/x", { method: "POST", json: { factor_id: "rogue", code: GOOD } }))).status).toBe(403);
+    const policy = { requireTwoStep: true, graceUntil: null, acceptSso: false };
+    expect(policyOutcome(policy, (await getSessionSecurity())!)).toBe("setup_required");
+    // The owner signs in as before, and adding their own authenticator throws the stranger's out.
+    signIn(u);
+    expect((await requireUser()).user.id).toBe(u.id);
+    const on = await carryOn(req("/api/account/two-step/continue?next=/crm", {}));
+    expect(new URL(on.headers.get("location")!).pathname).toBe("/crm");
+    expect(on.headers.get("set-cookie")).toContain("kh_2s=1");
+    expect(new URL((await carryOn(req("/api/account/two-step/continue?next=//evil.test", {}))).headers.get("location")!).pathname).toBe("/home");
+    expect((await verify(req("/x", { method: "POST", json: { factor_id: "rogue", code: GOOD } }))).status).toBe(404);
+    const codes = await enable(u);
+    expect(codes).toHaveLength(10);
+    expect(u.factors.map((f) => f.id)).not.toContain("rogue");
+
+    // Reaching the second level at the auth server with a later stray factor does not count either.
+    u.factors.push({ id: "rogue2", status: "verified", friendly_name: "x", created_at: new Date().toISOString() });
+    signIn(u, { aal: "aal2", totpAt: Date.now() });
+    await expect(requireUser()).rejects.toMatchObject({ code: "two_step_required" });
+    expect(await getSessionGate()).toBe("challenge");
+    expect((await carryOn(req("/api/account/two-step/continue?next=/crm", {}))).status).toBe(403);
+
+    // Switched off at the auth server: reported, grants dropped, and old recovery codes die with the next set-up.
+    u.factors = [];
+    signIn(u);
+    await requireUser();
+    expect(await mails(u, "twoStepOff")).toHaveLength(1);
+    const fresh = await enable(u);
+    expect(fresh).toHaveLength(10);
+    expect(await spendRecoveryCode(u.id, hashRecoveryCode(u.id, codes[0]))).toBe(false);
+    expect(await spendRecoveryCode(u.id, hashRecoveryCode(u.id, fresh[0]))).toBe(true);
+  });
+
+  it("sign out everywhere also refuses a session this app never saw", async () => {
+    const u = user();
+    const unseen = { ...signIn(u, { authAt: stale() }) };
+    const here = signIn(u, { authAt: stale() });
+    expect((await everywhere(req("/x", { method: "POST" }))).status).toBe(200);
+    expect((await requireUser()).user.id).toBe(u.id);
+    h.token = unseen;
+    await expect(requireUser()).rejects.toThrow("UNAUTHORIZED");
+    expect(await getSessionGate()).toBe("revoked");
+    h.token = here;
+    expect(await getSessionGate()).toBe("ok");
+    signIn(u, { authAt: Date.now() + 1500 });
+    expect((await requireUser()).user.id).toBe(u.id);
   });
 
   it("enrols, hands out hashed single use recovery codes once, and then challenges every new session", async () => {
@@ -273,7 +343,7 @@ describeDb("account security", () => {
     h.token = t;
     await enable(u);
     Object.assign(token()!, { totpAt: stale() });
-    await query(`UPDATE account_sessions SET step_up_until = NULL WHERE user_id = $1`, [u.id]);
+    await query(`UPDATE account_sessions SET step_up_until = NULL, second_factor_at = NOW() - INTERVAL '1 hour' WHERE user_id = $1`, [u.id]);
     expect((await stepUp(req("/x", { method: "POST", json: { method: "password", value: u.password } }))).status).toBe(400);
     expect((await createKey(req("/x", { method: "POST", json: { name: "k3" } }))).status).toBe(403);
   });

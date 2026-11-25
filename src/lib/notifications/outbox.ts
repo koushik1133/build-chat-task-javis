@@ -44,7 +44,8 @@ const MAX_ATTEMPTS = 3;
 /** Returned instead of an outbox id when the member's preferences turned the channel off (no row is written). */
 export const SKIPPED_PREFIX = "skipped:";
 
-export async function enqueueNotification(dataId: string, input: EnqueueInput): Promise<string> {
+/** Pass `run` to write the row inside a transaction of your own. */
+export async function enqueueNotification(dataId: string, input: EnqueueInput, run: (sql: string, params: unknown[]) => Promise<unknown> = query): Promise<string> {
   if (!isNotificationChannel(input.channel)) throw new Error(`unknown channel ${String(input.channel)}`);
   if (!input.recipient?.trim()) throw new Error("recipient is required");
   const id = randomUUID();
@@ -59,7 +60,7 @@ export async function enqueueNotification(dataId: string, input: EnqueueInput): 
     if (!decision.allowed) return `${SKIPPED_PREFIX}${id}`;
     if (decision.deferUntil && decision.deferUntil.getTime() > scheduled.getTime()) scheduled = decision.deferUntil;
   }
-  await query(
+  await run(
     `INSERT INTO notification_outbox (id, user_id, channel, recipient, subject, body, data, status, attempts, scheduled_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', 0, $8)`,
     [

@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Check, Copy, Download, ExternalLink, Loader2, Megaphone, Pencil, Plus, Send, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,7 @@ export const EVENT_TONE: Record<EventStatus, Tone> = { draft: "neutral", publish
 const TICKET_TONE: Record<TicketStatus, Tone> = { valid: "success", checked_in: "info", refunded: "warning", transferred: "neutral", void: "neutral" };
 
 export function EventDetail({ id, onBack, notify }: { id: string; onBack: () => void; notify: (n: Notice) => void }) {
+  const origin = useOrigin();
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
@@ -70,7 +72,7 @@ export function EventDetail({ id, onBack, notify }: { id: string; onBack: () => 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!d) return <Loading label="Loading event…" />;
   const e = d.event;
-  const publicUrl = d.org_slug ? `${typeof window === "undefined" ? "" : window.location.origin}/events/${d.org_slug}/${e.slug}` : null;
+  const publicUrl = d.org_slug ? `${origin}/events/${d.org_slug}/${e.slug}` : null;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">

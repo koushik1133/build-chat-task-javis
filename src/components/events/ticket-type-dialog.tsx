@@ -15,8 +15,8 @@ export function TicketTypeDialog({ eventId, currency, timezone, type, onClose, o
   const [name, setName] = useState(type?.name ?? "");
   const [desc, setDesc] = useState(type?.description ?? "");
   const [pricing, setPricing] = useState<string>(type?.pricing ?? "fixed");
-  const [price, setPrice] = useState(type ? fromMinor(type.price_minor) : "");
-  const [minPrice, setMinPrice] = useState(type?.min_price_minor !== null && type?.min_price_minor !== undefined ? fromMinor(type.min_price_minor) : "");
+  const [price, setPrice] = useState(type ? fromMinor(type.price_minor, currency) : "");
+  const [minPrice, setMinPrice] = useState(type?.min_price_minor !== null && type?.min_price_minor !== undefined ? fromMinor(type.min_price_minor, currency) : "");
   const [qty, setQty] = useState(type?.quantity !== null && type?.quantity !== undefined ? String(type.quantity) : "");
   const [start, setStart] = useState(type?.sales_start ? utcToZonedInput(type.sales_start, timezone) : "");
   const [end, setEnd] = useState(type?.sales_end ? utcToZonedInput(type.sales_end, timezone) : "");
@@ -43,8 +43,8 @@ export function TicketTypeDialog({ eventId, currency, timezone, type, onClose, o
       name: name.trim(),
       description: desc.trim() || null,
       pricing,
-      price_minor: toMinor(price || "0"),
-      min_price_minor: pricing === "pwyw" && minPrice.trim() ? toMinor(minPrice) : null,
+      price_minor: toMinor(price || "0", currency),
+      min_price_minor: pricing === "pwyw" && minPrice.trim() ? toMinor(minPrice, currency) : null,
       quantity: qty.trim() ? Math.max(0, Number(qty) || 0) : null,
       sales_start: start ? zonedInputToUtc(start, timezone) : null,
       sales_end: end ? zonedInputToUtc(end, timezone) : null,

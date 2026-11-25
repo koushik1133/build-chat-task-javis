@@ -117,6 +117,8 @@ describe("hire", () => {
     const r = { hourly_minor: 0, daily_minor: 1, included_per_day: 100, overage_minor: 50, late_hourly_minor: 20_00 };
     expect(hireExtras(r, { starts_at: at("01T10:00"), ends_at: at("03T10:00"), returned_at: at("03T10:20"), used: 260 })).toEqual({ overage_units: 60, overage_minor: 30_00, late_hours: 0, late_minor: 0 });
     expect(hireExtras(r, { starts_at: at("01T10:00"), ends_at: at("03T10:00"), returned_at: at("03T11:10"), used: null })).toEqual({ overage_units: 0, overage_minor: 0, late_hours: 2, late_minor: 40_00 });
+    // Every unit of a booking is late.
+    expect(hireExtras(r, { starts_at: at("01T10:00"), ends_at: at("03T10:00"), returned_at: at("03T11:10"), used: null, qty: 3 }).late_minor).toBe(120_00);
   });
   it("finds the busiest moment, not the sum of everything in the window", () => {
     expect(peakUse([{ from: 0, to: 10, qty: 2 }, { from: 10, to: 20, qty: 2 }], 0, 20)).toBe(2);

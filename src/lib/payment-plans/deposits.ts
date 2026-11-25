@@ -7,7 +7,7 @@ import { logger } from "@/lib/log/logger";
 import { getInvoice, recordPayment } from "@/lib/money/invoices";
 import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
 import { rememberObject } from "@/lib/payments/objects";
-import { refundOnce, type RefundOnceResult } from "@/lib/payments/refunds";
+import { closeRefundByHand, refundOnce, type RefundOnceResult } from "@/lib/payments/refunds";
 import { isOnlineProvider, providerFor } from "@/lib/payments/resolve";
 import type { PaymentEvent } from "@/lib/payments/types";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -462,6 +462,19 @@ export async function finishDepositRefund(dataId: string, id: string, refundKey:
   await query(`UPDATE deposits SET status = 'held', op_minor = NULL, op_ref = NULL, op_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunding' AND op_ref = $3`, [id, dataId, d.op_ref]);
 }
 
+/** A refund that was complete came back from the bank: the money is held for the customer again, once. */
+export async function depositRefundReturned(dataId: string, id: string, refundId: string, amountMinor: number): Promise<void> {
+  const refKey = `refund_returned:${refundId}`;
+  if (await queryOne<{ id: string }>(`SELECT id FROM deposit_movements WHERE user_id = $1 AND deposit_id = $2 AND ref_key = $3`, [dataId, id, refKey])) return;
+  await moveDeposit(
+    `UPDATE deposits SET refunded_minor = refunded_minor - $3, status = 'held', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND refunded_minor >= $3 AND status IN ('held', 'refunded', 'applied', 'forfeited')`,
+    [id, dataId, amountMinor],
+    (r) => ({ kind: "received", refKey, amount: amountMinor, currency: r.currency, provider: r.provider, providerRef: r.provider_ref, note: "A refund came back" })
+  ).catch((err: unknown) => {
+    if (!isUniqueViolation(err)) throw err;
+  });
+}
+
 /** Keep what is left of the deposit: it stops being a liability and becomes income. */
 export async function forfeitDeposit(dataId: string, id: string, opts: { reason?: string | null; actor?: string | null } = {}): Promise<DepositDTO> {
   const d = await getDepositRow(dataId, id);
@@ -571,6 +584,7 @@ export async function sweepDeposits(limit = 100, now: Date = new Date()): Promis
       if ((await finishApply(d)) > 0) out.resumed++;
     } catch (err) {
       logger.error("deposit apply resume failed", { deposit_id: d.id, err: err instanceof Error ? err.message : String(err) });
+      await query(`UPDATE deposits SET op_at = NOW() WHERE id = $1 AND status = 'applying' AND op_ref = $2`, [d.id, d.op_ref]).catch(() => undefined);
     }
   }
   await query(`UPDATE deposits SET invoice_id = NULL WHERE invoice_id LIKE 'claim:%' AND updated_at < $1`, [stale]);
@@ -593,6 +607,8 @@ export async function resolveStuckRefund(dataId: string, id: string, outcome: "r
   if (d.status !== "refunding" || !d.op_ref || (d.op_at && Date.now() - new Date(d.op_at).getTime() < 15 * 60_000)) throw new PayFlexError("not_stuck", "No refund is waiting to be checked", 409);
   const ref = d.op_ref;
   const amount = Number(d.op_minor ?? 0);
+  // The sweep would send this refund again: a person's answer ends it first. Being sent at this moment: wait.
+  if (!(await closeRefundByHand(dataId, `deposit:${id}:${ref}`, outcome === "refunded"))) throw new PayFlexError("busy", "The refund is being checked right now. Try again in a few minutes.", 409);
   if (outcome === "not_refunded") {
     await query(`UPDATE deposits SET status = 'held', op_minor = NULL, op_ref = NULL, op_at = NULL, updated_at = NOW() WHERE id = $1 AND status = 'refunding' AND op_ref = $2`, [id, ref]);
   } else {

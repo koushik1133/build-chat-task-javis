@@ -589,6 +589,8 @@ async function stepPlan(p: PlanRow, now: Date, out: PlanSweepResult): Promise<vo
   const item = items.find((i) => i.status === "scheduled" || i.status === "failed" || i.status === "processing");
   if (!item) {
     await reconcilePlan(p.user_id, p.invoice_id);
+    // Nothing is left to collect (a refund after the last payment): it must not be looked at every time.
+    await query(`UPDATE payment_plans SET next_action_at = NULL WHERE id = $1 AND next_action_at <= $2`, [p.id, now.toISOString()]);
     return;
   }
   const dueAt = new Date(item.due_at);

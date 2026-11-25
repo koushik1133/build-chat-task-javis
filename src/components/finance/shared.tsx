@@ -2,6 +2,8 @@
 
 /** Shared client bits for the inventory / finance / reports pages. */
 
+import { minorToText } from "@/lib/money/minor";
+
 export { Banner, Empty, ErrorState, Loading, Skeleton, SkeletonList } from "@/components/ui/feedback";
 export { Dialog, DialogFooter } from "@/components/ui/dialog";
 export { Field } from "@/components/ui/field";
@@ -18,11 +20,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function toMinor(v: string): number {
-  return Math.round((Number(v) || 0) * 100);
-}
-export function fromMinor(minor: number): string {
-  return ((minor || 0) / 100).toFixed(2);
+/** Amounts typed in and shown in the currency's own minor units. */
+export { inputMinor as toMinor, minorStep } from "@/lib/money/minor";
+export function fromMinor(minor: number, currency: string): string {
+  return minorToText(minor || 0, currency);
 }
 
 export function fmtMinutes(min: number | null | undefined): string {

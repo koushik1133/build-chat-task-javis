@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/page-container";
 import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
 import { cn } from "@/lib/utils";
+import { fmtMinorMoney, inputMinor } from "@/lib/money/minor";
 
 interface Rule { id?: string; weekday: number; start_minute: number; end_minute: number }
 interface Calendar { id: string; name: string; timezone: string; color: string | null; rules: Rule[] }
@@ -133,7 +134,7 @@ export default function CalendarPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...typeForm,
-          price_minor: typeForm.price.trim() ? Math.round(Number(typeForm.price) * 100) : null,
+          price_minor: typeForm.price.trim() ? inputMinor(typeForm.price, typeForm.currency.trim() || "USD") : null,
         }),
       });
       const j = await res.json().catch(() => ({}));
@@ -256,7 +257,7 @@ export default function CalendarPage() {
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* ── Availability editor ── */}
-            <section className="rounded-xl border border-border bg-card p-4">
+            <section className="min-w-0 rounded-xl border border-border bg-card p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Weekly availability</h2>
                 {canEdit && <Button size="sm" onClick={saveRules} disabled={savingRules}>{savingRules ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save</Button>}
@@ -269,20 +270,20 @@ export default function CalendarPage() {
                 {DAY_NAMES.map((name, weekday) => {
                   const dayRules = rules.map((r, i) => ({ r, i })).filter(({ r }) => r.weekday === weekday);
                   return (
-                    <div key={weekday} className="flex items-start gap-3 text-sm">
+                    <div key={weekday} className="flex items-start gap-2 text-sm sm:gap-3">
                       <span className="w-10 pt-1.5 text-xs font-medium text-muted-foreground">{name}</span>
-                      <div className="flex-1 space-y-1.5">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         {dayRules.length === 0 && <span className="block pt-1.5 text-xs text-muted-foreground">Unavailable</span>}
                         {dayRules.map(({ r, i }) => (
-                          <div key={i} className="flex items-center gap-2">
-                            <input type="time" value={toHHMM(r.start_minute)} disabled={!canEdit} onChange={(e) => setRules((all) => all.map((x, j) => (j === i ? { ...x, start_minute: fromHHMM(e.target.value) } : x)))} className="rounded-md border border-border bg-background px-2 py-1 text-xs" />
+                          <div key={i} className="flex items-center gap-1 sm:gap-2">
+                            <input type="time" aria-label={`${name} from`} value={toHHMM(r.start_minute)} disabled={!canEdit} onChange={(e) => setRules((all) => all.map((x, j) => (j === i ? { ...x, start_minute: fromHHMM(e.target.value) } : x)))} className="min-h-9 min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs" />
                             <span className="text-xs text-muted-foreground">to</span>
-                            <input type="time" value={toHHMM(r.end_minute)} disabled={!canEdit} onChange={(e) => setRules((all) => all.map((x, j) => (j === i ? { ...x, end_minute: fromHHMM(e.target.value) } : x)))} className="rounded-md border border-border bg-background px-2 py-1 text-xs" />
-                            {canEdit && <button onClick={() => setRules((all) => all.filter((_, j) => j !== i))} className="rounded p-1 hover:bg-secondary" aria-label="Remove"><X className="h-3.5 w-3.5 text-muted-foreground" /></button>}
+                            <input type="time" aria-label={`${name} until`} value={toHHMM(r.end_minute)} disabled={!canEdit} onChange={(e) => setRules((all) => all.map((x, j) => (j === i ? { ...x, end_minute: fromHHMM(e.target.value) } : x)))} className="min-h-9 min-w-0 rounded-md border border-border bg-background px-2 py-1 text-xs" />
+                            {canEdit && <button onClick={() => setRules((all) => all.filter((_, j) => j !== i))} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded hover:bg-secondary" aria-label={`Remove ${name} hours`}><X className="h-3.5 w-3.5 text-muted-foreground" /></button>}
                           </div>
                         ))}
                       </div>
-                      {canEdit && <button onClick={() => setRules((all) => [...all, { weekday, start_minute: 9 * 60, end_minute: 17 * 60 }])} className="rounded p-1.5 hover:bg-secondary" aria-label="Add window"><Plus className="h-3.5 w-3.5 text-muted-foreground" /></button>}
+                      {canEdit && <button onClick={() => setRules((all) => [...all, { weekday, start_minute: 9 * 60, end_minute: 17 * 60 }])} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded hover:bg-secondary" aria-label={`Add ${name} hours`}><Plus className="h-3.5 w-3.5 text-muted-foreground" /></button>}
                     </div>
                   );
                 })}
@@ -290,7 +291,7 @@ export default function CalendarPage() {
             </section>
 
             {/* ── Booking types ── */}
-            <section className="rounded-xl border border-border bg-card p-4">
+            <section className="min-w-0 rounded-xl border border-border bg-card p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Booking types</h2>
                 {canEdit && <Button size="sm" variant="outline" onClick={() => setShowType(true)}><Plus className="h-3.5 w-3.5" /> New type</Button>}
@@ -308,7 +309,7 @@ export default function CalendarPage() {
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
                           {t.duration_minutes} min · /book/{orgSlug}/{t.slug}
-                          {t.price_minor != null && ` · ${new Intl.NumberFormat(undefined, { style: "currency", currency: t.currency ?? "USD" }).format(t.price_minor / 100)}`}
+                          {t.price_minor != null && ` · ${fmtMinorMoney(t.price_minor, t.currency ?? "USD")}`}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -355,6 +356,7 @@ export default function CalendarPage() {
           kind="booking_type"
           targetId={termsFor.id}
           title={termsFor.name}
+          currency={termsFor.currency}
           onClose={() => setTermsFor(null)}
           onSaved={(msg) => {
             setTermsFor(null);

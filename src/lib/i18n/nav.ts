@@ -111,6 +111,8 @@ const GROUP_KEYS: Record<string, MessageKey> = {
   "Grow": "nav.group.grow",
   "Operate": "nav.group.operate",
   "Automate": "nav.group.automate",
+  Money: "nav.group.money",
+  Settings: "nav.group.settings",
   "Domain Hubs": "nav.group.domains",
 };
 

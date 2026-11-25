@@ -281,6 +281,8 @@ export interface SubjectExport {
   property?: Record<string, unknown>;
   /** Reviews, deposits, payment plans and saved cards. */
   reputation?: Record<string, unknown>;
+  /** Class seats, waitlists, event tickets and shop orders. */
+  visits?: Record<string, unknown>;
 }
 
 /** Column whitelists — never SELECT *; never staff ids. */
@@ -393,6 +395,7 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     ...(subject.kind === "candidate" ? { recruiting: await exportCandidate(dataId, subject.id) } : {}),
     sales: await (await import("@/lib/sales/privacy")).exportSalesSubject(dataId, contactId, email),
     reputation: await (await import("@/lib/payment-plans/privacy")).exportReputationSubject(dataId, contactId),
+    visits: await (await import("@/lib/privacy/visits")).exportVisitsSubject(dataId, contactId, email),
   };
   return stripInternalKeys({ ...bundle, property: await (await import("@/lib/property/privacy")).exportPropertySubject(dataId, contactId, email) });
 }
@@ -441,16 +444,12 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
   await writeTombstones(dataId, hashes);
 
   if (subject.kind === "contact") {
-    affected.crm_contacts = del
-      ? await run("crm_contacts", `DELETE FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id])
-      : await run("crm_contacts", `UPDATE crm_contacts SET full_name = $3, email = NULL, phone = NULL, company = NULL, role = NULL, notes = NULL, tags = '[]', deleted_at = COALESCE(deleted_at, NOW()), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, subject.id, ERASED_NAME]);
+    if (!del) affected.crm_contacts = await run("crm_contacts", `UPDATE crm_contacts SET full_name = $3, email = NULL, phone = NULL, company = NULL, role = NULL, notes = NULL, tags = '[]', deleted_at = COALESCE(deleted_at, NOW()), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, subject.id, ERASED_NAME]);
     affected.crm_activities = await run("crm_activities", `DELETE FROM crm_activities WHERE user_id = $1 AND contact_id = $2`, [dataId, subject.id]);
   } else if (subject.kind === "candidate") {
     Object.assign(affected, await eraseCandidate(dataId, subject.id, opts.mode));
   } else {
-    affected.site_leads = del
-      ? await run("site_leads", `DELETE FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id])
-      : await run("site_leads", `UPDATE site_leads SET data = '{}', research_summary = NULL, draft_email_subject = NULL, draft_email_body = NULL WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]);
+    if (!del) affected.site_leads = await run("site_leads", `UPDATE site_leads SET data = '{}', research_summary = NULL, draft_email_subject = NULL, draft_email_body = NULL WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]);
   }
 
   const match = (col = "contact_id", emailCol = "email") => `user_id = $1 AND (($2::text IS NOT NULL AND ${col} = $2) OR ($3::text IS NOT NULL AND lower(${emailCol}) = $3))`;
@@ -464,6 +463,7 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
   if (contactId) affected.rest_tabs = await run("rest_tabs", `UPDATE rest_tabs SET customer_name = $3, customer_phone = NULL, customer_address = NULL, note = NULL, contact_id = NULL, updated_at = NOW() WHERE user_id = $1 AND contact_id = $2`, [dataId, contactId, ERASED_CUSTOMER_LABEL]);
 
   Object.assign(affected, await (await import("@/lib/property/privacy")).erasePropertySubject(dataId, contactId, email, ERASED_CUSTOMER_LABEL));
+  Object.assign(affected, await (await import("@/lib/privacy/visits")).eraseVisitsSubject(dataId, contactId, email, phone, ERASED_CUSTOMER_LABEL));
 
   const ticketIds = (await query<{ id: string }>(`SELECT id FROM tickets WHERE ${match("contact_id", "requester_email")}`, [dataId, contactId, email]).catch(() => [])).map((t) => t.id);
   if (ticketIds.length) {
@@ -505,6 +505,10 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
   Object.assign(affected, await (await import("@/lib/payment-plans/privacy")).eraseReputationSubject(dataId, contactId));
   // Opt-out rows keep working through hashes; the plaintext identifiers go.
   affected.contact_optouts = await run("contact_optouts", `UPDATE contact_optouts SET email = NULL, phone = NULL, reason = COALESCE(reason, '') || ' [erased]' WHERE user_id = $1 AND (($2::text IS NOT NULL AND contact_id = $2) OR ($3::text IS NOT NULL AND lower(email) = $3) OR ($4::text IS NOT NULL AND phone = $4))`, [dataId, contactId, email, phone]);
+
+  // The row that identifies the person goes last, so an interrupted deletion can be run again.
+  if (del && subject.kind === "contact") affected.crm_contacts = await run("crm_contacts", `DELETE FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id]);
+  if (del && subject.kind === "lead") affected.site_leads = await run("site_leads", `DELETE FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]);
 
   // Vector store: any chunks indexed under `contact:<id>` (best effort; no key → skipped).
   let pinecone: EraseResult["pinecone"] = "skipped";

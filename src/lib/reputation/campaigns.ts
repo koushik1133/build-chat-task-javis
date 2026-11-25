@@ -110,22 +110,28 @@ export async function processReviewRequests(limit = 200, now: Date = new Date())
   const cur = await queryOne<{ name: string }>(`SELECT name FROM engagement_cursors WHERE name = $1`, [CURSOR]);
   if (!cur) await query(`INSERT INTO engagement_cursors (name, last_event_at, last_event_id, updated_at) VALUES ($1, NOW(), '', NOW()) ON CONFLICT (name) DO NOTHING`, [CURSOR]);
   else {
-    const events = await query<{ id: string; user_id: string; type: string; entity_id: string }>(
-      `SELECT e.id, e.user_id, e.type, e.entity_id FROM events e, engagement_cursors c
+    const events = await query<{ id: string; user_id: string; type: string; entity_id: string; created_at: string | Date }>(
+      `SELECT e.id, e.user_id, e.type, e.entity_id, e.created_at FROM events e, engagement_cursors c
         WHERE c.name = $1 AND e.type = ANY($3) AND (e.created_at > COALESCE(c.last_event_at, 'epoch'::timestamptz) OR (e.created_at = c.last_event_at AND e.id > COALESCE(c.last_event_id, '')))
         ORDER BY e.created_at ASC, e.id ASC LIMIT $2`,
       [CURSOR, Math.min(Math.max(limit, 1), 1000), Object.keys(ENTITY)]
     );
     const cache = new Map<string, Array<CampaignDTO & { user_id: string }>>();
+    let last: (typeof events)[number] | undefined;
     for (const e of events) {
       out.scanned++;
-      const def = ENTITY[e.type];
-      const list = (await activeCampaigns(e.user_id, cache)).filter((c) => c.trigger_event === e.type);
-      if (!def || list.length === 0) continue;
-      const contact = await queryOne<{ contact_id: string | null }>(def.sql, [e.entity_id, e.user_id]).catch(() => null);
-      for (const c of list) if (await scheduleRequest(c, { kind: def.kind, id: e.entity_id, contactId: contact?.contact_id ?? null }, now)) out.scheduled++;
+      try {
+        const def = ENTITY[e.type];
+        const list = (await activeCampaigns(e.user_id, cache)).filter((c) => c.trigger_event === e.type);
+        const contact = def && list.length > 0 ? await queryOne<{ contact_id: string | null }>(def.sql, [e.entity_id, e.user_id]).catch(() => null) : null;
+        if (def) for (const c of list) if (await scheduleRequest(c, { kind: def.kind, id: e.entity_id, contactId: contact?.contact_id ?? null }, now)) out.scheduled++;
+      } catch (err) {
+        console.error(`[reputation] event ${e.id} failed:`, err instanceof Error ? err.message : err);
+        // Tried again for an hour; after that it must not hold up the events behind it.
+        if (now.getTime() - new Date(e.created_at).getTime() < 3_600_000) break;
+      }
+      last = e;
     }
-    const last = events[events.length - 1];
     if (last) await query(`UPDATE engagement_cursors SET last_event_at = (SELECT created_at FROM events WHERE id = $2), last_event_id = $2, updated_at = NOW() WHERE name = $1`, [CURSOR, last.id]);
   }
   out.scheduled += await sweepVisits(limit, now);

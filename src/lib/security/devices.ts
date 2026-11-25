@@ -111,7 +111,13 @@ export async function revokeSession(userId: string, publicId: string): Promise<b
   return done.length === 1;
 }
 
+/** Also covers sign ins this app has not seen yet: everything that began before now is refused, except one session. */
 export async function revokeAllSessions(userId: string, except: string | null): Promise<number> {
+  await query(
+    `INSERT INTO account_security (user_id, failed_count, signed_out_before, signed_out_except, updated_at) VALUES ($1, 0, NOW(), $2, NOW())
+     ON CONFLICT (user_id) DO UPDATE SET signed_out_before = NOW(), signed_out_except = $2, updated_at = NOW()`,
+    [userId, except]
+  );
   const rows = await query<{ session_id: string }>(
     `UPDATE account_sessions SET revoked_at = NOW(), recovery_until = NULL, step_up_until = NULL WHERE user_id = $1 AND revoked_at IS NULL AND session_id <> $2 RETURNING session_id`,
     [userId, except ?? ""]

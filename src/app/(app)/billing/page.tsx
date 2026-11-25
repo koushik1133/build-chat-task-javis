@@ -355,6 +355,7 @@ export default function BillingPage() {
           kind="quote"
           targetId={termsFor.id}
           title={termsFor.number}
+          currency={termsFor.currency}
           onClose={() => setTermsFor(null)}
           onSaved={(msg) => {
             setTermsFor(null);

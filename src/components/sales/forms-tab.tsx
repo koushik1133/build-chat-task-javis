@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useState } from "react";
 import { ClipboardList, Copy, Download, Plus } from "lucide-react";
 import { api } from "@/components/finance/shared";
@@ -101,7 +102,7 @@ function Num({ label, value }: { label: string; value: number | string }) {
 }
 
 function ShareDialog({ form, org, onClose, notify }: { form: FormDTO; org: string; onClose: () => void; notify: (n: Notice) => void }) {
-  const origin = typeof window === "undefined" ? "" : window.location.origin;
+  const origin = useOrigin();
   const link = `${origin}/f/${org}/${form.slug}`;
   const embed = embedSnippet(origin, org, form.slug, form.definition.title);
   async function copy(text: string, what: string) {

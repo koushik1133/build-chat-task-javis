@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import type { ContractDetail } from "@/lib/contracts/lifecycle";
 import type { RiskFlag } from "@/lib/contracts/pure";
 import { CONTRACT_TYPE_LABELS, OBLIGATION_KINDS, type ContractTemplateDTO, type ObligationDTO } from "@/lib/contracts/types";
-import { ContractStatusPill, errText, inputToMinor, memberLabel, useMembers, type Notify } from "./shared";
+import { ContractStatusPill, errText, inputToMinor, memberLabel, minorToInput, useMembers, type Notify } from "./shared";
 
 type Section = "summary" | "versions" | "approvals" | "obligations" | "related" | "activity";
 const SECTIONS: ReadonlyArray<{ id: Section; label: string }> = [
@@ -172,9 +172,9 @@ function GeneratePanel({ act, busy, onDone }: { act: (b: Record<string, unknown>
 
 function RenewPanel({ defaultMonths, value, currency, act, busy, onDone }: { defaultMonths: number; value: number; currency: string; act: (b: Record<string, unknown>, ok: string) => Promise<boolean>; busy: boolean; onDone: () => void }) {
   const [months, setMonths] = useState(String(defaultMonths));
-  const [amount, setAmount] = useState((value / 100).toFixed(2));
+  const [amount, setAmount] = useState(minorToInput(value, currency));
   return (
-    <form className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "renew", term_months: Number(months) || 12, value_minor: inputToMinor(amount) }, "Renewed into the next term.")) onDone(); }}>
+    <form className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "renew", term_months: Number(months) || 12, value_minor: inputToMinor(amount, currency) }, "Renewed into the next term.")) onDone(); }}>
       <Field label="New term (months)"><Input type="number" min={1} max={120} value={months} onChange={(e) => setMonths(e.target.value)} /></Field>
       <Field label={`Value (${currency})`}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
       <div className="flex items-end"><Button type="submit" size="sm" touch disabled={busy}>Confirm renewal</Button></div>
@@ -203,7 +203,7 @@ function TerminatePanel({ act, busy, onDone }: { act: (b: Record<string, unknown
 
 function BillingPanel({ detail, act, busy, onDone }: { detail: ContractDetail; act: (b: Record<string, unknown>, ok: string) => Promise<boolean>; busy: boolean; onDone: () => void }) {
   const c = detail.contract;
-  const [amount, setAmount] = useState(((c.value_minor || 0) / 1200).toFixed(2));
+  const [amount, setAmount] = useState(minorToInput(Math.round((c.value_minor || 0) / 12), c.currency));
   const [interval, setIntervalV] = useState("monthly");
   const [kind, setKind] = useState<"schedule" | "membership">("schedule");
   const [ref, setRef] = useState("");
@@ -217,12 +217,12 @@ function BillingPanel({ detail, act, busy, onDone }: { detail: ContractDetail; a
   }
   return (
     <div className="space-y-3 rounded-lg border border-border p-3">
-      <form className="grid gap-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "create_schedule", amount_minor: inputToMinor(amount), interval, auto_send: false }, "Recurring invoices scheduled for the term.")) onDone(); }}>
+      <form className="grid gap-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "create_schedule", amount_minor: inputToMinor(amount, c.currency), interval, auto_send: false }, "Recurring invoices scheduled for the term.")) onDone(); }}>
         <Field label={`Amount per invoice (${c.currency})`}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
         <Field label="Every">
           <Select value={interval} onChange={(e) => setIntervalV(e.target.value)}><option value="weekly">Week</option><option value="monthly">Month</option><option value="quarterly">Quarter</option><option value="yearly">Year</option></Select>
         </Field>
-        <div className="flex items-end"><Button type="submit" size="sm" touch disabled={busy || inputToMinor(amount) <= 0}>Create schedule</Button></div>
+        <div className="flex items-end"><Button type="submit" size="sm" touch disabled={busy || inputToMinor(amount, c.currency) <= 0}>Create schedule</Button></div>
       </form>
       <form className="grid gap-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "link_billing", billing_kind: kind, billing_ref_id: ref.trim() }, "Billing linked.")) onDone(); }}>
         <Field label="Or link existing">

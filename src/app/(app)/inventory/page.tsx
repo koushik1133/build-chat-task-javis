@@ -19,7 +19,7 @@ import { CountsTab } from "@/components/inventory/counts-tab";
 import { ProductTaxFields } from "@/components/tax/product-tax-fields";
 import { StockBreakdown } from "@/components/inventory/stock-breakdown";
 import type { LocationItem } from "@/components/inventory/types";
-import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
+import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
 
 interface Product {
   id: string; sku: string | null; name: string; description: string | null; kind: "product" | "service" | "rental"; unit: string;
@@ -510,7 +510,7 @@ function EquipmentList({ checkouts, busyId, onCheckin, onCheckout }: { checkouts
 function ProductDialog({ product, onClose, onSaved }: { product: Product | null; onClose: () => void; onSaved: (msg: string) => void }) {
   const [form, setForm] = useState({
     name: product?.name ?? "", sku: product?.sku ?? "", description: product?.description ?? "", kind: product?.kind ?? "product",
-    unit: product?.unit ?? "each", price: fromMinor(product?.unit_price_minor ?? 0), cost: fromMinor(product?.cost_minor ?? 0),
+    unit: product?.unit ?? "each", price: fromMinor(product?.unit_price_minor ?? 0, product?.currency ?? "USD"), cost: fromMinor(product?.cost_minor ?? 0, product?.currency ?? "USD"),
     currency: product?.currency ?? "USD", tax: ((product?.tax_rate_bp ?? 0) / 100).toString(), track: product?.track_stock ?? false,
     onHand: String(product?.stock_on_hand ?? 0), reorder: String(product?.reorder_point ?? 0), active: product?.active ?? true,
   });
@@ -525,7 +525,7 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
     try {
       const body: Record<string, unknown> = {
         name: form.name.trim(), sku: form.sku.trim() || null, description: form.description.trim() || null, kind: form.kind, unit: form.unit.trim() || "each",
-        unit_price_minor: toMinor(form.price), cost_minor: toMinor(form.cost), currency: form.currency.toUpperCase(),
+        unit_price_minor: toMinor(form.price, form.currency), cost_minor: toMinor(form.cost, form.currency), currency: form.currency.toUpperCase(),
         tax_rate_bp: Math.round((Number(form.tax) || 0) * 100), track_stock: form.track, reorder_point: Math.max(0, Math.trunc(Number(form.reorder) || 0)), active: form.active,
       };
       if (!product) body.stock_on_hand = Math.max(0, Math.trunc(Number(form.onHand) || 0));
@@ -562,10 +562,10 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
             <Input maxLength={3} value={form.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" />
           </Field>
           <Field label="Sell price">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={form.price} onChange={(e) => set("price", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(form.currency)} value={form.price} onChange={(e) => set("price", e.target.value)} />
           </Field>
           <Field label="Your cost" hint="Used for job costing">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={form.cost} onChange={(e) => set("cost", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(form.currency)} value={form.cost} onChange={(e) => set("cost", e.target.value)} />
           </Field>
           <Field label="Tax %">
             <Input type="number" inputMode="decimal" min={0} max={100} step="0.01" value={form.tax} onChange={(e) => set("tax", e.target.value)} />

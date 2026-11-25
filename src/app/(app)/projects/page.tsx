@@ -18,6 +18,7 @@ import { fmtMoney } from "@/lib/money/format";
 import { PROJECT_STATUSES, PROJECT_STATUS_LABEL, type ProjectBudget, type ProjectDTO, type ProjectProgress, type ProjectStatus } from "@/lib/projects/pure";
 import { cn } from "@/lib/utils";
 import { PROJECT_TONE, cap, fmtDay, jsonFetch, loadMemberOptions, memberLabel, type MemberOption } from "@/components/projects/shared";
+import { inputMinor, minorStep } from "@/lib/money/minor";
 
 type Row = ProjectDTO & { progress: ProjectProgress | null; budget: ProjectBudget | null };
 type Filter = ProjectStatus | "all" | "open";
@@ -271,10 +272,10 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
           status,
           starts_on: startsOn || null,
           due_on: dueOn || null,
-          budget_minor: Math.round((Number(budget) || 0) * 100),
+          budget_minor: inputMinor(budget, currency.trim() || "USD"),
           currency: currency.trim().toUpperCase() || "USD",
           billing_mode: billing,
-          hourly_rate_minor: Math.round((Number(rate) || 0) * 100),
+          hourly_rate_minor: inputMinor(rate, currency.trim() || "USD"),
           owner_member_id: owner || null,
           color: color || null,
         }),
@@ -363,7 +364,7 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Budget">
-                <Input type="number" min={0} step="0.01" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="0.00" />
+                <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="0.00" />
               </Field>
               <Field label="Currency">
                 <Input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
@@ -378,7 +379,7 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
             </div>
             {billing === "hourly" && (
               <Field label="Hourly rate" hint="Used for time entries logged without a rate.">
-                <Input type="number" min={0} step="0.01" inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+                <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
               </Field>
             )}
             <Field label="Description">

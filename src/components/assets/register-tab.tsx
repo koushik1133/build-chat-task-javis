@@ -11,8 +11,9 @@ import { StatusPill } from "@/components/ui/pill";
 import { SearchField } from "@/components/ui/search-field";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
-import { api, fromMinor, toMinor } from "@/components/finance/shared";
+import { api, minorStep, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
+import { minorToText } from "@/lib/money/minor";
 import { previousPeriodKey, type DepreciationRow } from "@/lib/assets/pure";
 import type { AssetDTO, MaintenanceDTO } from "@/lib/assets/assets";
 import { errText, SideDrawer, type Notice } from "@/components/manufacturing/shared";
@@ -103,7 +104,7 @@ function CreateAssetDialog({ onClose, onCreated }: { onClose: () => void; onCrea
     setBusy(true);
     setErr(null);
     try {
-      const body = { name: f.name, category: f.category || null, serial_number: f.serial_number || null, purchase_date: f.purchase_date, cost_minor: toMinor(f.cost), salvage_minor: toMinor(f.salvage), useful_life_months: Math.max(1, Math.trunc(Number(f.life) || 60)), method: f.method, notes: f.notes || null };
+      const body = { name: f.name, category: f.category || null, serial_number: f.serial_number || null, purchase_date: f.purchase_date, cost_minor: toMinor(f.cost, "USD"), salvage_minor: toMinor(f.salvage, "USD"), useful_life_months: Math.max(1, Math.trunc(Number(f.life) || 60)), method: f.method, notes: f.notes || null };
       onCreated((await api<{ asset: AssetDTO }>("/api/assets", { method: "POST", body: JSON.stringify(body) })).asset);
     } catch (e) {
       setErr(errText(e, "Could not save the asset"));
@@ -264,12 +265,12 @@ function AssetDrawer({ idOrCode, onClose, onChanged, notify }: { idOrCode: strin
             <section aria-label="Dispose" className="rounded-md border border-border p-3">
               <h3 className="mb-2 font-semibold">Dispose</h3>
               <div className="flex flex-wrap items-end gap-2">
-                <Field label="Proceeds"><Input type="number" min={0} step="0.01" inputMode="decimal" value={proceeds} onChange={(e) => setProceeds(e.target.value)} /></Field>
-                <Button variant="destructive" size="sm" touch onClick={async () => { if (await confirmDialog({ title: "Dispose of this asset?", body: "Depreciation stops and the register shows the gain or loss.", tone: "danger", confirmLabel: "Dispose" })) void post(`/api/assets/${asset.id}/dispose`, { proceeds_minor: toMinor(proceeds) }, "Asset disposed"); }}>Dispose</Button>
+                <Field label="Proceeds"><Input type="number" min={0} step={minorStep(asset.currency)} inputMode="decimal" value={proceeds} onChange={(e) => setProceeds(e.target.value)} /></Field>
+                <Button variant="destructive" size="sm" touch onClick={async () => { if (await confirmDialog({ title: "Dispose of this asset?", body: "Depreciation stops and the register shows the gain or loss.", tone: "danger", confirmLabel: "Dispose" })) void post(`/api/assets/${asset.id}/dispose`, { proceeds_minor: toMinor(proceeds, asset.currency) }, "Asset disposed"); }}>Dispose</Button>
               </div>
             </section>
           ) : (
-            <p className="text-muted-foreground">Disposed {asset.disposed_at ? new Date(asset.disposed_at).toLocaleDateString() : ""} for {fmtMoney(asset.disposal_proceeds_minor ?? 0, asset.currency)} (cost {fromMinor(asset.cost_minor)}).</p>
+            <p className="text-muted-foreground">Disposed {asset.disposed_at ? new Date(asset.disposed_at).toLocaleDateString() : ""} for {fmtMoney(asset.disposal_proceeds_minor ?? 0, asset.currency)} (cost {minorToText(asset.cost_minor, asset.currency)}).</p>
           )}
         </div>
       )}

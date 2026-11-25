@@ -7,6 +7,7 @@ import { Markdown } from "@/components/markdown";
 import { CourseCta } from "@/components/learning/course-cta";
 import { getLayoutI18n } from "@/lib/i18n/document";
 import { getPublicCourse, resolveLearnOrg } from "@/lib/learning/public";
+import { minorToText } from "@/lib/money/minor";
 
 // Rendering mode: dynamic — the language comes from the request (`?lang=`, cookie, Accept-Language).
 export const dynamic = "force-dynamic";
@@ -48,7 +49,7 @@ export default async function CourseLandingPage({ params }: Props) {
     name: course.title,
     description: course.summary ?? undefined,
     provider: { "@type": "Organization", name: org.name },
-    ...(course.price ? { offers: { "@type": "Offer", price: (course.price.amount_minor / 100).toFixed(2), priceCurrency: course.price.currency, category: "Paid" } } : {}),
+    ...(course.price ? { offers: { "@type": "Offer", price: minorToText(course.price.amount_minor, course.price.currency), priceCurrency: course.price.currency, category: "Paid" } } : {}),
   };
   return (
     <div className="mx-auto max-w-5xl px-4 py-8 sm:py-12">

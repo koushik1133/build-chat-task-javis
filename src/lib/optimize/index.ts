@@ -6,6 +6,7 @@ import { LlmNotConfiguredError } from "@/lib/llm/providers";
 import { cashflowForecast, type CashflowForecast, type CashflowInputs, type CashflowOptions } from "./cashflow";
 import { capacityPlan, type CapacityInputs, type CapacityOptions, type CapacityPlan } from "./capacity";
 import { pricingSuggestion, type PricingHistoryQuote, type PricingItem, type PricingSuggestion } from "./pricing";
+import { minorToMajor, minorToText } from "@/lib/money/minor";
 
 /**
  * Server side of the optimisation AI: load real rows for a workspace, run the
@@ -141,18 +142,19 @@ export interface Narrative {
   actions: string[];
 }
 
-const money = (minor: number, ccy: string) => `${ccy} ${(minor / 100).toFixed(0)}`;
+const money = (minor: number, ccy: string) => `${ccy} ${minorToMajor(minor, ccy).toFixed(0)}`;
 
 /** Compact, number-dense digest so the prompt stays small and grounded. */
 export function digest(kind: NarrateKind, data: unknown): string {
   if (kind === "cashflow") {
     const f = data as CashflowForecast & { currency?: string };
     const c = f.currency ?? "USD";
+    const whole = (minor: number) => Math.round(minorToMajor(minor, c));
     const lines = [
       `Horizon ${f.weeks.length} weeks. Opening ${money(f.summary.openingBalance, c)}. Ending ${money(f.summary.endingBalance, c)} (confirmed only ${money(f.summary.endingBalanceConfirmed, c)}). Lowest confirmed ${money(f.summary.lowestBalance, c)} in week ${f.summary.lowestWeek ?? "-"}.`,
       `Receivables open ${money(f.summary.receivablesOpen, c)}, overdue ${money(f.summary.receivablesOverdue, c)}. Pipeline gross ${money(f.summary.pipelineGross, c)}. Weekly run-rate spend ${money(f.assumptions.weeklyRunRate, c)}. Median days to pay ${f.assumptions.medianDaysToPay ?? "unknown"}.`,
       `Recurring: ${f.assumptions.recurring.slice(0, 6).map((r) => `${r.label} ${money(r.amount_minor, c)}/${r.everyDays}d`).join("; ") || "none detected"}.`,
-      `Weeks: ${f.weeks.map((w) => `${w.weekStart.slice(5)} in ${Math.round(w.inflowConfirmed / 100)}+${Math.round(w.inflowExpected / 100)} out ${Math.round((w.outflowRecurring + w.outflowRunRate) / 100)} bal ${Math.round(w.balanceConfirmed / 100)}`).join(" | ")}.`,
+      `Weeks: ${f.weeks.map((w) => `${w.weekStart.slice(5)} in ${whole(w.inflowConfirmed)}+${whole(w.inflowExpected)} out ${whole((w.outflowRecurring + w.outflowRunRate))} bal ${whole(w.balanceConfirmed)}`).join(" | ")}.`,
       `Risks: ${f.risks.map((r) => `[${r.severity}] ${r.message}`).join(" ") || "none"}.`,
     ];
     return lines.join("\n");
@@ -167,12 +169,13 @@ export function digest(kind: NarrateKind, data: unknown): string {
     ].join("\n");
   }
   const s = data as PricingSuggestion;
+  const price = (minor: number) => minorToText(minor, s.currency ?? "USD");
   return [
     `History: ${s.overall.quotes} decided quotes, ${s.overall.won} won, ${s.overall.lost} lost (win rate ${Math.round(s.overall.winRate * 100)}%).`,
     ...s.items.map(
       (i) =>
-        `Item "${i.description}": current ${(i.current_unit_minor / 100).toFixed(2)}, matches ${i.matches}, win prob now ${Math.round(i.expectedWinProbability * 100)}%` +
-        (i.basis === "history" ? `, suggested ${(i.suggested_min_minor! / 100).toFixed(2)}–${(i.suggested_max_minor! / 100).toFixed(2)} (best ${(i.suggested_unit_minor! / 100).toFixed(2)}, win ${Math.round((i.suggestedWinProbability ?? 0) * 100)}%), EV delta ${(i.expectedValueDelta_minor / 100).toFixed(2)}` : ", insufficient history")
+        `Item "${i.description}": current ${price(i.current_unit_minor)}, matches ${i.matches}, win prob now ${Math.round(i.expectedWinProbability * 100)}%` +
+        (i.basis === "history" ? `, suggested ${price(i.suggested_min_minor!)}–${price(i.suggested_max_minor!)} (best ${price(i.suggested_unit_minor!)}, win ${Math.round((i.suggestedWinProbability ?? 0) * 100)}%), EV delta ${price(i.expectedValueDelta_minor)}` : ", insufficient history")
     ),
   ].join("\n");
 }

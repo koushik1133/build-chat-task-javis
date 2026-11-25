@@ -36,7 +36,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
     const pay = await publicPayState(share.user_id, inv.currency);
     const amount = pay.simulated ? (await linkAmount(inv.id, token, outstanding)).amount : outstanding > 0 ? await payLinkAmount(inv.id, token, outstanding) : 0;
     return NextResponse.json({
-      invoice: await toPublicInvoice(inv, share.user_id),
+      // Pay links are handed to anonymous buyers too, whose address may match a customer on file: the name on file is not theirs to see.
+      invoice: { ...(await toPublicInvoice(inv, share.user_id)), contact_name: null },
       provider: pay.provider,
       simulated: pay.simulated,
       can_pay: pay.checkout,

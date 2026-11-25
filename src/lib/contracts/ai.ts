@@ -4,7 +4,7 @@ import { UNTRUSTED_PREAMBLE, wrapUntrusted } from "@/lib/ai/untrusted";
 import { meteredComplete } from "@/lib/llm/metering";
 import { parseModelJson } from "@/lib/model-json";
 import { getAttachment } from "@/lib/attachments/store";
-import { AREA_FOR_ENTITY } from "@/lib/attachments/types";
+import { AREA_FOR_ENTITY, VIEW_NEEDS_EDIT } from "@/lib/attachments/types";
 import type { Area } from "@/lib/auth/roles";
 import { getObject } from "@/lib/attachments/storage";
 import { getDocument } from "@/lib/documents/documents";
@@ -74,7 +74,7 @@ export function docxToText(buf: Buffer): string {
 /** `canView` decides by the attachment's own area: HR files, CVs and receipts must not be readable through contract extraction. */
 export async function attachmentText(dataId: string, attachmentId: string, canView?: (area: Area) => boolean): Promise<string> {
   const a = await getAttachment(dataId, attachmentId);
-  if (!a || (canView && !canView(AREA_FOR_ENTITY[a.entity_kind]))) throw new ContractError("Attachment not found", 404, "not_found");
+  if (!a || VIEW_NEEDS_EDIT.has(a.entity_kind) || (canView && !canView(AREA_FOR_ENTITY[a.entity_kind]))) throw new ContractError("Attachment not found", 404, "not_found");
   const obj = await getObject(a.storage_path, a.content_type);
   if (!obj) throw new ContractError("Attachment bytes are not available", 404, "not_found");
   const name = a.file_name.toLowerCase();

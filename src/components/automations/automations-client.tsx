@@ -150,7 +150,8 @@ export function AutomationsClient() {
 
       <Tabs id="automations-tabs" label="Automations sections" tabs={[{ id: "automations", label: "Automations", count: items?.length }, { id: "runs", label: "Run history" }, { id: "templates", label: "Templates" }]} value={tab} onChange={setTab} className="mb-4" />
 
-      <TabPanel id="automations" value={tab}>
+      {tab === "automations" && (
+      <TabPanel id="automations-tabs" value={tab}>
         <SearchField label="Search automations" placeholder="Search by name or trigger" value={q} onChange={setQ} className="mb-3 sm:max-w-sm" />
         {err && !items ? (
           <ErrorState message={err} onRetry={() => void load()} />
@@ -213,8 +214,10 @@ export function AutomationsClient() {
           </ul>
         )}
       </TabPanel>
+      )}
 
-      <TabPanel id="runs" value={tab}>
+      {tab === "runs" && (
+      <TabPanel id="automations-tabs" value={tab}>
         {runsErr ? (
           <ErrorState message={runsErr} onRetry={() => void loadRuns()} />
         ) : runs === null ? (
@@ -254,8 +257,10 @@ export function AutomationsClient() {
           </TableScroller>
         )}
       </TabPanel>
+      )}
 
-      <TabPanel id="templates" value={tab}>
+      {tab === "templates" && (
+      <TabPanel id="automations-tabs" value={tab}>
         {tplErr && <Banner tone="error" onDismiss={() => setTplErr(null)}>{tplErr}</Banner>}
         {templates === null && !tplErr ? (
           <SkeletonList count={4} />
@@ -278,6 +283,7 @@ export function AutomationsClient() {
           </ul>
         )}
       </TabPanel>
+      )}
 
       {openRun && <RunDrawer run={openRun} onClose={() => setOpenRun(null)} onRetried={(r) => { setOpenRun(r); setRuns((rs) => rs?.map((x) => (x.id === r.id ? r : x)) ?? rs); }} />}
 

@@ -145,11 +145,20 @@ async function syncInvoicePayments(dataId: string, inv: InvoiceRow, booked: Jour
   if (pays.length === 0) return res;
   const map = await accountKeyMap(dataId);
   const arId = map.get("ar");
+  const refundIds = pays.filter((p) => Number(p.refunded_minor ?? 0) > 0).map((p) => p.id);
+  const inFlight = new Set(
+    refundIds.length > 0 && (await tableExists("payment_refunds"))
+      ? (await query<{ source_id: string }>(`SELECT source_id FROM payment_refunds WHERE user_id = $1 AND source_kind = 'invoice' AND source_id = ANY($2::text[]) AND status IN ('open', 'unknown') AND claimed_at > NOW() - INTERVAL '3 minutes'`, [dataId, refundIds])).map((r) => r.source_id)
+      : []
+  );
   for (const p of pays) {
     const { fx, rate } = await settlementFx(dataId, ctx, p.currency, booked);
     res = add(res, await post(dataId, paymentEntry({ id: p.id, invoice_number: inv.number, date: toYmd(p.created_at), currency: p.currency, amount_minor: Number(p.amount_minor), provider: p.provider, contact_id: inv.contact_id, fx }), ctx, rate));
     const cumulative = Number(p.refunded_minor ?? 0);
     if (cumulative <= 0 || !arId) continue;
+    // Claimed but not answered: the provider may still refuse it and the claim is given back. Once it is answered
+    // (or the sender died) it posts; the sweep looks back further than that.
+    if (inFlight.has(p.id)) continue;
     const done = await queryOne<{ s: string | null }>(
       `SELECT SUM(l.debit_minor) AS s FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id AND e.user_id = l.user_id
         WHERE e.user_id = $1 AND e.source_kind = 'refund' AND e.source_id = $2 AND l.account_id = $3`,
@@ -488,6 +497,8 @@ export async function syncPropertyDepositEntry(dataId: string, id: string, ctx: 
     [dataId, id]
   );
   if (!e || e.status !== "done" || e.kind !== "refund") return zero();
+  // Through the provider: the deposit invoice carries a payment from the deposit, which posts the same movement.
+  if (e.method === "provider" && (await queryOne<{ id: string }>(`SELECT p.id FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.user_id = $1 AND p.provider = 'security_deposit' AND p.provider_ref = $2 LIMIT 1`, [dataId, `dep_${e.id}`]))) return zero();
   return post(dataId, propertyDepositEntry({ id: e.id, date: toYmd(e.updated_at), currency: e.currency, amount_minor: Number(e.amount_minor), method: e.method, contact_id: e.contact_id }), ctx);
 }
 

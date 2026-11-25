@@ -48,7 +48,7 @@ export const shippoProvider: ShippingProvider = {
       { method: "POST", headers: auth(creds), body: { address_from: addr(req.from), address_to: addr(req.to), parcels: [{ length: p.length_cm ?? 10, width: p.width_cm ?? 10, height: p.height_cm ?? 10, distance_unit: "cm", weight: p.weight_grams, mass_unit: "g" }], async: false } },
       "Shippo rate request"
     );
-    return (res.rates ?? []).map<CarrierRate>((r) => ({ id: r.object_id, provider: "shippo", carrier: r.provider, service: r.servicelevel?.token ?? r.servicelevel?.name ?? "", service_label: `${r.provider} ${r.servicelevel?.name ?? ""}`.trim(), amount_minor: minorFromDecimal(r.amount), currency: (r.currency || req.currency).toUpperCase(), days_min: r.estimated_days ?? null, days_max: r.estimated_days ?? null }));
+    return (res.rates ?? []).map<CarrierRate>((r) => ({ id: r.object_id, provider: "shippo", carrier: r.provider, service: r.servicelevel?.token ?? r.servicelevel?.name ?? "", service_label: `${r.provider} ${r.servicelevel?.name ?? ""}`.trim(), amount_minor: minorFromDecimal(r.amount, r.currency || req.currency), currency: (r.currency || req.currency).toUpperCase(), days_min: r.estimated_days ?? null, days_max: r.estimated_days ?? null }));
   },
   async buyLabel(rateId, req, creds): Promise<PurchasedLabel> {
     const res = await carrierFetch<{ object_id: string; status?: string; tracking_number?: string; tracking_url_provider?: string; label_url?: string; rate?: { provider?: string; servicelevel?: { token?: string }; amount?: string; currency?: string }; messages?: unknown }>(
@@ -62,7 +62,7 @@ export const shippoProvider: ShippingProvider = {
       tracking_url: safeHttpsUrl(res.tracking_url_provider),
       carrier: res.rate?.provider ?? "Shippo",
       service: res.rate?.servicelevel?.token ?? "",
-      rate_minor: minorFromDecimal(res.rate?.amount),
+      rate_minor: minorFromDecimal(res.rate?.amount, res.rate?.currency ?? req.currency),
       currency: (res.rate?.currency ?? req.currency).toUpperCase(),
       provider_ref: `shippo:${res.object_id}`,
       label_url: safeHttpsUrl(res.label_url),

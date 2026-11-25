@@ -1,10 +1,11 @@
 import { query } from "@/lib/dsql";
 import { AccountingNotConfiguredError, type AccountingProvider, type DateRange, type ExportFile } from "./types";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * RFC 4180 CSV. Fields are quoted only when they contain a comma, a double
  * quote, CR or LF (quotes are doubled); records end with CRLF; the header is
- * the first record. Money is exported in major units with two decimals so
+ * the first record. Money is exported in major units with the currency's own decimals so
  * spreadsheets and accounting imports read it as a number.
  *
  * Formula injection: a cell starting with `=`, `+`, `-`, `@`, TAB or CR is
@@ -75,9 +76,8 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-export function minorToMajor(minor: number | string | null | undefined): string {
-  const n = Number(minor ?? 0);
-  return (n / 100).toFixed(2);
+export function minorToMajor(minor: number | string | null | undefined, currency = "USD"): string {
+  return minorToText(Number(minor ?? 0), currency);
 }
 
 function dateOnly(iso: string | null | undefined): string {
@@ -105,6 +105,8 @@ function stamp(range: DateRange): string {
   return `${f}_${t}`;
 }
 
+const cur = (r: { currency?: unknown }): string => (typeof r.currency === "string" && r.currency ? r.currency : "USD");
+
 export const INVOICE_HEADERS = ["InvoiceNumber", "InvoiceDate", "DueDate", "Status", "Customer", "CustomerEmail", "Currency", "Subtotal", "Tax", "Total", "Paid", "Balance", "QuoteNumber", "Notes"] as const;
 export const EXPENSE_HEADERS = ["Date", "Category", "Vendor", "Description", "Currency", "Amount", "Tax", "Total", "Billable", "JobKind", "JobId", "InvoiceNumber", "ReceiptUrl"] as const;
 export const PAYMENT_HEADERS = ["Date", "InvoiceNumber", "Customer", "Provider", "Reference", "Currency", "Amount", "Status"] as const;
@@ -123,8 +125,8 @@ export const csvProvider: AccountingProvider = {
     const rows = await query<Record<string, string | number | null>>(sql, params);
     const body = toCsv(INVOICE_HEADERS, rows.map((r) => [
       r.number, dateOnly(r.created_at as string), dateOnly(r.due_at as string), r.status, r.customer, r.customer_email, r.currency,
-      minorToMajor(r.subtotal_minor), minorToMajor(r.tax_minor), minorToMajor(r.total_minor), minorToMajor(r.paid_minor),
-      minorToMajor(Number(r.total_minor) - Number(r.paid_minor)), r.quote_number, r.notes,
+      minorToMajor(r.subtotal_minor, cur(r)), minorToMajor(r.tax_minor, cur(r)), minorToMajor(r.total_minor, cur(r)), minorToMajor(r.paid_minor, cur(r)),
+      minorToMajor(Number(r.total_minor) - Number(r.paid_minor), cur(r)), r.quote_number, r.notes,
     ]));
     return { filename: `invoices_${stamp(range)}.csv`, contentType: "text/csv; charset=utf-8", body, rows: rows.length };
   },
@@ -139,7 +141,7 @@ export const csvProvider: AccountingProvider = {
     const rows = await query<Record<string, string | number | boolean | null>>(sql, params);
     const body = toCsv(EXPENSE_HEADERS, rows.map((r) => [
       dateOnly(r.spent_at as string), r.category as string, r.vendor as string, r.description as string, r.currency as string,
-      minorToMajor(r.amount_minor as number), minorToMajor(r.tax_minor as number), minorToMajor(Number(r.amount_minor) + Number(r.tax_minor)),
+      minorToMajor(r.amount_minor as number, cur(r)), minorToMajor(r.tax_minor as number, cur(r)), minorToMajor(Number(r.amount_minor) + Number(r.tax_minor), cur(r)),
       r.billable ? "yes" : "no", r.ref_kind as string, r.ref_id as string, r.invoice_number as string, r.receipt_url as string,
     ]));
     return { filename: `expenses_${stamp(range)}.csv`, contentType: "text/csv; charset=utf-8", body, rows: rows.length };
@@ -153,7 +155,7 @@ export const csvProvider: AccountingProvider = {
                   ORDER BY p.created_at ASC`;
     const rows = await query<Record<string, string | number | null>>(sql, params);
     const body = toCsv(PAYMENT_HEADERS, rows.map((r) => [
-      dateOnly(r.created_at as string), r.invoice_number, r.customer, r.provider, r.provider_ref, r.currency, minorToMajor(r.amount_minor), r.status,
+      dateOnly(r.created_at as string), r.invoice_number, r.customer, r.provider, r.provider_ref, r.currency, minorToMajor(r.amount_minor, cur(r)), r.status,
     ]));
     return { filename: `payments_${stamp(range)}.csv`, contentType: "text/csv; charset=utf-8", body, rows: rows.length };
   },

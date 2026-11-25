@@ -91,7 +91,7 @@ describe("step up", () => {
 describe("claims", () => {
   it("reads level, session and proof times, ignoring token refreshes", () => {
     const c = decodeSessionClaims(jwt({ sub: "u", aal: "aal2", session_id: "s", email: "é@x.com", amr: [{ method: "token_refresh", timestamp: 900 }, { method: "totp", timestamp: 500 }, { method: "password", timestamp: 400 }] }));
-    expect(c).toEqual({ userId: "u", email: "é@x.com", sessionId: "s", aal: "aal2", lastAuthAt: 500_000, lastSecondFactorAt: 500_000, viaSso: false });
+    expect(c).toEqual({ userId: "u", email: "é@x.com", sessionId: "s", aal: "aal2", signedInAt: 400_000, lastAuthAt: 400_000, viaSso: false });
   });
   it("anything odd is the lower level or nothing", () => {
     expect(decodeSessionClaims(jwt({ sub: "u", aal: "aal9" }))?.aal).toBe("aal1");

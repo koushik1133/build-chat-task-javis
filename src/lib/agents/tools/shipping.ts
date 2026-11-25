@@ -6,6 +6,7 @@ import { assertFeature } from "@/lib/plans/enforce";
 import { listReturns } from "@/lib/shipping/returns";
 import { createShipmentForOrder, getShipment, listShipmentEvents, listShipments } from "@/lib/shipping/shipments";
 import { RETURN_STATUSES } from "@/lib/shipping/types";
+import { minorToText } from "@/lib/money/minor";
 
 /** Shipping tools: track a parcel, buy a label (spends money; always approved), read the returns queue. Scoped to ctx.userId (org data id). */
 
@@ -77,7 +78,7 @@ registerTool<z.infer<typeof CreateInput>>({
       await assertFeature({ dataId: ctx.userId }, "shipping");
       const made = await createShipmentForOrder(ctx.userId, input.order_id, { provider: input.provider, rate_id: input.rate_id, packages: input.weight_grams ? [{ weight_grams: input.weight_grams }] : undefined }, { actorId: null });
       const s = made[0];
-      return { ok: true, summary: `Label bought: ${s.carrier ?? "carrier"} ${s.tracking_number ?? ""} (${(s.rate_minor / 100).toFixed(2)} ${s.currency})`, data: { shipments: made.map((m) => ({ id: m.id, tracking_number: m.tracking_number, carrier: m.carrier, service: m.service, rate_minor: m.rate_minor, currency: m.currency })) } };
+      return { ok: true, summary: `Label bought: ${s.carrier ?? "carrier"} ${s.tracking_number ?? ""} (${minorToText(s.rate_minor, s.currency)} ${s.currency})`, data: { shipments: made.map((m) => ({ id: m.id, tracking_number: m.tracking_number, carrier: m.carrier, service: m.service, rate_minor: m.rate_minor, currency: m.currency })) } };
     } catch (err) {
       return fail(errMsg(err));
     }

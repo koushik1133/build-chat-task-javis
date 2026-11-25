@@ -228,7 +228,7 @@ export const CONNECTIONS: { name: string; kind: string; does: string }[] = [
   { name: "Gmail and Outlook", kind: "Email", does: "Read and reply to mail beside every other message" },
   { name: "Google and Outlook Calendar", kind: "Calendar", does: "Busy times block bookings, visits appear in your calendar" },
   { name: "Twilio", kind: "Phone", does: "Calls, texts and WhatsApp on your own number" },
-  { name: "Stripe and Razorpay", kind: "Payments", does: "Take card payments on quotes, invoices, orders and bookings" },
+  { name: "Stripe and Razorpay", kind: "Payments", does: "Connect your own account: card payments on quotes, invoices, orders and bookings go straight to it" },
   { name: "QuickBooks and Xero", kind: "Accounting", does: "Send customers, invoices, bills and payments" },
   { name: "EasyPost and Shippo", kind: "Shipping", does: "Rates, labels and tracking" },
   { name: "Slack, Teams and Discord", kind: "Team chat", does: "Get told when something needs you" },

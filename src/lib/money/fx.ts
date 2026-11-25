@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { CurrencySchema } from "./items";
+import { minorDigitsFor } from "./minor";
 
 /**
  * Manual FX rates (per org) and a pure converter. Rates are stored as decimal
@@ -47,7 +48,7 @@ export function convertMinor(amountMinor: number, from: string, to: string, rate
   if (f === t) return amountMinor;
   const factor = fxFactor(f, t, rates);
   if (factor === null) return null;
-  return Math.floor(amountMinor * factor + 0.5);
+  return Math.floor(amountMinor * factor * minorScale(f, t) + 0.5);
 }
 
 function newest(rates: readonly FxRateLike[], base: string, quote: string): number | null {
@@ -61,7 +62,12 @@ function newest(rates: readonly FxRateLike[], base: string, quote: string): numb
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** Multiplier taking `from` to `to`, or null. */
+/** Minor units of `to` per minor unit of `from` at a rate of 1 (USD to JPY 0.01, KWD to USD 0.1). */
+export function minorScale(from: string, to: string): number {
+  return 10 ** (minorDigitsFor(to) - minorDigitsFor(from));
+}
+
+/** Multiplier taking whole units of `from` to whole units of `to`, or null. */
 export function fxFactor(from: string, to: string, rates: readonly FxRateLike[]): number | null {
   const direct = newest(rates, from, to);
   if (direct !== null) return direct;

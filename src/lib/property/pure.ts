@@ -301,13 +301,13 @@ export function priceHire(rates: Pick<HireRates, "hourly_minor" | "daily_minor">
 }
 export const hireDays = (startsAt: Date, endsAt: Date): number => Math.max(1, Math.ceil((endsAt.getTime() - startsAt.getTime()) / 86_400_000 - 1e-9));
 
-export function hireExtras(rates: HireRates, b: { starts_at: Date; ends_at: Date; returned_at: Date; used: number | null }): { overage_units: number; overage_minor: number; late_hours: number; late_minor: number } {
+export function hireExtras(rates: HireRates, b: { starts_at: Date; ends_at: Date; returned_at: Date; used: number | null; qty?: number }): { overage_units: number; overage_minor: number; late_hours: number; late_minor: number } {
   const included = rates.included_per_day * hireDays(b.starts_at, b.ends_at);
   const overage_units = b.used !== null && rates.overage_minor > 0 ? Math.max(0, b.used - included) : 0;
   const lateMs = b.returned_at.getTime() - b.ends_at.getTime();
   // Half an hour of grace before a late hour counts.
   const late_hours = lateMs > 30 * 60_000 && rates.late_hourly_minor > 0 ? Math.ceil(lateMs / 3_600_000) : 0;
-  return { overage_units, overage_minor: overage_units * rates.overage_minor, late_hours, late_minor: late_hours * rates.late_hourly_minor };
+  return { overage_units, overage_minor: overage_units * rates.overage_minor, late_hours, late_minor: late_hours * rates.late_hourly_minor * Math.max(1, b.qty ?? 1) };
 }
 
 /* ─── request schemas ───────────────────────────────────────────────────── */
@@ -553,7 +553,8 @@ const Condition = z.object({ notes: Text(2000), fuel_pct: z.number().int().min(0
 export const HireAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("check_out"), reading: z.number().int().min(0).max(10_000_000).nullable().optional(), condition: Condition, skip_deposit: z.boolean().optional() }).strict(),
   z.object({ action: z.literal("check_in"), reading: z.number().int().min(0).max(10_000_000).nullable().optional(), condition: Condition, damage_minor: Money.optional(), damage_note: Text(500) }).strict(),
-  z.object({ action: z.literal("cancel") }).strict(),
+  // Left out: everything paid for the hire goes back.
+  z.object({ action: z.literal("cancel"), refund_minor: Money.optional() }).strict(),
 ]);
 export type HireActionInput = z.infer<typeof HireAction>;
 

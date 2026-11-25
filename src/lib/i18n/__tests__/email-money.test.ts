@@ -92,7 +92,7 @@ describe("localized renders", () => {
       number: "INV-3",
       amount: emailMoney(fr, 123_456, "EUR"),
       url: "https://x/i",
-      dueLine: emailText("email.invoiceSent.dueLine", "fr", { date: emailDate(fr, "2026-11-11T12:00:00Z") }),
+      dueLine: emailText("email.invoiceSent.dueLine", "fr", { date: emailDate(fr, "2026-11-11T12:00:00") }),
     });
     expect(mail.locale).toBe("fr");
     expect(mail.subject).toBe("Facture INV-3 de Acme");

@@ -96,21 +96,7 @@ export async function issueGiftCard(dataId: string, input: IssueInput): Promise<
   if (!row) throw new Error("Gift card vanished after insert");
   const card = toGiftCardDTO(row);
   void emitEvent(dataId, { type: "gift_card.issued", entity: "gift_card", entityId: id, data: { amount_minor: input.amountMinor, currency: card.currency, issued_via: input.issuedVia } });
-  if (input.sendEmail !== false && card.recipient_email) {
-    const i18n = await recipientI18n(dataId, { email: card.recipient_email });
-    const mail = renderEmail("giftCard", i18n.locale, {
-      amount: emailMoney(i18n, card.initial_minor, card.currency),
-      messageLine: card.message ? emailText("email.giftCard.messageLine", i18n.locale, { message: card.message }) : "",
-      code,
-    });
-    await enqueueNotification(dataId, {
-      channel: "email",
-      recipient: card.recipient_email,
-      subject: mail.subject,
-      body: mail.body,
-      data: { kind: "gift_card", category: "orders", gift_card_id: id, locale: i18n.locale },
-    }).catch((e) => console.error("[giftcards] email failed:", e));
-  }
+  if (input.sendEmail !== false) await emailGiftCode(dataId, card, code, card.initial_minor).catch((e) => console.error("[giftcards] email failed:", e));
   return { card, code };
 }
 
@@ -171,6 +157,44 @@ export async function redeemGiftCard(dataId: string, cardId: string, amountMinor
     if (err instanceof InsufficientBalanceError) throw new Error("Gift card balance changed; try again");
     throw err;
   }
+}
+
+/**
+ * Give a card a new code and email it. For a card whose code nobody was ever given; the old code stops working. False
+ * when the card is not usable or the email was not queued.
+ */
+export async function reissueGiftCardCode(dataId: string, cardId: string, email: string): Promise<boolean> {
+  const to = email.trim().toLowerCase();
+  for (let attempt = 0; ; attempt++) {
+    const code = generateGiftCode();
+    try {
+      const row = await queryOne<Row>(`UPDATE gift_cards SET code_hash = $3, code_last4 = $4, recipient_email = $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'active' AND balance_minor > 0 RETURNING ${COLS}`, [cardId, dataId, hashGiftCode(dataId, code), code.slice(-4), to]);
+      if (!row) return false;
+      const card = toGiftCardDTO(row);
+      return await emailGiftCode(dataId, card, code, card.balance_minor);
+    } catch (err) {
+      const c = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+      if (c !== "23505" || attempt > 3) throw err;
+    }
+  }
+}
+
+async function emailGiftCode(dataId: string, card: GiftCardDTO, code: string, amountMinor: number): Promise<boolean> {
+  if (!card.recipient_email) return false;
+  const i18n = await recipientI18n(dataId, { email: card.recipient_email });
+  const mail = renderEmail("giftCard", i18n.locale, {
+    amount: emailMoney(i18n, amountMinor, card.currency),
+    messageLine: card.message ? emailText("email.giftCard.messageLine", i18n.locale, { message: card.message }) : "",
+    code,
+  });
+  const id = await enqueueNotification(dataId, {
+    channel: "email",
+    recipient: card.recipient_email,
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "gift_card", category: "orders", gift_card_id: card.id, locale: i18n.locale },
+  });
+  return !id.startsWith("skipped:");
 }
 
 /** Put money back on a card (order cancelled / refunded to the card). Reactivates a fully-used card. */

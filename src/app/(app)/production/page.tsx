@@ -552,13 +552,13 @@ export default function ProductionPage() {
               />
             ) : (
               <div className="flex items-center gap-1.5">
-                <button
-                  className="group flex min-w-0 items-center gap-1.5 text-base font-semibold transition-colors hover:text-primary sm:text-lg"
+                <h1 className="min-w-0"><button
+                  className="group flex max-w-full min-w-0 items-center gap-1.5 text-base font-semibold transition-colors hover:text-primary sm:text-lg"
                   onClick={() => setEditingName(true)}
                 >
                   <span className="truncate">{boardName || "My Board"}</span>
-                  <Pencil className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-50" />
-                </button>
+                  <Pencil className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-50" aria-hidden />
+                </button></h1>
                 <InfoTooltip text="Your project management board. Track tasks, deadlines, and progress. Agents can also create tasks here." />
               </div>
             )}

@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Check, Copy, IdCard, Loader2, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -64,6 +65,7 @@ function Inner() {
 /* ───────────────────────────── Plans ───────────────────────────── */
 
 function PlansTab({ notify }: { notify: (n: Notice) => void }) {
+  const origin = useOrigin();
   const [plans, setPlans] = useState<PlanRow[] | null>(null);
   const [orgSlug, setOrgSlug] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +86,7 @@ function PlansTab({ notify }: { notify: (n: Notice) => void }) {
     void load();
   }, [load]);
 
-  const link = (p: PlanRow) => `${typeof window === "undefined" ? "" : window.location.origin}/join/${orgSlug ?? "your-org"}/${p.slug}`;
+  const link = (p: PlanRow) => `${origin}/join/${orgSlug ?? "your-org"}/${p.slug}`;
   async function copy(p: PlanRow) {
     try {
       await navigator.clipboard.writeText(link(p));
@@ -177,12 +179,12 @@ function PlanDialog({ plan, onClose, onSaved }: { plan: PlanRow | null; onClose:
   const [name, setName] = useState(plan?.name ?? "");
   const [slug, setSlug] = useState(plan?.slug ?? "");
   const [desc, setDesc] = useState(plan?.description_md ?? "");
-  const [amount, setAmount] = useState(plan ? fromMinor(plan.amount_minor) : "");
+  const [amount, setAmount] = useState(plan ? fromMinor(plan.amount_minor, plan.currency) : "");
   const [currency, setCurrency] = useState(plan?.currency ?? "USD");
   const [interval, setIntervalV] = useState<string>(plan?.interval ?? "month");
   const [count, setCount] = useState(String(plan?.interval_count ?? 1));
   const [trial, setTrial] = useState(String(plan?.trial_days ?? 0));
-  const [setup, setSetup] = useState(plan ? fromMinor(plan.setup_fee_minor) : "0.00");
+  const [setup, setSetup] = useState(plan ? fromMinor(plan.setup_fee_minor, plan.currency) : "0.00");
   const [taxId, setTaxId] = useState(plan?.tax_rate_id ?? "");
   const [max, setMax] = useState(plan?.max_members ? String(plan.max_members) : "");
   const [allowPause, setAllowPause] = useState(plan?.allow_pause ?? true);
@@ -206,9 +208,9 @@ function PlanDialog({ plan, onClose, onSaved }: { plan: PlanRow | null; onClose:
     const shared = {
       name: name.trim(),
       description_md: desc.trim() || null,
-      amount_minor: toMinor(amount),
+      amount_minor: toMinor(amount, currency),
       trial_days: Math.max(0, Number(trial) || 0),
-      setup_fee_minor: toMinor(setup),
+      setup_fee_minor: toMinor(setup, currency),
       tax_rate_id: taxId || null,
       max_members: max.trim() ? Math.max(1, Number(max) || 1) : null,
       allow_pause: allowPause,

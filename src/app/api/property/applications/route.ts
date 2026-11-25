@@ -11,7 +11,9 @@ export async function GET(req: NextRequest) {
   try {
     const scope = await requireScope({ area: "billing", edit: false });
     const sp = req.nextUrl.searchParams;
-    return NextResponse.json({ applications: await listApplications(scope.dataId, { status: sp.get("status"), unitId: sp.get("unit_id") }) });
+    const applications = await listApplications(scope.dataId, { status: sp.get("status"), unitId: sp.get("unit_id") });
+    // Income and work are for the people who decide.
+    return NextResponse.json({ applications: scope.can("billing", true) ? applications : applications.map((a) => ({ ...a, income_minor: null, employment: null })) });
   } catch (err) {
     return propertyErrorResponse(err, "property.applications.GET");
   }

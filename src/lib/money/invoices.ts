@@ -522,7 +522,8 @@ export async function recordPayment(input: {
       `SELECT id, status FROM invoice_payments WHERE invoice_id = $1 AND provider = $2 AND provider_ref = $3 ORDER BY created_at DESC LIMIT 1`,
       [input.invoiceId, input.provider, input.providerRef]
     );
-    if (existing?.status === "succeeded") return { status: inv.status, duplicate: true };
+    // A first delivery may have died between writing the payment and updating the invoice.
+    if (existing?.status === "succeeded") return { status: st === "failed" || inv.status === "paid" ? inv.status : await recomputeInvoiceStatus(input.invoiceId), duplicate: true };
     if (existing) {
       const promoted = await query<{ id: string }>(
         `UPDATE invoice_payments SET status = $2, amount_minor = $3, currency = $4,
@@ -635,7 +636,8 @@ export async function applyPaymentEvent(provider: string, evt: PaymentEvent, sco
     status: evt.type === "payment.succeeded" ? "succeeded" : "failed",
     accountId: scope && "dataId" in scope ? scope.accountId : null,
   });
-  if (evt.type === "payment.succeeded" && !res.duplicate) await afterCheckoutPaid(inv.id, provider, evt, scope);
+  // Also for a repeat: every step of it happens once, and the first delivery may have died before it.
+  if (evt.type === "payment.succeeded") await afterCheckoutPaid(inv.id, provider, evt, scope);
   return { invoiceId: inv.id, status: res.status };
 }
 

@@ -90,13 +90,13 @@ export interface ContractRow {
 
 const iso = (v: Ts): string => (v instanceof Date ? v.toISOString() : new Date(v).toISOString());
 const isoOrNull = (v: Ts | null | undefined): string | null => (v === null || v === undefined ? null : iso(v));
-/** DATE columns: pg returns a local-midnight Date; format its calendar parts, never via UTC conversion. */
+/** DATE columns arrive as midnight UTC of their calendar day (src/lib/dsql.ts). */
 export function dateOnly(v: Ts | null | undefined): string | null {
   if (v === null || v === undefined) return null;
   if (v instanceof Date) {
-    const y = v.getFullYear();
-    const m = String(v.getMonth() + 1).padStart(2, "0");
-    const d = String(v.getDate()).padStart(2, "0");
+    const y = v.getUTCFullYear();
+    const m = String(v.getUTCMonth() + 1).padStart(2, "0");
+    const d = String(v.getUTCDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
   }
   return String(v).slice(0, 10);

@@ -379,12 +379,12 @@ function EntryDialog({ entry, accounts, currency, onClose, onSaved, notify }: { 
   const [memo, setMemo] = useState(entry?.memo ?? "");
   const [lines, setLines] = useState<DraftLine[]>(() =>
     entry?.lines?.length
-      ? entry.lines.map((l, i) => ({ key: i, account_id: l.account_id, debit: l.debit_minor ? fromMinor(l.debit_minor) : "", credit: l.credit_minor ? fromMinor(l.credit_minor) : "", memo: l.memo ?? "" }))
+      ? entry.lines.map((l, i) => ({ key: i, account_id: l.account_id, debit: l.debit_minor ? fromMinor(l.debit_minor, currency) : "", credit: l.credit_minor ? fromMinor(l.credit_minor, currency) : "", memo: l.memo ?? "" }))
       : [{ key: 0, account_id: "", debit: "", credit: "", memo: "" }, { key: 1, account_id: "", debit: "", credit: "", memo: "" }]
   );
   const [busy, setBusy] = useState(false);
-  const debit = lines.reduce((s, l) => s + toMinor(l.debit), 0);
-  const credit = lines.reduce((s, l) => s + toMinor(l.credit), 0);
+  const debit = lines.reduce((s, l) => s + toMinor(l.debit, currency), 0);
+  const credit = lines.reduce((s, l) => s + toMinor(l.credit, currency), 0);
   const balanced = debit === credit && debit > 0 && lines.every((l) => l.account_id || (!l.debit && !l.credit));
   const set = (key: number, patch: Partial<DraftLine>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
 
@@ -393,7 +393,7 @@ function EntryDialog({ entry, accounts, currency, onClose, onSaved, notify }: { 
     try {
       const body = JSON.stringify({
         entry_date: date, memo: memo || null, post,
-        lines: lines.filter((l) => l.account_id && (l.debit || l.credit)).map((l) => ({ account_id: l.account_id, debit_minor: toMinor(l.debit), credit_minor: toMinor(l.credit), memo: l.memo || null })),
+        lines: lines.filter((l) => l.account_id && (l.debit || l.credit)).map((l) => ({ account_id: l.account_id, debit_minor: toMinor(l.debit, currency), credit_minor: toMinor(l.credit, currency), memo: l.memo || null })),
       });
       if (entry) await api(`/api/ledger/journal/${entry.id}`, { method: "PATCH", body });
       else await api("/api/ledger/journal", { method: "POST", body });
@@ -705,12 +705,12 @@ function BankTab({ currency, notify }: { currency: string; notify: Notify }) {
       </div>
       {statements.length === 0 ? <Empty title="No bank statements yet" text="Import a CSV export from your bank. Lines are matched against payments, bills and expenses in the books." /> : selected && <StatementView key={selected} id={selected} currency={currency} accounts={accounts} notify={notify} onChanged={load} />}
       <BankFeeds banks={banks} notify={notify} onSynced={load} />
-      {importing && <ImportDialog banks={banks} onClose={() => setImporting(false)} onDone={async (id, msg) => { setImporting(false); notify({ tone: "success", text: msg }); setSelected(id); await load(); }} notify={notify} />}
+      {importing && <ImportDialog banks={banks} currency={currency} onClose={() => setImporting(false)} onDone={async (id, msg) => { setImporting(false); notify({ tone: "success", text: msg }); setSelected(id); await load(); }} notify={notify} />}
     </div>
   );
 }
 
-function ImportDialog({ banks, onClose, onDone, notify }: { banks: Account[]; onClose: () => void; onDone: (id: string, msg: string) => void; notify: Notify }) {
+function ImportDialog({ banks, currency, onClose, onDone, notify }: { banks: Account[]; currency: string; onClose: () => void; onDone: (id: string, msg: string) => void; notify: Notify }) {
   const [accountId, setAccountId] = useState(banks.find((b) => b.system_key === "bank")?.id ?? banks[0]?.id ?? "");
   const [csv, setCsv] = useState("");
   const [filename, setFilename] = useState<string | null>(null);
@@ -726,7 +726,7 @@ function ImportDialog({ banks, onClose, onDone, notify }: { banks: Account[]; on
     setBusy(true);
     try {
       const r = await api<{ result: { statement: { id: string } | null; inserted: number; duplicates: number; errors: unknown[] } }>("/api/ledger/bank/statements", {
-        method: "POST", body: JSON.stringify({ account_id: accountId, csv, filename, closing_minor: closing ? toMinor(closing) : null }),
+        method: "POST", body: JSON.stringify({ account_id: accountId, csv, filename, closing_minor: closing ? toMinor(closing, currency) : null }),
       });
       if (!r.result.statement) { notify({ tone: "error", text: "No transactions were found in the file." }); return; }
       onDone(r.result.statement.id, `Imported ${r.result.inserted} line${r.result.inserted === 1 ? "" : "s"}${r.result.duplicates ? `, skipped ${r.result.duplicates} already imported` : ""}.`);

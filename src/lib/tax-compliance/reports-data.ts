@@ -88,7 +88,8 @@ export async function loadReport(dataId: string, regime: Regime, from: string, t
       `SELECT id, vendor, description, spent_at, currency, amount_minor, tax_minor FROM expenses WHERE user_id = $1 AND tax_minor > 0 AND spent_at BETWEEN $2 AND $3 LIMIT 5000`,
       [dataId, start, end]
     );
-    for (const r of rows) inputs.push({ id: r.id, number: (r.description ?? "expense").slice(0, 30), source: "expense", date: iso(r.spent_at), currency: r.currency, net_minor: Number(r.amount_minor) - Number(r.tax_minor), tax_minor: Number(r.tax_minor), supplier: r.vendor });
+    // `amount_minor` excludes tax (the books post amount plus tax).
+    for (const r of rows) inputs.push({ id: r.id, number: (r.description ?? "expense").slice(0, 30), source: "expense", date: iso(r.spent_at), currency: r.currency, net_minor: Number(r.amount_minor), tax_minor: Number(r.tax_minor), supplier: r.vendor });
   }
 
   return buildRegimeReport(invoices, credits, inputs, {

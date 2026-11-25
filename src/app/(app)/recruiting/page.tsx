@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Briefcase, Check, Copy, Pencil, Plus, UserPlus } from "lucide-react";
@@ -29,6 +30,7 @@ export default function RecruitingPage() {
 }
 
 function Inner() {
+  const origin = useOrigin();
   const router = useRouter();
   const search = useSearchParams();
   const selected = search.get("posting");
@@ -65,7 +67,7 @@ function Inner() {
   };
 
   const current = postings?.find((p) => p.id === selected) ?? null;
-  const careersUrl = meta?.careers_slug && typeof window !== "undefined" ? `${window.location.origin}/careers/${meta.careers_slug}` : null;
+  const careersUrl = meta?.careers_slug && origin ? `${origin}/careers/${meta.careers_slug}` : null;
 
   async function copyCareers() {
     if (!careersUrl) return;

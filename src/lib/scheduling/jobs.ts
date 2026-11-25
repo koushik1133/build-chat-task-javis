@@ -3,6 +3,9 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { optedOutOf } from "@/lib/notifications/optouts";
+import { emailText, renderEmail, renderSms } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { createInvoice, type InvoiceDTO } from "@/lib/money/invoices";
 import type { LineItem } from "@/lib/money/items";
@@ -457,7 +460,7 @@ export async function scheduleJob(dataId: string, id: string, input: ScheduleInp
   }
   const status: JobStatus = job.status === "en_route" ? "en_route" : "scheduled";
   await query(
-    `UPDATE service_jobs SET status = $3, scheduled_start = $4, scheduled_end = $5, assigned_staff_ids = $6, resource_id = $7, cancelled_at = NULL, updated_at = NOW() WHERE user_id = $1 AND id = $2`,
+    `UPDATE service_jobs SET status = $3, scheduled_start = $4, scheduled_end = $5, assigned_staff_ids = $6, resource_id = $7, cancelled_at = NULL, reminder_sent_at = CASE WHEN scheduled_start = $4::timestamptz THEN reminder_sent_at ELSE NULL END, updated_at = NOW() WHERE user_id = $1 AND id = $2`,
     [dataId, id, status, start.toISOString(), end.toISOString(), JSON.stringify(staffIds), resourceId]
   );
   if (resourceId) await setAllocations(dataId, { kind: "job", id }, [resourceId], start, end);
@@ -893,6 +896,14 @@ export async function archiveTemplate(dataId: string, id: string): Promise<boole
 
 export const JOB_REMINDER_WINDOW_HOURS = 24;
 
+function visitWhen(at: Date, timeZone: string, i18n: { locale: string; tag: string }): string {
+  try {
+    return new Intl.DateTimeFormat(i18n.locale === "en" ? "en-US" : i18n.tag, { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(at);
+  } catch {
+    return at.toISOString();
+  }
+}
+
 /** Cron hook: remind customers about tomorrow's visits (claimed once per job). */
 export async function remindUpcomingJobs(now = new Date(), limit = 200): Promise<{ reminded: number }> {
   const due = await query<JobRow>(
@@ -906,15 +917,14 @@ export async function remindUpcomingJobs(now = new Date(), limit = 200): Promise
     const c = await contactOf(j.user_id, j.contact_id);
     if (!c?.email && !c?.phone) continue;
     const tz = await orgTimezone(j.user_id);
-    let when = "";
-    try {
-      when = new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(j.scheduled_start ?? now));
-    } catch {
-      when = String(j.scheduled_start);
+    const i18n = await getRecipientI18n(j.user_id, { contactId: j.contact_id, email: c.email });
+    const who = { contactId: j.contact_id, email: c.email, phone: c.phone };
+    const vars = { name: c.name ?? emailText("email.jobReminder.fallbackName", i18n.locale), title: j.title, number: j.number, when: visitWhen(new Date(j.scheduled_start ?? now), tz, i18n) };
+    if (c.email && !(await optedOutOf(j.user_id, "email", who))) {
+      const mail = renderEmail("jobReminder", i18n.locale, vars);
+      await enqueueNotification(j.user_id, { channel: "email", recipient: c.email, subject: mail.subject, body: mail.body, data: { jobId: j.id, kind: "job.reminder", locale: i18n.locale } }).catch(() => undefined);
     }
-    const text = `Reminder: your visit for ${j.title} (job ${j.number}) is scheduled for ${when}.`;
-    if (c.email) await enqueueNotification(j.user_id, { channel: "email", recipient: c.email, subject: `Visit reminder: ${when}`, body: `Hi ${c.name ?? "there"},\n\n${text}\n`, data: { jobId: j.id, kind: "job.reminder" } }).catch(() => undefined);
-    if (c.phone) await enqueueNotification(j.user_id, { channel: "sms", recipient: c.phone, body: text, data: { jobId: j.id, kind: "job.reminder" } }).catch(() => undefined);
+    if (c.phone && !(await optedOutOf(j.user_id, "sms", who))) await enqueueNotification(j.user_id, { channel: "sms", recipient: c.phone, body: renderSms("jobReminder", i18n.locale, vars), data: { jobId: j.id, kind: "job.reminder", locale: i18n.locale } }).catch(() => undefined);
     reminded += 1;
   }
   return { reminded };

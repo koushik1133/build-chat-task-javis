@@ -4,7 +4,10 @@ import { assertScaleReady } from "@/lib/money/legacy-scale";
 import { isLegacyScale, minorDigitsFor, storedMinor } from "@/lib/money/minor";
 import { query, queryOne } from "@/lib/dsql";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { emailText } from "@/lib/i18n/email";
+import { emailDate, recipientI18n } from "@/lib/money/email-locale";
 import { FundError } from "./http";
+import { donorMoney, donorTemplate } from "./messages";
 import { money, sendDonorEmail } from "./notify";
 import { DAY_MS, PLEDGE_SCHEDULES, PLEDGE_STATUSES, pledgeDueAt, pledgeInstalment, type PledgeSchedule, type PledgeStatus } from "./pure";
 
@@ -180,12 +183,13 @@ export async function sendPledgeReminders(limit = 100, now: Date = new Date()): 
     const claimed = await query(`UPDATE fund_pledges SET last_reminded_at = $3 WHERE id = $1 AND user_id = $2 AND (last_reminded_at IS NULL OR last_reminded_at < next_due_at - INTERVAL '3 days') RETURNING id`, [p.id, p.user_id, now.toISOString()]);
     if (claimed.length === 0) continue;
     const dto = toDTO(p);
+    const i18n = await recipientI18n(p.user_id, { contactId: p.contact_id, email: p.email });
     const sent = await sendDonorEmail(
       p.user_id,
       p.email,
-      { subject: "A reminder about your pledge to {{org}}", body: "Dear {{donor_name}},\n\nThank you for your pledge. Your next instalment of {{amount}} is due on " + new Date(p.next_due_at as string | Date).toDateString() + ".\n\nIf you have already given, thank you, and please ignore this note.\n\n{{org}}" },
-      { donor_name: p.full_name ?? "friend", amount: money(dto.next_instalment_minor, p.currency) },
-      { kind: "fundraising_pledge_reminder", pledge_id: p.id }
+      donorTemplate("donationPledgeReminder", i18n.locale, { date: emailDate(i18n, p.next_due_at as string | Date) }),
+      { donor_name: p.full_name ?? emailText("email.donation.friend", i18n.locale), amount: donorMoney(i18n, i18n.locale, dto.next_instalment_minor, p.currency, money(dto.next_instalment_minor, p.currency)) },
+      { kind: "fundraising_pledge_reminder", pledge_id: p.id, locale: i18n.locale }
     );
     if (sent) reminded++;
   }

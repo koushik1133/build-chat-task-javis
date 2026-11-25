@@ -108,7 +108,7 @@ function BookingDrawer({ id, notify, onClose, reload }: { id: string; notify: No
           {b.status === "reserved" && <Button size="sm" touch onClick={() => setForm("out")}>Check out</Button>}
           {b.status === "out" && <Button size="sm" touch onClick={() => setForm("in")}>Check in</Button>}
           {deposit && deposit.held_minor > 0 && b.status !== "out" && <Button size="sm" variant="outline" touch onClick={() => setForm("release")}>Release deposit…</Button>}
-          {b.status === "reserved" && <Button size="sm" variant="ghost" touch disabled={busy} onClick={async () => { if (await confirmDialog({ title: `Cancel ${b.number}?`, body: "Unpaid invoices are voided. Refund anything already paid from the invoice.", confirmLabel: "Cancel booking", cancelLabel: "Keep", tone: "danger" })) await run(() => post(`/api/property/hire/bookings/${id}`, { action: "cancel" }), "Booking cancelled", refresh); }}>Cancel</Button>}
+          {b.status === "reserved" && <Button size="sm" variant="ghost" touch disabled={busy} onClick={async () => { if (await confirmDialog({ title: `Cancel ${b.number}?`, body: "Unpaid invoices are voided. What was paid for the hire and its deposit go back to the customer.", confirmLabel: "Cancel booking", cancelLabel: "Keep", tone: "danger" })) await run(() => post(`/api/property/hire/bookings/${id}`, { action: "cancel" }), "Booking cancelled", refresh); }}>Cancel</Button>}
         </div>
         <section aria-labelledby="hf-h"><h3 id="hf-h" className="mb-2 text-sm font-semibold">Photos</h3><AttachmentPanel entityKind="hire_booking" entityId={b.id} allowPortal compact /></section>
       </div>

@@ -38,13 +38,15 @@ export async function POST(req: Request) {
   ).catch(() => null);
   if (already) return NextResponse.json({ error: "already a member", orgId: invite.org_id }, { status: 409 });
 
-  await query(
+  // Claimed on the token itself, so two people opening one link at once cannot both take it.
+  const claimed = await query<{ id: string }>(
     `UPDATE memberships
         SET user_id = $1, status = 'active', accepted_at = NOW(), invite_token_hash = NULL,
             invited_email = COALESCE(invited_email, $2), updated_at = NOW()
-      WHERE id = $3`,
-    [user.id, user.email ?? null, invite.id]
+      WHERE id = $3 AND status = 'invited' AND invite_token_hash = $4 RETURNING id`,
+    [user.id, user.email ?? null, invite.id, tokenHash]
   );
+  if (claimed.length === 0) return NextResponse.json({ error: "invalid or used invite" }, { status: 404 });
 
   const res = NextResponse.json({ ok: true, orgId: invite.org_id, role: invite.role });
   res.cookies.set(ORG_COOKIE, invite.org_id, {

@@ -6,6 +6,7 @@ import { attendedMinutesByStaffAndWeek } from "./attendance";
 import { listStaff, WorkforceError } from "./staff";
 import { payrollReimbursements } from "@/lib/spend/reimburse";
 import { addDays, isValidYmd, localMidnightUtc, payrollLine, periodWeeks, type PayrollLine } from "./pure";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * Payroll export: per staff member for an inclusive Y-M-D range — scheduled
@@ -100,9 +101,9 @@ export const PAYROLL_CSV_COLUMNS = [
 export function payrollCsv(exp: PayrollExport): string {
   const rows = exp.lines.map((l) => ({
     ...l,
-    hourly_rate: (l.hourly_rate_minor / 100).toFixed(2),
-    gross: (l.gross_minor / 100).toFixed(2),
-    reimbursement: ((exp.reimbursements?.[l.staff_id] ?? 0) / 100).toFixed(2),
+    hourly_rate: minorToText(l.hourly_rate_minor, l.currency),
+    gross: minorToText(l.gross_minor, l.currency),
+    reimbursement: minorToText(exp.reimbursements?.[l.staff_id] ?? 0, l.currency),
   }));
   return toCsv(rows, PAYROLL_CSV_COLUMNS, { bom: true });
 }

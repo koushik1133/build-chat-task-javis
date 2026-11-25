@@ -10,9 +10,11 @@ import { appOrigin, hashToken } from "@/lib/share-tokens";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { advancePeriod, dunningStep } from "@/lib/memberships/pure";
 import { logger } from "@/lib/log/logger";
+import { emailDate, recipientI18n } from "@/lib/money/email-locale";
 import { FundError } from "./http";
 import { DONATION_REF_PREFIX, completeDonation, createDonationRow, failDonation, type GiftAidDeclaration } from "./donations";
 import { refreshDonor } from "./donors";
+import { donorMoney, donorTemplate } from "./messages";
 import { money, sendDonorEmail } from "./notify";
 import { RECURRING_INTERVALS, RECURRING_RETRY_DAYS, RECURRING_STATUSES, type RecurringInterval, type RecurringStatus } from "./pure";
 import { getFundSettings } from "./settings";
@@ -311,7 +313,6 @@ async function chargeClaimed(
   const failed = Number(g.failed_attempts) + 1;
   const step = dunningStep(failed, periodStart, RECURRING_RETRY_DAYS);
   const reason = res.error ?? "declined";
-  const amount = money(Number(row.total_minor), g.currency);
   if (extra.first) {
     // Sign-up payment declined while the donor is on the page: end the schedule, no dunning emails.
     await query(`UPDATE fund_recurring_gifts SET status = 'failed', next_charge_at = NULL, failed_attempts = 1, last_failure_at = $3, last_error = $4, lease_until = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [g.id, dataId, now.toISOString(), reason.slice(0, 300)]);
@@ -326,7 +327,7 @@ async function chargeClaimed(
     await failDonation(dataId, row.id, reason, res.providerRef || null);
     await refreshDonor(dataId, g.contact_id).catch(() => undefined);
     await emitEvent(dataId, { type: "recurring_gift.failed", entity: "fund_recurring_gift", entityId: g.id, data: { contact_id: g.contact_id, donation_id: row.id, attempt: failed, final: true, reason, amount_minor: Number(row.total_minor), currency: g.currency, to: t.donor_email, name: t.donor_name } });
-    await sendDonorEmail(dataId, t.donor_email, { subject: "Your regular gift to {{org}} has stopped", body: "Dear {{donor_name}},\n\nWe could not collect your regular gift of {{amount}} after several tries, so it has stopped. You are welcome to set it up again at any time.\n\nThank you for your support,\n{{org}}" }, { donor_name: t.donor_name, amount }, { kind: "fundraising_recurring_stopped", recurring_gift_id: g.id });
+    await sendGiftNotice(dataId, "donationGiftStopped", g, t, Number(row.total_minor), null);
     return { outcome: "failed", donation: row, error: reason };
   }
   const at = step.at.getTime() > now.getTime() ? step.at : new Date(now.getTime() + 3_600_000);
@@ -336,8 +337,20 @@ async function chargeClaimed(
   );
   // The donation keeps its period key and stays pending: the retry reuses it.
   await emitEvent(dataId, { type: "recurring_gift.failed", entity: "fund_recurring_gift", entityId: g.id, data: { contact_id: g.contact_id, donation_id: row.id, attempt: failed, final: false, next_retry_at: at.toISOString(), reason, amount_minor: Number(row.total_minor), currency: g.currency, to: t.donor_email, name: t.donor_name } });
-  await sendDonorEmail(dataId, t.donor_email, { subject: "We could not collect your gift to {{org}}", body: "Dear {{donor_name}},\n\nYour regular gift of {{amount}} did not go through. We will try again on " + at.toDateString() + ".\n\nIf your card has changed, reply to this email and we will help.\n\n{{org}}" }, { donor_name: t.donor_name, amount }, { kind: "fundraising_recurring_failed", recurring_gift_id: g.id });
+  await sendGiftNotice(dataId, "donationGiftFailed", g, t, Number(row.total_minor), at);
   return { outcome: "retry", at, donation: row, error: reason };
+}
+
+/** "We will try again" / "it has stopped", in the donor's language. */
+async function sendGiftNotice(dataId: string, template: "donationGiftFailed" | "donationGiftStopped", g: RecurringRow, t: Template, totalMinor: number, retryAt: Date | null): Promise<void> {
+  const i18n = await recipientI18n(dataId, { contactId: g.contact_id, email: t.donor_email });
+  await sendDonorEmail(
+    dataId,
+    t.donor_email,
+    donorTemplate(template, i18n.locale, retryAt ? { date: emailDate(i18n, retryAt) } : {}),
+    { donor_name: t.donor_name, amount: donorMoney(i18n, i18n.locale, totalMinor, g.currency, money(totalMinor, g.currency)) },
+    { kind: template === "donationGiftFailed" ? "fundraising_recurring_failed" : "fundraising_recurring_stopped", recurring_gift_id: g.id, locale: i18n.locale }
+  );
 }
 
 /** A charge of this gift's open donation went through after its answer was lost, or the donor paid it by link. */

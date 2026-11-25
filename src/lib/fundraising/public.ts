@@ -227,7 +227,7 @@ export async function donate(dataId: string, orgSlug: string, c: CampaignDTO, in
       if (input.recurring !== "none") {
         const giftId = recurringIdFor(dataId, contact.id, key);
         const out = await startSetup(dataId, {
-          purpose: "gift", targetId: giftId, contactId: contact.id, phone: input.donor.phone ?? null, currency: c.currency, returnUrl: back,
+          purpose: "gift", targetId: giftId, contactId: contact.id, typed: { name, email: input.donor.email, phone: input.donor.phone ?? null }, currency: c.currency, returnUrl: back,
           data: {
             ...common, gift_id: giftId, org_slug: orgSlug, amount_minor: input.amount_minor, interval: input.recurring, tribute, message: input.message ?? null,
             template: { donor_name: name, donor_email: input.donor.email, anonymous: Boolean(input.anonymous), gift_aid: giftAid, donor_tax_id: input.donor_tax_id ?? null, web_key: key },

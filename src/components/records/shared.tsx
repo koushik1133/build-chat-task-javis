@@ -32,6 +32,7 @@ import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { TONE, type Tone } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
+import { minorPlaceholder, minorStep, minorToText } from "@/lib/money/minor";
 import type { FieldDef, RecordItem, RecordType, StageDef } from "@/lib/records/types";
 
 /** Client-safe helpers shared by the records pages. */
@@ -140,11 +141,11 @@ export function formatValue(field: FieldDef, value: unknown, currency?: string |
 }
 
 /** Convert a stored value into the string a form input should show. */
-export function toInputValue(field: FieldDef, value: unknown): string | boolean | string[] {
+export function toInputValue(field: FieldDef, value: unknown, currency?: string | null): string | boolean | string[] {
   if (field.type === "boolean") return Boolean(value);
   if (field.type === "multiselect") return Array.isArray(value) ? value.map(String) : [];
   if (value === null || value === undefined) return "";
-  if (field.type === "money" && typeof value === "number") return (value / 100).toFixed(2);
+  if (field.type === "money" && typeof value === "number") return minorToText(value, currency || "USD");
   if (field.type === "date" && typeof value === "string") {
     const d = new Date(value);
     return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
@@ -162,7 +163,7 @@ export function emptyForm(type: RecordType): FormValues {
 
 export function formFromRecord(type: RecordType, rec: RecordItem): FormValues {
   const out: FormValues = {};
-  for (const f of type.fields) out[f.key] = toInputValue(f, rec.data[f.key]);
+  for (const f of type.fields) out[f.key] = toInputValue(f, rec.data[f.key], rec.currency);
   return out;
 }
 
@@ -185,12 +186,15 @@ export function FieldInput({
   onChange,
   id,
   disabled,
+  currency,
 }: {
   field: FieldDef;
   value: string | boolean | string[];
   onChange: (v: string | boolean | string[]) => void;
   id: string;
   disabled?: boolean;
+  /** Currency of the record (money fields). */
+  currency?: string | null;
 }) {
   const text = String(value ?? "");
   switch (field.type) {
@@ -237,7 +241,7 @@ export function FieldInput({
     case "number":
       return <Input id={id} type="number" step="any" inputMode="decimal" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "money":
-      return <Input id={id} type="number" step="0.01" min="0" inputMode="decimal" placeholder="0.00" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
+      return <Input id={id} type="number" step={minorStep(currency || "USD")} min="0" inputMode="decimal" placeholder={minorPlaceholder(currency || "USD")} value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "date":
       return <Input id={id} type="date" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "email":

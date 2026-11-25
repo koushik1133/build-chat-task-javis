@@ -11,6 +11,8 @@ import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { formatMoney } from "@/lib/money/items";
 import type { VoucherDTO } from "@/lib/engagement/vouchers";
+import { useFormat } from "@/components/i18n/provider";
+import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";
 
 const describe = (v: VoucherDTO) => (v.kind === "percent" ? `${v.value / 100}% off` : v.kind === "fixed" ? `${formatMoney(v.value, v.currency ?? "USD")} off` : "Free shipping");
@@ -20,9 +22,12 @@ function VoucherDialog({ voucher, onClose, onDone }: { voucher: VoucherDTO | nul
   const [code, setCode] = useState(voucher?.code_upper ?? "");
   const [name, setName] = useState(voucher?.name ?? "");
   const [kind, setKind] = useState<VoucherDTO["kind"]>(voucher?.kind ?? "percent");
-  const [value, setValue] = useState(voucher ? String(voucher.kind === "percent" ? voucher.value / 100 : voucher.value / 100) : "10");
+  const [value, setValue] = useState(voucher ? String(voucher.kind === "percent" ? voucher.value / 100 : minorToMajor(voucher.value, voucher.currency ?? "USD")) : "10");
+  const org = useFormat().currency;
   const [currency, setCurrency] = useState(voucher?.currency ?? "USD");
-  const [min, setMin] = useState(voucher ? String(voucher.min_subtotal_minor / 100) : "0");
+  // A percentage works in any currency; its minimum spend is compared in minor units, so it is typed in the organization's.
+  const minCurrency = kind === "fixed" ? currency : org;
+  const [min, setMin] = useState(voucher ? String(minorToMajor(voucher.min_subtotal_minor, voucher.kind === "fixed" ? (voucher.currency ?? "USD") : org)) : "0");
   const [maxUses, setMaxUses] = useState(voucher?.max_uses ? String(voucher.max_uses) : "");
   const [perContact, setPerContact] = useState(voucher?.per_contact_limit ? String(voucher.per_contact_limit) : "");
   const [starts, setStarts] = useState(toLocalInput(voucher?.starts_at ?? null));
@@ -35,8 +40,8 @@ function VoucherDialog({ voucher, onClose, onDone }: { voucher: VoucherDTO | nul
     e.preventDefault(); setBusy(true); setErr(null);
     const iso = (s: string) => (s ? new Date(s).toISOString() : null);
     try {
-      if (voucher) await apiJson(`/api/engagement/vouchers/${voucher.id}`, { method: "PATCH", json: { name, min_subtotal_minor: Math.round(Number(min) * 100), max_uses: maxUses ? Number(maxUses) : null, per_contact_limit: perContact ? Number(perContact) : null, starts_at: iso(starts), ends_at: iso(ends), stackable, active } });
-      else await apiJson("/api/engagement/vouchers", { method: "POST", json: { code, name, kind, value: kind === "percent" ? Math.round(Number(value) * 100) : kind === "fixed" ? Math.round(Number(value) * 100) : 0, currency: kind === "fixed" ? currency : null, min_subtotal_minor: Math.round(Number(min) * 100), max_uses: maxUses ? Number(maxUses) : null, per_contact_limit: perContact ? Number(perContact) : null, starts_at: iso(starts), ends_at: iso(ends), stackable, active } });
+      if (voucher) await apiJson(`/api/engagement/vouchers/${voucher.id}`, { method: "PATCH", json: { name, min_subtotal_minor: inputMinor(min, minCurrency), max_uses: maxUses ? Number(maxUses) : null, per_contact_limit: perContact ? Number(perContact) : null, starts_at: iso(starts), ends_at: iso(ends), stackable, active } });
+      else await apiJson("/api/engagement/vouchers", { method: "POST", json: { code, name, kind, value: kind === "percent" ? Math.round(Number(value) * 100) : kind === "fixed" ? inputMinor(value, currency) : 0, currency: kind === "fixed" ? currency : null, min_subtotal_minor: inputMinor(min, minCurrency), max_uses: maxUses ? Number(maxUses) : null, per_contact_limit: perContact ? Number(perContact) : null, starts_at: iso(starts), ends_at: iso(ends), stackable, active } });
       onDone(); onClose();
     } catch (e2) { setErr(errMsg(e2)); } finally { setBusy(false); }
   }
@@ -48,9 +53,9 @@ function VoucherDialog({ voucher, onClose, onDone }: { voucher: VoucherDTO | nul
           <Field label="Code" required><Input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} disabled={Boolean(voucher)} maxLength={40} required className="font-mono uppercase" /></Field>
           <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required /></Field>
           <Field label="Type"><Select value={kind} disabled={Boolean(voucher)} onChange={(e) => setKind(e.target.value as VoucherDTO["kind"])}><option value="percent">Percent off</option><option value="fixed">Fixed amount off</option><option value="free_shipping">Free shipping</option></Select></Field>
-          {kind !== "free_shipping" && <Field label={kind === "percent" ? "Percent" : "Amount"} required><Input type="number" min="0.01" step="0.01" value={value} disabled={Boolean(voucher)} onChange={(e) => setValue(e.target.value)} required inputMode="decimal" /></Field>}
+          {kind !== "free_shipping" && <Field label={kind === "percent" ? "Percent" : "Amount"} required><Input type="number" min={kind === "percent" ? "0.01" : minorStep(currency)} step={kind === "percent" ? "0.01" : minorStep(currency)} value={value} disabled={Boolean(voucher)} onChange={(e) => setValue(e.target.value)} required inputMode="decimal" /></Field>}
           {kind === "fixed" && <Field label="Currency"><Input value={currency} disabled={Boolean(voucher)} onChange={(e) => setCurrency(e.target.value.toUpperCase().slice(0, 3))} maxLength={3} /></Field>}
-          <Field label="Minimum spend"><Input type="number" min="0" step="0.01" value={min} onChange={(e) => setMin(e.target.value)} inputMode="decimal" /></Field>
+          <Field label="Minimum spend"><Input type="number" min="0" step={minorStep(minCurrency)} value={min} onChange={(e) => setMin(e.target.value)} inputMode="decimal" /></Field>
           <Field label="Total uses (blank = unlimited)"><Input type="number" min={1} value={maxUses} onChange={(e) => setMaxUses(e.target.value)} inputMode="numeric" /></Field>
           <Field label="Uses per customer"><Input type="number" min={1} value={perContact} onChange={(e) => setPerContact(e.target.value)} inputMode="numeric" /></Field>
           <Field label="Starts"><Input type="datetime-local" value={starts} onChange={(e) => setStarts(e.target.value)} /></Field>

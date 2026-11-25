@@ -4,7 +4,8 @@ import { notifyZh } from "./source/notify";
 import { payflexZh } from "./tr/payflex.zh";
 import { securityMailZh } from "./tr/security.zh";
 import { momentsZh } from "./tr/moments.zh";
+import { visitsZh } from "./tr/visits.zh";
 
-export const zh: Partial<DocsMessages> = { ...notifyZh, ...emailZh, ...momentsZh, ...securityMailZh, ...payflexZh,
+export const zh: Partial<DocsMessages> = { ...notifyZh, ...emailZh, ...momentsZh, ...visitsZh, ...securityMailZh, ...payflexZh,
   "email.ticketReply.subject": "Re: {subject} [{number}]",
 };

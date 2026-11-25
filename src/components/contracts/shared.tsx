@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { api } from "@/components/finance/shared";
+import { inputMinor } from "@/lib/money/minor";
 import { StatusPill } from "@/components/ui/pill";
 import { CONTRACT_STATUS_LABELS, CONTRACT_STATUS_TONE, type ContractStatus } from "@/lib/contracts/types";
 
@@ -42,11 +43,8 @@ export function memberLabel(members: Member[], id: string | null | undefined, me
   return m?.email ?? (m?.role === "owner" ? "Workspace owner" : `Member ${id.slice(0, 6)}`);
 }
 
-export function minorToInput(minor: number): string {
-  return (minor / 100).toFixed(2);
-}
+export { minorToText as minorToInput } from "@/lib/money/minor";
 
-export function inputToMinor(v: string): number {
-  const n = Number(v.replace(/[^0-9.-]/g, ""));
-  return Number.isFinite(n) ? Math.max(0, Math.round(n * 100)) : 0;
+export function inputToMinor(v: string, currency: string): number {
+  return Math.max(0, inputMinor(v.replace(/[^0-9.-]/g, ""), currency));
 }

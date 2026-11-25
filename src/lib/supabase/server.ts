@@ -1,7 +1,8 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { createClient as createSupabaseClient } from "@supabase/supabase-js";
+import { createHash } from "crypto";
+import { createClient as createSupabaseClient, type User } from "@supabase/supabase-js";
 import { cookies, headers } from "next/headers";
-import { decodeSessionClaims, verifiedFactorCount, type SessionClaims } from "@/lib/security/claims";
+import { decodeSessionClaims, verifiedFactorIds, type SessionClaims } from "@/lib/security/claims";
 import { DEVICE_COOKIE, noteSession } from "@/lib/security/devices";
 import { loadSessionState, setTwoStepMirror, type SessionState } from "@/lib/security/session-state";
 import { challengeNeeded, TwoStepError, type SessionFacts } from "@/lib/security/two-step-policy";
@@ -42,15 +43,34 @@ export interface SessionSecurity extends SessionFacts {
   stepUpUntil: number | null;
 }
 
+/**
+ * Does this account have a second factor that counts? Only authenticators added through this app do, so a borrowed
+ * session cannot lock the owner out with its own. When our records cannot be read, every factor counts.
+ */
+function hasOwnFactor(user: User, state: SessionState | null): boolean {
+  const ids = verifiedFactorIds(user);
+  return state ? ids.some((id) => state.factorIds.includes(id)) : ids.length > 0;
+}
+
+/** Signed out from another device, or by "sign out everywhere" before this session was ever seen here. */
+function isRevoked(claims: SessionClaims | null, state: SessionState | null): boolean {
+  if (!state) return false;
+  if (state.revoked) return true;
+  if (state.signedOutBefore === null || (claims?.sessionId && claims.sessionId === state.signedOutExcept)) return false;
+  return !claims || claims.signedInAt === null || claims.signedInAt < state.signedOutBefore;
+}
+
 function securityFacts(claims: SessionClaims | null, state: SessionState | null, hasFactor: boolean): SessionSecurity {
+  const secondFactorAt = state?.secondFactorAt ?? null;
   return {
     hasFactor,
-    aal: claims?.aal ?? "aal1",
+    // The token alone is not enough: `aal2` can be reached at the auth server with a factor this app never accepted.
+    aal: claims?.aal === "aal2" && secondFactorAt !== null ? "aal2" : "aal1",
     viaSso: claims?.viaSso ?? false,
     recoveryUntil: state?.recoveryUntil ?? null,
     sessionId: claims?.sessionId ?? null,
     lastAuthAt: claims?.lastAuthAt ?? null,
-    lastSecondFactorAt: claims?.lastSecondFactorAt ?? null,
+    lastSecondFactorAt: secondFactorAt,
     stepUpUntil: state?.stepUpUntil ?? null,
   };
 }
@@ -69,6 +89,29 @@ async function noteCurrentSession(claims: SessionClaims | null, state: SessionSt
   }
 }
 
+const VERIFIED_TTL_MS = 30_000;
+const verifiedTokens = new Map<string, { user: User; until: number }>();
+const tokenKey = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function rememberVerified(token: string | null | undefined, user: User): void {
+  if (!token) return;
+  if (verifiedTokens.size > 2000) verifiedTokens.clear();
+  verifiedTokens.set(tokenKey(token), { user, until: Date.now() + VERIFIED_TTL_MS });
+}
+
+/**
+ * The person this access token really belongs to, as the auth server sees it. Public pages reach this code without the
+ * middleware refusing anybody, so decoding the token is never enough. Accepted tokens are remembered for half a minute.
+ */
+async function verifiedUser(token: string): Promise<User | null> {
+  const hit = verifiedTokens.get(tokenKey(token));
+  if (hit && hit.until > Date.now()) return hit.user;
+  const { data } = await (await createClient()).auth.getUser(token);
+  if (!data?.user) return null;
+  rememberVerified(token, data.user);
+  return data.user;
+}
+
 /** Why `getServerSession()` would return null. */
 export type SessionGate = "ok" | "signed_out" | "revoked" | "challenge";
 
@@ -76,21 +119,30 @@ async function readSession() {
   const supabase = await createClient();
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return { gate: "signed_out" as const, session: null, security: null };
-  // `session.user` is plain cookie JSON that the browser can edit. The access token is what the middleware verified,
-  // so the identity always comes from its claims, and a cookie that disagrees with its own token is refused.
+  // `session.user` is plain cookie JSON that the browser can edit, and so is the token until its signature was checked.
+  // The identity comes from the auth server, and a cookie that disagrees with its own token is refused.
   const claims = decodeSessionClaims(session.access_token);
   if (!claims || claims.userId !== session.user?.id) return { gate: "signed_out" as const, session: null, security: null };
+  const user = await verifiedUser(session.access_token);
+  if (!user || user.id !== claims.userId) return { gate: "signed_out" as const, session: null, security: null };
   const state = await loadSessionState(claims.userId, claims.sessionId);
-  if (state?.revoked) return { gate: "revoked" as const, session: null, security: null };
-  const security = securityFacts(claims, state, state?.twoStepEnabled ?? false);
+  if (isRevoked(claims, state)) return { gate: "revoked" as const, session: null, security: null };
+  const security = securityFacts(claims, state, (state?.twoStepEnabled ?? false) || hasOwnFactor(user, state));
   if (challengeNeeded(security)) return { gate: "challenge" as const, session: null, security };
   await noteCurrentSession(claims, state);
-  return { gate: "ok" as const, session: { ...session, user: { ...session.user, id: claims.userId, email: claims.email ?? undefined } }, security };
+  return { gate: "ok" as const, session: {
+      access_token: session.access_token,
+      refresh_token: session.refresh_token,
+      expires_in: session.expires_in,
+      expires_at: session.expires_at,
+      token_type: session.token_type,
+      user,
+    }, security };
 }
 
 /**
  * Read the current session from the cookie store.
- * Does NOT call the auth server (the middleware already did) — safe for Server Components and layouts.
+ * The token is checked with the auth server (briefly remembered) — safe for Server Components and layouts.
  * Returns null if not logged in, signed out remotely, or still owing the second step.
  */
 export async function getServerSession() {
@@ -107,9 +159,12 @@ export async function getSessionSecurity(): Promise<(SessionSecurity & { userId:
   const supabase = await createClient();
   const { data: { session } } = await supabase.auth.getSession();
   const claims = decodeSessionClaims(session?.access_token);
-  if (!claims) return null;
+  if (!session || !claims) return null;
+  const user = await verifiedUser(session.access_token);
+  if (!user || user.id !== claims.userId) return null;
   const state = await loadSessionState(claims.userId, claims.sessionId);
-  return { ...securityFacts(claims, state, state?.twoStepEnabled ?? false), userId: claims.userId };
+  if (isRevoked(claims, state)) return null;
+  return { ...securityFacts(claims, state, (state?.twoStepEnabled ?? false) || hasOwnFactor(user, state)), userId: claims.userId };
 }
 
 /**
@@ -146,11 +201,14 @@ export async function requireUser(opts: RequireUserOptions = {}) {
   const decoded = decodeSessionClaims(data?.session?.access_token);
   const claims = decoded && decoded.userId === user.id ? decoded : null;
   const state = await loadSessionState(user.id, claims?.sessionId ?? null);
-  if (state?.revoked) throw new Error("UNAUTHORIZED");
+  if (claims) rememberVerified(data?.session?.access_token, user);
+  if (isRevoked(claims, state)) throw new Error("UNAUTHORIZED");
 
-  const hasFactor = verifiedFactorCount(user) > 0;
+  const hasFactor = hasOwnFactor(user, state);
   if (state && state.twoStepEnabled !== hasFactor) {
-    await setTwoStepMirror(user.id, hasFactor).catch((err) => console.error("[security] two step mirror not updated:", err instanceof Error ? err.message : err));
+    // It went away at the auth server, not through this app: the person is told.
+    const sync = hasFactor ? setTwoStepMirror(user.id, true) : import("@/lib/security/two-step").then((m) => m.factorVanished(user));
+    await sync.catch((err) => console.error("[security] two step mirror not updated:", err instanceof Error ? err.message : err));
   }
   const security = securityFacts(claims, state, hasFactor);
   if (!opts.allowPendingTwoStep && challengeNeeded(security)) throw new TwoStepError("two_step_required");

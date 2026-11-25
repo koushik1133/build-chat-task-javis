@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsId: VisitsTranslations = {
+  "email.bookingReminder.subject": "Pengingat: {label}, {when}",
+  "email.bookingReminder.body": "Halo {name},\n\nPengingat untuk {label} Anda: {when}.\n\nJika Anda tidak bisa hadir, beri tahu kami atau gunakan tautan di konfirmasi Anda.\n\n{from}",
+  "email.bookingReminder.sms": "{from}: pengingat untuk {label} Anda, {when}.",
+  "email.classReminder.subject": "Pengingat: {class}, {when}",
+  "email.classReminder.body": "Halo {name},\n\nPengingat bahwa {class} dimulai pada {when}. Sampai jumpa.\n",
+  "email.class.yours": "kelas Anda",
+  "email.classCancelled.subject": "Dibatalkan: {class}, {when}",
+  "email.classCancelled.body": "Halo {name},\n\n{class} ({when}) telah dibatalkan.{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "Kelas",
+  "email.classCancelled.reasonLine": "\n\nAlasan: {reason}",
+  "email.classCancelled.creditLine": "\n\nKredit sesi Anda telah dikembalikan.",
+  "email.waitlistOffer.subject": "Ada tempat kosong: {class}, {when}",
+  "email.waitlistOffer.body": "Halo {name},\n\nAda tempat kosong di {class} ({when}). Ambil dalam {minutes} menit: {url}\n\nSetelah itu, tempat diberikan kepada orang berikutnya di daftar tunggu.\n",
+  "email.waitlistOffer.sms": "Ada tempat kosong di {class} ({when}). Ambil dalam {minutes} menit: {url}",
+  "email.jobReminder.subject": "Pengingat kunjungan: {when}",
+  "email.jobReminder.body": "Halo {name},\n\nPengingat: kunjungan Anda untuk {title} (pekerjaan {number}) dijadwalkan pada {when}.\n",
+  "email.jobReminder.sms": "Pengingat: kunjungan Anda untuk {title} (pekerjaan {number}) dijadwalkan pada {when}.",
+  "email.jobReminder.fallbackName": "pelanggan",
+  "email.donationGiftFailed.subject": "Kami tidak dapat menagih donasi Anda untuk {org}",
+  "email.donationGiftFailed.body": "Yth. {donor_name},\n\nDonasi rutin Anda sebesar {amount} tidak berhasil. Kami akan mencoba lagi pada {date}.\n\nJika kartu Anda berubah, balas email ini dan kami akan membantu.\n\n{org}",
+  "email.donationGiftStopped.subject": "Donasi rutin Anda untuk {org} telah berhenti",
+  "email.donationGiftStopped.body": "Yth. {donor_name},\n\nKami tidak dapat menagih donasi rutin Anda sebesar {amount} setelah beberapa kali mencoba, jadi donasi tersebut telah berhenti. Anda dapat mengaktifkannya lagi kapan saja.\n\nTerima kasih atas dukungan Anda,\n{org}",
+  "email.donationPledgeReminder.subject": "Pengingat tentang janji donasi Anda untuk {org}",
+  "email.donationPledgeReminder.body": "Yth. {donor_name},\n\nTerima kasih atas janji donasi Anda. Cicilan berikutnya sebesar {amount} jatuh tempo pada {date}.\n\nJika Anda sudah berdonasi, terima kasih, dan abaikan pesan ini.\n\n{org}",
+};

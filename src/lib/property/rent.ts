@@ -2,8 +2,9 @@ import { randomUUID } from "crypto";
 import type { z } from "zod";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
+import { listCreditNotes } from "@/lib/money/credit-notes";
 import { getInvoice, listPayments, recordPayment } from "@/lib/money/invoices";
-import { issueInvoice } from "./billing";
+import { creditGross, issueInvoice, voidUnpaid } from "./billing";
 import { notFound, PropertyError } from "./errors";
 import { addDays, ageBucket, emptyAgeing, lateFee, rentPeriods, todayIn, ymd, type Ageing, type ChargeKind, type LateFeeKind, type ManualCharge, type RentPayment } from "./pure";
 import { iso, type Ts } from "./store";
@@ -34,6 +35,8 @@ export interface ChargeDTO {
   description: string | null;
   amount_minor: number;
   paid_minor: number;
+  /** Rent after the last day, credited when notice was given. */
+  credited_minor: number;
   outstanding_minor: number;
   currency: string;
   status: string;
@@ -44,20 +47,21 @@ export interface ChargeDTO {
 }
 interface ChargeRow {
   id: string; lease_id: string; lease_number: string; unit_id: string; unit_name: string; property_id: string; property_name: string; contact_id: string; tenant_name: string | null; kind: string; period_key: string; period_start: string | null;
-  period_end: string | null; due_date: string; description: string | null; amount_minor: string; currency: string; status: string; invoice_id: string | null; invoice_number: string | null; invoice_status: string | null; invoice_total: string | null; invoice_paid: string | null; created_at: Ts;
+  period_end: string | null; due_date: string; description: string | null; amount_minor: string; credited_minor: string | null; currency: string; status: string; invoice_id: string | null; invoice_number: string | null; invoice_status: string | null; invoice_total: string | null; invoice_paid: string | null; created_at: Ts;
 }
 const C_SELECT = `SELECT ch.id, ch.lease_id, l.number AS lease_number, ch.unit_id, u.name AS unit_name, ch.property_id, p.name AS property_name, ch.contact_id, ct.full_name AS tenant_name, ch.kind, ch.period_key, ch.period_start::text AS period_start, ch.period_end::text AS period_end,
-  ch.due_date::text AS due_date, ch.description, ch.amount_minor, ch.currency, ch.status, ch.invoice_id, i.number AS invoice_number, i.status AS invoice_status, i.total_minor AS invoice_total, i.paid_minor AS invoice_paid, ch.created_at
+  ch.due_date::text AS due_date, ch.description, ch.amount_minor, ch.credited_minor, ch.currency, ch.status, ch.invoice_id, i.number AS invoice_number, i.status AS invoice_status, i.total_minor AS invoice_total, i.paid_minor AS invoice_paid, ch.created_at
   FROM prop_charges ch JOIN prop_leases l ON l.id = ch.lease_id AND l.user_id = ch.user_id JOIN prop_units u ON u.id = ch.unit_id AND u.user_id = ch.user_id JOIN prop_properties p ON p.id = ch.property_id AND p.user_id = ch.user_id
   LEFT JOIN crm_contacts ct ON ct.id = ch.contact_id AND ct.user_id = ch.user_id LEFT JOIN invoices i ON i.id = ch.invoice_id AND i.user_id = ch.user_id`;
 
 function toCharge(r: ChargeRow): ChargeDTO {
   const total = r.invoice_total === null ? Number(r.amount_minor) : Number(r.invoice_total);
   const paid = Number(r.invoice_paid ?? 0);
+  const credited = Number(r.credited_minor ?? 0);
   const closed = r.status === "void" || r.status === "waived" || r.invoice_status === "void";
   return {
     id: r.id, lease_id: r.lease_id, lease_number: r.lease_number, unit_id: r.unit_id, unit_name: r.unit_name, property_id: r.property_id, property_name: r.property_name, contact_id: r.contact_id, tenant_name: r.tenant_name, period_key: r.period_key, period_start: r.period_start,
-    period_end: r.period_end, due_date: r.due_date, description: r.description, currency: r.currency, status: r.status, invoice_id: r.invoice_id, invoice_number: r.invoice_number, invoice_status: r.invoice_status, kind: r.kind as ChargeKind, amount_minor: total, paid_minor: paid, outstanding_minor: closed ? 0 : Math.max(0, total - paid), created_at: iso(r.created_at),
+    period_end: r.period_end, due_date: r.due_date, description: r.description, currency: r.currency, status: r.status, invoice_id: r.invoice_id, invoice_number: r.invoice_number, invoice_status: r.invoice_status, kind: r.kind as ChargeKind, amount_minor: total, paid_minor: paid, credited_minor: credited, outstanding_minor: closed ? 0 : Math.max(0, total - credited - paid), created_at: iso(r.created_at),
   };
 }
 
@@ -107,6 +111,56 @@ export async function generateRentCharges(dataId: string, leaseId: string, now: 
     made += r.length;
   }
   return made;
+}
+
+/**
+ * The lease now ends earlier than rent was billed for. Days after the last day are not owed: an invoice nobody paid
+ * is voided and billed again for the shorter period (or dropped), a paid one gets a credit note for the difference.
+ * `credited_minor` is claimed first, so running it again, or an even earlier end, only credits what is new.
+ */
+export async function creditRentAfterEnd(dataId: string, leaseId: string, now: Date = new Date()): Promise<{ credited_minor: number; rebilled: number }> {
+  const out = { credited_minor: 0, rebilled: 0 };
+  const l = await leaseTerms(dataId, leaseId);
+  if (!l?.end_date) return out;
+  const terms = { start_date: l.start_date, end_date: l.end_date, frequency: l.frequency === "weekly" ? ("weekly" as const) : ("monthly" as const), rent_day: Number(l.rent_day), rent_minor: Number(l.rent_minor) };
+  await query(`UPDATE prop_charges SET status = 'void', updated_at = NOW() WHERE user_id = $1 AND lease_id = $2 AND kind = 'rent' AND status = 'scheduled' AND period_start > $3::date`, [dataId, leaseId, l.end_date]);
+  const rows = await query<{ id: string; period_key: string; amount_minor: string; credited_minor: string | null; invoice_id: string | null; unit_id: string }>(
+    `SELECT id, period_key, amount_minor, credited_minor, invoice_id, unit_id FROM prop_charges WHERE user_id = $1 AND lease_id = $2 AND kind = 'rent' AND status = 'invoiced' AND period_end > $3::date ORDER BY period_start ASC LIMIT 60`,
+    [dataId, leaseId, l.end_date]
+  );
+  if (rows.length === 0) return out;
+  const owed = new Map(rentPeriods(terms, l.end_date).map((p) => [p.key, p]));
+  for (const r of rows) {
+    if (!r.invoice_id) continue;
+    const p = owed.get(r.period_key);
+    const already = Number(r.credited_minor ?? 0);
+    const diff = Number(r.amount_minor) - already - (p?.amount_minor ?? 0);
+    if (diff <= 0) continue;
+    if (already === 0 && (await voidUnpaid(dataId, r.invoice_id))) {
+      await withRetry(() =>
+        query(
+          `UPDATE prop_charges SET status = $3, invoice_id = $4, amount_minor = $5, period_end = COALESCE($6::date, period_end), description = COALESCE($7, description), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'invoiced'`,
+          p ? [r.id, dataId, "scheduled", null, p.amount_minor, p.end, `Rent ${l.unit_name}, ${p.start} to ${p.end} (part period)`.slice(0, 300)] : [r.id, dataId, "void", r.invoice_id, Number(r.amount_minor), null, null]
+        )
+      );
+      if (p && p.amount_minor > 0) await invoiceCharge(dataId, r.id, now).catch((err: unknown) => console.error(`[property] rent ${r.id} could not be billed again yet:`, err instanceof Error ? err.message : err));
+      out.rebilled++;
+      continue;
+    }
+    const won = await withRetry(() => query(`UPDATE prop_charges SET credited_minor = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND COALESCE(credited_minor, 0) = $4 RETURNING id`, [r.id, dataId, already + diff, already]));
+    if (won.length === 0) continue;
+    try {
+      await creditGross(dataId, r.invoice_id, diff, 0, `Rent after ${l.end_date}, lease ${l.number}`);
+    } catch (err) {
+      await query(`UPDATE prop_charges SET credited_minor = $3 WHERE id = $1 AND user_id = $2 AND credited_minor = $4`, [r.id, dataId, already, already + diff]).catch(() => undefined);
+      throw err;
+    }
+    // Paid as much as is still owed: the rest of the invoice is not chased.
+    await query(`UPDATE invoices SET due_at = NULL, status = CASE WHEN status = 'overdue' THEN 'partially_paid' ELSE status END, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('partially_paid', 'overdue') AND paid_minor >= total_minor - $3`, [r.invoice_id, dataId, already + diff]);
+    out.credited_minor += diff;
+  }
+  if (out.credited_minor > 0) await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [dataId, `Rent credit on lease ${l.number}`, "Rent was already billed for days after the last day. A credit note was made: refund it, or set it against what is still owed."]).catch(() => undefined);
+  return out;
 }
 
 /** scheduled → invoiced. The conditional UPDATE lets one worker through; the marker lets a retry find its invoice. */
@@ -184,25 +238,36 @@ export async function waiveCharge(dataId: string, id: string): Promise<ChargeDTO
   return (await getCharge(dataId, id)) ?? ch;
 }
 
+/** A row that failed goes to the end of its queue, so it cannot hold up the rest. */
+async function toBack(table: "prop_charges" | "prop_leases", id: string): Promise<void> {
+  await query(`UPDATE ${table} SET updated_at = NOW() WHERE id = $1`, [id]).catch(() => undefined);
+}
+
 /** One late fee per unpaid rent charge, by the lease's rule. */
 export async function applyLateFees(now: Date = new Date(), limit = 200): Promise<number> {
   const today = ymd(now);
-  const rows = await query<{ id: string; user_id: string; lease_id: string; period_key: string; due_date: string; total: string; paid: string; late_fee_kind: string; late_fee_minor: string; late_fee_bp: number; late_grace_days: number; timezone: string }>(
-    `SELECT ch.id, ch.user_id, ch.lease_id, ch.period_key, ch.due_date::text AS due_date, i.total_minor AS total, i.paid_minor AS paid, l.late_fee_kind, l.late_fee_minor, l.late_fee_bp, l.late_grace_days, p.timezone
+  const rows = await query<{ id: string; user_id: string; lease_id: string; period_key: string; due_date: string; total: string; paid: string; credited: string; late_fee_kind: string; late_fee_minor: string; late_fee_bp: number; late_grace_days: number; timezone: string }>(
+    `SELECT ch.id, ch.user_id, ch.lease_id, ch.period_key, ch.due_date::text AS due_date, i.total_minor AS total, i.paid_minor AS paid, COALESCE(ch.credited_minor, 0) AS credited, l.late_fee_kind, l.late_fee_minor, l.late_fee_bp, l.late_grace_days, p.timezone
        FROM prop_charges ch JOIN prop_leases l ON l.id = ch.lease_id AND l.user_id = ch.user_id JOIN prop_properties p ON p.id = ch.property_id AND p.user_id = ch.user_id JOIN invoices i ON i.id = ch.invoice_id AND i.user_id = ch.user_id
-      WHERE ch.status = 'invoiced' AND ch.kind = 'rent' AND ch.late_fee_checked_at IS NULL AND l.late_fee_kind <> 'none' AND ch.due_date < $1::date - l.late_grace_days AND i.status IN ('sent', 'partially_paid', 'overdue') ORDER BY ch.due_date ASC LIMIT $2`,
+      WHERE ch.status = 'invoiced' AND ch.kind = 'rent' AND ch.late_fee_checked_at IS NULL AND ((l.late_fee_kind = 'fixed' AND l.late_fee_minor > 0) OR (l.late_fee_kind = 'percent' AND l.late_fee_bp > 0)) AND ch.due_date < $1::date - l.late_grace_days AND i.status IN ('sent', 'partially_paid', 'overdue') ORDER BY ch.updated_at ASC, ch.id ASC LIMIT $2`,
     [addDays(today, 1), limit]
   );
   let added = 0;
   for (const r of rows) {
-    const fee = lateFee({ kind: r.late_fee_kind as LateFeeKind, fixed_minor: Number(r.late_fee_minor), percent_bp: Number(r.late_fee_bp), grace_days: Number(r.late_grace_days) }, r.due_date, Number(r.total) - Number(r.paid), todayIn(r.timezone, now));
-    if (fee <= 0) continue;
+    const local = todayIn(r.timezone, now);
+    const fee = lateFee({ kind: r.late_fee_kind as LateFeeKind, fixed_minor: Number(r.late_fee_minor), percent_bp: Number(r.late_fee_bp), grace_days: Number(r.late_grace_days) }, r.due_date, Number(r.total) - Number(r.credited) - Number(r.paid), local);
+    if (fee <= 0) {
+      // Past the grace period and still nothing to charge (a tiny rest): done with it, so it does not hold up the others.
+      if (local > addDays(r.due_date, Number(r.late_grace_days))) await query(`UPDATE prop_charges SET late_fee_checked_at = NOW() WHERE id = $1 AND user_id = $2`, [r.id, r.user_id]);
+      continue;
+    }
     try {
       await createCharge(r.user_id, { leaseId: r.lease_id, kind: "late_fee", key: r.period_key, description: `Late fee, rent due ${r.due_date}`, amountMinor: fee, dueDate: today, sourceChargeId: r.id });
       await query(`UPDATE prop_charges SET late_fee_checked_at = NOW() WHERE id = $1 AND user_id = $2`, [r.id, r.user_id]);
       added++;
     } catch (err) {
       console.error(`[property] late fee for ${r.id} failed:`, err instanceof Error ? err.message : err);
+      await toBack("prop_charges", r.id);
     }
   }
   return added;
@@ -213,7 +278,7 @@ export async function runRent(now: Date = new Date(), limit = 200): Promise<{ pl
   const out = { planned: 0, invoiced: 0 };
   const horizon = addDays(ymd(now), RENT_LEAD_DAYS + 1);
   const leases = await query<{ id: string; user_id: string }>(
-    `SELECT id, user_id FROM prop_leases WHERE status IN ('active', 'notice') AND (billed_through IS NULL OR billed_through < $1::date) ORDER BY billed_through ASC NULLS FIRST, id ASC LIMIT $2`,
+    `SELECT id, user_id FROM prop_leases WHERE status IN ('active', 'notice') AND (billed_through IS NULL OR billed_through < $1::date) ORDER BY updated_at ASC, id ASC LIMIT $2`,
     [horizon, limit]
   );
   for (const l of leases) {
@@ -222,10 +287,11 @@ export async function runRent(now: Date = new Date(), limit = 200): Promise<{ pl
       await query(`UPDATE prop_leases SET billed_through = $3 WHERE id = $1 AND user_id = $2`, [l.id, l.user_id, horizon]);
     } catch (err) {
       console.error(`[property] rent plan for ${l.id} failed:`, err instanceof Error ? err.message : err);
+      await toBack("prop_leases", l.id);
     }
   }
   const due = await query<{ id: string; user_id: string }>(
-    `SELECT id, user_id FROM prop_charges WHERE (status = 'scheduled' OR (status = 'invoicing' AND updated_at < NOW() - INTERVAL '10 minutes')) AND amount_minor > 0 AND due_date <= $1::date ORDER BY due_date ASC, id ASC LIMIT $2`,
+    `SELECT id, user_id FROM prop_charges WHERE (status = 'scheduled' OR (status = 'invoicing' AND updated_at < NOW() - INTERVAL '10 minutes')) AND amount_minor > 0 AND due_date <= $1::date ORDER BY updated_at ASC, due_date ASC, id ASC LIMIT $2`,
     [horizon, limit]
   );
   for (const c of due) {
@@ -233,6 +299,7 @@ export async function runRent(now: Date = new Date(), limit = 200): Promise<{ pl
       if (await invoiceCharge(c.user_id, c.id, now)) out.invoiced++;
     } catch (err) {
       console.error(`[property] charge ${c.id} invoice failed:`, err instanceof Error ? err.message : err);
+      await toBack("prop_charges", c.id);
     }
   }
   return out;
@@ -265,7 +332,7 @@ export async function rentRoll(dataId: string): Promise<RentRollRow[]> {
     `SELECT u.id AS unit_id, u.name AS unit_name, p.id AS property_id, p.name AS property_name, u.currency, u.rent_minor AS market, l.id AS lease_id, l.number AS lease_number, l.status AS lease_status, c.full_name AS tenant_name, l.contact_id, l.rent_minor, l.frequency,
             l.start_date::text AS start_date, l.end_date::text AS end_date,
             (SELECT SUM(d.received_minor - d.released_minor) FROM prop_deposits d WHERE d.user_id = u.user_id AND d.ref_kind = 'lease' AND d.ref_id = l.id) AS held,
-            (SELECT SUM(i.total_minor - i.paid_minor) FROM prop_charges ch JOIN invoices i ON i.id = ch.invoice_id AND i.user_id = ch.user_id WHERE ch.user_id = u.user_id AND ch.lease_id = l.id AND ch.due_date < CURRENT_DATE AND ch.status = 'invoiced' AND i.status IN ('sent', 'partially_paid', 'overdue')) AS arrears
+            (SELECT SUM(GREATEST(0, i.total_minor - COALESCE(ch.credited_minor, 0) - i.paid_minor)) FROM prop_charges ch JOIN invoices i ON i.id = ch.invoice_id AND i.user_id = ch.user_id WHERE ch.user_id = u.user_id AND ch.lease_id = l.id AND ch.due_date < CURRENT_DATE AND ch.status = 'invoiced' AND i.status IN ('sent', 'partially_paid', 'overdue')) AS arrears
        FROM prop_units u JOIN prop_properties p ON p.id = u.property_id AND p.user_id = u.user_id
        LEFT JOIN prop_leases l ON l.user_id = u.user_id AND l.unit_id = u.id AND l.status IN ('active', 'notice') AND l.start_date <= CURRENT_DATE AND (l.end_date IS NULL OR l.end_date >= CURRENT_DATE)
        LEFT JOIN crm_contacts c ON c.id = l.contact_id AND c.user_id = l.user_id
@@ -314,7 +381,7 @@ export async function arrears(dataId: string, now: Date = new Date()): Promise<{
 
 export interface StatementLine {
   date: string;
-  kind: "charge" | "payment" | "refund";
+  kind: "charge" | "payment" | "refund" | "credit";
   description: string;
   debit_minor: number;
   credit_minor: number;
@@ -331,6 +398,9 @@ export async function tenantStatement(dataId: string, leaseId: string): Promise<
     raw.push({ date: c.due_date, kind: "charge", description: c.description ?? c.kind, debit_minor: c.amount_minor, credit_minor: 0 });
     const inv = c.invoice_id ? await getInvoice(dataId, c.invoice_id) : null;
     if (!inv) continue;
+    for (const n of await listCreditNotes(dataId, { invoice_id: inv.id, limit: 50 })) {
+      if (n.status !== "draft") raw.push({ date: iso(n.issued_at ?? n.created_at).slice(0, 10), kind: "credit", description: `Credit note ${n.number}`, debit_minor: 0, credit_minor: n.total_minor });
+    }
     for (const p of await listPayments(inv.id)) {
       if (p.status !== "succeeded") continue;
       raw.push({ date: iso(p.created_at).slice(0, 10), kind: "payment", description: `Payment (${p.provider}), ${inv.number}`, debit_minor: 0, credit_minor: Number(p.amount_minor) });

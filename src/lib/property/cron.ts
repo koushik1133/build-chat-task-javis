@@ -1,4 +1,6 @@
 import { tableExists } from "@/lib/table-exists";
+import { resumeDepositReleases } from "./deposits";
+import { resumeHires } from "./hire";
 import { syncDueFeeds } from "./ics";
 import { sweepLeases } from "./leasing";
 import { applyLateFees, runRent } from "./rent";
@@ -10,6 +12,7 @@ import { expireStayHolds } from "./stays";
  *   stay holds     expire unpaid holds, confirm paid ones the hook missed
  *   leases         e-sign outcome, start, end, renewal reminders
  *   rent           plan and invoice what falls due in the next week, then late fees
+ *   deposits, hire releases, refunds and final bills a crash interrupted
  *   calendars      imported feeds not read for 30 minutes
  */
 export interface PropertySweepResult {
@@ -36,6 +39,8 @@ export async function runPropertySweep(now: Date = new Date()): Promise<Property
   out.leases = await step("leases", () => sweepLeases(now), out.leases);
   out.rent = await step("rent", () => runRent(now), out.rent);
   out.late_fees = await step("late fees", () => applyLateFees(now), 0);
+  await step("deposit releases", () => resumeDepositReleases(now), 0);
+  await step("hire", () => resumeHires(now), { billed: 0, refunds: 0 });
   out.feeds = await step("calendars", () => syncDueFeeds(), out.feeds);
   return out;
 }

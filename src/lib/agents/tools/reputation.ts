@@ -20,6 +20,7 @@ registerTool<z.infer<typeof SummaryInput>>({
     properties: { limit: { type: "integer", description: "How many recent reviews to include (default 5)" }, max_rating: { type: "integer", description: "Only reviews with this rating or lower" } },
   },
   scope: "read",
+  untrustedOutput: true,
   preview: () => "Read the review summary",
   async run(ctx, input) {
     try {
@@ -43,6 +44,7 @@ registerTool<z.infer<typeof DraftInput>>({
   input: DraftInput,
   parameters: { type: "object", properties: { review_id: { type: "string", description: "Review id from reputation.summary" } }, required: ["review_id"] },
   scope: "read",
+  untrustedOutput: true,
   preview: (i) => `Draft a reply to review ${i.review_id}`,
   async run(ctx, input) {
     try {

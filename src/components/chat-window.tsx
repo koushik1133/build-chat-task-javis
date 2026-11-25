@@ -50,6 +50,7 @@ export function ChatWindow({
   }, [chatId]);
 
   useEffect(() => {
+    if (messages.length === 0) return; // the welcome screen starts at its top
     scrollerRef.current?.scrollTo({
       top: scrollerRef.current.scrollHeight,
       behavior: "smooth",
@@ -127,6 +128,7 @@ export function ChatWindow({
       <div className="border-t border-border bg-background/80 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           <Textarea
+            aria-label="Message"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -139,7 +141,7 @@ export function ChatWindow({
             rows={2}
             className="resize-none"
           />
-          <Button onClick={send} disabled={streaming || !input.trim()} size="icon">
+          <Button onClick={send} disabled={streaming || !input.trim()} size="icon" aria-label="Send">
             {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
         </div>

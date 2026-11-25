@@ -2,6 +2,7 @@
 
 import type { Tone } from "@/components/ui/pill";
 import type { LeaveStatus, ShiftStatus } from "@/lib/workforce/pure";
+import { fmtMinorMoney } from "@/lib/money/minor";
 
 /** Client-side helpers for the Workforce page (no DB imports). */
 
@@ -41,11 +42,7 @@ export function hours(minutes: number): string {
   return `${h}h`;
 }
 export function money(minor: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
-  } catch {
-    return `${(minor / 100).toFixed(2)} ${currency}`;
-  }
+  return fmtMinorMoney(minor, currency);
 }
 
 /** Local "YYYY-MM-DDTHH:mm" for <input type=datetime-local> from an ISO instant in tz. */

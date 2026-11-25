@@ -21,6 +21,7 @@ registerTool<z.infer<typeof TonightInput>>({
   input: TonightInput,
   parameters: { type: "object", properties: {} },
   scope: "read",
+  untrustedOutput: true,
   preview: () => "Tonight at the restaurant",
   async run(ctx) {
     try {

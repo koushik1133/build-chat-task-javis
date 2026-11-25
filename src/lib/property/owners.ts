@@ -4,6 +4,7 @@ import { emitEvent } from "@/lib/events/bus";
 import { notFound, PropertyError } from "./errors";
 import { isPeriodKey, splitByShare, todayIn } from "./pure";
 import { iso, listOwnership, parseJson, requireProperty, type Ts } from "./store";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * Owner statements, cash basis: what tenants and guests paid in the month, less the management fee and
@@ -17,6 +18,8 @@ export interface StatementSourceLine {
   label: string;
   date: string;
   amount_minor: number;
+  /** Payment a refund belongs to: what earlier closed months already took off is not taken off again. */
+  ref?: string;
 }
 export interface OwnerStatementDTO {
   id: string;
@@ -45,6 +48,8 @@ function periodBounds(key: string): { from: string; to: string } {
   return { from: `${key}-01`, to: new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10) };
 }
 
+const nextPeriod = (key: string): string => periodBounds(key).to.slice(0, 7);
+
 async function sources(dataId: string, propertyId: string, currency: string, period: string): Promise<StatementSourceLine[]> {
   const { from, to } = periodBounds(period);
   const [pays, refunds, stayPays, stayRefunds, costs] = await Promise.all([
@@ -53,8 +58,8 @@ async function sources(dataId: string, propertyId: string, currency: string, per
         WHERE ch.user_id = $1 AND ch.property_id = $2 AND ch.currency = $3 AND ch.kind <> 'maintenance' AND p.status = 'succeeded' AND p.created_at >= $4::date AND p.created_at < $5::date ORDER BY p.created_at ASC LIMIT 2000`,
       [dataId, propertyId, currency, from, to]
     ),
-    query<{ label: string; at: string; amount: string }>(
-      `SELECT ch.description AS label, to_char(p.refunded_at, 'YYYY-MM-DD') AS at, p.refunded_minor AS amount FROM invoice_payments p JOIN prop_charges ch ON ch.invoice_id = p.invoice_id
+    query<{ id: string; label: string; at: string; amount: string }>(
+      `SELECT p.id, ch.description AS label, to_char(p.refunded_at, 'YYYY-MM-DD') AS at, p.refunded_minor AS amount FROM invoice_payments p JOIN prop_charges ch ON ch.invoice_id = p.invoice_id
         WHERE ch.user_id = $1 AND ch.property_id = $2 AND ch.currency = $3 AND ch.kind <> 'maintenance' AND p.refunded_minor > 0 AND p.refunded_at >= $4::date AND p.refunded_at < $5::date LIMIT 2000`,
       [dataId, propertyId, currency, from, to]
     ),
@@ -63,8 +68,8 @@ async function sources(dataId: string, propertyId: string, currency: string, per
         WHERE s.user_id = $1 AND s.property_id = $2 AND s.currency = $3 AND p.status = 'succeeded' AND p.created_at >= $4::date AND p.created_at < $5::date ORDER BY p.created_at ASC LIMIT 2000`,
       [dataId, propertyId, currency, from, to]
     ),
-    query<{ label: string; at: string; amount: string; quote: string | null; total: string }>(
-      `SELECT s.code AS label, to_char(p.refunded_at, 'YYYY-MM-DD') AS at, p.refunded_minor AS amount, s.quote, s.total_minor AS total FROM invoice_payments p JOIN prop_stays s ON s.invoice_id = p.invoice_id
+    query<{ id: string; label: string; at: string; amount: string; quote: string | null; total: string }>(
+      `SELECT p.id, s.code AS label, to_char(p.refunded_at, 'YYYY-MM-DD') AS at, p.refunded_minor AS amount, s.quote, s.total_minor AS total FROM invoice_payments p JOIN prop_stays s ON s.invoice_id = p.invoice_id
         WHERE s.user_id = $1 AND s.property_id = $2 AND s.currency = $3 AND p.refunded_minor > 0 AND p.refunded_at >= $4::date AND p.refunded_at < $5::date LIMIT 2000`,
       [dataId, propertyId, currency, from, to]
     ),
@@ -79,11 +84,21 @@ async function sources(dataId: string, propertyId: string, currency: string, per
     const passthrough = Number(q.tax_minor ?? 0) + Number(q.levy_minor ?? 0);
     return total > 0 ? Math.round((amount * Math.max(0, total - passthrough)) / total) : amount;
   };
+  // `refunded_minor` is a running total: a payment refunded in two months shows each month only its own part.
+  const done = new Map<string, number>();
+  if (refunds.length + stayRefunds.length > 0) {
+    const closed = await query<{ lines: string | null }>(`SELECT MAX(lines) AS lines FROM prop_owner_statements WHERE user_id = $1 AND property_id = $2 AND period_key < $3 GROUP BY period_key`, [dataId, propertyId, period]);
+    for (const c of closed) for (const l of parseJson<StatementSourceLine[]>(c.lines, [])) if (l.ref) done.set(l.ref, (done.get(l.ref) ?? 0) - l.amount_minor);
+  }
+  const refundLine = (kind: "rent" | "stay", label: string, r: { id: string; at: string }, amount: number): StatementSourceLine[] => {
+    const left = amount - (done.get(r.id) ?? 0);
+    return left > 0 ? [{ kind, label, date: r.at, amount_minor: -left, ref: r.id }] : [];
+  };
   return [
     ...pays.map((r) => ({ kind: "rent" as const, label: r.label ?? "Rent", date: r.at, amount_minor: Number(r.amount) })),
-    ...refunds.map((r) => ({ kind: "rent" as const, label: `Refund: ${r.label ?? "Rent"}`, date: r.at, amount_minor: -Number(r.amount) })),
+    ...refunds.flatMap((r) => refundLine("rent", `Refund: ${r.label ?? "Rent"}`, r, Number(r.amount))),
     ...stayPays.map((r) => ({ kind: "stay" as const, label: `Stay ${r.label}`, date: r.at, amount_minor: net(Number(r.amount), r.quote, Number(r.total)) })),
-    ...stayRefunds.map((r) => ({ kind: "stay" as const, label: `Refund: stay ${r.label}`, date: r.at, amount_minor: -net(Number(r.amount), r.quote, Number(r.total)) })),
+    ...stayRefunds.flatMap((r) => refundLine("stay", `Refund: stay ${r.label}`, r, net(Number(r.amount), r.quote, Number(r.total)))),
     ...costs.map((r) => ({ kind: "maintenance" as const, label: r.label, date: r.at, amount_minor: -Number(r.amount) })),
   ].sort((a, b) => (a.date < b.date ? -1 : 1));
 }
@@ -126,6 +141,11 @@ export async function finaliseStatements(dataId: string, propertyId: string, per
   if (period >= todayIn(p.timezone, now).slice(0, 7) || period >= now.toISOString().slice(0, 7)) throw new PropertyError("period_open", "The month has to be over first", 409);
   const prev = await previewStatements(dataId, propertyId, period);
   if (prev.owners.length === 0) throw new PropertyError("no_owners", "Add the owners and their shares first", 409);
+  // A later month closes the door on an earlier one, so money in a skipped month would never reach the owners.
+  const last = await queryOne<{ k: string | null }>(`SELECT MAX(period_key) AS k FROM prop_owner_statements WHERE user_id = $1 AND property_id = $2 AND period_key < $3`, [dataId, propertyId, period]);
+  for (let m = last?.k ? nextPeriod(last.k) : period; m < period; m = nextPeriod(m)) {
+    if ((await sources(dataId, propertyId, p.currency, m)).length > 0) throw new PropertyError("earlier_month_open", `Close ${m} first`, 409, { period: m });
+  }
   const ids: string[] = [];
   await withRetry(() =>
     transaction(async (c) => {
@@ -140,7 +160,7 @@ export async function finaliseStatements(dataId: string, propertyId: string, per
         ids.push(id);
         await c.query(
           `INSERT INTO prop_owner_statements (id, user_id, owner_id, property_id, period_key, currency, share_bp, collected_minor, fee_minor, costs_minor, net_minor, opening_minor, payable_minor, lines, status, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'final',$15)`,
-          [id, dataId, o.owner_id, propertyId, period, prev.currency, o.share_bp, o.collected_minor, o.fee_minor, o.costs_minor, o.net_minor, opening, opening + o.net_minor, JSON.stringify(prev.lines.slice(0, 500)), actor]
+          [id, dataId, o.owner_id, propertyId, period, prev.currency, o.share_bp, o.collected_minor, o.fee_minor, o.costs_minor, o.net_minor, opening, opening + o.net_minor, JSON.stringify([...prev.lines.filter((l) => l.ref), ...prev.lines.filter((l) => !l.ref)].slice(0, 500).sort((a, b) => (a.date < b.date ? -1 : 1))), actor]
         );
       }
     })
@@ -205,7 +225,7 @@ const csvCell = (v: string | number): string => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 export function statementCsv(s: OwnerStatementDTO): string {
-  const money = (m: number) => (m / 100).toFixed(2);
+  const money = (m: number) => minorToText(m, s.currency);
   const rows: Array<Array<string | number>> = [
     ["Owner", s.owner_name], ["Property", s.property_name], ["Month", s.period_key], ["Share %", (s.share_bp / 100).toFixed(2)], ["Currency", s.currency], [],
     ["Date", "Item", "Amount (whole property)"], ...s.lines.map((l) => [l.date, l.label, money(l.amount_minor)]), [],

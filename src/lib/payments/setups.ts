@@ -44,6 +44,11 @@ export interface StartSetupInput {
   contactId: string;
   /** Given on the form, when the customer record has none. */
   phone?: string | null;
+  /**
+   * An anonymous form: only what was typed into it goes to the provider's page. The contact behind that email address
+   * may be somebody else, whose stored name and phone number must not be shown to whoever filled in the form.
+   */
+  typed?: { name: string; email: string | null; phone: string | null };
   currency: string;
   /** Page of ours the customer comes back to. */
   returnUrl: string;
@@ -60,8 +65,8 @@ export async function startSetup(dataId: string, input: StartSetupInput): Promis
   if (!s.supported) throw new PaymentUnsupportedError(s.reason ?? "unsupported", "This payment account cannot keep a card on file in this currency");
   const c = await queryOne<{ full_name: string | null; email: string | null; phone: string | null }>(`SELECT full_name, email, phone FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contactId, dataId]);
   if (!c) throw new PaymentProviderError("rejected", "no_contact", "Customer not found");
-  const who = { name: c.full_name ?? "Customer", email: c.email, phone: c.phone ?? input.phone ?? null };
-  const prior = await queryOne<{ customer_ref: string }>(`SELECT customer_ref FROM payment_setups WHERE user_id = $1 AND payment_account_id = $2 AND contact_id = $3 ORDER BY created_at DESC LIMIT 1`, [dataId, accountId, input.contactId]);
+  const who = input.typed ?? { name: c.full_name ?? "Customer", email: c.email, phone: c.phone ?? input.phone ?? null };
+  const prior = input.typed ? null : await queryOne<{ customer_ref: string }>(`SELECT customer_ref FROM payment_setups WHERE user_id = $1 AND payment_account_id = $2 AND contact_id = $3 ORDER BY created_at DESC LIMIT 1`, [dataId, accountId, input.contactId]);
   const customerRef = prior?.customer_ref ?? (await provider.createCustomer({ contactId: input.contactId, ...who })).customerRef;
   const id = randomUUID();
   await query(

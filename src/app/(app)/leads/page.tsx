@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useEffect, useState } from "react";
 import {
   Users, Inbox, Sparkles, Send,
@@ -30,6 +31,7 @@ type ParsedData = {
 };
 
 export default function LeadsPage() {
+  const origin = useOrigin();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [sites, setSites] = useState<{ id: string; title: string }[]>([]);
   const [selectedSiteId, setSelectedSiteId] = useState<string>("");
@@ -127,7 +129,6 @@ export default function LeadsPage() {
   }
 
   function handleCopyEmbed() {
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
     const code = `<script>
   (function() {
     var s = document.createElement('script');
@@ -142,7 +143,7 @@ export default function LeadsPage() {
   }
 
   return (
-    <div className="flex h-screen w-full flex-col bg-background/50">
+    <div className="flex h-full w-full flex-col bg-background/50">
       {/* Header */}
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-card/50 px-6 backdrop-blur-md">
         <div className="flex items-center gap-3">
@@ -272,7 +273,7 @@ export default function LeadsPage() {
 {`<script>
   (function() {
     var s = document.createElement('script');
-    s.src = '${typeof window !== "undefined" ? window.location.origin : ""}/api/leads/widget/${selectedSiteId || 'SITE_ID'}/embed.js';
+    s.src = '${origin}/api/leads/widget/${selectedSiteId || 'SITE_ID'}/embed.js';
     s.async = true;
     document.head.appendChild(s);
   })();

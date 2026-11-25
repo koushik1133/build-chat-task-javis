@@ -12,6 +12,7 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatMoney } from "@/lib/money/items";
 import type { GiftCardDTO } from "@/lib/engagement/giftcards";
+import { inputMinor, minorStep } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";
 
 const TONE = { active: "success", redeemed: "neutral", void: "danger", expired: "warning" } as const;
@@ -28,7 +29,7 @@ function IssueDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
   async function go(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setErr(null);
     try {
-      const j = await apiJson<{ code: string }>("/api/engagement/gift-cards", { method: "POST", json: { amount_minor: Math.round(Number(amount) * 100), currency, recipient_email: email || null, message: message || null } });
+      const j = await apiJson<{ code: string }>("/api/engagement/gift-cards", { method: "POST", json: { amount_minor: inputMinor(amount, currency), currency, recipient_email: email || null, message: message || null } });
       setCode(j.code); onDone();
     } catch (e2) { setErr(errMsg(e2)); } finally { setBusy(false); }
   }
@@ -47,7 +48,7 @@ function IssueDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
       <form onSubmit={go} className="space-y-3">
         {err && <Banner tone="error">{err}</Banner>}
         <div className="grid grid-cols-[1fr_6rem] gap-2">
-          <Field label="Amount" required><Input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required inputMode="decimal" /></Field>
+          <Field label="Amount" required><Input type="number" min={minorStep(currency)} step={minorStep(currency)} value={amount} onChange={(e) => setAmount(e.target.value)} required inputMode="decimal" /></Field>
           <Field label="Currency"><Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().slice(0, 3))} maxLength={3} /></Field>
         </div>
         <Field label="Recipient email" hint="Optional. The code is emailed here."><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>

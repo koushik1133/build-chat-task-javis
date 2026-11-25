@@ -62,9 +62,5 @@ export function safeStorage(kind: "local" | "session"): Storage | null {
   }
 }
 
-/** Minor units from a user-typed amount ("12.5" → 1250). Null when not a number. */
-export function parseAmount(text: string): number | null {
-  const t = text.trim().replace(/,/g, "");
-  if (!/^\d+(\.\d{0,2})?$/.test(t)) return null;
-  return Math.round(Number(t) * 100);
-}
+/** Minor units from a user-typed amount ("12.5" USD → 1250, "1200" JPY → 1200). Null when not a number. */
+export { parseMinor as parseAmount } from "@/lib/money/minor";

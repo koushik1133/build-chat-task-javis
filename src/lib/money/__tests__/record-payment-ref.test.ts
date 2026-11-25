@@ -58,8 +58,9 @@ describe("recordPayment with a provider_ref", () => {
   it("treats a second success for the same provider object as a duplicate", async () => {
     setup({ id: "pay-done", status: "succeeded" });
     const r = await recordPayment({ invoiceId: "inv1", provider: "simulated", providerRef: "sim_abc", amountMinor: 1000, currency: "USD" });
-    expect(r).toEqual({ status: "sent", duplicate: true });
-    expect(query).not.toHaveBeenCalled();
+    // Nothing is written twice; the invoice only catches up with the payment that is already there.
+    expect(r).toEqual({ status: "paid", duplicate: true });
+    expect(query.mock.calls.filter((c) => String(c[0]).includes("invoice_payments"))).toEqual([]);
   });
 
   it("never downgrades a succeeded row when a late failure event arrives", async () => {

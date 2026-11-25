@@ -1,3 +1,4 @@
+import { minorToMajor } from "@/lib/money/minor";
 /**
  * Cash-flow forecast — pure math, client-safe (no DB imports).
  *
@@ -53,6 +54,8 @@ export interface CashflowInputs {
   expenses: CashflowExpense[];
   quotes: CashflowQuote[];
   bookings: CashflowBooking[];
+  /** Currency of every amount (USD when not given). */
+  currency?: string;
 }
 
 export interface CashflowOptions {
@@ -348,7 +351,7 @@ export function cashflowForecast(inputs: CashflowInputs, opts: CashflowOptions =
     });
   }
   if (receivablesOverdue > 0) {
-    risks.push({ kind: "overdue_receivables", severity: receivablesOverdue > receivablesOpen * 0.5 ? "serious" : "warn", message: `Overdue invoices total ${Math.round(receivablesOverdue / 100)} (${Math.round((receivablesOverdue / Math.max(1, receivablesOpen)) * 100)}% of open receivables).`, amount_minor: receivablesOverdue });
+    risks.push({ kind: "overdue_receivables", severity: receivablesOverdue > receivablesOpen * 0.5 ? "serious" : "warn", message: `Overdue invoices total ${Math.round(minorToMajor(receivablesOverdue, inputs.currency ?? "USD"))} (${Math.round((receivablesOverdue / Math.max(1, receivablesOpen)) * 100)}% of open receivables).`, amount_minor: receivablesOverdue });
   }
   if (receivablesOpen > 0) {
     for (const [c, amt] of byContactOpen) {

@@ -165,14 +165,14 @@ function LabelDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (b:
 
 function RefundDialog({ ret, refundable, currency, onClose, onSubmit }: { ret: ReturnView; refundable: number; currency: string; onClose: () => void; onSubmit: (b: Record<string, unknown>) => Promise<void> }) {
   const [resolution, setResolution] = useState(ret.resolution);
-  const [amount, setAmount] = useState(fromMinor(Math.min(ret.suggested_refund_minor ?? 0, refundable)));
-  const over = toMinor(amount) > refundable;
+  const [amount, setAmount] = useState(fromMinor(Math.min(ret.suggested_refund_minor ?? 0, refundable), currency));
+  const over = toMinor(amount, currency) > refundable;
   return (
     <Dialog title="Resolve return" description={`At most ${fmtMoney(refundable, currency)} can still be refunded on this order.`} onClose={onClose}>
       <Field label="Resolution"><Select value={resolution} onChange={(e) => setResolution(e.target.value as ReturnView["resolution"])}><option value="refund">Refund to original payment</option><option value="store_credit">Store credit (recorded as a note)</option><option value="exchange">Exchange (no refund)</option></Select></Field>
       {resolution !== "exchange" && <Field label={`Amount (${currency})`} error={over ? "More than is refundable; it will be capped." : null} className="mt-3"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>}
       {resolution === "refund" && <Banner tone="info" className="mt-3">The refund goes through the payment provider and cannot be undone.</Banner>}
-      <DialogFooter><Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button><Button type="button" touch onClick={() => void onSubmit({ resolution, ...(resolution === "exchange" ? {} : { amount_minor: Math.min(toMinor(amount), refundable) }) })}>Confirm</Button></DialogFooter>
+      <DialogFooter><Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button><Button type="button" touch onClick={() => void onSubmit({ resolution, ...(resolution === "exchange" ? {} : { amount_minor: Math.min(toMinor(amount, currency), refundable) }) })}>Confirm</Button></DialogFooter>
     </Dialog>
   );
 }

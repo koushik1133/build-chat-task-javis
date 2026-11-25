@@ -3,9 +3,9 @@ import type { z } from "zod";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { refundPayment } from "@/lib/money/credit-notes";
-import { getInvoice, listPayments, recordPayment } from "@/lib/money/invoices";
+import { getInvoice, insertPaymentRow, listPayments, recordPayment } from "@/lib/money/invoices";
 import { issueInvoice } from "./billing";
-import { notFound, PropertyError } from "./errors";
+import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { ymd, type DepositRelease } from "./pure";
 import { iso, type Ts } from "./store";
 
@@ -14,7 +14,8 @@ import { iso, type Ts } from "./store";
  * (its line is marked `ledger: "deposit"`), and every release moves out of that liability:
  *
  *   refund, bank / cash    DR deposits held   CR bank          (deposit entry posts it)
- *   refund, provider       DR deposits held   CR receivable    (mirrors the provider refund, which debits it)
+ *   refund, provider       DR deposits held   CR receivable    (a payment, provider `security_deposit`, on the deposit invoice: it offsets
+ *                                                                the provider refund, which debits the receivable, so nothing is owed again)
  *   deduct                 DR deposits held   CR receivable    (a payment, provider `security_deposit`, on a charge invoice)
  *
  * `released_minor` is claimed with a conditional UPDATE before anything else, so two people releasing
@@ -81,8 +82,15 @@ export async function listDepositEntries(dataId: string, depositId: string): Pro
 /** Refresh what has been received from the deposit invoice's payments (part payments included). */
 export async function syncDeposit(dataId: string, d: DepositDTO): Promise<DepositDTO> {
   if (!d.invoice_id) return d;
-  const sum = await queryOne<{ s: string | null }>(`SELECT SUM(amount_minor) AS s FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded'`, [d.invoice_id]);
-  const received = Math.min(Number(sum?.s ?? 0), d.required_minor);
+  // A refund made on the invoice itself (not through a release) is money that is not held any more, so it cannot be handed back again.
+  const sum = await queryOne<{ s: string | null; back: string | null; released: string | null }>(
+    `SELECT (SELECT SUM(amount_minor) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' AND provider <> 'security_deposit') AS s,
+            (SELECT SUM(COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS back,
+            (SELECT SUM(amount_minor) FROM prop_deposit_entries WHERE user_id = $2 AND deposit_id = $3 AND kind = 'refund' AND method = 'provider' AND status <> 'failed') AS released`,
+    [d.invoice_id, dataId, d.id]
+  );
+  const elsewhere = Math.max(0, Number(sum?.back ?? 0) - Number(sum?.released ?? 0));
+  const received = Math.max(0, Math.min(Number(sum?.s ?? 0) - elsewhere, d.required_minor));
   if (received === d.received_minor) return d;
   const r = await withRetry(() => queryOne<Row>(`UPDATE prop_deposits SET received_minor = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 RETURNING ${COLS}`, [d.id, dataId, received]));
   return r ? toDeposit(r) : d;
@@ -175,6 +183,7 @@ export async function releaseDeposit(dataId: string, depositId: string, input: z
       returned = await refundThroughProvider(dataId, d, amount, input.note);
       if (returned === 0) throw new PropertyError("not_refundable", "No online payment of this deposit is left to refund. Refund it by bank or cash.", 409);
       if (returned < amount) await giveBackClaim(dataId, depositId, entryId, amount - returned, returned);
+      await settleReturned(dataId, d.invoice_id, entryId, returned, d.currency);
       await finishEntry(dataId, entryId, "done");
     } else {
       await finishEntry(dataId, entryId, "done");
@@ -192,6 +201,22 @@ export async function releaseDeposit(dataId: string, depositId: string, input: z
   void emitEvent(dataId, { type: "deposit.released", entity: "prop_deposit_entry", entityId: entryId, data: { deposit_id: depositId, kind: input.kind, amount_minor: returned || amount, currency: d.currency } });
   const out = await getDeposit(dataId, depositId);
   return { deposit: out ?? d, entry_id: entryId };
+}
+
+/**
+ * What went back through the provider is settled on the deposit invoice from the deposit itself, so the invoice does
+ * not look unpaid. Written directly: no receipt is sent for it, and a second run finds the row.
+ */
+async function settleReturned(dataId: string, invoiceId: string | null, entryId: string, amount: number, currency: string): Promise<void> {
+  if (!invoiceId || amount <= 0) return;
+  try {
+    await insertPaymentRow({ invoiceId, provider: "security_deposit", providerRef: `dep_${entryId}`, amountMinor: amount, currency, status: "succeeded", accountId: null });
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    return;
+  }
+  const paid = `(SELECT COALESCE(SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)), 0) FROM invoice_payments p WHERE p.invoice_id = invoices.id AND p.status = 'succeeded')`;
+  await withRetry(() => query(`UPDATE invoices SET paid_minor = ${paid}, status = CASE WHEN ${paid} >= total_minor THEN 'paid' ELSE status END, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status <> 'void'`, [invoiceId, dataId]));
 }
 
 async function giveBackClaim(dataId: string, depositId: string, entryId: string, unused: number, used: number): Promise<void> {
@@ -224,4 +249,38 @@ async function refundThroughProvider(dataId: string, d: DepositDTO, amount: numb
   // The deposit was handed back, so the invoice must not be chased again.
   if (left < amount) await query(`UPDATE invoices SET due_at = NULL, status = CASE WHEN status = 'overdue' THEN 'sent' ELSE status END, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [d.invoice_id, dataId]);
   return amount - left;
+}
+
+/**
+ * Cron: a release interrupted between its claim and its end. A deduction is done when its payment exists, bank and
+ * cash are done (a person handed the money over), and a provider refund is judged by what really went back.
+ */
+export async function resumeDepositReleases(now: Date = new Date(), limit = 50): Promise<number> {
+  const rows = await query<{ id: string; user_id: string; deposit_id: string; kind: string; method: string; amount_minor: string; currency: string; invoice_id: string | null; deposit_invoice: string | null }>(
+    `SELECT e.id, e.user_id, e.deposit_id, e.kind, e.method, e.amount_minor, e.currency, e.invoice_id, d.invoice_id AS deposit_invoice FROM prop_deposit_entries e JOIN prop_deposits d ON d.id = e.deposit_id AND d.user_id = e.user_id
+      WHERE e.status = 'pending' AND e.updated_at < $1 ORDER BY e.updated_at ASC LIMIT $2`,
+    [new Date(now.getTime() - 30 * 60_000).toISOString(), limit]
+  );
+  let n = 0;
+  for (const r of rows) {
+    const amount = Number(r.amount_minor);
+    let moved = amount;
+    if (r.kind === "deduct") moved = (await queryOne(`SELECT id FROM invoice_payments WHERE invoice_id = $1 AND provider = 'security_deposit' AND provider_ref = $2`, [r.invoice_id, `dep_${r.id}`])) ? amount : 0;
+    else if (r.method === "provider") {
+      const sum = await queryOne<{ back: string; noted: string }>(
+        `SELECT COALESCE((SELECT SUM(COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded'), 0) AS back,
+                COALESCE((SELECT SUM(amount_minor) FROM prop_deposit_entries WHERE user_id = $2 AND deposit_id = $3 AND kind = 'refund' AND method = 'provider' AND status = 'done'), 0) AS noted`,
+        [r.deposit_invoice, r.user_id, r.deposit_id]
+      );
+      moved = Math.max(0, Math.min(amount, Number(sum?.back ?? 0) - Number(sum?.noted ?? 0)));
+    }
+    // Settled before it is marked done: the books read the entry once it is.
+    if (moved > 0 && r.kind === "refund" && r.method === "provider") await settleReturned(r.user_id, r.deposit_invoice, r.id, moved, r.currency);
+    const done = await withRetry(() => query(`UPDATE prop_deposit_entries SET status = $3, amount_minor = CASE WHEN $4::bigint > 0 THEN $4::bigint ELSE amount_minor END, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending' RETURNING id`, [r.id, r.user_id, moved > 0 ? "done" : "failed", moved]));
+    if (done.length === 0) continue;
+    n++;
+    if (moved < amount) await withRetry(() => query(`UPDATE prop_deposits SET released_minor = released_minor - $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND released_minor >= $3`, [r.deposit_id, r.user_id, amount - moved]));
+    if (moved > 0) void emitEvent(r.user_id, { type: "deposit.released", entity: "prop_deposit_entry", entityId: r.id, data: { deposit_id: r.deposit_id, kind: r.kind, amount_minor: moved, resumed: true } });
+  }
+  return n;
 }

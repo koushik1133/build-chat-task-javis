@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtMoney, STATUS_TONE } from "@/lib/money/format";
+import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 import { computeTotals as computeTaxTotals, rateLabel, type TaxBreakdownRow, type TaxRateLike } from "@/lib/money/tax";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -150,8 +151,8 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
   onChange: (next: LineItem[]) => void;
   rates: TaxRateOption[];
   max?: number;
-  /** When given, each line shows its net amount (useful on phones where columns stack). */
-  currency?: string;
+  /** Prices are typed in this currency's own decimals. */
+  currency: string;
   /** Column label for `unit_minor` ("Unit cost" on purchase orders). */
   unitLabel?: string;
 }) {
@@ -175,7 +176,7 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
                   <Input type="number" inputMode="decimal" min={0} step="0.01" value={it.qty} onChange={(e) => setItem(i, { qty: Number(e.target.value) || 0 })} />
                 </Field>
                 <Field label={unitLabel} className={srOnly}>
-                  <Input type="number" inputMode="decimal" min={0} step="0.01" value={(it.unit_minor / 100).toString()} onChange={(e) => setItem(i, { unit_minor: Math.round((Number(e.target.value) || 0) * 100) })} />
+                  <Input type="number" inputMode="decimal" min={0} step={minorStep(currency)} value={minorToMajor(it.unit_minor, currency).toString()} onChange={(e) => setItem(i, { unit_minor: inputMinor(e.target.value, currency) })} />
                 </Field>
                 {hasCatalogue ? (
                   <Field label="Tax rate" className={srOnly}>

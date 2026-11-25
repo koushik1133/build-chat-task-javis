@@ -20,7 +20,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     const viaRecovery = security.hasFactor && security.aal !== "aal2";
     if (viaRecovery) await requireStepUp({ userId: user.id, orgId: "" }, "two_step_change");
     else if (!body.code) throw new AccountError("code_required", 400, "Enter a code from your authenticator to remove it.");
-    await removeFactor(user, id, { code: body.code, viaRecovery });
+    await removeFactor(user, id, { code: body.code, sessionId: security.sessionId, viaRecovery });
     void recordAudit({ dataId: user.id, userId: user.id, email: user.email ?? null }, { action: "account.two_step_removed", entity: "account", entityId: user.id, after: { factor: id, recovery: viaRecovery }, req });
     return NextResponse.json({ ok: true });
   } catch (err) {

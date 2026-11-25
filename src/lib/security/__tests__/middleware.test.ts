@@ -25,6 +25,7 @@ describe("middleware and two step", () => {
     expect((await go("/crm?a=1")).headers.get("location")).toContain("/auth/two-step?next=%2Fcrm%3Fa%3D1");
     expect((await go("/login?next=/invite/x")).headers.get("location")).toContain("/auth/two-step?next=%2Finvite%2Fx");
     expect((await go("/auth/two-step")).headers.get("location")).toBeNull();
+    expect((await go("/events/")).headers.get("location")).toContain("/auth/two-step");
   });
   it("does not trust a token that belongs to someone else", async () => {
     h.user = FACTOR;

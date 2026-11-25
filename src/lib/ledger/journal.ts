@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { fxFactor, listFxRates } from "@/lib/money/fx";
+import { fxFactor, listFxRates, minorScale } from "@/lib/money/fx";
 import { CurrencySchema } from "@/lib/money/items";
 import { accountKeyMap, getLedgerSettings } from "./accounts";
 import { firstOpenDate, isPeriodClosed } from "./periods";
@@ -127,7 +127,9 @@ export async function baseRate(dataId: string, currency: string, baseCurrency: s
   if (c === b) return { rate: 1, found: true };
   const rates = await listFxRates(dataId).catch(() => []);
   const f = fxFactor(c, b, rates);
-  return f === null ? { rate: 1, found: false } : { rate: f, found: true };
+  // Amounts are minor units, so the rate is minor per minor (it differs from the stored rate for JPY, KWD and the like).
+  const scale = minorScale(c, b);
+  return f === null ? { rate: scale, found: false } : { rate: f * scale, found: true };
 }
 
 function rateText(rate: number): string {

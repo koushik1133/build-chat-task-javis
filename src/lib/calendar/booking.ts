@@ -296,7 +296,7 @@ function fmtWhen(iso: string, timezone: string): string {
 }
 
 /** Booking time inside a customer message: the legacy format for English, else the recipient's locale (same timezone). */
-function whenFor(iso: string, timezone: string, i18n: Pick<I18nBundle, "locale" | "tag">): string {
+export function whenFor(iso: string, timezone: string, i18n: Pick<I18nBundle, "locale" | "tag">): string {
   if (i18n.locale === "en") return fmtWhen(iso, timezone);
   return emailText("email.notify.dateAtTime", i18n.locale, {
     date: formatDate(iso, i18n.tag, { dateStyle: "full", timeZone: timezone }),

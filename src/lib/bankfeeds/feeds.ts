@@ -211,28 +211,27 @@ async function storeTransactions(dataId: string, feed: AccRow, label: string, tx
   const accountId = feed.account_id as string;
   const good = txs.filter((t) => !t.pending && isYmd(t.posted_at) && Number.isSafeInteger(t.amount_minor) && t.amount_minor !== 0 && t.external_id);
   const hashes = new Map(good.map((t) => [t.external_id, lineHash(accountId, `feed:${t.external_id}`)]));
-  const have = new Set(good.length ? (await query<{ hash: string }>(`SELECT hash FROM bank_lines WHERE user_id = $1 AND account_id = $2 AND hash = ANY($3::text[])`, [dataId, accountId, [...hashes.values()]])).map((r) => r.hash) : []);
+  const have = new Set(good.length ? (await query<{ hash: string }>(`SELECT CASE WHEN feed_hash = ANY($3::text[]) THEN feed_hash ELSE hash END AS hash FROM bank_lines WHERE user_id = $1 AND account_id = $2 AND (hash = ANY($3::text[]) OR feed_hash = ANY($3::text[]))`, [dataId, accountId, [...hashes.values()]])).map((r) => r.hash) : []);
   const fresh = good.filter((t) => !have.has(hashes.get(t.external_id) as string));
   duplicates += good.length - fresh.length;
   if (fresh.length === 0) return { inserted, duplicates };
-  // Lines that came from a CSV for the same days: each can absorb one feed line.
+  // Lines that came from a CSV for the same days: each can absorb one feed line, once (`feed_hash` remembers which).
   const days = [...new Set(fresh.map((t) => t.posted_at))];
   const manual = await query<{ id: string; posted_at: string | Date; amount_minor: string; description: string | null }>(
     `SELECT l.id, l.posted_at, l.amount_minor, l.description FROM bank_lines l JOIN bank_statements s ON s.id = l.statement_id AND s.user_id = l.user_id
-      WHERE l.user_id = $1 AND l.account_id = $2 AND s.feed_account_id IS NULL AND l.posted_at = ANY($3::date[]) LIMIT 5000`,
+      WHERE l.user_id = $1 AND l.account_id = $2 AND s.feed_account_id IS NULL AND l.feed_hash IS NULL AND l.posted_at = ANY($3::date[]) LIMIT 5000`,
     [dataId, accountId, days]
   );
-  const pool = new Map<string, number>();
+  const pool = new Map<string, string[]>();
   const key = (d: string, a: number, t: string | null) => `${d}|${a}|${norm(t)}`;
   for (const m of manual) {
     const k = key(toYmd(m.posted_at), Number(m.amount_minor), m.description);
-    pool.set(k, (pool.get(k) ?? 0) + 1);
+    pool.set(k, [...(pool.get(k) ?? []), m.id]);
   }
   for (const t of fresh) {
     const k = key(t.posted_at, t.amount_minor, t.description);
-    const left = pool.get(k) ?? 0;
-    if (left > 0) {
-      pool.set(k, left - 1);
+    const manualId = pool.get(k)?.shift();
+    if (manualId && (await withRetry(() => query(`UPDATE bank_lines SET feed_hash = $3 WHERE user_id = $1 AND id = $2 AND feed_hash IS NULL RETURNING id`, [dataId, manualId, hashes.get(t.external_id)]))).length > 0) {
       duplicates += 1;
       continue;
     }

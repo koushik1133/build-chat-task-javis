@@ -29,7 +29,7 @@ export function PlanDialog({ invoice, onClose, onDone }: { invoice: PlanInvoice;
   const preview = useMemo(() => {
     const n = Math.round(Number(count));
     if (!Number.isInteger(n) || n < 2 || n > 36 || outstanding < n) return null;
-    const f = first.trim() ? toMinor(first) : 0;
+    const f = first.trim() ? toMinor(first, invoice.currency) : 0;
     if (f < 0 || f >= outstanding) return null;
     try {
       const amounts = f > 0 ? [f, ...splitAmount(outstanding - f, n - 1)] : splitAmount(outstanding, n);
@@ -37,7 +37,7 @@ export function PlanDialog({ invoice, onClose, onDone }: { invoice: PlanInvoice;
     } catch {
       return null;
     }
-  }, [count, interval, first, start, outstanding]);
+  }, [count, interval, first, start, outstanding, invoice.currency]);
 
   async function save() {
     setBusy(true);
@@ -45,7 +45,7 @@ export function PlanDialog({ invoice, onClose, onDone }: { invoice: PlanInvoice;
     try {
       const r = await api<{ url: string }>("/api/payment-plans", {
         method: "POST",
-        body: JSON.stringify({ invoice_id: invoice.id, count: Math.round(Number(count)), interval, notify, ...(first.trim() ? { first_minor: toMinor(first) } : {}), ...(start ? { first_due_at: new Date(`${start}T12:00:00Z`).toISOString() } : {}) }),
+        body: JSON.stringify({ invoice_id: invoice.id, count: Math.round(Number(count)), interval, notify, ...(first.trim() ? { first_minor: toMinor(first, invoice.currency) } : {}), ...(start ? { first_due_at: new Date(`${start}T12:00:00Z`).toISOString() } : {}) }),
       });
       onDone(`Payment plan for ${invoice.number} is ready. Link: ${r.url}`);
     } catch (e) {

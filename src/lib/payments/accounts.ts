@@ -232,7 +232,16 @@ export async function replaceKeys(dataId: string, id: string, keys: AccountKeys)
   const sameRef = Boolean(c.accountRef && row.account_ref && c.accountRef === row.account_ref);
   if (!sameRef) {
     if (row.provider === "stripe" && c.accountRef && row.account_ref) throw new PaymentAccountError("other_account", "These keys belong to another account. Connect it as a new one.", 409);
-    const known = await queryOne<{ provider_ref: string }>(`SELECT provider_ref FROM invoice_payments WHERE payment_account_id = $1 AND status = 'succeeded' AND provider_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1`, [id]);
+    // Any payment taken with this account will do; "#" marks rows that only point at one.
+    const known = await queryOne<{ provider_ref: string }>(
+      `SELECT provider_ref FROM (
+         SELECT provider_ref, created_at FROM invoice_payments WHERE payment_account_id = $1 AND status = 'succeeded'
+         UNION ALL SELECT provider_ref, created_at FROM deposits WHERE payment_account_id = $1 AND user_id = $2 AND paid_at IS NOT NULL
+         UNION ALL SELECT provider_ref, created_at FROM fund_donations WHERE payment_account_id = $1 AND user_id = $2 AND status IN ('succeeded', 'refunded')
+         UNION ALL SELECT provider_ref, created_at FROM payment_charges WHERE payment_account_id = $1 AND user_id = $2 AND status = 'succeeded'
+       ) x WHERE provider_ref IS NOT NULL AND provider_ref <> '' ORDER BY created_at DESC LIMIT 1`,
+      [id, dataId]
+    );
     if (known) {
       const owns = await providerOfAccount({ ...row, credentials: sealKeys(keys) }).ownsPayment(known.provider_ref).catch(() => null);
       if (owns === null) throw new PaymentAccountError("provider_unreachable", "The provider could not be reached. Try again.", 502);

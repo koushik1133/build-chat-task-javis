@@ -1,5 +1,6 @@
 import type { OutputColumn } from "./compile";
 import type { ChartConfig } from "./spec";
+import { minorDigitsFor, minorToMajor } from "@/lib/money/minor";
 
 /**
  * Aggregated rows → chart series. Pure and client-safe; the SVG components
@@ -81,7 +82,7 @@ export function formatValue(v: unknown, format: OutputColumn["format"], currency
   const n = num(v);
   if (n === null) return String(v);
   try {
-    if (format === "money") return new Intl.NumberFormat(undefined, { style: "currency", currency, notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 1 : 2 }).format(n / 100);
+    if (format === "money") return new Intl.NumberFormat(undefined, { style: "currency", currency, notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 1 : minorDigitsFor(currency) }).format(minorToMajor(n, currency));
     if (format === "minutes") return n >= 60 ? `${(n / 60).toFixed(1)} h` : `${Math.round(n)} min`;
     if (format === "percent") return `${n.toFixed(1)}%`;
     return new Intl.NumberFormat(undefined, { notation: compact ? "compact" : "standard", maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n);

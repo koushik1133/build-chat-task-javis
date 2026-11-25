@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { getMessages, interpolate, type Locale, type TVars } from "@/lib/i18n";
 import { getPdfI18n, pdfLocale, pdfSafe, type PdfKey } from "@/lib/i18n/pdf";
-import type { PostalAddress } from "@/lib/i18n/format";
+import { minorDigitsFor, minorToMajor, type PostalAddress } from "@/lib/i18n/format";
 import { pdf as PDF_EN } from "@/lib/i18n/locales/docs/source/pdf";
 import { CONSENT_TEXT } from "./consent-text";
 import { PdfDocument, measureText, type PdfFont, type PdfPage, type Rgb } from "./writer";
@@ -272,12 +272,12 @@ export function documentHash(bytes: Uint8Array): string {
 }
 
 export function fmtMinor(minor: number, currency: string): string {
-  const n = (Number(minor) || 0) / 100;
+  const n = minorToMajor(minor, currency);
   const sign = n < 0 ? "-" : "";
   const abs = Math.abs(n);
-  const [int, frac] = abs.toFixed(2).split(".");
+  const [int, frac] = abs.toFixed(minorDigitsFor(currency)).split(".");
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${sign}${grouped}.${frac} ${currency}`;
+  return `${sign}${grouped}${frac ? `.${frac}` : ""} ${currency}`;
 }
 
 function isValidTz(tz: string): boolean {

@@ -6,6 +6,7 @@ import { toCsv } from "@/lib/export/csv";
 import { businessName } from "@/lib/money/quotes";
 import { renderTablePdf } from "@/lib/pdf/report-document";
 import { safeFileName } from "@/lib/reports/export";
+import { parseItems } from "@/lib/money/items";
 import { tableExists } from "@/lib/table-exists";
 import { getLedgerSettings } from "./accounts";
 import {
@@ -13,6 +14,7 @@ import {
   type BalanceRow, type BalanceSheet, type CashFlow, type CashLine, type GlLine, type ProfitAndLoss, type TieOutRow, type TrialBalance,
 } from "./pure";
 import { ACCOUNT_SUBTYPES, ACCOUNT_TYPES, LedgerError, isPeriodKey, isYmd, toYmd, type AccountSubtype, type AccountType } from "./types";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * Financial statements. SQL does the grouping (posted + reversed entries, a
@@ -210,6 +212,12 @@ export async function getTieOut(dataId: string, range: { from: string; to: strin
     [dataId, range.from, range.to]
   );
   for (const r of invTax) addTo(taxSub, r.currency, Number(r.tax));
+  // Levies collected for an authority (guest levies) are owed like tax, but are lines of their own on the invoice.
+  const levies = await query<{ currency: string; items: string | null }>(
+    `SELECT currency, items FROM invoices WHERE user_id = $1 AND status NOT IN ('draft', 'void') AND items LIKE '%"ledger":"levy"%' AND COALESCE(sent_at, created_at) >= $2::date AND COALESCE(sent_at, created_at) < ($3::date + 1) LIMIT 5000`,
+    [dataId, range.from, range.to]
+  );
+  for (const r of levies) for (const it of parseItems(r.items)) if (it.ledger === "levy") addTo(taxSub, r.currency, Math.round(it.qty * it.unit_minor));
   if (await tableExists("credit_notes")) {
     const cn = await query<{ currency: string; total: string }>(`SELECT currency, SUM(total_minor) AS total FROM credit_notes WHERE user_id = $1 AND status <> 'draft' GROUP BY currency`, [dataId]);
     for (const r of cn) addTo(arSub, r.currency, -Number(r.total));
@@ -308,24 +316,22 @@ export interface ReportTable {
 }
 
 /** Plain decimal (no symbol, no grouping) so the CSV opens as numbers in a spreadsheet. */
-export function decimal(minor: number): string {
-  const sign = minor < 0 ? "-" : "";
-  const abs = Math.abs(minor);
-  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+export function decimal(minor: number, currency: string): string {
+  return minorToText(minor, currency);
 }
 
 export function trialBalanceTable(r: Awaited<ReturnType<typeof getTrialBalance>>): ReportTable {
   return {
     title: "Trial balance", subtitle: `As of ${r.as_of} · ${r.currency}`,
     columns: [{ key: "code", label: "Code" }, { key: "name", label: "Account" }, { key: "debit", label: "Debit", align: "right" }, { key: "credit", label: "Credit", align: "right" }],
-    rows: r.rows.map((x) => ({ code: x.code, name: x.name, debit: x.balance_debit ? decimal(x.balance_debit) : "", credit: x.balance_credit ? decimal(x.balance_credit) : "" })),
-    totals: { code: "", name: "Total", debit: decimal(r.total_debit), credit: decimal(r.total_credit) },
+    rows: r.rows.map((x) => ({ code: x.code, name: x.name, debit: x.balance_debit ? decimal(x.balance_debit, r.currency) : "", credit: x.balance_credit ? decimal(x.balance_credit, r.currency) : "" })),
+    totals: { code: "", name: "Total", debit: decimal(r.total_debit, r.currency), credit: decimal(r.total_credit, r.currency) },
   };
 }
 
 export function pnlTable(r: Awaited<ReturnType<typeof getProfitAndLoss>>): ReportTable {
   const rows: Array<Record<string, string>> = [];
-  const row = (name: string, a: number, p: number, b: number | null, code = "") => rows.push({ code, name, amount: decimal(a), previous: decimal(p), budget: b === null ? "" : decimal(b) });
+  const row = (name: string, a: number, p: number, b: number | null, code = "") => rows.push({ code, name, amount: decimal(a, r.currency), previous: decimal(p, r.currency), budget: b === null ? "" : decimal(b, r.currency) });
   for (const l of r.income) row(l.name, l.amount_minor, l.previous_minor, l.budget_minor, l.code);
   row("Total income", r.totals.income, r.previous.income, r.budget?.income ?? null);
   for (const l of r.cogs) row(l.name, l.amount_minor, l.previous_minor, l.budget_minor, l.code);
@@ -336,15 +342,15 @@ export function pnlTable(r: Awaited<ReturnType<typeof getProfitAndLoss>>): Repor
     title: "Profit and loss", subtitle: `${r.from} to ${r.to} · compared with ${r.previous_range.from} to ${r.previous_range.to} · ${r.currency}`,
     columns: [{ key: "code", label: "Code" }, { key: "name", label: "Account" }, { key: "amount", label: "This period", align: "right" }, { key: "previous", label: "Previous", align: "right" }, { key: "budget", label: "Budget", align: "right" }],
     rows,
-    totals: { code: "", name: "Net profit", amount: decimal(r.totals.net_profit), previous: decimal(r.previous.net_profit), budget: r.budget ? decimal(r.budget.net_profit) : "" },
+    totals: { code: "", name: "Net profit", amount: decimal(r.totals.net_profit, r.currency), previous: decimal(r.previous.net_profit, r.currency), budget: r.budget ? decimal(r.budget.net_profit, r.currency) : "" },
   };
 }
 
 export function balanceSheetTable(r: Awaited<ReturnType<typeof getBalanceSheet>>): ReportTable {
   const rows: Array<Record<string, string>> = [];
   const section = (label: string, lines: BalanceSheet["assets"], total: number) => {
-    for (const l of lines) rows.push({ section: label, code: l.code, name: l.name, amount: decimal(l.amount_minor) });
-    rows.push({ section: label, code: "", name: `Total ${label.toLowerCase()}`, amount: decimal(total) });
+    for (const l of lines) rows.push({ section: label, code: l.code, name: l.name, amount: decimal(l.amount_minor, r.currency) });
+    rows.push({ section: label, code: "", name: `Total ${label.toLowerCase()}`, amount: decimal(total, r.currency) });
   };
   section("Assets", r.assets, r.total_assets);
   section("Liabilities", r.liabilities, r.total_liabilities);
@@ -353,7 +359,7 @@ export function balanceSheetTable(r: Awaited<ReturnType<typeof getBalanceSheet>>
     title: "Balance sheet", subtitle: `As of ${r.as_of} · ${r.currency}`,
     columns: [{ key: "section", label: "Section" }, { key: "code", label: "Code" }, { key: "name", label: "Account" }, { key: "amount", label: "Amount", align: "right" }],
     rows,
-    totals: { section: "", code: "", name: "Liabilities + equity", amount: decimal(r.total_liabilities + r.total_equity) },
+    totals: { section: "", code: "", name: "Liabilities + equity", amount: decimal(r.total_liabilities + r.total_equity, r.currency) },
   };
 }
 
@@ -362,25 +368,25 @@ const CASH_LABEL: Record<string, string> = {
 };
 
 export function cashFlowTable(r: Awaited<ReturnType<typeof getCashFlow>>): ReportTable {
-  const rows: Array<Record<string, string>> = [{ name: "Opening cash", amount: decimal(r.opening_minor) }];
-  for (const o of r.operating) rows.push({ name: CASH_LABEL[o.category] ?? o.category, amount: decimal(o.amount_minor) });
-  rows.push({ name: "Net cash from operating activities", amount: decimal(r.operating_minor) });
-  rows.push({ name: "Net cash from investing activities", amount: decimal(r.investing_minor) });
-  rows.push({ name: "Net cash from financing activities", amount: decimal(r.financing_minor) });
-  rows.push({ name: "Net change in cash", amount: decimal(r.net_change_minor) });
+  const rows: Array<Record<string, string>> = [{ name: "Opening cash", amount: decimal(r.opening_minor, r.currency) }];
+  for (const o of r.operating) rows.push({ name: CASH_LABEL[o.category] ?? o.category, amount: decimal(o.amount_minor, r.currency) });
+  rows.push({ name: "Net cash from operating activities", amount: decimal(r.operating_minor, r.currency) });
+  rows.push({ name: "Net cash from investing activities", amount: decimal(r.investing_minor, r.currency) });
+  rows.push({ name: "Net cash from financing activities", amount: decimal(r.financing_minor, r.currency) });
+  rows.push({ name: "Net change in cash", amount: decimal(r.net_change_minor, r.currency) });
   return {
     title: "Cash flow statement", subtitle: `${r.from} to ${r.to} · direct method · ${r.currency}`,
     columns: [{ key: "name", label: "Line" }, { key: "amount", label: "Amount", align: "right" }],
-    rows, totals: { name: "Closing cash", amount: decimal(r.closing_minor) },
+    rows, totals: { name: "Closing cash", amount: decimal(r.closing_minor, r.currency) },
   };
 }
 
 export function generalLedgerTable(r: GeneralLedger): ReportTable {
   return {
-    title: `General ledger: ${r.account.code} ${r.account.name}`, subtitle: `${r.from} to ${r.to} · opening ${decimal(r.opening_minor)} · ${r.currency}`,
+    title: `General ledger: ${r.account.code} ${r.account.name}`, subtitle: `${r.from} to ${r.to} · opening ${decimal(r.opening_minor, r.currency)} · ${r.currency}`,
     columns: [{ key: "date", label: "Date" }, { key: "number", label: "Entry" }, { key: "memo", label: "Memo" }, { key: "debit", label: "Debit", align: "right" }, { key: "credit", label: "Credit", align: "right" }, { key: "balance", label: "Balance", align: "right" }],
-    rows: r.lines.map((l) => ({ date: l.entry_date, number: `#${l.number}`, memo: l.memo ?? "", debit: l.debit_minor ? decimal(l.debit_minor) : "", credit: l.credit_minor ? decimal(l.credit_minor) : "", balance: decimal(l.balance_minor) })),
-    totals: { date: "", number: "", memo: "Closing balance", debit: "", credit: "", balance: decimal(r.closing_minor) },
+    rows: r.lines.map((l) => ({ date: l.entry_date, number: `#${l.number}`, memo: l.memo ?? "", debit: l.debit_minor ? decimal(l.debit_minor, r.currency) : "", credit: l.credit_minor ? decimal(l.credit_minor, r.currency) : "", balance: decimal(l.balance_minor, r.currency) })),
+    totals: { date: "", number: "", memo: "Closing balance", debit: "", credit: "", balance: decimal(r.closing_minor, r.currency) },
   };
 }
 
@@ -388,7 +394,7 @@ export function tieOutTable(r: TieOut): ReportTable {
   return {
     title: "Sub-ledger tie-out", subtitle: `Tax window ${r.from} to ${r.to}`,
     columns: [{ key: "check", label: "Check" }, { key: "currency", label: "Currency" }, { key: "ledger", label: "Ledger", align: "right" }, { key: "subledger", label: "Sub-ledger", align: "right" }, { key: "variance", label: "Variance", align: "right" }],
-    rows: r.rows.map((x) => ({ check: x.check, currency: x.currency, ledger: decimal(x.ledger_minor), subledger: decimal(x.subledger_minor), variance: decimal(x.variance_minor) })),
+    rows: r.rows.map((x) => ({ check: x.check, currency: x.currency, ledger: decimal(x.ledger_minor, x.currency), subledger: decimal(x.subledger_minor, x.currency), variance: decimal(x.variance_minor, x.currency) })),
     totals: null,
   };
 }

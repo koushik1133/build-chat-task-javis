@@ -5,7 +5,7 @@ import { CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { api, Banner, Field } from "@/components/finance/shared";
-import { FILING_FREQUENCIES, REGIMES, REGIME_INFO, REGISTRATION_TYPES, VERIFY_NOTICE, type ProfileSettings, type Regime } from "@/lib/tax-compliance/regimes";
+import { FILING_FREQUENCIES, REGIMES, REGIME_INFO, REGISTRATION_TYPES, type ProfileSettings, type Regime } from "@/lib/tax-compliance/regimes";
 import { validateTaxId } from "@/lib/tax-compliance/validators";
 import { SPIN, type TaxProfile } from "./types";
 
@@ -49,7 +49,6 @@ export function SetupTab({ profile, onSaved }: { profile: TaxProfile | null; onS
 
   return (
     <form onSubmit={save} className="space-y-4">
-      <Banner tone="warn">{VERIFY_NOTICE}</Banner>
       <div className="grid gap-3 sm:grid-cols-3">
         <Field label="Tax regime" hint={info.source}>
           <Select value={regime} onChange={(e) => setRegime(e.target.value as Regime)}>

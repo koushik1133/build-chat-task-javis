@@ -134,3 +134,6 @@ export const AREA_FOR_ENTITY: Record<AttachmentEntityKind, Area> = {
   maintenance_request: "billing",
   hire_booking: "billing",
 };
+
+/** Identity and income papers sent by strangers: looking at them takes the right to decide on them. */
+export const VIEW_NEEDS_EDIT: ReadonlySet<AttachmentEntityKind> = new Set<AttachmentEntityKind>(["property_application"]);

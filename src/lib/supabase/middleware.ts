@@ -12,7 +12,9 @@ function env(name: string): string {
 }
 
 /** Routes that never require authentication. */
-function isPublicPath(path: string) {
+function isPublicPath(raw: string) {
+  // "/events/" is the app page "/events", not a public page below it.
+  const path = raw.length > 1 ? raw.replace(/\/+$/, "") || "/" : raw;
   if (path === "/" || path === "/login") return true;
   if (path.startsWith("/auth/")) return true;
   // Public token-scoped surfaces: shared quotes/invoices/pay links, client

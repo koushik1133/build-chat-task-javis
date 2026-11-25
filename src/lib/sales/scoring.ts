@@ -194,8 +194,8 @@ export async function scoreContacts(dataId: string, contactIds: ReadonlyArray<st
 export async function runLeadScoring(limit = 300, opts: { only?: string } = {}): Promise<{ scored: number; qualified: number }> {
   const out = { scored: 0, qualified: 0 };
   const all = opts.only ? [opts.only] : await scoringOrgs();
-  // Start at a different org each minute so a big one cannot starve the rest.
-  const start = all.length ? Math.floor(Date.now() / 60_000) % all.length : 0;
+  // Start at a random org: a start worked out from the clock repeats itself at a fixed cadence and leaves some out.
+  const start = all.length ? Math.floor(Math.random() * all.length) : 0;
   const orgs = [...all.slice(start), ...all.slice(0, start)];
   for (const dataId of orgs) {
     const left = limit - out.scored;

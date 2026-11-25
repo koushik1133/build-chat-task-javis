@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { logger } from "@/lib/log/logger";
 import { tableExists } from "@/lib/table-exists";
 import { PaymentProviderError, outcomeOf } from "./errors";
@@ -140,6 +140,21 @@ export async function refundByProviderKey(dataId: string, key: string): Promise<
   return queryOne<RefundRow>(`SELECT ${COLS} FROM payment_refunds WHERE id = $1 AND user_id = $2`, [id, dataId]);
 }
 
+/**
+ * A person looked at the provider and says what happened. Ends a refund without an answer, so that it is never sent
+ * again. False while it is being sent, or when the provider already said that it went out.
+ */
+export async function closeRefundByHand(dataId: string, key: string, refunded: boolean): Promise<boolean> {
+  const row = await queryOne<RefundRow>(`SELECT ${COLS} FROM payment_refunds WHERE user_id = $1 AND refund_key = $2`, [dataId, key]);
+  if (!row) return true;
+  if (row.status === "failed") return true;
+  if (row.status === "succeeded" || row.status === "pending") return refunded;
+  const done = await withRetry(() =>
+    query<{ id: string }>(`UPDATE payment_refunds SET status = $2, error = $3, claimed_at = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('open', 'unknown') AND (claimed_at IS NULL OR claimed_at < $4) RETURNING id`, [row.id, refunded ? "succeeded" : "failed", refunded ? "closed_by_hand" : `refused:${refusals(row) + 1} closed_by_hand`, new Date(Date.now() - STALE_MS).toISOString()])
+  );
+  return done.length > 0;
+}
+
 /* ── outcome reached later ───────────────────────────────────────────── */
 
 async function markSettled(row: RefundRow, refundRef: string | null): Promise<void> {
@@ -166,9 +181,12 @@ async function markFailed(row: RefundRow, error: string | null): Promise<void> {
       if (code !== "23505") throw err;
     });
     await recomputeInvoiceStatus(row.invoice_id);
+    if (row.refund_key.startsWith("depositreturn:")) await (await import("@/lib/restaurant/deposit-returns")).onReturnFailed(row.user_id, row.refund_key.slice("depositreturn:".length));
   } else if (row.status === "unknown" || row.status === "open") {
     if (row.source_kind === "deposit") await (await import("@/lib/payment-plans/deposits")).finishDepositRefund(row.user_id, row.source_id, row.refund_key, false, null);
     if (row.source_kind === "donation") await (await import("@/lib/fundraising/donations")).finishDonationRefund(row.user_id, row.source_id, false, null);
+  } else if (row.source_kind === "deposit" && row.origin === "app") {
+    await (await import("@/lib/payment-plans/deposits")).depositRefundReturned(row.user_id, row.source_id, row.id, Number(row.amount_minor));
   }
   const { emitEvent } = await import("@/lib/events/bus");
   await emitEvent(row.user_id, { type: "payment.refund_failed", entity: row.source_kind === "invoice" ? "invoice" : "payment_refund", entityId: row.invoice_id ?? row.id, data: { refund_id: row.id, amount_minor: Number(row.amount_minor), currency: row.currency, error } });
@@ -185,32 +203,53 @@ export async function settleRefund(row: RefundRow, res: { status: "succeeded" | 
 
 /** A refund made in the provider's own dashboard. Recorded once; an invoice payment is lowered by it. */
 export async function recordProviderRefund(dataId: string, accountId: string, provider: string, r: { refundRef: string; amountMinor: number; currency: string; status: "succeeded" | "pending" | "failed" }, target: { kind: "invoice" | "deposit" | "donation"; id: string; invoiceId: string | null; providerRef: string }): Promise<boolean> {
-  if (r.status === "failed") return false;
+  const key = `provider:${accountId}:${r.refundRef}`;
+  if (r.status === "failed") return providerRefundFailed(dataId, key);
   const id = randomUUID();
-  const ins = await query<{ id: string }>(
-    `INSERT INTO payment_refunds (id, user_id, refund_key, payment_account_id, provider, source_kind, source_id, invoice_id, provider_ref, refund_ref, amount_minor, currency, origin, status, attempts)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'provider',$13,1) ON CONFLICT (user_id, refund_key) DO NOTHING RETURNING id`,
-    [id, dataId, `provider:${accountId}:${r.refundRef}`, accountId, provider, target.kind, target.id, target.invoiceId, target.providerRef, r.refundRef, r.amountMinor, r.currency.toUpperCase(), r.status]
-  );
-  if (ins.length === 0) return false;
-  try {
-    if (target.kind === "invoice" && target.invoiceId) {
-      const lowered = await withRetry(() =>
-        query<{ id: string }>(`UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) + $2, refunded_at = NOW(), refund_ref = $3 WHERE id = $1 AND currency = $4 AND COALESCE(refunded_minor, 0) + $2 <= amount_minor RETURNING id`, [target.id, r.amountMinor, r.refundRef, r.currency.toUpperCase()])
+  const onInvoice = target.kind === "invoice" && target.invoiceId !== null;
+  let first = false;
+  let lowered = false;
+  // The record and the payment it lowers are written together: a crash leaves both or neither.
+  await withRetry(() =>
+    transaction(async (c) => {
+      first = false;
+      lowered = false;
+      const ins = await c.query<{ id: string }>(
+        `INSERT INTO payment_refunds (id, user_id, refund_key, payment_account_id, provider, source_kind, source_id, invoice_id, provider_ref, refund_ref, amount_minor, currency, origin, status, attempts)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'provider',$13,1) ON CONFLICT (user_id, refund_key) DO NOTHING RETURNING id`,
+        [id, dataId, key, accountId, provider, target.kind, target.id, target.invoiceId, target.providerRef, r.refundRef, r.amountMinor, r.currency.toUpperCase(), r.status]
       );
-      if (lowered.length > 0) {
-        const { recomputeInvoiceStatus } = await import("@/lib/money/invoices");
-        await recomputeInvoiceStatus(target.invoiceId);
-        const { emitEvent } = await import("@/lib/events/bus");
-        await emitEvent(dataId, { type: "payment.refunded", entity: "invoice", entityId: target.invoiceId, data: { payment_id: target.id, provider, refund_ref: r.refundRef, amount_minor: r.amountMinor, currency: r.currency, origin: "provider" } });
-        return true;
-      }
-    }
-  } catch (err) {
-    await query(`DELETE FROM payment_refunds WHERE id = $1`, [id]).catch(() => undefined);
-    throw err;
+      if (ins.rows.length === 0) return;
+      first = true;
+      if (!onInvoice) return;
+      const low = await c.query<{ id: string }>(`UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) + $2, refunded_at = NOW(), refund_ref = $3 WHERE id = $1 AND currency = $4 AND COALESCE(refunded_minor, 0) + $2 <= amount_minor RETURNING id`, [target.id, r.amountMinor, r.refundRef, r.currency.toUpperCase()]);
+      lowered = low.rows.length > 0;
+      if (!lowered) await c.query(`UPDATE payment_refunds SET error = 'not_applied' WHERE id = $1`, [id]);
+    })
+  );
+  if (!first) {
+    if (r.status === "succeeded") await query(`UPDATE payment_refunds SET status = 'succeeded', updated_at = NOW() WHERE user_id = $1 AND refund_key = $2 AND origin = 'provider' AND status = 'pending'`, [dataId, key]);
+    // A first delivery may have died before this.
+    if (onInvoice) await (await import("@/lib/money/invoices")).recomputeInvoiceStatus(target.invoiceId as string);
+    return false;
+  }
+  if (lowered) {
+    const { recomputeInvoiceStatus } = await import("@/lib/money/invoices");
+    await recomputeInvoiceStatus(target.invoiceId as string);
+    const { emitEvent } = await import("@/lib/events/bus");
+    await emitEvent(dataId, { type: "payment.refunded", entity: "invoice", entityId: target.invoiceId as string, data: { payment_id: target.id, provider, refund_ref: r.refundRef, amount_minor: r.amountMinor, currency: r.currency, origin: "provider" } });
+    return true;
   }
   await notifyTeam(dataId, "A refund was made with your payment provider", `A refund of ${r.amountMinor} (smallest unit) ${r.currency} was made outside this workspace for a ${target.kind}. It is listed under Payments; adjust the ${target.kind} here if it should change.`, { refund_id: id });
+  return true;
+}
+
+/** A refund made in the provider's dashboard did not arrive after all: the payment it lowered counts again, once. */
+async function providerRefundFailed(dataId: string, key: string): Promise<boolean> {
+  const row = await queryOne<RefundRow>(`SELECT ${COLS} FROM payment_refunds WHERE user_id = $1 AND refund_key = $2 AND origin = 'provider'`, [dataId, key]);
+  if (!row || row.status === "failed") return false;
+  if (row.error === "not_applied") await query(`UPDATE payment_refunds SET status = 'failed', updated_at = NOW() WHERE id = $1`, [row.id]);
+  else await markFailed(row, "failed");
   return true;
 }
 

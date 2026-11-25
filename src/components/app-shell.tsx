@@ -9,6 +9,7 @@ import { GlobalNotificationBell } from "@/components/global-notification-bell";
 import { KERNELHUB_NAME } from "@/lib/brand";
 import { cn } from "@/lib/utils";
 import { CopilotDrawer } from "@/components/copilot-drawer";
+import { HelpMenu } from "@/components/help-menu";
 import { SearchButton } from "@/components/search-button";
 import { GlobalShortcuts } from "@/components/global-shortcuts";
 
@@ -67,27 +68,30 @@ export function AppShell({
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-card px-3 sm:px-4 lg:hidden">
+        <header className="relative z-[35] flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-3 sm:px-4">
           <button
             type="button"
             aria-label="Open navigation"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(v => !v)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <span className="truncate text-sm font-semibold tracking-tight">{KERNELHUB_NAME}</span>
-          <SearchButton className="ms-auto" />
+          <span className="min-w-0 truncate text-sm font-semibold tracking-tight lg:hidden">{KERNELHUB_NAME}</span>
+          <SearchButton className="ms-auto shrink-0 lg:ms-0 lg:w-80" />
+          <div className="flex shrink-0 items-center gap-2 lg:ms-auto">
+            <CopilotDrawer />
+            <GlobalNotificationBell />
+            <HelpMenu />
+          </div>
         </header>
 
         <main className={cn("min-h-0 min-w-0 flex-1 overflow-hidden bg-background")}>
           {children}
         </main>
-        <GlobalNotificationBell />
         <GlobalShortcuts />
         <ProductTour />
-        <CopilotDrawer />
       </div>
     </div>
   );

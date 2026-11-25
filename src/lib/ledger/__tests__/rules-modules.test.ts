@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultChart } from "../chart";
-import { assertBalanced, claimPaymentEntry, depreciationEntry, donationEntry, donationRefundEntry, expenseEntry, expenseReclassEntry, giftCardEntry, posCashEntry, posFloatEntry, posRefundEntry, posSaleEntry, posVarianceEntry, refundEntry, stockEntry } from "../rules";
+import { assertBalanced, claimPaymentEntry, invoiceIssueEntry, depreciationEntry, donationEntry, donationRefundEntry, expenseEntry, expenseReclassEntry, giftCardEntry, posCashEntry, posFloatEntry, posRefundEntry, posSaleEntry, posVarianceEntry, refundEntry, stockEntry } from "../rules";
 import { ACCOUNT_KEYS, type AccountKey, type RuleEntry } from "../types";
 
 function net(e: RuleEntry | null, account: AccountKey): number {
@@ -96,5 +96,20 @@ describe("till cash, gift card void and employee claims", () => {
     expect(net(claimPaymentEntry({ ...p, method: "payroll" }), "payroll_payable")).toBe(-1100);
     expect(claimPaymentEntry({ ...p, amount_minor: 0, method: null })).toBeNull();
     expect(net(expenseReclassEntry({ id: "e", date: "2026-03-05", currency: "USD", owed_minor: -1100, n: 0 }), "employee_payable")).toBe(1100);
+  });
+});
+
+describe("invoice lines without tax", () => {
+  it("a guest levy keeps its exact amount when the other lines include tax", () => {
+    // 120.00 including 20% (net 100.00) and a levy of 6.00.
+    const e = invoiceIssueEntry({
+      id: "i", number: "INV-1", date: "2026-05-01", currency: "USD", subtotal_minor: 106_00, tax_minor: 20_00, total_minor: 126_00,
+      lines: [{ description: "Stay", amount_minor: 120_00, kind: "revenue" }, { description: "Levy", amount_minor: 6_00, kind: "levy" }], breakdown: [{ rate_id: null, name: "VAT", tax_minor: 20_00 }],
+    });
+    expect(net(e, "revenue")).toBe(-100_00);
+    expect(net(e, "tax_payable")).toBe(-26_00);
+    expect(net(e, "ar")).toBe(126_00);
+    const d = invoiceIssueEntry({ id: "d", number: "INV-2", date: "2026-05-01", currency: "USD", subtotal_minor: 50_00, tax_minor: 0, total_minor: 50_00, lines: [{ description: "Deposit", amount_minor: 50_00, kind: "deposit" }], breakdown: [] });
+    expect(net(d, "deposits_held")).toBe(-50_00);
   });
 });

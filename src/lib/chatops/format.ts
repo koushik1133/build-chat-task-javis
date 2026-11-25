@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatProviderId } from "./types";
+import { minorToText } from "@/lib/money/minor";
 
 /** Pure formatters: platform event / message -> provider payloads. No I/O. */
 
@@ -94,7 +95,7 @@ export function describeEvent(evt: EventLike, appOrigin: string): ChatMessage {
   const when = str(d.startsAt) ?? str(d.to);
   if (when) fields.push({ label: "When", value: when });
   const total = typeof d.total_minor === "number" ? d.total_minor : null;
-  if (total !== null) fields.push({ label: "Total", value: `${(total / 100).toFixed(2)} ${str(d.currency) ?? ""}`.trim() });
+  if (total !== null) fields.push({ label: "Total", value: `${minorToText(total, str(d.currency) ?? "USD")} ${str(d.currency) ?? ""}`.trim() });
   const email = str(d.email) ?? str(d.to_email) ?? str(d.requester_email);
   if (email && !str(d.name)) fields.push({ label: "Contact", value: email });
   const err = str(d.error);

@@ -1,5 +1,6 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { BookOpen, Check, Copy, Plus, Sparkles } from "lucide-react";
@@ -20,6 +21,7 @@ import { api, errText, type Notify } from "./shared";
 const STATUS_TONE: Record<CourseStatus, Tone> = { draft: "warning", published: "success", archived: "neutral" };
 
 export function CoursesTab({ notify }: { notify: Notify }) {
+  const origin = useOrigin();
   const [courses, setCourses] = useState<CourseListItem[] | null>(null);
   const [overview, setOverview] = useState<LearningOverview | null>(null);
   const [orgSlug, setOrgSlug] = useState<string>("");
@@ -44,7 +46,7 @@ export function CoursesTab({ notify }: { notify: Notify }) {
     void load();
   }, [load]);
 
-  const catalogUrl = `${typeof window === "undefined" ? "" : window.location.origin}/learn/${orgSlug}`;
+  const catalogUrl = `${origin}/learn/${orgSlug}`;
   async function copyCatalog() {
     try {
       await navigator.clipboard.writeText(catalogUrl);

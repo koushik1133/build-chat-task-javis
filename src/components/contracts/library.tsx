@@ -357,8 +357,8 @@ function RuleDialog({ rule, members, me, onClose, onSaved }: { rule: ApprovalRul
   const [name, setName] = useState(rule?.name ?? "");
   const [priority, setPriority] = useState(String(rule?.priority ?? 100));
   const [types, setTypes] = useState<ContractType[]>(rule?.contract_types ?? []);
-  const [min, setMin] = useState(rule?.min_value_minor !== null && rule?.min_value_minor !== undefined ? minorToInput(rule.min_value_minor) : "");
-  const [max, setMax] = useState(rule?.max_value_minor !== null && rule?.max_value_minor !== undefined ? minorToInput(rule.max_value_minor) : "");
+  const [min, setMin] = useState(rule?.min_value_minor !== null && rule?.min_value_minor !== undefined ? minorToInput(rule.min_value_minor, rule.currency ?? "USD") : "");
+  const [max, setMax] = useState(rule?.max_value_minor !== null && rule?.max_value_minor !== undefined ? minorToInput(rule.max_value_minor, rule.currency ?? "USD") : "");
   const [currency, setCurrency] = useState(rule?.currency ?? "");
   const [approvers, setApprovers] = useState<string[]>(rule?.approver_user_ids ?? []);
   const [active, setActive] = useState(rule?.active ?? true);
@@ -369,7 +369,7 @@ function RuleDialog({ rule, members, me, onClose, onSaved }: { rule: ApprovalRul
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const payload = { name: name.trim(), priority: Number(priority) || 0, contract_types: types, min_value_minor: min.trim() ? inputToMinor(min) : null, max_value_minor: max.trim() ? inputToMinor(max) : null, currency: currency.trim() ? currency.trim().toUpperCase() : null, approver_user_ids: approvers, active };
+    const payload = { name: name.trim(), priority: Number(priority) || 0, contract_types: types, min_value_minor: min.trim() ? inputToMinor(min, currency.trim() || "USD") : null, max_value_minor: max.trim() ? inputToMinor(max, currency.trim() || "USD") : null, currency: currency.trim() ? currency.trim().toUpperCase() : null, approver_user_ids: approvers, active };
     try {
       if (rule) await api(`/api/contracts/rules/${rule.id}`, { method: "PATCH", body: JSON.stringify(payload) });
       else await api("/api/contracts/rules", { method: "POST", body: JSON.stringify(payload) });

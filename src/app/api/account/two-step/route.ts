@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const { user, security } = await requireAccount();
-    const [factors, left, orgs] = await Promise.all([listFactors(), recoveryCodesLeft(user.id), requiringOrgs(user.id)]);
+    const [factors, left, orgs] = await Promise.all([listFactors(user.id), recoveryCodesLeft(user.id), requiringOrgs(user.id)]);
     return NextResponse.json(
       { enabled: factors.length > 0, factors, recovery_codes_left: left, required_by: orgs.map((o) => o.name), via_recovery: security.hasFactor && security.aal !== "aal2", can_remove_lost: adminKeyStatus().ok },
       { headers: { "cache-control": "no-store" } }

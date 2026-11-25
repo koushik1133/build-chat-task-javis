@@ -23,8 +23,13 @@ type Sender = (msg: OutboundMessage) => Promise<SendOutcome>;
 
 const WEBHOOK_TIMEOUT_MS = 5_000;
 
+/** Names reserved for documentation and testing (RFC 2606): sample data uses them, and mailing them only earns bounces. */
+export function isReservedEmail(address: string): boolean {
+  return /@(?:[^@\s]+\.)?(?:example\.(?:com|net|org)|example|test|invalid|localhost)>?\s*$/i.test(address);
+}
+
 async function sendEmail(msg: OutboundMessage): Promise<SendOutcome> {
-  if (!emailIsLive()) return { status: "simulated" };
+  if (!emailIsLive() || isReservedEmail(msg.recipient)) return { status: "simulated" };
   const { sendEmailUnified } = await import("@/lib/email-sender");
   const ownerId = typeof msg.ownerId === "string" && msg.ownerId ? msg.ownerId : null;
   const rawHtml = msg.body ?? "";

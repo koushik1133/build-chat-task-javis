@@ -169,8 +169,12 @@ export async function syncDueFeeds(limit = 20, opts: FetchOpts & { budgetMs?: nu
       AND (last_synced_at IS NULL OR last_synced_at < NOW() - INTERVAL '30 minutes') RETURNING id, user_id`,
     [limit]
   );
-  for (const f of due) {
-    if (Date.now() > deadline) break;
+  for (const [i, f] of due.entries()) {
+    if (Date.now() > deadline) {
+      // Claimed but not reached: due again at once, so a slow calendar only delays itself.
+      await query(`UPDATE prop_ics_feeds SET last_synced_at = NOW() - INTERVAL '31 minutes' WHERE id = ANY($1::text[])`, [due.slice(i).map((x) => x.id)]).catch(() => undefined);
+      break;
+    }
     try {
       await syncFeed(f.user_id, f.id, opts);
       out.synced++;

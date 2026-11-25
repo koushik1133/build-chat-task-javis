@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Lightbulb, Loader2, Plus, RefreshCw, Sparkles, Trash2, TrendingUp, Users, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import type { CashflowForecast } from "@/lib/optimize/cashflow";
 import type { CapacityPlan } from "@/lib/optimize/capacity";
 import type { PricingSuggestion } from "@/lib/optimize/pricing";
+import { inputMinor, minorStep, minorToText } from "@/lib/money/minor";
+import { useFormat } from "@/components/i18n/provider";
 
 type Tab = "cashflow" | "capacity" | "pricing";
 interface Narrative { summary: string; actions: string[] }
@@ -127,6 +129,8 @@ function CashflowTab() {
   const [error, setError] = useState<string | null>(null);
   const [narrative, setNarrative] = useState<NarrativeState>({ status: "idle", narrative: null });
   const nextSignal = useAbortable();
+  // The currency of the forecast, known after the first load; the organization's until then.
+  const ccyRef = useRef(useFormat().currency);
 
   const load = useCallback(
     async (narrate: boolean) => {
@@ -135,8 +139,9 @@ function CashflowTab() {
       setError(null);
       if (narrate) setNarrative({ status: "loading", narrative: null });
       try {
-        const openingMinor = Math.round((Number(opening) || 0) * 100);
+        const openingMinor = inputMinor(opening, ccyRef.current);
         const r = await fetchOptimize<CashflowForecast & { currency: string }>(`/api/optimize/cashflow?weeks=${weeks}&opening=${openingMinor}&narrate=${narrate ? 1 : 0}`, "forecast", undefined, signal);
+        ccyRef.current = r.data.currency;
         setData(r.data);
         if (narrate || r.narrative.narrative) setNarrative(r.narrative);
       } catch (e) {
@@ -166,7 +171,7 @@ function CashflowTab() {
           </Select>
         </Field>
         <Field label={`Cash on hand (${ccy})`} hint="Optional. Balances are relative when empty." className="col-span-2 sm:col-span-1">
-          <Input type="number" inputMode="decimal" step="0.01" value={opening} onChange={(e) => setOpening(e.target.value)} className="w-full sm:w-44" placeholder="0.00" />
+          <Input type="number" inputMode="decimal" step="any" value={opening} onChange={(e) => setOpening(e.target.value)} className="w-full sm:w-44" placeholder="0.00" />
         </Field>
         <Button variant="outline" size="icon" touch onClick={() => void load(false)} disabled={loading} aria-label="Refresh forecast">
           {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
@@ -432,13 +437,13 @@ function PricingTab() {
     const q = quotes.find((x) => x.id === id);
     if (!q) return;
     setCurrency(q.currency);
-    setRows(q.items.map((i) => ({ description: i.description, qty: String(i.qty), price: (i.unit_minor / 100).toFixed(2) })));
+    setRows(q.items.map((i) => ({ description: i.description, qty: String(i.qty), price: minorToText(i.unit_minor, q.currency) })));
     setData(null);
   }
 
   const items = useMemo(
-    () => rows.filter((r) => r.description.trim()).map((r) => ({ description: r.description.trim(), qty: Number(r.qty) || 1, unit_minor: Math.round((Number(r.price) || 0) * 100) })),
-    [rows]
+    () => rows.filter((r) => r.description.trim()).map((r) => ({ description: r.description.trim(), qty: Number(r.qty) || 1, unit_minor: inputMinor(r.price, currency) })),
+    [rows, currency]
   );
 
   const run = useCallback(
@@ -452,7 +457,7 @@ function PricingTab() {
       setError(null);
       if (narrate) setNarrative({ status: "loading", narrative: null });
       try {
-        const r = await fetchOptimize<PricingSuggestion>("/api/optimize/pricing", "suggestion", { method: "POST", body: JSON.stringify({ items, narrate }) }, signal);
+        const r = await fetchOptimize<PricingSuggestion>("/api/optimize/pricing", "suggestion", { method: "POST", body: JSON.stringify({ items, currency, narrate }) }, signal);
         setData(r.data);
         if (narrate || r.narrative.narrative) setNarrative(r.narrative);
       } catch (e) {
@@ -463,7 +468,7 @@ function PricingTab() {
         if (!signal.aborted) setLoading(false);
       }
     },
-    [nextSignal, items]
+    [nextSignal, items, currency]
   );
 
   return (
@@ -498,7 +503,7 @@ function PricingTab() {
                   <Input type="number" inputMode="decimal" min={0} step="any" value={r.qty} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
                 </Field>
                 <Field label={`Unit price (${currency})`} className={lbl}>
-                  <Input type="number" inputMode="decimal" min={0} step="0.01" value={r.price} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
+                  <Input type="number" inputMode="decimal" min={0} step={minorStep(currency)} value={r.price} onChange={(e) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, price: e.target.value } : x)))} />
                 </Field>
                 <Button type="button" variant="ghost" size="icon" touch className="col-span-2 justify-self-end sm:col-span-1" disabled={rows.length === 1} onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))} aria-label={`Remove item ${i + 1}`}>
                   <Trash2 className="h-4 w-4" aria-hidden />

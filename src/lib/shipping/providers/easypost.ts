@@ -2,6 +2,7 @@ import { createHmac } from "crypto";
 import { carrierFetch, cmToIn, envKey, gramsToOz, loc, minorFromDecimal } from "./http";
 import { safeEqualHex } from "./simulated";
 import { safeHttpsUrl, ShippingError, type Address, type CarrierRate, type ParsedWebhook, type ProviderCreds, type PurchasedLabel, type RateRequest, type ShippingProvider, type TrackingEventInput, type TrackStatus } from "../types";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * EasyPost (https://docs.easypost.com). Implemented against the REST docs; UNTESTED against the live API.
@@ -46,10 +47,10 @@ export const easypostProvider: ShippingProvider = {
     const p = req.parcel;
     const res = await carrierFetch<{ id: string; rates?: Array<{ id: string; carrier: string; service: string; rate: string; currency: string; delivery_days?: number | null }> }>(
       `${BASE}/shipments`,
-      { method: "POST", headers: auth(creds), body: { shipment: { to_address: addr(req.to), from_address: addr(req.from), parcel: { weight: gramsToOz(p.weight_grams), length: cmToIn(p.length_cm), width: cmToIn(p.width_cm), height: cmToIn(p.height_cm) }, ...(req.insured_minor ? { options: { insurance: (req.insured_minor / 100).toFixed(2) } } : {}) } } },
+      { method: "POST", headers: auth(creds), body: { shipment: { to_address: addr(req.to), from_address: addr(req.from), parcel: { weight: gramsToOz(p.weight_grams), length: cmToIn(p.length_cm), width: cmToIn(p.width_cm), height: cmToIn(p.height_cm) }, ...(req.insured_minor ? { options: { insurance: minorToText(req.insured_minor, req.currency) } } : {}) } } },
       "EasyPost rate request"
     );
-    return (res.rates ?? []).map<CarrierRate>((r) => ({ id: `${res.id}|${r.id}`, provider: "easypost", carrier: r.carrier, service: r.service, service_label: `${r.carrier} ${r.service}`, amount_minor: minorFromDecimal(r.rate), currency: (r.currency || req.currency).toUpperCase(), days_min: r.delivery_days ?? null, days_max: r.delivery_days ?? null }));
+    return (res.rates ?? []).map<CarrierRate>((r) => ({ id: `${res.id}|${r.id}`, provider: "easypost", carrier: r.carrier, service: r.service, service_label: `${r.carrier} ${r.service}`, amount_minor: minorFromDecimal(r.rate, r.currency || req.currency), currency: (r.currency || req.currency).toUpperCase(), days_min: r.delivery_days ?? null, days_max: r.delivery_days ?? null }));
   },
   async buyLabel(rateId, req, creds): Promise<PurchasedLabel> {
     const [shipmentId, epRate] = rateId.split("|");
@@ -64,7 +65,7 @@ export const easypostProvider: ShippingProvider = {
       tracking_url: safeHttpsUrl(res.tracker?.public_url),
       carrier: res.selected_rate?.carrier ?? "EasyPost",
       service: res.selected_rate?.service ?? "",
-      rate_minor: minorFromDecimal(res.selected_rate?.rate),
+      rate_minor: minorFromDecimal(res.selected_rate?.rate, res.selected_rate?.currency ?? req.currency),
       currency: (res.selected_rate?.currency ?? req.currency).toUpperCase(),
       provider_ref: `easypost:${res.id}`,
       label_url: safeHttpsUrl(res.postage_label?.label_url),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -9,7 +9,8 @@ import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { Pill, StatusPill } from "@/components/ui/pill";
 import { SearchField } from "@/components/ui/search-field";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { api, fromMinor, toMinor } from "@/components/finance/shared";
+import { useFormat } from "@/components/i18n/provider";
+import { api, fromMinor, minorStep, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import type { BomCostView, BomDTO } from "@/lib/manufacturing/boms";
 import type { BomKind, CostNode } from "@/lib/manufacturing/pure";
@@ -17,19 +18,20 @@ import { errText, SideDrawer, useProducts, type Notice, type ProductLite } from 
 
 interface LineDraft { component_product_id: string; qty: string; scrap_pct: string; optional: boolean }
 interface OpDraft { seq: string; name: string; work_center: string; setup_min: string; run_min_per_unit: string; rate: string }
-interface Draft { id: string | null; product_id: string; kind: BomKind; output_qty: string; yield_pct: string; notes: string; lines: LineDraft[]; ops: OpDraft[] }
+interface Draft { id: string | null; /** Currency its labour rates are shown in; new ones follow the product. */ currency: string | null; product_id: string; kind: BomKind; output_qty: string; yield_pct: string; notes: string; lines: LineDraft[]; ops: OpDraft[] }
 
-const blank = (): Draft => ({ id: null, product_id: "", kind: "standard", output_qty: "1", yield_pct: "100", notes: "", lines: [{ component_product_id: "", qty: "1", scrap_pct: "0", optional: false }], ops: [] });
-function fromBom(b: BomDTO): Draft {
+const blank = (): Draft => ({ id: null, currency: null, product_id: "", kind: "standard", output_qty: "1", yield_pct: "100", notes: "", lines: [{ component_product_id: "", qty: "1", scrap_pct: "0", optional: false }], ops: [] });
+function fromBom(b: BomDTO, currency: string): Draft {
   return {
     id: b.id,
+    currency,
     product_id: b.product_id,
     kind: b.kind,
     output_qty: String(b.output_qty),
     yield_pct: String(b.yield_pct),
     notes: b.notes ?? "",
     lines: b.lines.map((l) => ({ component_product_id: l.component_product_id, qty: String(l.qty), scrap_pct: String(l.scrap_pct), optional: l.optional })),
-    ops: b.operations.map((o) => ({ seq: String(o.seq), name: o.name, work_center: o.work_center ?? "", setup_min: String(o.setup_min), run_min_per_unit: String(o.run_min_per_unit), rate: fromMinor(o.labour_rate_minor) })),
+    ops: b.operations.map((o) => ({ seq: String(o.seq), name: o.name, work_center: o.work_center ?? "", setup_min: String(o.setup_min), run_min_per_unit: String(o.run_min_per_unit), rate: fromMinor(o.labour_rate_minor, currency) })),
   };
 }
 
@@ -41,6 +43,10 @@ export function BomsTab({ selectedId, onSelect, notify }: { selectedId: string |
   const [q, setQ] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
   const { products, byId } = useProducts();
+  const org = useFormat().currency;
+  // Read when a bill of materials opens; a later product load must not reset what is being edited.
+  const currencyOf = useRef<(id: string) => string>(() => org);
+  currencyOf.current = (id) => byId.get(id)?.currency ?? org;
   const load = useCallback(async () => {
     try {
       setBoms((await api<{ boms: BomDTO[] }>(`/api/manufacturing/boms?limit=200${q ? `&q=${encodeURIComponent(q)}` : ""}`)).boms);
@@ -54,7 +60,7 @@ export function BomsTab({ selectedId, onSelect, notify }: { selectedId: string |
   }, [load]);
   useEffect(() => {
     if (!selectedId) return;
-    api<{ bom: BomDTO }>(`/api/manufacturing/boms/${selectedId}`).then((r) => setDraft(fromBom(r.bom))).catch(() => undefined);
+    api<{ bom: BomDTO }>(`/api/manufacturing/boms/${selectedId}`).then((r) => setDraft(fromBom(r.bom, currencyOf.current(r.bom.product_id)))).catch(() => undefined);
   }, [selectedId]);
 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
@@ -87,13 +93,15 @@ export function BomsTab({ selectedId, onSelect, notify }: { selectedId: string |
           </table>
         </TableScroller>
       )}
-      {draft && <BomEditor draft={draft} setDraft={setDraft} products={products} byId={byId} onClose={() => { setDraft(null); onSelect(null); }} onSaved={(b, msg) => { notify({ tone: "success", text: msg }); void load(); setDraft(fromBom(b)); onSelect(b.id); }} notify={notify} />}
+      {draft && <BomEditor draft={draft} setDraft={setDraft} products={products} byId={byId} onClose={() => { setDraft(null); onSelect(null); }} onSaved={(b, msg) => { notify({ tone: "success", text: msg }); void load(); setDraft(fromBom(b, draft.currency ?? currencyOf.current(b.product_id))); onSelect(b.id); }} notify={notify} />}
     </div>
   );
 }
 
 function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }: { draft: Draft; setDraft: (d: Draft) => void; products: ProductLite[]; byId: Map<string, ProductLite>; onClose: () => void; onSaved: (b: BomDTO, msg: string) => void; notify: (n: Notice) => void }) {
   const [busy, setBusy] = useState(false);
+  const org = useFormat().currency;
+  const currency = draft.currency ?? byId.get(draft.product_id)?.currency ?? org;
   const [bom, setBom] = useState<BomDTO | null>(null);
   const [cost, setCost] = useState<BomCostView | null>(null);
   const loadCost = useCallback(async (id: string) => {
@@ -122,7 +130,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
         yield_pct: Math.min(100, Math.max(1, Number(draft.yield_pct) || 100)),
         notes: draft.notes || null,
         lines: draft.lines.filter((l) => l.component_product_id).map((l) => ({ component_product_id: l.component_product_id, qty: Number(l.qty) || 1, scrap_pct: Number(l.scrap_pct) || 0, optional: l.optional })),
-        operations: draft.ops.filter((o) => o.name.trim()).map((o, i) => ({ seq: Math.trunc(Number(o.seq)) || (i + 1) * 10, name: o.name.trim(), work_center: o.work_center || null, setup_min: Math.trunc(Number(o.setup_min) || 0), run_min_per_unit: Number(o.run_min_per_unit) || 0, labour_rate_minor: toMinor(o.rate) })),
+        operations: draft.ops.filter((o) => o.name.trim()).map((o, i) => ({ seq: Math.trunc(Number(o.seq)) || (i + 1) * 10, name: o.name.trim(), work_center: o.work_center || null, setup_min: Math.trunc(Number(o.setup_min) || 0), run_min_per_unit: Number(o.run_min_per_unit) || 0, labour_rate_minor: toMinor(o.rate, currency) })),
       };
       const out = draft.id
         ? await api<{ bom: BomDTO }>(`/api/manufacturing/boms/${draft.id}`, { method: "PATCH", body: JSON.stringify(body) })
@@ -198,11 +206,11 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
                 <Field label="Name"><Input value={o.name} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} /></Field>
                 <Field label="Setup min"><Input type="number" min={0} inputMode="numeric" value={o.setup_min} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, setup_min: e.target.value } : x)) })} /></Field>
                 <Field label="Min / unit"><Input type="number" min={0} step="any" inputMode="decimal" value={o.run_min_per_unit} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, run_min_per_unit: e.target.value } : x)) })} /></Field>
-                <Field label="Rate / h"><Input type="number" min={0} step="0.01" inputMode="decimal" value={o.rate} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)) })} /></Field>
+                <Field label="Rate / h"><Input type="number" min={0} step={minorStep(currency)} inputMode="decimal" value={o.rate} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, rate: e.target.value } : x)) })} /></Field>
                 <Button variant="ghost" size="icon" touch aria-label="Remove operation" onClick={() => set({ ops: draft.ops.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" aria-hidden /></Button>
               </div>
             ))}
-            <Button variant="outline" size="sm" touch onClick={() => set({ ops: [...draft.ops, { seq: String((draft.ops.length + 1) * 10), name: "", work_center: "", setup_min: "0", run_min_per_unit: "0", rate: "0.00" }] })}><Plus className="h-4 w-4" aria-hidden /> Operation</Button>
+            <Button variant="outline" size="sm" touch onClick={() => set({ ops: [...draft.ops, { seq: String((draft.ops.length + 1) * 10), name: "", work_center: "", setup_min: "0", run_min_per_unit: "0", rate: fromMinor(0, currency) }] })}><Plus className="h-4 w-4" aria-hidden /> Operation</Button>
           </fieldset>
         )}
         <Field label="Notes"><Textarea rows={2} disabled={readOnly} value={draft.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>

@@ -9,7 +9,8 @@ import { tableExists } from "@/lib/table-exists";
  * paid a card is issued (its code is never shown) and the tab spends it as a
  * store credit tender, so revenue and tax post once, with the sale. A no show
  * expires the card, which the books release as other income; a refund goes back
- * through the provider that took it.
+ * through the provider that took it. What a bill does not use up goes back the
+ * same way when the tab closes (deposit-returns.ts).
  */
 
 const DEPOSIT_SKU = "TABLE-DEPOSIT";
@@ -117,6 +118,8 @@ export async function refundDeposit(dataId: string, reservationId: string, reaso
     }
   }
   const { refundPayment } = await import("@/lib/money/credit-notes");
+  const net = async (): Promise<number> => (await listPayments(r.deposit_invoice_id as string)).filter((p) => p.status === "succeeded").reduce((s, p) => s + Number(p.amount_minor) - Number(p.refunded_minor ?? 0), 0);
+  const before = await net();
   try {
     for (const p of await listPayments(r.deposit_invoice_id)) {
       const left = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
@@ -124,10 +127,14 @@ export async function refundDeposit(dataId: string, reservationId: string, reaso
     }
   } catch (err) {
     console.error(`[restaurant] deposit refund for ${reservationId} failed:`, err);
-    await putBack(taken);
-    await back();
-    await notifyOwner(dataId, "A table deposit could not be refunded", "The payment provider refused the refund. Refund it by hand from the invoice.");
-    return false;
+    // What did go back (one of several payments, or a refund that was sent and could not be noted) stays off the card.
+    const sent = before - (await net().catch(() => 0));
+    if (sent < amount) {
+      await putBack(Math.min(taken, amount - sent));
+      await back();
+      await notifyOwner(dataId, "A table deposit could not be refunded", sent > 0 ? "Part of the deposit went back and the payment provider refused the rest. Refund it by hand from the invoice." : "The payment provider refused the refund. Refund it by hand from the invoice.");
+      return false;
+    }
   }
   await voidInvoice(dataId, r.deposit_invoice_id).catch((err) => console.error(`[restaurant] void after deposit refund failed for ${reservationId}:`, err));
   await query(`UPDATE rest_reservations SET deposit_status = 'refunded', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deposit_status = 'refunding'`, [reservationId, dataId]);
@@ -155,7 +162,12 @@ export async function usableDeposit(dataId: string, reservationId: string | null
   const r = await depositRow(dataId, reservationId);
   if (!r?.deposit_card_id || (r.deposit_status !== "paid" && r.deposit_status !== "applied")) return null;
   const card = await queryOne<{ balance_minor: string | number }>(`SELECT balance_minor FROM gift_cards WHERE id = $1 AND user_id = $2 AND status = 'active'`, [r.deposit_card_id, dataId]);
-  return card && Number(card.balance_minor) > 0 ? { cardId: r.deposit_card_id, balance_minor: Number(card.balance_minor) } : null;
+  if (!card || Number(card.balance_minor) <= 0) return null;
+  // Refunded on the invoice itself: the guest has that money back, so the bill cannot have it too.
+  const { refundedElsewhere } = await import("./deposit-returns");
+  const gone = r.deposit_invoice_id ? await refundedElsewhere(dataId, r.deposit_invoice_id, Number(r.deposit_minor)) : 0;
+  const left = Number(card.balance_minor) - gone;
+  return left > 0 ? { cardId: r.deposit_card_id, balance_minor: left } : null;
 }
 
 export async function matchOrCreateContact(dataId: string, input: { name: string; email?: string | null; phone?: string | null }): Promise<string | null> {

@@ -9,7 +9,7 @@
 import { PAYMENT_ERROR_KEYS } from "@/lib/payments/reason-keys";
 import type { MessageKey } from "@/lib/i18n";
 import type { Dir, Locale, TVars } from "@/lib/i18n/core";
-import { formatDate, formatNumber, type DateStyle } from "@/lib/i18n/format";
+import { formatDate, formatNumber, minorDigitsFor, minorToMajor, type DateStyle } from "@/lib/i18n/format";
 import { documents } from "@/lib/i18n/locales/public/source/documents";
 import type { TaxBreakdownRow } from "@/lib/money/tax";
 
@@ -24,18 +24,15 @@ export interface DocI18n {
 
 /* ─── Formatting ─────────────────────────────────────────────────────────── */
 
-/**
- * Billing amounts are stored in hundredths of the currency for every code
- * (the editors multiply by 100), so this keeps `fmtMoney`'s /100 semantics
- * and only localizes the presentation.
- */
+/** An amount in its currency's own minor units, in the reader's language. */
 export function docMoney(minor: number, currency: string, tag: string): string {
-  const major = (Number(minor) || 0) / 100;
   const code = (currency || "USD").toUpperCase();
+  const digits = minorDigitsFor(code);
+  const major = minorToMajor(Number(minor) || 0, code);
   try {
-    return new Intl.NumberFormat(tag, { style: "currency", currency: code }).format(major);
+    return new Intl.NumberFormat(tag, { style: "currency", currency: code, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(major);
   } catch {
-    return `${major.toFixed(2)} ${code}`;
+    return `${major.toFixed(digits)} ${code}`;
   }
 }
 

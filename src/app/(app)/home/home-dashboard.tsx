@@ -16,6 +16,7 @@ import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { cn } from "@/lib/utils";
 import { sparklineScale, type AgentRunItem, type HomeSummary, type KpiTile, type NeedsYouItem, type TimelineItem } from "@/lib/home/kpis";
 import type { Checklist } from "@/lib/onboarding/checklist";
+import { minorToMajor } from "@/lib/money/minor";
 
 /* ── types & helpers ───────────────────────────────────────────────────── */
 
@@ -236,7 +237,7 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
           {summary.kpis && summary.kpis.length > 0 && (
             <section aria-labelledby="kpi-heading">
               <h2 id="kpi-heading" className="sr-only">Key numbers</h2>
-              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
+              <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))]">
                 {summary.kpis.map((k) => (
                   <li key={k.key} className="min-w-0">
                     <KpiCard tile={k} />
@@ -455,9 +456,9 @@ function CashflowCard({ data }: { data: NonNullable<HomeSummary["cashflow"]> }) 
   const fmt = useCallback(
     (n: number) => {
       try {
-        return new Intl.NumberFormat(undefined, { style: "currency", currency: data.currency, notation: "compact", maximumFractionDigits: 1 }).format(n / 100);
+        return new Intl.NumberFormat(undefined, { style: "currency", currency: data.currency, notation: "compact", maximumFractionDigits: 1 }).format(minorToMajor(n, data.currency));
       } catch {
-        return String(Math.round(n / 100));
+        return String(Math.round(minorToMajor(n, data.currency)));
       }
     },
     [data.currency]

@@ -45,7 +45,9 @@ const ACTIVITY_ICON: Record<string, React.ReactNode> = {
 };
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
-const singular = (name: string) => name.replace(/s$/i, "").toLowerCase();
+/** "Properties" to "property", "Classes" to "class", "Cases" to "case", "Staff" unchanged. */
+const singular = (name: string) =>
+  name.toLowerCase().replace(/ies$/, "y").replace(/(ss|sh|ch|x)es$/, "$1").replace(/([^s])s$/, "$1");
 
 const BACK_LINK =
   "inline-flex min-h-11 items-center gap-1 rounded text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0";
@@ -540,12 +542,14 @@ function GeneratedFields({
   onChange,
   idPrefix,
   disabled,
+  currency,
 }: {
   type: RecordType;
   values: FormValues;
   onChange: (key: string, v: string | boolean | string[]) => void;
   idPrefix: string;
   disabled?: boolean;
+  currency?: string | null;
 }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -554,7 +558,7 @@ function GeneratedFields({
         const wide = f.type === "textarea" || f.type === "multiselect";
         return (
           <Field key={f.key} id={id} label={f.label} required={f.required} className={cn(wide && "sm:col-span-2")}>
-            <FieldInput id={id} field={f} value={values[f.key] ?? ""} onChange={(v) => onChange(f.key, v)} disabled={disabled} />
+            <FieldInput id={id} field={f} value={values[f.key] ?? ""} onChange={(v) => onChange(f.key, v)} disabled={disabled} currency={currency} />
           </Field>
         );
       })}
@@ -822,7 +826,7 @@ function DetailDrawer({
             <Field label="Summary" className="mb-3">
               <Textarea rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={4000} />
             </Field>
-            <GeneratedFields type={type} values={values} onChange={(k, v) => setValues((s) => ({ ...s, [k]: v }))} idPrefix="edit" disabled={saving} />
+            <GeneratedFields type={type} values={values} onChange={(k, v) => setValues((s) => ({ ...s, [k]: v }))} idPrefix="edit" disabled={saving} currency={rec.currency} />
             <div className="mt-4 flex justify-end gap-2">
               <Button
                 variant="outline"

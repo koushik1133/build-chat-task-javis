@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Lightbulb, X, Send, ThumbsUp, Loader2, ChevronDown } from "lucide-react";
+import { useModal } from "@/components/ui/hooks";
+import { OPEN_FEATURE_REQUEST_EVENT } from "@/components/shell-events";
 import { cn } from "@/lib/utils";
 
 type Category = "feature" | "integration" | "improvement" | "bug";
@@ -33,11 +35,24 @@ const STATUS_LABELS: Record<string, { label: string; color: string }> = {
 
 interface FeatureRequestButtonProps {
   domain?: string;
-  className?: string;
 }
 
-export function FeatureRequestButton({ domain = "general", className }: FeatureRequestButtonProps) {
+export function FeatureRequestButton({ domain = "general" }: FeatureRequestButtonProps) {
   const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener(OPEN_FEATURE_REQUEST_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_FEATURE_REQUEST_EVENT, onOpen);
+  }, []);
+
+  return open ? <FeatureRequestDialog domain={domain} onClose={() => setOpen(false)} /> : null;
+}
+
+function FeatureRequestDialog({ domain, onClose }: { domain: string; onClose: () => void }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useModal(panelRef, onClose);
+  const [error, setError] = useState<string | null>(null);
   const [view, setView] = useState<"form" | "list">("form");
 
   // Form state
@@ -55,6 +70,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
   async function handleSubmit() {
     if (!title.trim() || !description.trim()) return;
     setSubmitting(true);
+    setError(null);
     try {
       const res = await fetch("/api/feature-requests", {
         method: "POST",
@@ -65,7 +81,12 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
         setSubmitted(true);
         setTitle(""); setDescription(""); setCategory("feature");
         setTimeout(() => setSubmitted(false), 3000);
+      } else {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(body?.error ?? "Your request was not saved. Please try again.");
       }
+    } catch {
+      setError("Your request was not saved. Check your connection and try again.");
     } finally { setSubmitting(false); }
   }
 
@@ -99,29 +120,18 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
   }
 
   return (
-    <>
-      {/* Floating trigger button */}
-      <button
-        onClick={() => setOpen(true)}
-        className={cn(
-          "fixed bottom-6 end-6 z-40 flex items-center gap-2 rounded-full bg-primary text-primary-foreground shadow-lg px-4 py-2.5 text-sm font-medium hover:bg-primary/90 transition-all hover:shadow-xl hover:scale-105 active:scale-95",
-          className
-        )}
-        title="Request a Feature"
-      >
-        <Lightbulb className="h-4 w-4" />
-        <span className="hidden sm:block">Request Feature</span>
-      </button>
-
-      {/* Modal */}
-      {open && (
         <div
           role="presentation"
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 backdrop-blur-sm p-4"
-          onClick={() => setOpen(false)}
+          onClick={onClose}
         >
           <div
-            className="bg-card border border-border rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden"
+            className="bg-card border border-border rounded-2xl outline-none w-full max-w-lg shadow-2xl overflow-hidden"
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="feature-request-title"
+            tabIndex={-1}
             onClick={e => e.stopPropagation()}
           >
             {/* Header */}
@@ -131,7 +141,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
                   <Lightbulb className="h-4 w-4 text-primary" />
                 </div>
                 <div>
-                  <h2 className="font-semibold text-sm">Feature Requests</h2>
+                  <h2 id="feature-request-title" className="font-semibold text-sm">Feature Requests</h2>
                   <p className="text-xs text-muted-foreground">Help us build what you need</p>
                 </div>
               </div>
@@ -150,7 +160,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
                     View All
                   </button>
                 </div>
-                <button aria-label="Close" onClick={() => setOpen(false)}>
+                <button data-dialog-close="" aria-label="Close" className="inline-flex h-9 w-9 items-center justify-center" onClick={onClose}>
                   <X className="h-4 w-4 text-muted-foreground hover:text-foreground" />
                 </button>
               </div>
@@ -223,6 +233,7 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
                       </div>
                     )}
 
+                    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
                     <button
                       onClick={handleSubmit}
                       disabled={submitting || !title.trim() || !description.trim()}
@@ -293,7 +304,5 @@ export function FeatureRequestButton({ domain = "general", className }: FeatureR
             )}
           </div>
         </div>
-      )}
-    </>
   );
 }

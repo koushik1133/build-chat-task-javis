@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsPt: VisitsTranslations = {
+  "email.bookingReminder.subject": "Lembrete: {label}, {when}",
+  "email.bookingReminder.body": "Olá, {name},\n\nLembramos do seu {label}: {when}.\n\nSe não puder vir, avise-nos ou use o link da sua confirmação.\n\n{from}",
+  "email.bookingReminder.sms": "{from}: lembrete do seu {label}, {when}.",
+  "email.classReminder.subject": "Lembrete: {class}, {when}",
+  "email.classReminder.body": "Olá, {name},\n\nLembramos que {class} começa em {when}. Até lá.\n",
+  "email.class.yours": "sua aula",
+  "email.classCancelled.subject": "Cancelada: {class}, {when}",
+  "email.classCancelled.body": "Olá, {name},\n\n{class} ({when}) foi cancelada.{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "A aula",
+  "email.classCancelled.reasonLine": "\n\nMotivo: {reason}",
+  "email.classCancelled.creditLine": "\n\nSeu crédito de sessão foi devolvido.",
+  "email.waitlistOffer.subject": "Uma vaga foi liberada: {class}, {when}",
+  "email.waitlistOffer.body": "Olá, {name},\n\nUma vaga foi liberada em {class} ({when}). Garanta em até {minutes} minutos: {url}\n\nDepois disso, a vaga vai para a próxima pessoa da lista de espera.\n",
+  "email.waitlistOffer.sms": "Uma vaga foi liberada em {class} ({when}). Garanta em até {minutes} minutos: {url}",
+  "email.jobReminder.subject": "Lembrete de visita: {when}",
+  "email.jobReminder.body": "Olá, {name},\n\nLembrete: sua visita para {title} (serviço {number}) está marcada para {when}.\n",
+  "email.jobReminder.sms": "Lembrete: sua visita para {title} (serviço {number}) está marcada para {when}.",
+  "email.jobReminder.fallbackName": "cliente",
+  "email.donationGiftFailed.subject": "Não conseguimos cobrar sua doação para {org}",
+  "email.donationGiftFailed.body": "Olá, {donor_name},\n\nSua doação recorrente de {amount} não foi concluída. Tentaremos de novo em {date}.\n\nSe seu cartão mudou, responda a este e-mail e ajudaremos você.\n\n{org}",
+  "email.donationGiftStopped.subject": "Sua doação recorrente para {org} foi encerrada",
+  "email.donationGiftStopped.body": "Olá, {donor_name},\n\nNão conseguimos cobrar sua doação recorrente de {amount} após várias tentativas, por isso ela foi encerrada. Você pode ativá-la de novo quando quiser.\n\nObrigado pelo seu apoio,\n{org}",
+  "email.donationPledgeReminder.subject": "Um lembrete sobre sua promessa de doação para {org}",
+  "email.donationPledgeReminder.body": "Olá, {donor_name},\n\nObrigado pela sua promessa de doação. Sua próxima parcela de {amount} vence em {date}.\n\nSe você já doou, obrigado; desconsidere esta mensagem.\n\n{org}",
+};

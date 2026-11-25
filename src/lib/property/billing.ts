@@ -1,6 +1,9 @@
 import { query, queryOne, withRetry } from "@/lib/dsql";
-import { createInvoice, getInvoice, sendInvoice, type InvoiceDTO } from "@/lib/money/invoices";
+import { createCreditNote, refundPayment } from "@/lib/money/credit-notes";
+import { createInvoice, getInvoice, listPayments, sendInvoice, type InvoiceDTO } from "@/lib/money/invoices";
 import type { LineItem } from "@/lib/money/items";
+import { getBillingSettings } from "@/lib/money/settings";
+import { isOnlineProvider } from "@/lib/payments/resolve";
 
 /**
  * Money the module asks for always goes out as an invoice, so payments, part payments, reminders,
@@ -30,4 +33,42 @@ export async function issueInvoice(dataId: string, o: { marker: string; contactI
 export async function voidUnpaid(dataId: string, invoiceId: string): Promise<boolean> {
   const rows = await withRetry(() => query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('draft', 'sent', 'overdue') AND paid_minor = 0 RETURNING id`, [invoiceId, dataId]));
   return rows.length > 0;
+}
+
+/**
+ * Give back up to `amount` of what was paid; returns what went back. Cash, bank and other payments taken outside a
+ * provider are marked as refunded and a person is told to hand the money over.
+ */
+export async function refundInvoice(dataId: string, invoiceId: string, amount: number, reason: string): Promise<number> {
+  let left = amount;
+  let byHand = false;
+  for (const p of await listPayments(invoiceId)) {
+    if (left <= 0) break;
+    const free = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
+    if (p.status !== "succeeded" || free <= 0 || p.provider === "security_deposit") continue;
+    const part = Math.min(free, left);
+    try {
+      await refundPayment(dataId, invoiceId, { paymentId: p.id, amount_minor: part, reason });
+      left -= part;
+      if (!isOnlineProvider(p.provider) && p.provider !== "gift_card" && p.provider !== "deposit") byHand = true;
+    } catch (err) {
+      console.error(`[property] refund of payment ${p.id} failed:`, err instanceof Error ? err.message : err);
+    }
+  }
+  if (byHand) await query(`INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)`, [dataId, "Hand back a payment", `${reason}: part of it was paid outside online payments. It is marked as refunded; give the money back by hand.`]).catch(() => undefined);
+  return amount - left;
+}
+
+/** Credit exactly `gross` of an invoice, split into net and tax, so the books show what was really earned. */
+export async function creditGross(dataId: string, invoiceId: string, gross: number, taxBp: number, label: string): Promise<void> {
+  const inclusive = (await getBillingSettings(dataId)).prices_include_tax;
+  const items: LineItem[] = [];
+  if (taxBp <= 0 || inclusive) items.push({ description: label, qty: 1, unit_minor: gross, tax_rate_bp: Math.max(0, taxBp) });
+  else {
+    const net = Math.round((gross * 10_000) / (10_000 + taxBp));
+    const rest = gross - net - Math.floor((net * taxBp) / 10_000 + 0.5);
+    items.push({ description: label, qty: 1, unit_minor: net, tax_rate_bp: taxBp });
+    if (rest !== 0) items.push({ description: "Rounding", qty: 1, unit_minor: rest, tax_rate_bp: 0 });
+  }
+  await createCreditNote(dataId, { invoice_id: invoiceId, items, reason: label, issue: true });
 }

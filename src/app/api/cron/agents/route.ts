@@ -210,14 +210,18 @@ async function handleTick(req: Request) {
   try { counts.accounting_events = (await processAccountingEvents(200)).pushed; } catch (err) { console.error("[cron/agents] accounting events failed:", err); }
   try { counts.accounting_push = (await pushDue(50)).pushed; } catch (err) { console.error("[cron/agents] accounting push failed:", err); }
   try { counts.accounting_pull = (await pullDue(10)).recorded; } catch (err) { console.error("[cron/agents] accounting pull failed:", err); }
+  let hourlyFailed = false;
+  const hourly = async (name: string, run: () => Promise<unknown>) => {
+    try { await run(); } catch (err) { hourlyFailed = true; console.error(`[cron/agents] ${name} failed:`, err); }
+  };
   if (await claimHourlySlot(new Date())) {
     counts.hourly_ran = 1;
-    try { counts.privacy_reminders = (await remindDueSoon(200)).reminded; } catch (err) { console.error("[cron/agents] privacy reminders failed:", err); }
-    try { const r = await applyRetention(500); counts.retention = Object.values(r.affected).reduce((a, b) => a + b, 0); } catch (err) { console.error("[cron/agents] retention failed:", err); }
+    await hourly("privacy reminders", async () => { counts.privacy_reminders = (await remindDueSoon(200)).reminded; });
+    await hourly("retention", async () => { counts.retention = Object.values((await applyRetention(500)).affected).reduce((a, b) => a + b, 0); });
     await pruneVitals(30).catch(() => 0);
-    try { counts.attachments_purged = (await purgeDeletedAttachments(30)).purged; } catch (err) { console.error("[cron/agents] attachment purge failed:", err); }
-    try { counts.shift_reminders = (await remindUpcomingShifts(200)).reminded; } catch (err) { console.error("[cron/agents] shift reminders failed:", err); }
-    try { counts.digests = (await sendDueDigests(50)).sent; } catch (err) { console.error("[cron/agents] digests failed:", err); }
+    await hourly("attachment purge", async () => { counts.attachments_purged = (await purgeDeletedAttachments(30)).purged; });
+    await hourly("shift reminders", async () => { counts.shift_reminders = (await remindUpcomingShifts(200)).reminded; });
+    await hourly("digests", async () => { counts.digests = (await sendDueDigests(50)).sent; });
   }
   try { counts.report_schedules = (await sendDueReportSchedules(20)).sent; } catch (err) { console.error("[cron/agents] report schedules failed:", err); }
   try { counts.tasks_overdue = (await markOverdueTasks(200)).notified; } catch (err) { console.error("[cron/agents] task overdue sweep failed:", err); }
@@ -238,7 +242,9 @@ async function handleTick(req: Request) {
   try { const r = await processEngagementEvents(200); counts.engagement_events = r.scheduled + r.sent; } catch (err) { console.error("[cron/agents] engagement events failed:", err); }
   try { counts.points_expired = (await expirePoints(200)).expired; } catch (err) { console.error("[cron/agents] points expiry failed:", err); }
   try { counts.gift_cards_expired = await expireGiftCards(100); } catch (err) { console.error("[cron/agents] gift card expiry failed:", err); }
-  if (counts.hourly_ran) { try { counts.tax_reminders = (await taxFilingReminders(100)).emitted; } catch (err) { console.error("[cron/agents] tax reminders failed:", err); } }
+  if (counts.hourly_ran) await hourly("tax reminders", async () => { counts.tax_reminders = (await taxFilingReminders(100)).emitted; });
+  // Every one of them can run again: after a failure they do so in ten minutes, not in an hour.
+  if (hourlyFailed) await setSystemState(HOURLY_KEY, { at: new Date(Date.now() - HOURLY_MS + 10 * 60_000).toISOString() }).catch(() => undefined);
   try { counts.alerts = (await processAlerts(50)).evaluated; } catch (err) { console.error("[cron/agents] alerts failed:", err); }
   try { counts.documents_expired = (await expireDocuments(200)).expired; } catch (err) { console.error("[cron/agents] document expiry failed:", err); }
   try { counts.invoices_overdue = (await markOverdue(200)).marked; } catch (err) { console.error("[cron/agents] overdue sweep failed:", err); }

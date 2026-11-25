@@ -68,6 +68,20 @@ export default function SwarmsPage() {
     e.dataTransfer.setData("agent", JSON.stringify(agent));
   };
 
+  const addAgent = (agent: Agent) => {
+    setNodes(prev => [
+      ...prev,
+      {
+        agentId: agent.id,
+        order: prev.length,
+        customPrompt: "",
+        agentName: agent.name,
+        agentEmoji: agent.emoji,
+        agentRole: agent.role
+      }
+    ]);
+  };
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     const agentData = e.dataTransfer.getData("agent");
@@ -75,17 +89,7 @@ export default function SwarmsPage() {
     
     try {
       const agent: Agent = JSON.parse(agentData);
-      setNodes(prev => [
-        ...prev, 
-        { 
-          agentId: agent.id, 
-          order: prev.length, 
-          customPrompt: "",
-          agentName: agent.name,
-          agentEmoji: agent.emoji,
-          agentRole: agent.role
-        }
-      ]);
+      addAgent(agent);
     } catch {}
   };
 
@@ -241,8 +245,8 @@ export default function SwarmsPage() {
   }
 
   return (
-    <div className="flex h-screen w-full flex-col bg-background/50">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-card/50 px-6 backdrop-blur-md">
+    <div className="flex h-full w-full flex-col bg-background/50">
+      <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-2 sm:px-6 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-500">
             <Network className="h-4 w-4" />
@@ -266,13 +270,13 @@ export default function SwarmsPage() {
         </div>
       </header>
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         {/* Left Sidebar - Palette */}
-        <div className="w-72 shrink-0 border-r border-border bg-card flex flex-col h-full">
+        <div className="flex w-full shrink-0 flex-col border-b border-border bg-card lg:h-full lg:w-72 lg:border-b-0 lg:border-e">
           <div className="flex-1 flex flex-col min-h-0 border-b border-border">
             <div className="p-4 border-b border-border">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1">Available Agents</h2>
-              <p className="text-xs text-muted-foreground">Drag agents to the canvas to build your pipeline.</p>
+              <p className="text-xs text-muted-foreground">Drag agents to the canvas, or use Add.</p>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2 scrollbar-thin">
               {agents.map(agent => (
@@ -289,6 +293,7 @@ export default function SwarmsPage() {
                     <div className="text-sm font-medium truncate text-foreground">{agent.name}</div>
                     <div className="text-[10px] text-muted-foreground truncate">{agent.role}</div>
                   </div>
+                  <Button type="button" size="sm" variant="outline" onClick={() => addAgent(agent)} aria-label={`Add ${agent.name}`}>Add</Button>
                 </div>
               ))}
               {agents.length === 0 && (
@@ -298,7 +303,7 @@ export default function SwarmsPage() {
               )}
             </div>
           </div>
-          <div className="h-64 flex flex-col min-h-0">
+          <div className="flex min-h-0 flex-col lg:h-64">
             <div className="p-4 border-b border-border bg-muted/20">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Saved Swarms</h2>
             </div>
@@ -322,7 +327,7 @@ export default function SwarmsPage() {
 
         {/* Center Canvas */}
         <div 
-          className="flex-1 overflow-y-auto bg-zinc-50 dark:bg-zinc-950/50 p-8 scrollbar-thin relative flex flex-col items-center"
+          className="flex-1 shrink-0 bg-zinc-50 p-4 dark:bg-zinc-950/50 sm:p-8 lg:shrink lg:overflow-y-auto scrollbar-thin relative flex flex-col items-center"
           onDrop={handleDrop}
           onDragOver={handleDragOver}
         >
@@ -347,12 +352,12 @@ export default function SwarmsPage() {
 
                 {/* Node Card */}
                 <div className="w-full bg-card border border-border rounded-xl shadow-sm p-4 relative group hover:border-primary/50 transition-colors">
-                  <div className="absolute -left-3 -top-3 h-6 w-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold shadow-sm">
+                  <div className="absolute -start-2 -top-3 h-6 w-6 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold shadow-sm">
                     {i + 1}
                   </div>
                   <button aria-label="Delete" 
                     onClick={() => removeNode(i)}
-                    className="absolute right-3 top-3 p-1.5 rounded-md text-muted-foreground hover:bg-red-500/10 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="absolute right-3 top-3 p-1.5 rounded-md text-muted-foreground hover:bg-red-500/10 hover:text-red-500 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 lg:opacity-0"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -384,7 +389,7 @@ export default function SwarmsPage() {
             {nodes.length === 0 && (
               <div className="h-64 w-full border-2 border-dashed border-border rounded-xl flex flex-col items-center justify-center text-muted-foreground bg-card/30">
                 <Plus className="h-8 w-8 mb-2 opacity-50" />
-                <p className="font-medium text-sm">Drag & drop agents here</p>
+                <p className="font-medium text-sm">Drag agents here, or press Add</p>
                 <p className="text-xs opacity-70">Build your sequential swarm pipeline</p>
               </div>
             )}
@@ -404,7 +409,7 @@ export default function SwarmsPage() {
         </div>
 
         {/* Right Sidebar - Execution Logs */}
-        <div className="w-80 shrink-0 border-l border-border bg-card flex flex-col">
+        <div className="flex w-full shrink-0 flex-col border-t border-border bg-card lg:w-80 lg:border-s lg:border-t-0">
           <div className="p-4 border-b border-border flex items-center gap-2">
             <Bot className="h-4 w-4 text-muted-foreground" />
             <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Execution Logs</h2>

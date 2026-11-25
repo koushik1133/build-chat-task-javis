@@ -1,5 +1,6 @@
 import { validateEuVat, validateUkVat } from "../validators";
 import type { BuildResult, EDoc, EParty } from "./types";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * EN 16931 / Peppol BIS Billing 3.0 UBL 2.1 invoice (generation only, no network).
@@ -21,11 +22,9 @@ export function xmlEscape(s: string): string {
   return s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 
-/** Minor units -> decimal string with two places (system-wide convention: 1 unit = 100 minor). */
-export function dec(minor: number): string {
-  const neg = minor < 0;
-  const a = Math.abs(Math.round(minor));
-  return `${neg ? "-" : ""}${Math.floor(a / 100)}.${String(a % 100).padStart(2, "0")}`;
+/** Minor units -> decimal string with the currency's own places. */
+export function dec(minor: number, currency = "EUR"): string {
+  return minorToText(Math.round(minor), currency);
 }
 const pct = (bp: number) => (bp / 100).toFixed(2).replace(/\.?0+$/, "") || "0";
 const qty = (n: number) => String(Math.round(n * 1e6) / 1e6);
@@ -75,7 +74,7 @@ export function buildPeppolUbl(d: EDoc): BuildResult<string> {
   const isCn = d.kind === "credit_note";
   const root = isCn ? "CreditNote" : "Invoice";
   const cur = xmlEscape(d.currency);
-  const amt = (tag: string, minor: number) => `<cbc:${tag} currencyID="${cur}">${dec(minor)}</cbc:${tag}>`;
+  const amt = (tag: string, minor: number) => `<cbc:${tag} currencyID="${cur}">${dec(minor, d.currency)}</cbc:${tag}>`;
 
   const subtotals = d.tax_subtotals
     .map((t) => {

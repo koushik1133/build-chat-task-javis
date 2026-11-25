@@ -37,9 +37,9 @@ function ApprovalsBadge() {
       href="/approvals"
       aria-label={n > 0 ? `${n} pending approval${n === 1 ? "" : "s"}` : "Approvals inbox"}
       title="Approvals"
-      className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground shadow-md transition-colors hover:bg-secondary hover:text-foreground"
+      className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
     >
-      <CheckSquare className="h-5 w-5" />
+      <CheckSquare className="h-4 w-4" aria-hidden />
       {n > 0 && (
         <span className="absolute -end-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground">
           {n > 99 ? "99+" : n}
@@ -49,7 +49,7 @@ function ApprovalsBadge() {
   );
 }
 
-/** Fixed top-right bell on every app page except Production and Build/AI Studio (which have their own inline bells). */
+/** Top-bar approvals and bell on every app page except Production and Build/AI Studio (which have their own inline bells). */
 export function GlobalNotificationBell() {
   const pathname = usePathname();
   if (
@@ -60,10 +60,8 @@ export function GlobalNotificationBell() {
   }
   return (
     <>
-      <div className="fixed end-[4.25rem] top-16 z-50 lg:end-[4.75rem]">
-        <ApprovalsBadge />
-      </div>
-      <NotificationBell variant="fixed" />
+      <ApprovalsBadge />
+      <NotificationBell variant="header" />
     </>
   );
 }

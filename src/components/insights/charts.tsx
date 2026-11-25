@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
+import { minorToMajor } from "@/lib/money/minor";
 
 /*
  * Inline-SVG charts for the Insights page. No chart library: thin marks, one
@@ -50,7 +51,7 @@ function niceMax(v: number): number {
 }
 
 const shortMoney = (minor: number, ccy: string) => {
-  const v = minor / 100;
+  const v = minorToMajor(minor, ccy);
   const abs = Math.abs(v);
   const s = abs >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : abs >= 1_000 ? `${(v / 1_000).toFixed(abs >= 10_000 ? 0 : 1)}k` : v.toFixed(0);
   return `${ccy} ${s}`;
@@ -407,7 +408,7 @@ export function BandChart({ bands, current, suggested, currency, className }: { 
   const H = bands.length * rowH + padT + 20;
   const innerW = Math.max(40, W - padL - padR);
   const inBand = (b: BandPoint, v: number | null) => v !== null && v >= b.min_minor && v <= b.max_minor;
-  const fmt = (m: number) => `${currency} ${(m / 100).toFixed(0)}`;
+  const fmt = (m: number) => `${currency} ${minorToMajor(m, currency).toFixed(0)}`;
   const marksFor = (b: BandPoint) => [inBand(b, current) ? "now" : null, inBand(b, suggested) ? "suggested" : null].filter(Boolean).join(" · ");
   const h = hover !== null ? bands[hover] : null;
   const best = bands.reduce<BandPoint | null>((acc, b) => (acc === null || b.winRate > acc.winRate ? b : acc), null);

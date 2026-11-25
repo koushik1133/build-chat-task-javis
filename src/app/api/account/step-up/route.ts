@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     if (!security.sessionId) throw new AccountError("no_session", 401, "Sign in again.");
     // A weaker proof must not stand in for the second factor.
     if (!stepUpMethods({ hasFactor: security.hasFactor, hasPassword: Boolean(user.email) }).includes(body.method)) throw new AccountError("method_not_allowed", 400, "Use your authenticator or a recovery code.");
-    if (body.method === "totp") await verifyTotp(user.id, body.value.replace(/\s+/g, ""));
+    if (body.method === "totp") await verifyTotp(user.id, security.sessionId, body.value.replace(/\s+/g, ""));
     else if (body.method === "recovery_code") await spendCode(user, security.sessionId, body.value, false);
     else if (body.method === "password") await verifyPassword(user, body.value);
     else {

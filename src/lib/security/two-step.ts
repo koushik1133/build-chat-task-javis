@@ -1,10 +1,10 @@
 import { createClient as createSupabaseClient, type SupabaseClient, type User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/server";
-import { requireAdminAuth } from "./admin-auth";
+import { adminKeyStatus, requireAdminAuth } from "./admin-auth";
 import { revokeAllSessions } from "./devices";
 import { sendSecurityEmail } from "./emails";
 import { generateRecoveryCodes, hashRecoveryCode, normaliseRecoveryCode } from "./recovery-codes";
-import { clearGrants, clearGuesses, grantRecovery, grantStepUp, recoveryCodesLeft, replaceRecoveryCodes, requiringOrgs, setTwoStepMirror, spendRecoveryCode, takeGuess } from "./session-state";
+import { activeFactorIds, clearGrants, clearGuesses, confirmFactor, factorStartedHere, forgetFactors, grantRecovery, grantStepUp, noteFactorStarted, recordSecondFactor, recoveryCodesLeft, replaceRecoveryCodes, requiringOrgs, setTwoStepMirror, spendRecoveryCode, takeGuess } from "./session-state";
 
 /** Two step sign in on top of Supabase MFA (TOTP). Every code check is counted before it runs. */
 
@@ -23,37 +23,51 @@ export interface FactorView { id: string; name: string; created_at: string }
 
 type Auth = Pick<SupabaseClient["auth"], "mfa">;
 
-async function verifiedTotp(auth: Auth): Promise<FactorView[]> {
-  const { data, error } = await auth.mfa.listFactors();
+/** Authenticators that were added through this app. One enrolled straight at the auth server counts for nothing here. */
+async function verifiedTotp(auth: Auth, userId: string): Promise<FactorView[]> {
+  const [{ data, error }, ours] = await Promise.all([auth.mfa.listFactors(), activeFactorIds(userId)]);
   if (error) throw new AccountError("auth_unavailable", 503, "Sign in security is temporarily unavailable. Please try again.");
-  return (data?.totp ?? []).map((f) => ({ id: f.id, name: f.friendly_name ?? "Authenticator", created_at: f.created_at }));
+  return (data?.totp ?? []).filter((f) => ours.has(f.id)).map((f) => ({ id: f.id, name: f.friendly_name ?? "Authenticator", created_at: f.created_at }));
 }
 
-export async function listFactors(): Promise<FactorView[]> {
-  return verifiedTotp((await createClient()).auth);
+export async function listFactors(userId: string): Promise<FactorView[]> {
+  return verifiedTotp((await createClient()).auth, userId);
 }
 
 /** Start enrolment: returns the QR image and the key to type by hand. Unfinished attempts are discarded first. */
-export async function startEnrolment(name: string): Promise<{ factorId: string; qr: string; secret: string; uri: string }> {
+export async function startEnrolment(userId: string, name: string): Promise<{ factorId: string; qr: string; secret: string; uri: string }> {
   const { auth } = await createClient();
-  const { data: list } = await auth.mfa.listFactors();
-  for (const f of list?.all ?? []) if ((f.status as string) === "unverified") await auth.mfa.unenroll({ factorId: f.id });
+  const [{ data: list }, ours] = await Promise.all([auth.mfa.listFactors(), activeFactorIds(userId)]);
+  for (const f of list?.all ?? []) {
+    if (ours.has(f.id)) continue;
+    const { error } = await auth.mfa.unenroll({ factorId: f.id });
+    // A stranger's verified factor would also stop the owner from adding their own (the auth server wants it first).
+    if (error && adminKeyStatus().ok) await requireAdminAuth().mfa.deleteFactor({ id: f.id, userId });
+  }
   const { data, error } = await auth.mfa.enroll({ factorType: "totp", friendlyName: `${name.trim().slice(0, 40) || "Authenticator"} ${Date.now().toString(36)}` });
   if (error || !data || data.type !== "totp") throw new AccountError("enrol_failed", 503, error?.message && /aal2/i.test(error.message) ? "Finish two step sign in before adding another authenticator." : "Could not start the set-up. Please try again.");
+  await noteFactorStarted(userId, data.id);
   return { factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret, uri: data.totp.uri };
 }
 
 /** Finish enrolment. The first authenticator also creates recovery codes, which are shown this one time. */
 export async function finishEnrolment(user: User, sessionId: string | null, factorId: string, code: string): Promise<{ recoveryCodes: string[] | null }> {
   if (!(await takeGuess(user.id))) throw LOCKED();
+  if (!(await factorStartedHere(user.id, factorId))) throw new AccountError("not_found", 404, "Start the set-up again.");
   const { auth } = await createClient();
+  const first = (await verifiedTotp(auth, user.id)).length === 0;
   const { error } = await auth.mfa.challengeAndVerify({ factorId, code });
   if (error) throw WRONG_CODE();
+  await confirmFactor(user.id, factorId);
   await clearGuesses(user.id);
   await setTwoStepMirror(user.id, true);
-  if (sessionId) await grantStepUp(user.id, sessionId);
+  if (sessionId) {
+    await recordSecondFactor(user.id, sessionId);
+    await grantStepUp(user.id, sessionId);
+  }
   let recoveryCodes: string[] | null = null;
-  if ((await recoveryCodesLeft(user.id)) === 0) {
+  // Codes left over from an earlier set-up must not open the new one.
+  if (first || (await recoveryCodesLeft(user.id)) === 0) {
     recoveryCodes = generateRecoveryCodes();
     await replaceRecoveryCodes(user.id, recoveryCodes.map((c) => hashRecoveryCode(user.id, c)));
   }
@@ -62,14 +76,16 @@ export async function finishEnrolment(user: User, sessionId: string | null, fact
 }
 
 /** Check an authenticator code against any of the person's authenticators. Upgrades the session to the second level. */
-export async function verifyTotp(userId: string, code: string): Promise<void> {
+export async function verifyTotp(userId: string, sessionId: string | null, code: string): Promise<void> {
+  if (!sessionId) throw new AccountError("no_session", 401, "Sign in again.");
   if (!(await takeGuess(userId))) throw LOCKED();
   const { auth } = await createClient();
-  const factors = await verifiedTotp(auth);
+  const factors = await verifiedTotp(auth, userId);
   for (const f of factors.slice(0, 5)) {
     const { error } = await auth.mfa.challengeAndVerify({ factorId: f.id, code });
     if (!error) {
       await clearGuesses(userId);
+      await recordSecondFactor(userId, sessionId);
       return;
     }
   }
@@ -99,6 +115,7 @@ export async function regenerateCodes(user: User): Promise<string[]> {
 /** Nothing that stood in for the factor may outlive it. */
 async function factorGone(userId: string, remaining: number): Promise<void> {
   if (remaining > 0) return;
+  await forgetFactors(userId, null);
   await setTwoStepMirror(userId, false);
   await replaceRecoveryCodes(userId, []);
   await clearGrants(userId);
@@ -108,9 +125,9 @@ async function factorGone(userId: string, remaining: number): Promise<void> {
  * Remove an authenticator. With a working authenticator the code is checked again right now. A session that came in with
  * a recovery code needs the server's admin key, because the auth server will not let it remove a factor itself.
  */
-export async function removeFactor(user: User, factorId: string, input: { code?: string; viaRecovery: boolean }): Promise<void> {
+export async function removeFactor(user: User, factorId: string, input: { code?: string; sessionId: string | null; viaRecovery: boolean }): Promise<void> {
   const { auth } = await createClient();
-  const factors = await verifiedTotp(auth);
+  const factors = await verifiedTotp(auth, user.id);
   if (!factors.some((f) => f.id === factorId)) throw new AccountError("not_found", 404, "That authenticator is not on your account.");
   // Someone who lost the device replaces it, so they may go through zero even when a workspace requires two step: its
   // policy then holds them at the set-up screen.
@@ -123,11 +140,19 @@ export async function removeFactor(user: User, factorId: string, input: { code?:
     const { error } = await admin.mfa.deleteFactor({ id: factorId, userId: user.id });
     if (error) throw new AccountError("remove_failed", 503, "Could not remove the authenticator. Please try again.");
   } else {
-    await verifyTotp(user.id, input.code ?? "");
+    await verifyTotp(user.id, input.sessionId, input.code ?? "");
     const { error } = await auth.mfa.unenroll({ factorId });
     if (error) throw new AccountError("remove_failed", 503, "Could not remove the authenticator. Please try again.");
   }
+  await forgetFactors(user.id, factorId);
   await factorGone(user.id, factors.length - 1);
+  if (user.email) await sendSecurityEmail(user.id, user.email, "twoStepOff");
+}
+
+/** The last authenticator disappeared at the auth server, not through this app: say so and drop what stood in for it. */
+export async function factorVanished(user: { id: string; email?: string | null }): Promise<void> {
+  await setTwoStepMirror(user.id, false);
+  await clearGrants(user.id);
   if (user.email) await sendSecurityEmail(user.id, user.email, "twoStepOff");
 }
 

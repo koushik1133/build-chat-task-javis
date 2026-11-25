@@ -215,7 +215,8 @@ describeDb("scheduling 2.0 + field service flow", () => {
     const tpl = await api<{ template: { id: string } }>(templates.POST, "/api/jobs/templates", { json: { name: "Boiler service", items: [{ label: "Isolate power", required: true }, { label: "Photo of meter" }] }, expect: 201 });
 
     const { createBooking } = await import("@/lib/calendar/booking");
-    const start = new Date(Date.now() + 5 * 60_000);
+    // Soon, but still today (UTC): the crew link below lists today's jobs, so a run just before midnight must not slip a day.
+    const start = new Date(Math.min(Date.now() + 5 * 60_000, new Date().setUTCHours(23, 59, 59, 0)));
     const b = await createBooking(org.dataId, { name: "Hal Home", email: "hal@example.test", startsAt: start, durationMinutes: 60, source: "manual", ignoreRules: true });
 
     const from = await import("@/app/api/jobs/from/route");

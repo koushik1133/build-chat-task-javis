@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useModal } from "@/components/ui/hooks";
 import {
   Megaphone, RefreshCw, Plus, Trash2, Loader2, AlertTriangle,
   TrendingUp, MousePointerClick, Eye, DollarSign, Target, X,
@@ -450,25 +451,32 @@ function ConnectDialog({
     }
   }
 
+  const formRef = useRef<HTMLFormElement>(null);
+  useModal(formRef, onClose);
+
   const inputClass =
     "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="connect-ads-title"
-      onClick={onClose}
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
       <form
+        ref={formRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="connect-ads-title"
+        tabIndex={-1}
         onSubmit={submit}
-        onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-xl border border-border bg-card p-6"
+        className="max-h-[90dvh] outline-none w-full max-w-md space-y-4 overflow-y-auto rounded-xl border border-border bg-card p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <h2 id="connect-ads-title" className="text-lg font-semibold">Connect an ad account</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="opacity-70 hover:opacity-100">
+          <button type="button" onClick={onClose} data-dialog-close="" aria-label="Close" className="inline-flex h-9 w-9 items-center justify-center opacity-70 hover:opacity-100">
             <X className="h-4 w-4" aria-hidden />
           </button>
         </div>

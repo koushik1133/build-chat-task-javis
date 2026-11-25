@@ -26,7 +26,7 @@ const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-n
 type Notice = { tone: "success" | "info" | "error"; text: string };
 type Ask = { title: string; submit: string; amount?: { label: string; value: number; max: number; currency: string }; kinds?: boolean; danger?: boolean; run: (v: { reason: string; amount: number; kind: string }) => Promise<string> };
 interface Contact { id: string; full_name: string }
-interface Product { id: string; name: string; kind: string }
+interface Product { id: string; name: string; kind: string; currency?: string | null }
 
 /** Payment plans, deposits and saved cards. */
 export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => void; onChanged: () => void }) {
@@ -236,10 +236,10 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
 function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; onDone: (msg: string) => void }) {
   const [reason, setReason] = useState("");
   const [kind, setKind] = useState("no_show");
-  const [amount, setAmount] = useState(ask.amount ? fromMinor(ask.amount.value) : "");
+  const [amount, setAmount] = useState(ask.amount ? fromMinor(ask.amount.value, ask.amount.currency) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const minor = toMinor(amount);
+  const minor = ask.amount ? toMinor(amount, ask.amount.currency) : 0;
   const bad = ask.amount ? minor <= 0 || minor > ask.amount.max : false;
   async function go() {
     setBusy(true);
@@ -292,8 +292,8 @@ function RequestDialog({ kind, onClose, onDone }: { kind: "deposit" | "card"; on
     try {
       const r =
         kind === "deposit"
-          ? await api<{ url: string }>("/api/payment-plans/deposits", { method: "POST", body: JSON.stringify({ contact_id: contactId, label: name.trim(), amount_minor: toMinor(amount), currency }) })
-          : await api<{ url: string }>("/api/payment-plans/cards", { method: "POST", body: JSON.stringify({ contact_id: contactId, max_charge_minor: toMinor(amount), currency }) });
+          ? await api<{ url: string }>("/api/payment-plans/deposits", { method: "POST", body: JSON.stringify({ contact_id: contactId, label: name.trim(), amount_minor: toMinor(amount, currency), currency }) })
+          : await api<{ url: string }>("/api/payment-plans/cards", { method: "POST", body: JSON.stringify({ contact_id: contactId, max_charge_minor: toMinor(amount, currency), currency }) });
       onDone(`Sent to the customer. Link: ${r.url}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send.");
@@ -317,7 +317,7 @@ function RequestDialog({ kind, onClose, onDone }: { kind: "deposit" | "card"; on
         </div>
         <DialogFooter>
           <Button variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button touch disabled={busy || !contactId || toMinor(amount) <= 0 || (kind === "deposit" && !name.trim())} onClick={() => void go()}>{busy && spinner} Send</Button>
+          <Button touch disabled={busy || !contactId || toMinor(amount, currency) <= 0 || (kind === "deposit" && !name.trim())} onClick={() => void go()}>{busy && spinner} Send</Button>
         </DialogFooter>
       </div>
     </Dialog>
@@ -331,7 +331,7 @@ function ServiceRules({ onClose, onNotice }: { onClose: () => void; onNotice: (n
     api<{ products: Product[] }>("/api/products?limit=200").then((r) => setProducts((r.products ?? []).filter((p) => p.kind === "service"))).catch(() => setProducts([]));
   }, []);
   const chosen = products?.find((p) => p.id === pick);
-  if (chosen) return <PaymentRuleDialog kind="service" targetId={chosen.id} title={chosen.name} onClose={() => setPick("")} onSaved={(m) => { onNotice({ tone: "success", text: m }); onClose(); }} />;
+  if (chosen) return <PaymentRuleDialog kind="service" targetId={chosen.id} title={chosen.name} currency={chosen.currency} onClose={() => setPick("")} onSaved={(m) => { onNotice({ tone: "success", text: m }); onClose(); }} />;
   return (
     <Dialog title="Service terms" onClose={onClose}>
       {!products ? <Loading label="Loading services…" /> : products.length === 0 ? (

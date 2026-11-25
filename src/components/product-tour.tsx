@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { X, HelpCircle, LayoutDashboard, Boxes, LifeBuoy, Receipt, Bot, Command } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { X, LayoutDashboard, Boxes, LifeBuoy, Receipt, Bot, Command } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useModal } from "@/components/ui/hooks";
+import { OPEN_TOUR_EVENT } from "@/components/shell-events";
 import { cn } from "@/lib/utils";
 
 type TourStep = {
@@ -82,8 +84,20 @@ export function ProductTour() {
   const [isOpen, setIsOpen] = useState(false);
   const [currentStep, setCurrentStep] = useState(0);
 
+  const onHome = usePathname() === "/home";
+
+  // Offer it once, on Home only: a deep link must never open behind a tour.
   useEffect(() => {
-    if (!readCompleted()) setIsOpen(true);
+    if (onHome && !readCompleted()) setIsOpen(true);
+  }, [onHome]);
+
+  useEffect(() => {
+    function onOpen() {
+      setCurrentStep(0);
+      setIsOpen(true);
+    }
+    window.addEventListener(OPEN_TOUR_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_TOUR_EVENT, onOpen);
   }, []);
 
   const handleClose = () => {
@@ -91,22 +105,7 @@ export function ProductTour() {
     setIsOpen(false);
   };
 
-  if (!isOpen) {
-    return (
-      <button
-        type="button"
-        onClick={() => {
-          setCurrentStep(0);
-          setIsOpen(true);
-        }}
-        className="fixed end-4 z-50 flex min-h-11 touch-manipulation items-center gap-1.5 rounded-full bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground shadow-lg transition-all hover:scale-105 hover:bg-primary/95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none motion-reduce:hover:scale-100 [bottom:max(1rem,env(safe-area-inset-bottom))]"
-        aria-label="Start product tour"
-      >
-        <HelpCircle className="h-4 w-4" aria-hidden />
-        <span>Tour</span>
-      </button>
-    );
-  }
+  if (!isOpen) return null;
 
   return <TourDialog step={currentStep} onStep={setCurrentStep} onClose={handleClose} />;
 }

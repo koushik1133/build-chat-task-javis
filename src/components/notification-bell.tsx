@@ -22,7 +22,7 @@ export const NOTIFICATIONS_REFRESH = "javis:notifications-refresh";
 
 type NotificationBellProps = {
   /** inline = toolbar button (Production header). fixed = top-right overlay (all other pages). */
-  variant?: "inline" | "fixed";
+  variant?: "inline" | "header";
 };
 
 function inferNotificationPath(title: string, body: string | null): string {
@@ -175,7 +175,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
     setShowNotifs(false);
   };
 
-  const isFixed = variant === "fixed";
+  const inHeader = variant === "header";
 
   return (
     <>
@@ -192,7 +192,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
         <div
           className={cn(
             "fixed end-4 z-[60] w-[min(20rem,calc(100vw-2rem))] rounded-xl border border-border bg-card shadow-2xl animate-in slide-in-from-top-2 fade-in duration-300",
-            isFixed ? "top-14 lg:top-16" : "top-20 lg:top-4"
+            inHeader ? "top-14" : "top-20 lg:top-4"
           )}
         >
           <div className="flex items-start gap-3 p-4">
@@ -218,10 +218,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
 
       <div
         ref={panelRef}
-        className={cn(
-          "relative",
-          isFixed && "fixed end-6 top-16 z-50 lg:end-8"
-        )}
+        className={cn("relative", showNotifs && "z-50")}
       >
         <button
           onClick={() => {
@@ -243,7 +240,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
           }}
           className={cn(
             "flex items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors relative",
-            isFixed ? "h-9 w-9 shadow-md" : "h-7 w-7"
+            inHeader ? "h-9 w-9" : "h-7 w-7"
           )}
           title="Notifications"
           aria-label="Notifications"
@@ -254,7 +251,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
               <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
             </span>
           )}
-          <Bell className={cn(isFixed ? "h-5 w-5" : "h-4 w-4", loading && "opacity-70")} />
+          <Bell className={cn(inHeader ? "h-4 w-4" : "h-4 w-4", loading && "opacity-70")} />
         </button>
 
         {showNotifs && (

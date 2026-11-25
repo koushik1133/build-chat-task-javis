@@ -7,6 +7,7 @@ import { Banner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatMoney } from "@/lib/money/items";
+import { isAmountDraft, minorToText, quickNotesFor } from "@/lib/money/minor";
 import { quickCashAmounts, roundCash, type RoundingRule, type TenderInput, type TenderMethod } from "@/lib/pos/cart";
 import { METHOD_LABEL, parseAmount } from "./api";
 
@@ -77,11 +78,11 @@ export function TenderDialog({
   const dueRounded = hasCash ? roundCash(due, rounding) : due;
   const remaining = Math.max(0, dueRounded - cashIn);
   const change = Math.max(0, cashIn - dueRounded);
-  const quick = useMemo(() => quickCashAmounts(remaining), [remaining]);
+  const quick = useMemo(() => quickCashAmounts(remaining, quickNotesFor(currency)), [remaining, currency]);
 
   useEffect(() => {
-    setAmountText(remaining > 0 ? (remaining / 100).toFixed(2) : "");
-  }, [remaining, method]);
+    setAmountText(remaining > 0 ? minorToText(remaining, currency) : "");
+  }, [remaining, method, currency]);
 
   const add = (amount: number | null) => {
     if (amount === null || amount <= 0) return;
@@ -98,7 +99,7 @@ export function TenderDialog({
       if (d === "C") return "";
       if (d === "⌫") return t.slice(0, -1);
       const next = `${t}${d}`;
-      return /^\d{0,9}(\.\d{0,2})?$/.test(next) ? next : t;
+      return isAmountDraft(next, currency) ? next : t;
     });
   };
 
@@ -184,7 +185,7 @@ export function TenderDialog({
                 ))}
               </div>
             )}
-            <Button type="button" className="h-12 w-full" disabled={remaining === 0 && method !== "cash"} onClick={() => add(parseAmount(amountText))}>
+            <Button type="button" className="h-12 w-full" disabled={remaining === 0 && method !== "cash"} onClick={() => add(parseAmount(amountText, currency))}>
               Add {METHOD_LABEL[method]}
             </Button>
           </div>

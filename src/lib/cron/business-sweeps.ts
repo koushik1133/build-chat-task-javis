@@ -1,5 +1,6 @@
 import { runDepreciationAll, runMaintenanceRemindersAll } from "@/lib/assets/assets";
 import { syncDueBankFeeds } from "@/lib/bankfeeds/feeds";
+import { remindUpcomingBookings } from "@/lib/calendar/reminders";
 import { runContractSweep } from "@/lib/contracts/sweep";
 import { fundraisingTick } from "@/lib/fundraising/cron";
 import { processLearningEvents, sendDripNotifications } from "@/lib/learning/cron";
@@ -50,6 +51,7 @@ export function businessSteps(): SweepStep[] {
     { name: "learning_drip", run: () => sendDripNotifications(200), everyMs: HOUR_MS },
     { name: "class_reminders", run: () => remindUpcomingClasses(), everyMs: HOUR_MS },
     { name: "job_reminders", run: () => remindUpcomingJobs(), everyMs: HOUR_MS },
+    { name: "booking_reminders", run: () => remindUpcomingBookings(), everyMs: 15 * MINUTE_MS },
     { name: "contracts", run: () => runContractSweep(200), everyMs: HOUR_MS },
     { name: "spend", run: () => runSpendCron(), everyMs: HOUR_MS },
     { name: "sales_scoring", run: () => runSalesScoring(), everyMs: 15 * MINUTE_MS },

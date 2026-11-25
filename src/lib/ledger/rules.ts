@@ -148,7 +148,11 @@ export function loyaltyRedemptionLine(valueMinor: number, memo = "Loyalty points
 
 export function invoiceIssueEntry(inv: InvoiceForPosting): RuleEntry | null {
   if (inv.total_minor === 0 && inv.subtotal_minor === 0 && inv.tax_minor === 0) return null;
-  const nets = scaleTo(inv.lines.map((l) => l.amount_minor), inv.subtotal_minor);
+  // Deposits and levies carry no tax: they keep their exact amount, and only the other lines are backed out of inclusive prices.
+  const exact = inv.lines.map((l) => l.kind === "deposit" || l.kind === "levy");
+  const fixed = inv.lines.reduce((a, l, i) => a + (exact[i] ? l.amount_minor : 0), 0);
+  const scaled = scaleTo(inv.lines.filter((_, i) => !exact[i]).map((l) => l.amount_minor), inv.subtotal_minor - fixed);
+  const nets = inv.lines.map((l, i) => (exact[i] ? l.amount_minor : scaled.shift() ?? 0));
   const lines: Array<RuleLine | null> = [line("ar", "debit", inv.total_minor, { memo: `Invoice ${inv.number}`, contact_id: inv.contact_id ?? null })];
   if (inv.lines.length === 0) lines.push(line("revenue", "credit", inv.subtotal_minor, { memo: `Invoice ${inv.number}` }));
   inv.lines.forEach((l, i) => {

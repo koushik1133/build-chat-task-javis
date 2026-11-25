@@ -16,7 +16,7 @@ import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { BLANK_ITEM, LineItemsEditor, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "@/components/billing/shared";
 import { SkeletonList } from "@/components/ui/feedback";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
-import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
+import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
 import { AGING_BUCKET_LABELS, AGING_BUCKETS, type AgingBucket, type AgingRow, type BillStatus, type PoStatus, type ReorderGroup, type ReorderSuggestion } from "@/lib/procurement/pure";
 
 /* ── types (mirror the lib DTOs; type-only, client safe) ─────────────────── */
@@ -993,7 +993,7 @@ function BillsList({ bills, onPay }: { bills: Bill[]; onPay: (b: Bill) => void }
 }
 
 function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => void; onSaved: (msg: string) => void }) {
-  const [amount, setAmount] = useState(fromMinor(bill.outstanding_minor));
+  const [amount, setAmount] = useState(fromMinor(bill.outstanding_minor, bill.currency));
   const [method, setMethod] = useState("bank");
   const [ref, setRef] = useState("");
   const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
@@ -1005,7 +1005,7 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
     setSaving(true);
     setErr(null);
     try {
-      const minor = toMinor(amount);
+      const minor = toMinor(amount, bill.currency);
       if (minor <= 0) throw new Error("Enter an amount greater than zero");
       if (minor > bill.outstanding_minor) throw new Error(`Amount exceeds the outstanding balance of ${fmtMoney(bill.outstanding_minor, bill.currency)}`);
       const out = await api<{ bill: Bill }>(`/api/supplier-bills/${bill.id}/payments`, {
@@ -1026,7 +1026,7 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
         {err && <Banner tone="error">{err}</Banner>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={`Amount (${bill.currency})`} required>
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(bill.currency)} value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </Field>
           <Field label="Paid on">
             <Input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />
