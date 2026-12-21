@@ -1,5 +1,6 @@
 "use client";
 
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 import type { LucideIcon } from "lucide-react";
 import {
   Boxes,
@@ -196,6 +197,7 @@ export function FieldInput({
   /** Currency of the record (money fields). */
   currency?: string | null;
 }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const text = String(value ?? "");
   switch (field.type) {
     case "textarea":
@@ -241,7 +243,7 @@ export function FieldInput({
     case "number":
       return <Input id={id} type="number" step="any" inputMode="decimal" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "money":
-      return <Input id={id} type="number" step={minorStep(currency || "USD")} min="0" inputMode="decimal" placeholder={minorPlaceholder(currency || "USD")} value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
+      return <Input id={id} type="number" step={minorStep(currency || workspaceCurrency)} min="0" inputMode="decimal" placeholder={minorPlaceholder(currency || workspaceCurrency)} value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "date":
       return <Input id={id} type="date" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "email":

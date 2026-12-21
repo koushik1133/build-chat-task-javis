@@ -3,10 +3,10 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Ban, CalendarClock, Copy, FileCheck2, FileDown, FileMinus, Link2, Loader2, MessageSquare, Paperclip, PiggyBank, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
+import { Ban, Banknote, CalendarClock, CheckCircle2, Copy, FileCheck2, FileDown, FileMinus, Link2, ListChecks, Loader2, MessageSquare, Paperclip, Pencil, PiggyBank, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill, type Tone } from "@/components/ui/pill";
-import { Input, Select, Textarea } from "@/components/ui/input";
+import { Input, Textarea } from "@/components/ui/input";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -20,20 +20,24 @@ import { PlanDialog } from "@/components/payment-plans/plan-dialog";
 import { PlansTab } from "@/components/payment-plans/plans-tab";
 import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
 import { SettingsTab } from "@/components/billing/settings-tab";
+import { PaymentsDialog, RecordPaymentDialog } from "@/components/billing/record-payment";
+import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
 import { CreditNoteDialog, CreditNoteList, RefundDialog, type CreditNote } from "@/components/billing/credit-notes";
 import { InvoiceDiscountDialog } from "@/components/engagement/invoice-discount";
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
 import { shownStatus } from "@/lib/money/credits";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
-interface Contact { id: string; full_name: string; email: string | null; company: string | null }
 interface Quote {
-  id: string; number: string; status: string; currency: string; total_minor: number; contact_name: string | null;
-  contact_email: string | null; items: LineItem[]; valid_until: string | null; created_at: string; sent_at: string | null;
+  id: string; number: string; status: string; currency: string; total_minor: number; contact_id: string | null; contact_name: string | null;
+  contact_email: string | null; items: LineItem[]; valid_until: string | null; notes: string | null; created_at: string; sent_at: string | null;
 }
 interface Invoice {
-  id: string; number: string; status: string; currency: string; total_minor: number; paid_minor: number; credited_minor: number; outstanding_minor: number; refund_due_minor: number; contact_name: string | null;
-  contact_email: string | null; items: LineItem[]; due_at: string | null; created_at: string; quote_id: string | null; reminder_count: number;
+  id: string; number: string; status: string; currency: string; total_minor: number; paid_minor: number; credited_minor: number; refunded_minor: number; outstanding_minor: number; refund_due_minor: number;
+  contact_id: string | null; contact_name: string | null; contact_email: string | null; items: LineItem[]; due_at: string | null; terms_days: number | null; notes: string | null; created_at: string; quote_id: string | null; reminder_count: number;
 }
+/** The document the New / Edit dialog works on: nothing = a new one. */
+type EditTarget = { kind: "quote"; doc: Quote } | { kind: "invoice"; doc: Invoice };
 interface ProviderInfo { id: string; configured: boolean; active: boolean }
 type SyncState = "synced" | "pending" | "error";
 const SYNC_TONE: Record<SyncState, Tone> = { synced: "success", pending: "info", error: "danger" };
@@ -60,6 +64,10 @@ export default function BillingPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [dialog, setDialog] = useState<null | "quote" | "invoice">(null);
+  const [editing, setEditing] = useState<EditTarget | null>(null);
+  const [payFor, setPayFor] = useState<Invoice | null>(null);
+  const [paymentsFor, setPaymentsFor] = useState<Invoice | null>(null);
+  const [acceptFor, setAcceptFor] = useState<Quote | null>(null);
   const [creditFor, setCreditFor] = useState<Invoice | null>(null);
   const [discountFor, setDiscountFor] = useState<Invoice | null>(null);
   const [refundFor, setRefundFor] = useState<Invoice | null>(null);
@@ -227,6 +235,8 @@ export default function BillingPage() {
               busyId={busyId}
               onFiles={(q) => setFilesFor({ kind: "quote", id: q.id, label: q.number })}
               onTerms={(q) => setTermsFor(q)}
+              onEdit={(q) => setEditing({ kind: "quote", doc: q })}
+              onAccept={(q) => setAcceptFor(q)}
               onNew={() => setDialog("quote")}
               onSend={(q) =>
                 act(q.id, async () => {
@@ -305,6 +315,9 @@ export default function BillingPage() {
               onCreditNote={(i) => setCreditFor(i)}
               onDiscount={(i) => setDiscountFor(i)}
               onRefund={(i) => setRefundFor(i)}
+              onRecordPayment={(i) => setPayFor(i)}
+              onPayments={(i) => setPaymentsFor(i)}
+              onEdit={(i) => setEditing({ kind: "invoice", doc: i })}
               onSend={(i) =>
                 act(i.id, async () => {
                   const r = await api<{ url: string }>(`/api/invoices/${i.id}/send`, { method: "POST", body: "{}" });
@@ -401,12 +414,41 @@ export default function BillingPage() {
         />
       )}
 
-      {dialog && (
-        <NewDocDialog
-          kind={dialog}
-          onClose={() => setDialog(null)}
-          onCreated={(msg) => {
+      {payFor && (
+        <RecordPaymentDialog
+          invoice={payFor}
+          onClose={() => setPayFor(null)}
+          onDone={(msg) => {
+            setPayFor(null);
+            setNotice({ tone: "success", text: msg });
+            void load();
+          }}
+        />
+      )}
+      {paymentsFor && <PaymentsDialog invoice={paymentsFor} onClose={() => setPaymentsFor(null)} onNotice={(n) => { setNotice(n); void load(); }} />}
+      {acceptFor && (
+        <AcceptQuoteDialog
+          quote={acceptFor}
+          onClose={() => setAcceptFor(null)}
+          onDone={(msg) => {
+            setAcceptFor(null);
+            setNotice({ tone: "success", text: msg });
+            void load();
+          }}
+        />
+      )}
+
+      {(dialog || editing) && (
+        <DocDialog
+          kind={editing ? editing.kind : (dialog as "quote" | "invoice")}
+          existing={editing}
+          onClose={() => {
             setDialog(null);
+            setEditing(null);
+          }}
+          onSaved={(msg) => {
+            setDialog(null);
+            setEditing(null);
             setNotice({ tone: "success", text: msg });
             void load();
           }}
@@ -418,8 +460,8 @@ export default function BillingPage() {
 
 /* ───────────────────────── lists ───────────────────────── */
 
-function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms }: {
-  quotes: Quote[]; busyId: string | null; onNew: () => void; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void;
+function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
+  quotes: Quote[]; busyId: string | null; onNew: () => void; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   if (quotes.length === 0) {
@@ -439,17 +481,19 @@ function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecli
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Quotes">
       {quotes.map((q) => (
-        <QuoteRow key={q.id} onTerms={onTerms} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
+        <QuoteRow key={q.id} onTerms={onTerms} onEdit={onEdit} onAccept={onAccept} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
       ))}
     </ul>
   );
 }
 
-const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms }: {
-  q: Quote; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void;
+const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
+  q: Quote; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   const canSend = ["draft", "sent", "viewed"].includes(q.status);
+  // Open means not yet agreed or turned down: it can still be changed, and a phone agreement can be recorded.
+  const canEdit = !["accepted", "declined"].includes(q.status);
   return (
     <li className="flex flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between" aria-busy={busy || undefined}>
       <div className="flex min-w-0 items-start justify-between gap-3">
@@ -472,9 +516,19 @@ const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, 
             <Sparkles className="h-3.5 w-3.5" aria-hidden /> Suggest pricing
           </Button>
         )}
+        {canEdit && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onEdit(q)} title="Change the customer, lines, price or dates" aria-label={`Edit quote ${q.number}`}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+          </Button>
+        )}
         {canSend && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onSend(q)} title="Email a share link">
             <Send className="h-3.5 w-3.5" aria-hidden /> Send
+          </Button>
+        )}
+        {canSend && q.items.length > 0 && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onAccept(q)} title="The customer agreed by phone or in person" aria-label={`Mark quote ${q.number} accepted`}>
+            <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Mark accepted
           </Button>
         )}
         {canSend && (
@@ -516,8 +570,8 @@ const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, 
   );
 });
 
-function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay }: {
-  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void;
+function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void;
   focusId?: string | null; invoices: Invoice[]; syncState: Record<string, SyncState> | null; busyId: string | null; onNew: () => void; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
@@ -539,14 +593,14 @@ function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPa
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Invoices">
       {invoices.map((i) => (
-        <InvoiceRow key={i.id} onPlan={onPlan} onTextPay={onTextPay} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
+        <InvoiceRow key={i.id} onPlan={onPlan} onTextPay={onTextPay} onRecordPayment={onRecordPayment} onPayments={onPayments} onEdit={onEdit} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
       ))}
     </ul>
   );
 }
 
-const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay }: {
-  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void;
+const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void;
   i: Invoice; focused?: boolean; sync: SyncState | null; busy: boolean; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
@@ -569,6 +623,7 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
             {i.credited_minor > 0 && ` · credited ${fmtMoney(i.credited_minor, i.currency)}`}
             {i.credited_minor > 0 && i.outstanding_minor > 0 && ` · owed ${fmtMoney(i.outstanding_minor, i.currency)}`}
             {i.refund_due_minor > 0 && ` · ${fmtMoney(i.refund_due_minor, i.currency)} to give back`}
+            {i.refunded_minor > 0 && ` · refunded ${fmtMoney(i.refunded_minor, i.currency)}`}
             {i.status === "overdue" && i.reminder_count > 0 && ` · ${i.reminder_count} reminder${i.reminder_count === 1 ? "" : "s"} sent`}
           </p>
         </div>
@@ -576,6 +631,16 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="mr-1 hidden font-medium tabular-nums lg:inline">{fmtMoney(i.total_minor, i.currency)}</span>
+        {open && i.outstanding_minor > 0 && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onRecordPayment(i)} title="Cash, bank transfer, cheque, card machine or UPI received" aria-label={`Record a payment on invoice ${i.number}`}>
+            <Banknote className="h-3.5 w-3.5" aria-hidden /> Record payment
+          </Button>
+        )}
+        {open && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onEdit(i)} title="Change the customer, lines, price or due date" aria-label={`Edit invoice ${i.number}`}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+          </Button>
+        )}
         {open && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onSend(i)}>
             <Send className="h-3.5 w-3.5" aria-hidden /> Send
@@ -604,6 +669,11 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
         {issued && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onCreditNote(i)} title="Credit part or all of this invoice">
             <FileMinus className="h-3.5 w-3.5" aria-hidden /> Credit note
+          </Button>
+        )}
+        {(i.paid_minor > 0 || i.refunded_minor > 0) && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onPayments(i)} title="See each payment and email its receipt again" aria-label={`Payments on invoice ${i.number}`}>
+            <ListChecks className="h-3.5 w-3.5" aria-hidden /> Payments
           </Button>
         )}
         {i.paid_minor > 0 && (
@@ -638,80 +708,104 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
   );
 });
 
-/* ───────────────────────── new quote / invoice ───────────────────────── */
+/* ───────────────────────── new / edit quote or invoice ───────────────────────── */
 
-function NewDocDialog({ kind, onClose, onCreated }: { kind: "quote" | "invoice"; onClose: () => void; onCreated: (msg: string) => void }) {
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [contactId, setContactId] = useState("");
-  const [currency, setCurrency] = useState("USD");
-  const [items, setItems] = useState<LineItem[]>([{ ...BLANK_ITEM }]);
-  const [notes, setNotes] = useState("");
-  const [date, setDate] = useState("");
-  const [terms, setTerms] = useState("");
+/** An ISO moment as the YYYY-MM-DD of the person's own calendar (what a date input shows). */
+function toDateInput(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invoice"; existing: EditTarget | null; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
+  const doc = existing?.doc ?? null;
+  const invoiceDoc = existing?.kind === "invoice" ? existing.doc : null;
+  // What was paid, refunded or credited fixes parts of an invoice: the currency, and (once credited) the lines.
+  const currencyLocked = Boolean(invoiceDoc && (invoiceDoc.paid_minor > 0 || invoiceDoc.refunded_minor > 0 || invoiceDoc.credited_minor > 0));
+  const linesLocked = Boolean(invoiceDoc && invoiceDoc.credited_minor > 0);
+  const paid = invoiceDoc?.paid_minor ?? 0;
+  const [customer, setCustomer] = useState<PickedCustomer | null>(doc?.contact_id ? { id: doc.contact_id, full_name: doc.contact_name ?? "Customer", email: doc.contact_email } : null);
+  const [currency, setCurrency] = useState(doc?.currency ?? workspaceCurrency);
+  const [items, setItems] = useState<LineItem[]>(doc && doc.items.length > 0 ? doc.items.map((it) => ({ ...it })) : [{ ...BLANK_ITEM }]);
+  const [notes, setNotes] = useState(doc?.notes ?? "");
+  const originalDate = toDateInput(existing?.kind === "quote" ? existing.doc.valid_until : existing?.kind === "invoice" ? existing.doc.due_at : null);
+  const [date, setDate] = useState(originalDate);
+  const originalTerms = invoiceDoc?.terms_days != null ? String(invoiceDoc.terms_days) : "";
+  const [terms, setTerms] = useState(originalTerms);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { rates, inclusive, rounding } = useTaxRates();
   const totalOpts = useMemo(() => ({ inclusive, rounding }), [inclusive, rounding]);
   const totals = useDocTotals(items, rates, totalOpts);
-  // Pre-select the default catalogue rate on the first blank line once rates arrive.
+  // Pre-select the default catalogue rate on the first blank line once rates arrive (new documents only).
   useEffect(() => {
+    if (existing) return;
     const def = rates.find((r) => r.is_default);
     if (!def) return;
     setItems((prev) => (prev.length === 1 && !prev[0].description && !prev[0].tax_rate_id ? [{ ...prev[0], tax_rate_id: def.id }] : prev));
-  }, [rates]);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    fetch("/api/crm/contacts?limit=200", { signal: ctrl.signal })
-      .then((r) => r.json())
-      .then((d) => setContacts(d.contacts ?? []))
-      .catch(() => setContacts([]));
-    return () => ctrl.abort();
-  }, []);
+  }, [rates, existing]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError(null);
     try {
       const clean = items.filter((it) => it.description.trim());
-      if (clean.length === 0) throw new Error("Add at least one line item.");
-      const body: Record<string, unknown> = { contact_id: contactId || null, currency, items: clean, notes: notes || null };
-      if (date) body[kind === "quote" ? "valid_until" : "due_at"] = new Date(date + "T23:59:59").toISOString();
-      if (kind === "invoice" && terms !== "") body.terms_days = Number(terms);
-      const path = kind === "quote" ? "/api/quotes" : "/api/invoices";
-      const r = await api<{ quote?: { number: string }; invoice?: { number: string } }>(path, { method: "POST", body: JSON.stringify(body) });
-      onCreated(`Created ${r.quote?.number ?? r.invoice?.number ?? kind}.`);
+      if (!linesLocked && clean.length === 0) throw new Error("Add at least one line item.");
+      if (!existing) {
+        const body: Record<string, unknown> = { contact_id: customer?.id ?? null, currency, items: clean, notes: notes || null };
+        if (date) body[kind === "quote" ? "valid_until" : "due_at"] = new Date(date + "T23:59:59").toISOString();
+        if (kind === "invoice" && terms !== "") body.terms_days = Number(terms);
+        const r = await api<{ quote?: { number: string }; invoice?: { number: string } }>(kind === "quote" ? "/api/quotes" : "/api/invoices", { method: "POST", body: JSON.stringify(body) });
+        onSaved(`Created ${r.quote?.number ?? r.invoice?.number ?? kind}.`);
+        return;
+      }
+      // An edit sends what changed; the lines always go with it, so tax is worked out again for the customer the document now has.
+      const patch: Record<string, unknown> = {};
+      if ((customer?.id ?? null) !== (doc?.contact_id ?? null)) patch.contact_id = customer?.id ?? null;
+      if (currency !== doc?.currency) patch.currency = currency;
+      if (!linesLocked) {
+        if (paid > 0 && totals.total_minor < paid) throw new Error(`The new total is less than the ${fmtMoney(paid, currency)} already paid. Refund the difference first, or keep the total at ${fmtMoney(paid, currency)} or more.`);
+        patch.items = clean;
+      }
+      if ((notes || null) !== (doc?.notes ?? null)) patch.notes = notes || null;
+      if (date !== originalDate && (date || kind === "quote")) patch[kind === "quote" ? "valid_until" : "due_at"] = date ? new Date(date + "T23:59:59").toISOString() : null;
+      if (kind === "invoice" && terms !== originalTerms) patch.terms_days = terms === "" ? null : Number(terms);
+      await api(`/api/${kind === "quote" ? "quotes" : "invoices"}/${doc?.id}`, { method: "PATCH", body: JSON.stringify(patch) });
+      onSaved(`Updated ${doc?.number}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create.");
+      setError(err instanceof Error ? err.message : existing ? "Could not save the changes." : "Could not create.");
     } finally {
       setSaving(false);
     }
   }
 
+  const title = existing ? `Edit ${kind} ${doc?.number}` : kind === "quote" ? "New quote" : "New invoice";
   return (
-    <Dialog title={kind === "quote" ? "New quote" : "New invoice"} onClose={onClose} size="lg">
+    <Dialog title={title} onClose={onClose} size="lg">
       <form onSubmit={submit} className="space-y-4">
         {error && (
           <Banner tone="error" onDismiss={() => setError(null)}>
             {error}
           </Banner>
         )}
+        {existing && kind === "quote" && ["sent", "viewed"].includes(existing.doc.status) && (
+          <Banner tone="info">This quote was already sent. After you save, send it again so the customer sees the new version; a code they were sent for the old one stops working.</Banner>
+        )}
+        {invoiceDoc && paid > 0 && (
+          <Banner tone="info">{fmtMoney(paid, invoiceDoc.currency)} has already been paid on this invoice, so its total cannot go below that.</Banner>
+        )}
+        {linesLocked && <Banner tone="info">A credit note was issued on this invoice, so its lines and currency are fixed. You can still change the customer, due date and notes.</Banner>}
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Contact" className="sm:col-span-2">
-            <Select value={contactId} onChange={(e) => setContactId(e.target.value)}>
-              <option value="">No contact</option>
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.full_name}
-                  {c.company ? ` (${c.company})` : ""}
-                  {c.email ? ` · ${c.email}` : ""}
-                </option>
-              ))}
-            </Select>
+          <Field label="Customer" className="sm:col-span-2">
+            <CustomerPicker value={customer} onChange={setCustomer} />
           </Field>
-          <Field label="Currency" hint="Three-letter code">
-            <Input value={currency} maxLength={3} autoCapitalize="characters" onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
+          <Field label="Currency" hint={currencyLocked ? "Fixed once money is involved" : "Three-letter code"}>
+            <Input value={currency} maxLength={3} autoCapitalize="characters" disabled={currencyLocked} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
           </Field>
           <Field label={kind === "quote" ? "Valid until" : "Due date"} className={kind === "quote" ? "sm:col-span-3" : "sm:col-span-2"} hint={kind === "invoice" ? "Leave blank to use payment terms" : undefined}>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -723,7 +817,18 @@ function NewDocDialog({ kind, onClose, onCreated }: { kind: "quote" | "invoice";
           )}
         </div>
 
-        <LineItemsEditor items={items} onChange={setItems} rates={rates} currency={currency} />
+        {linesLocked ? (
+          <ul className="divide-y divide-border rounded-lg border border-border text-sm" aria-label="Line items">
+            {items.map((it, n) => (
+              <li key={n} className="flex justify-between gap-3 px-3 py-2">
+                <span className="min-w-0 [overflow-wrap:anywhere]">{it.description}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground">{it.qty} × {fmtMoney(it.unit_minor, currency)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <LineItemsEditor items={items} onChange={setItems} rates={rates} currency={currency} catalog />
+        )}
 
         <Field label="Notes" hint="Visible to the client">
           <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
@@ -734,8 +839,45 @@ function NewDocDialog({ kind, onClose, onCreated }: { kind: "quote" | "invoice";
             Cancel
           </Button>
           <Button type="submit" touch disabled={saving}>
-            {saving && spinner} Create {kind}
+            {saving && spinner} {existing ? "Save changes" : `Create ${kind}`}
           </Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
+  );
+}
+
+/** A person records that the customer agreed to a quote by phone or in person. */
+function AcceptQuoteDialog({ quote, onClose, onDone }: { quote: Quote; onClose: () => void; onDone: (msg: string) => void }) {
+  const [note, setNote] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const r = await api<{ invoice_id: string | null }>(`/api/quotes/${quote.id}/accept`, { method: "POST", body: JSON.stringify(note.trim() ? { note: note.trim() } : {}) });
+      onDone(`Quote ${quote.number} is marked accepted.${r.invoice_id ? " A draft invoice was created for it." : ""}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not mark the quote accepted.");
+      setSaving(false);
+    }
+  }
+  return (
+    <Dialog title={`Mark ${quote.number} accepted`} description={`${quote.contact_name ?? "No customer"} · ${fmtMoney(quote.total_minor, quote.currency)}`} onClose={onClose} size="md">
+      <form onSubmit={submit} className="space-y-4">
+        {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
+        <p className="text-sm text-muted-foreground">
+          Use this when the customer agreed by phone or in person. It works like an online acceptance: stock is reserved and a draft invoice is created. The signed copy shows that you recorded it, not the customer.
+        </p>
+        <Field label="How was it agreed?" hint="Optional. Shown on the signed copy, e.g. “by phone on Monday”.">
+          <Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <DialogFooter>
+          <Button type="button" variant="ghost" touch onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button type="submit" touch disabled={saving}>{saving && spinner} Mark accepted</Button>
         </DialogFooter>
       </form>
     </Dialog>

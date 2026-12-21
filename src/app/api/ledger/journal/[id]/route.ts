@@ -12,7 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const entry = await getEntry(scope.dataId, await paramId(ctx));
     if (!entry) return NextResponse.json({ error: "not_found" }, { status: 404 });
     return NextResponse.json({ entry });
@@ -24,7 +24,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 /** PATCH a draft (same body as create). */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const id = await paramId(ctx);
     const body = await parseBody(req, JournalInputSchema, 256_000);
     if (!body.ok) return body.res;
@@ -38,7 +38,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 
 export async function DELETE(req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const id = await paramId(ctx);
     const ok = await deleteDraft(scope.dataId, id);
     if (!ok) return NextResponse.json({ error: "not_found" }, { status: 404 });

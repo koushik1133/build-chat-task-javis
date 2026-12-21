@@ -14,6 +14,8 @@ const Body = z
     kind: z.enum(SOURCE_KINDS),
     id: z.string().min(1).max(100),
     title: z.string().trim().min(1).max(200).optional(),
+    /** Name the customer when the source has none (checked to belong to this workspace). */
+    contact_id: z.string().max(100).nullable().optional(),
     checklist_template_id: z.string().max(100).nullable().optional(),
   })
   .strict();
@@ -25,6 +27,8 @@ export async function POST(req: NextRequest) {
     const body = await parseBody(req, Body);
     if (!body.ok) return body.res;
     const { kind, id, ...extra } = body.data;
+    // A blank customer never wipes the one the booking, quote or ticket already has.
+    if (!extra.contact_id) delete extra.contact_id;
     const job = await createJobFrom(scope.dataId, kind, id, extra, scope.userId);
     void recordAudit(scope, { action: "job.created", entity: "service_job", entityId: job.id, after: { from: kind, source_id: id }, req });
     return NextResponse.json({ job }, { status: 201 });

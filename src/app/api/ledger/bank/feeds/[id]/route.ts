@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 /** DELETE — disconnect a bank and erase its token. Imported lines stay. */
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const denied = requireOwnerAdmin(scope.role);
     if (denied) return denied;
     const id = await paramId(ctx);

@@ -14,20 +14,22 @@ import type { VoucherDTO } from "@/lib/engagement/vouchers";
 import { useFormat } from "@/components/i18n/provider";
 import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const describe = (v: VoucherDTO) => (v.kind === "percent" ? `${v.value / 100}% off` : v.kind === "fixed" ? `${formatMoney(v.value, v.currency ?? "USD")} off` : "Free shipping");
 const toLocalInput = (iso: string | null) => (iso ? iso.slice(0, 16) : "");
 
 function VoucherDialog({ voucher, onClose, onDone }: { voucher: VoucherDTO | null; onClose: () => void; onDone: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [code, setCode] = useState(voucher?.code_upper ?? "");
   const [name, setName] = useState(voucher?.name ?? "");
   const [kind, setKind] = useState<VoucherDTO["kind"]>(voucher?.kind ?? "percent");
-  const [value, setValue] = useState(voucher ? String(voucher.kind === "percent" ? voucher.value / 100 : minorToMajor(voucher.value, voucher.currency ?? "USD")) : "10");
+  const [value, setValue] = useState(voucher ? String(voucher.kind === "percent" ? voucher.value / 100 : minorToMajor(voucher.value, voucher.currency ?? workspaceCurrency)) : "10");
   const org = useFormat().currency;
-  const [currency, setCurrency] = useState(voucher?.currency ?? "USD");
+  const [currency, setCurrency] = useState(voucher?.currency ?? workspaceCurrency);
   // A percentage works in any currency; its minimum spend is compared in minor units, so it is typed in the organization's.
   const minCurrency = kind === "fixed" ? currency : org;
-  const [min, setMin] = useState(voucher ? String(minorToMajor(voucher.min_subtotal_minor, voucher.kind === "fixed" ? (voucher.currency ?? "USD") : org)) : "0");
+  const [min, setMin] = useState(voucher ? String(minorToMajor(voucher.min_subtotal_minor, voucher.kind === "fixed" ? (voucher.currency ?? workspaceCurrency) : org)) : "0");
   const [maxUses, setMaxUses] = useState(voucher?.max_uses ? String(voucher.max_uses) : "");
   const [perContact, setPerContact] = useState(voucher?.per_contact_limit ? String(voucher.per_contact_limit) : "");
   const [starts, setStarts] = useState(toLocalInput(voucher?.starts_at ?? null));

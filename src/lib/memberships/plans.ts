@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { CurrencySchema } from "@/lib/money/items";
 import { getTaxRate } from "@/lib/money/tax-rates";
 import { PLAN_INTERVALS, SEAT_STATUSES, parseBenefits, slugify, type PlanBenefit, type PlanInterval } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Membership plans: what a business sells on a recurring basis to its own customers. */
 
@@ -93,7 +94,7 @@ export const PlanInputSchema = z
     slug: z.string().trim().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/, "lowercase letters, digits and dashes").optional(),
     description_md: z.string().trim().max(5000).nullable().optional(),
     amount_minor: z.number().int().min(0).max(1_000_000_000),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     interval: z.enum(PLAN_INTERVALS).default("month"),
     interval_count: z.number().int().min(1).max(24).default(1),
     trial_days: z.number().int().min(0).max(365).default(0),
@@ -149,11 +150,12 @@ export async function createPlan(dataId: string, input: PlanInput): Promise<Plan
     slug = await uniqueSlug(dataId, slugify(input.name));
   }
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO membership_plans (id, user_id, slug, name, description_md, amount_minor, currency, interval, interval_count, trial_days, setup_fee_minor,
        tax_rate_id, product_id, max_members, allow_pause, allow_quantity, benefits, visibility, active, sort)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,TRUE,$19)`,
-    [id, dataId, slug, input.name, input.description_md ?? null, input.amount_minor, input.currency, input.interval, input.interval_count, input.trial_days, input.setup_fee_minor,
+    [id, dataId, slug, input.name, input.description_md ?? null, input.amount_minor, currency, input.interval, input.interval_count, input.trial_days, input.setup_fee_minor,
       input.tax_rate_id ?? null, input.product_id ?? null, input.max_members ?? null, input.allow_pause, input.allow_quantity, JSON.stringify(input.benefits), input.visibility, input.sort]
   );
   const out = await getPlan(dataId, id);

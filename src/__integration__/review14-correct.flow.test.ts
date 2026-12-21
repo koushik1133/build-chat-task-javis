@@ -299,6 +299,8 @@ describeDb("phase 14 correctness", () => {
     await sql(`UPDATE hire_bookings SET status = 'cancelled', refund_status = 'refunding', kept_minor = 0, updated_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [c.id]);
     await Promise.all([resumeHires(), resumeHires()]);
     expect(await inv(c.invoice_id as string)).toMatchObject({ status: "void", paid_minor: "0" });
+    // The worker that lost the claim issued no credit note (it used to when its refund came back 0).
+    expect(await sql(`SELECT id FROM credit_notes WHERE user_id = $1 AND invoice_id = $2`, [D(), c.invoice_id])).toHaveLength(0);
 
     // Back three hours late: every unit is late, and a bill that was never written is written later.
     const d = await book(2);

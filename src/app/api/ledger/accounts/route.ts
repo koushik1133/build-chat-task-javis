@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 /** GET /api/ledger/accounts?as_of=YYYY-MM-DD&archived=1 — chart of accounts with base-currency balances. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const asOf = req.nextUrl.searchParams.get("as_of");
     const accounts = await accountsWithBalances(scope.dataId, { asOf: asOf && isYmd(asOf) ? asOf : null, includeArchived: req.nextUrl.searchParams.get("archived") === "1" });
     return NextResponse.json({ accounts });
@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const body = await parseBody(req, AccountInputSchema);
     if (!body.ok) return body.res;
     const account = await createAccount(scope.dataId, body.data);

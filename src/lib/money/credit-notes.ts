@@ -4,12 +4,13 @@ import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
-import { refundOnce } from "@/lib/payments/refunds";
+import { refundOnce, type RefundOnceInput } from "@/lib/payments/refunds";
 import { CurrencySchema, LineItemsSchema, parseItems, type LineItem } from "./items";
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
 import { resolveDocumentTotals } from "./tax-rates";
 import { getBillingSettings } from "./settings";
 import { fmtMoney } from "./format";
+import { resolveCurrency } from "./workspace-currency";
 import { getInvoice, listPayments, recomputeInvoiceStatus, type PaymentRow } from "./invoices";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 
@@ -66,6 +67,9 @@ interface Row {
   created_at: string | Date;
   updated_at: string | Date;
 }
+
+/** Providers that move money online, and so leave an open refund row behind while they answer (see payments/refunds). */
+const isOnlineProvider = (id: string): boolean => id === "stripe" || id === "razorpay" || id === "simulated";
 
 const iso = (v: string | Date): string => (v instanceof Date ? v.toISOString() : String(v));
 
@@ -182,7 +186,7 @@ export async function createCreditNote(dataId: string, input: CreditNoteInput): 
   await query(
     `INSERT INTO credit_notes (id, user_id, invoice_id, contact_id, number, items, subtotal_minor, tax_minor, total_minor, tax_breakdown, currency, reason, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'draft')`,
-    [id, dataId, input.invoice_id ?? null, contactId, number, JSON.stringify(items), totals.subtotal_minor, totals.tax_minor, totals.total_minor, JSON.stringify(totals.breakdown), currency ?? "USD", input.reason ?? null]
+    [id, dataId, input.invoice_id ?? null, contactId, number, JSON.stringify(items), totals.subtotal_minor, totals.tax_minor, totals.total_minor, JSON.stringify(totals.breakdown), currency ?? (await resolveCurrency(dataId)), input.reason ?? null]
   );
   if (input.issue) return issueCreditNote(dataId, id);
   const out = await getCreditNote(dataId, id);
@@ -266,6 +270,12 @@ export const RefundBodySchema = z
     amount_minor: z.number().int().positive().max(1_000_000_000_000),
     credit_note_id: z.string().max(100).nullable().optional(),
     reason: z.string().trim().max(500).nullable().optional(),
+    /**
+     * Also credit the refunded amount, so the customer does not owe it again and is never reminded for it. Leave it
+     * out for the usual rule: a shop order is credited, anything else is left as it is. `false` keeps the invoice
+     * owing (the money was refunded by mistake, or the customer still owes it).
+     */
+    also_credit: z.boolean().optional(),
   })
   .strict();
 export type RefundBody = z.infer<typeof RefundBodySchema>;
@@ -274,6 +284,8 @@ export interface RefundOutcome {
   payment: PaymentRow;
   refund_ref: string;
   invoice_status: string | null;
+  /** The credit note issued for this refund, when one was. */
+  credit_note: { id: string; number: string; total_minor: number } | null;
 }
 
 /**
@@ -296,11 +308,69 @@ async function markRefunded(dataId: string, cn: CreditNoteDTO, invoiceId: string
   );
 }
 
+/** Shop orders are credited when they are refunded: the sale is undone, not the payment alone. Tickets and tills have their own routes. */
+async function isShopOrderInvoice(dataId: string, invoiceId: string): Promise<boolean> {
+  try {
+    return Boolean(await queryOne(`SELECT id FROM orders WHERE invoice_id = $1 AND user_id = $2 AND COALESCE(channel, '') NOT IN ('pos', 'events') LIMIT 1`, [invoiceId, dataId]));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Credit the money that just went back, so the invoice owes nothing for it, the sale comes out of revenue and tax,
+ * and the customer is not asked for it again. The credit is what the refund left owing: money handed back beyond the
+ * invoice total (an overpayment) is not credited. Never throws: the refund already happened.
+ */
+async function creditRefund(dataId: string, invoiceId: string, amount: number, reason: string | null): Promise<RefundOutcome["credit_note"]> {
+  try {
+    const inv = await getInvoice(dataId, invoiceId);
+    if (!inv || inv.status === "draft" || inv.status === "void") return null;
+    const net = (await listPayments(invoiceId)).filter((x) => x.status === "succeeded").reduce((sum, x) => sum + Number(x.amount_minor) - Number(x.refunded_minor ?? 0), 0);
+    const owed = Math.max(0, inv.total_minor - net - inv.credited_minor);
+    const gross = Math.min(amount, owed);
+    if (gross <= 0) return null;
+    const label = `Refund on invoice ${inv.number}`;
+    const whole = gross === inv.total_minor && inv.credited_minor === 0;
+    const settings = await getBillingSettings(dataId);
+    const note = await createCreditNote(dataId, { invoice_id: invoiceId, ...(whole ? {} : { items: refundCreditLines(inv, gross, label, settings.prices_include_tax) }), reason: reason ?? label, issue: true });
+    return { id: note.id, number: note.number, total_minor: note.total_minor };
+  } catch (err) {
+    console.error(`[credit-notes] credit for the refund on ${invoiceId} failed:`, err instanceof Error ? err.message : err);
+    try {
+      const { notifyTeam } = await import("@/lib/payments/notify");
+      await notifyTeam(dataId, "Credit the refund you just made", `The refund was sent, but the credit note for it could not be written. Credit it on the invoice, or the customer will show as owing it again.`, { invoice_id: invoiceId, href: `/billing?invoice=${encodeURIComponent(invoiceId)}` });
+    } catch {
+      /* the log above is all that is left */
+    }
+    return null;
+  }
+}
+
+/** Lines that credit exactly `gross` of an invoice, split into net and tax at the invoice's own average rate. */
+export function refundCreditLines(inv: { subtotal_minor: number; tax_minor: number }, gross: number, label: string, inclusive: boolean): LineItem[] {
+  const taxBp = inv.subtotal_minor > 0 && inv.tax_minor > 0 ? Math.max(0, Math.min(10_000, Math.round((inv.tax_minor * 10_000) / inv.subtotal_minor))) : 0;
+  // Prices that include tax: the tax comes out of the amount, nothing is added on top.
+  if (taxBp <= 0 || inclusive) return [{ description: label, qty: 1, unit_minor: gross, tax_rate_bp: taxBp }];
+  const net = Math.round((gross * 10_000) / (10_000 + taxBp));
+  const rest = gross - net - Math.floor((net * taxBp) / 10_000 + 0.5);
+  const lines: LineItem[] = [{ description: label, qty: 1, unit_minor: net, tax_rate_bp: taxBp }];
+  if (rest !== 0) lines.push({ description: "Rounding", qty: 1, unit_minor: rest, tax_rate_bp: 0 });
+  return lines;
+}
+
 /**
  * Refund part or all of a succeeded payment. The provider that took the
  * payment performs the refund (the simulated provider always succeeds);
  * the payment row keeps a cumulative `refunded_minor` and the invoice status
  * is recomputed from net receipts.
+ *
+ * What was refunded is recorded on the payment before the money can be answered for, but never before the open
+ * refund row exists (the books read that row to know a refund is still in flight): for a provider payment the claim
+ * is made by `afterOpen`, which `refundOnce` calls right after it writes that row and before it asks the provider.
+ *
+ * A refund that leaves the invoice owing is credited (a shop order always, anything else when `also_credit` is
+ * true), so the customer is not asked for it again; see `creditRefund`.
  */
 export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody): Promise<RefundOutcome> {
   const inv = await getInvoice(dataId, invoiceId);
@@ -325,14 +395,22 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
 
   if (p.provider === "security_deposit") throw new Error("This was settled from a deposit. Release the deposit instead of refunding the payment.");
 
-  // Claim the amount on the payment row *before* money moves: the conditional UPDATE on the
+  // Claim the amount on the payment row before money can move: the conditional UPDATE on the
   // previous refunded total means two concurrent refunds can never both reach the provider.
-  const claimed = await query<{ id: string }>(
-    `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) + $2, refunded_at = NOW()
-      WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3 RETURNING id`,
-    [p.id, body.amount_minor, already]
-  );
-  if (claimed.length === 0) throw new Error("Payment changed while refunding; reload and try again");
+  let claimedNow = false;
+  const claim = async (): Promise<void> => {
+    if (claimedNow) return;
+    const claimed = await query<{ id: string }>(
+      `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) + $2, refunded_at = NOW()
+        WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3 RETURNING id`,
+      [p.id, body.amount_minor, already]
+    );
+    if (claimed.length === 0) throw new Error("Payment changed while refunding; reload and try again");
+    claimedNow = true;
+  };
+  const online = p.provider !== "gift_card" && p.provider !== "deposit" && isOnlineProvider(p.provider);
+  // Only an online refund has an open row to wait for. Everything else is settled on the spot: claim first.
+  if (!online) await claim();
 
   let result: { refundRef: string };
   try {
@@ -346,29 +424,46 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
       result = { refundRef: await returnDepositPayment(dataId, p.provider_ref ?? "", body.amount_minor, already + body.amount_minor) };
     } else {
       // Back through the account that took it. A lost answer keeps the claim: the sweep finds out what happened.
-      result = await refundOnce({
+      const input: RefundOnceInput & { afterOpen?: () => Promise<void> } = {
         dataId, key: `payment:${p.id}:${already}`, source: { kind: "invoice", id: p.id }, invoiceId, accountId: p.payment_account_id ?? null, providerId: p.provider,
         providerRef: p.provider_ref ?? p.id, amountMinor: body.amount_minor, currency: p.currency, reason: body.reason ?? null,
+        afterOpen: claim,
+      };
+      result = await refundOnce(input);
+      // A sender that did not call `afterOpen` (nothing was opened): the claim is made now, after the answer.
+      await claim().catch(async (err: unknown) => {
+        // The money went out but the payment moved under us: say so loudly, there is nothing to undo here.
+        try {
+          const { notifyTeam } = await import("@/lib/payments/notify");
+          await notifyTeam(dataId, "A refund needs checking", `A refund of ${fmtMoney(body.amount_minor, p.currency)} on invoice ${inv.number} was sent, but the payment changed at the same moment and it was not recorded. Check the payment and record the refund by hand.`, { invoice_id: invoiceId, payment_id: p.id });
+        } catch {
+          /* the error below is what the caller sees */
+        }
+        throw err;
       });
     }
   } catch (err) {
     // Provider refused: release the claim (only our own increment) so the amount stays refundable.
-    await query(
-      `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) - $2, refunded_at = CASE WHEN COALESCE(refunded_minor, 0) - $2 > 0 THEN refunded_at ELSE NULL END
-        WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3`,
-      [p.id, body.amount_minor, already + body.amount_minor]
-    ).catch((e) => console.error(`[credit-notes] could not release refund claim on payment ${p.id}:`, e));
+    if (claimedNow) {
+      await query(
+        `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) - $2, refunded_at = CASE WHEN COALESCE(refunded_minor, 0) - $2 > 0 THEN refunded_at ELSE NULL END
+          WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3`,
+        [p.id, body.amount_minor, already + body.amount_minor]
+      ).catch((e) => console.error(`[credit-notes] could not release refund claim on payment ${p.id}:`, e));
+    }
     throw err;
   }
   await query(`UPDATE invoice_payments SET refund_ref = $2 WHERE id = $1`, [p.id, result.refundRef]);
   if (cn) await markRefunded(dataId, cn, inv.id, p.currency);
+  // The credit goes in before the status is worked out: the invoice is settled by it, not left owing for a moment.
+  const credit = !cn && (body.also_credit ?? (await isShopOrderInvoice(dataId, invoiceId))) ? await creditRefund(dataId, invoiceId, body.amount_minor, body.reason ?? null) : null;
   const status = await recomputeInvoiceStatus(invoiceId);
   await emitEvent(dataId, {
     type: "payment.refunded",
     entity: "invoice",
     entityId: invoiceId,
-    data: { payment_id: p.id, provider: p.provider, refund_ref: result.refundRef, amount_minor: body.amount_minor, currency: p.currency, credit_note_id: cn?.id ?? null, number: inv.number, reason: body.reason ?? null },
+    data: { payment_id: p.id, provider: p.provider, refund_ref: result.refundRef, amount_minor: body.amount_minor, currency: p.currency, credit_note_id: cn?.id ?? credit?.id ?? null, number: inv.number, reason: body.reason ?? null },
   });
   const fresh = (await listPayments(invoiceId)).find((x) => x.id === p.id) ?? p;
-  return { payment: fresh, refund_ref: result.refundRef, invoice_status: status };
+  return { payment: fresh, refund_ref: result.refundRef, invoice_status: status, credit_note: credit };
 }

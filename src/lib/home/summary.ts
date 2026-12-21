@@ -3,7 +3,11 @@ import { tableExists } from "@/lib/table-exists";
 import type { Area } from "@/lib/auth/roles";
 import { getOrgSettings } from "@/lib/org-settings";
 import { getBillingSettings } from "@/lib/money/settings";
-import { convertMinor, listFxRates } from "@/lib/money/fx";
+import { listFxRates } from "@/lib/money/fx";
+import { DEFAULT_CURRENCY } from "@/lib/i18n/format";
+import { getWorkspaceBusinessType } from "@/lib/business-type/store";
+import { foldIncome, incomeSourcesFor, loadIncome } from "./income";
+import { billsDueItems, bookingsTodayItems, lowStockItems, newLeadItems, unpaidShopOrderItems, NEEDS_AREA, type NeedsCtx } from "./needs-you";
 import { countUnreadInApp } from "@/lib/notifications/outbox";
 import { getBalance } from "@/lib/credits/ledger";
 import { runCashflow } from "@/lib/optimize";
@@ -52,8 +56,8 @@ async function safe<T>(label: string, p: () => Promise<T>): Promise<T | null> {
 
 export async function buildHomeSummary(scope: SummaryScope, now = new Date()): Promise<HomeSummary> {
   const { dataId } = scope;
-  const settings = await getOrgSettings(dataId).catch(() => ({ currency: "USD", timezone: "UTC", locale: "en" as const }));
-  const currency = settings.currency || "USD";
+  const settings = await getOrgSettings(dataId).catch(() => ({ currency: DEFAULT_CURRENCY, timezone: "UTC", locale: "en" as const }));
+  const currency = settings.currency || DEFAULT_CURRENCY;
   const timezone = settings.timezone || "UTC";
   const mw = monthWindowsInTz(now, timezone);
   const day = dayRangeInTz(now, timezone);
@@ -61,8 +65,8 @@ export async function buildHomeSummary(scope: SummaryScope, now = new Date()): P
 
   const [kpis, needsYou, today, agents, cashflow, demoRows] = await Promise.all([
     safe("kpis", () => buildKpis(scope, { currency, mw, day, nowIso, locale: settings.locale })),
-    scope.can("agents") || scope.can("helpdesk") || scope.can("billing") || scope.can("crm")
-      ? safe("needsYou", () => buildNeedsYou(scope, nowIso, currency))
+    scope.can("agents") || scope.can("helpdesk") || scope.can("billing") || scope.can("crm") || scope.can("leads") || scope.can("calendar")
+      ? safe("needsYou", () => buildNeedsYou(scope, nowIso, currency, { day, timezone, locale: settings.locale }))
       : Promise.resolve(null),
     scope.can("calendar") || scope.can("tasks") ? safe("today", () => buildToday(scope, day, timezone)) : Promise.resolve(null),
     scope.can("agents") ? safe("agents", () => buildAgents(dataId)) : Promise.resolve(null),
@@ -74,16 +78,9 @@ export async function buildHomeSummary(scope: SummaryScope, now = new Date()): P
       : Promise.resolve(null),
     safe("demo", () => demoRowCount(dataId)),
   ]);
+  const businessType = await getWorkspaceBusinessType(dataId).catch(() => null);
 
-  const empty = await safe("empty", async () => {
-    const [c, q, b, t] = await Promise.all([
-      queryOne<CountRow>(`SELECT COUNT(*) AS n FROM crm_contacts WHERE user_id = $1`, [dataId]).catch(() => null),
-      queryOne<CountRow>(`SELECT COUNT(*) AS n FROM quotes WHERE user_id = $1`, [dataId]).catch(() => null),
-      queryOne<CountRow>(`SELECT COUNT(*) AS n FROM bookings WHERE user_id = $1`, [dataId]).catch(() => null),
-      queryOne<CountRow>(`SELECT COUNT(*) AS n FROM tickets WHERE user_id = $1`, [dataId]).catch(() => null),
-    ]);
-    return num(c) + num(q) + num(b) + num(t) === 0;
-  });
+  const empty = await safe("empty", () => isWorkspaceEmpty(dataId));
 
   return {
     generatedAt: nowIso,
@@ -96,7 +93,21 @@ export async function buildHomeSummary(scope: SummaryScope, now = new Date()): P
     cashflow,
     demo: { active: (demoRows ?? 0) > 0, rows: demoRows ?? 0 },
     empty: empty ?? false,
+    businessType,
   };
+}
+
+/** Tables whose rows mean the business has started: contacts, quotes, bookings and tickets, but also invoices, shop orders, till sales and donations. */
+const EMPTY_CHECK_TABLES = ["crm_contacts", "quotes", "bookings", "tickets", "invoices", "orders", "pos_sales", "fund_donations"] as const;
+
+export async function isWorkspaceEmpty(dataId: string): Promise<boolean> {
+  const counts = await Promise.all(
+    EMPTY_CHECK_TABLES.map((t) =>
+      // A table that does not exist yet (a module that was never migrated) has no rows.
+      queryOne<CountRow>(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = $1`, [dataId]).catch(() => null)
+    )
+  );
+  return counts.reduce((sum, r) => sum + num(r), 0) === 0;
 }
 
 interface KpiCtx {
@@ -115,46 +126,46 @@ async function buildKpis(scope: SummaryScope, ctx: KpiCtx): Promise<KpiTile[]> {
     tiles.push(safe(`kpi ${label}`, fn));
   };
 
-  tile("billing", "revenue", async () => {
-    if (!(await tableExists("invoice_payments"))) return null;
-    // Net receipts per currency; converted into the reporting currency when the org has FX rates.
-    const rows = await query<{ period: string; currency: string; total: string | number }>(
-      `SELECT CASE WHEN p.created_at >= $2 THEN 'this' ELSE 'last' END AS period, p.currency, COALESCE(SUM(p.amount_minor - COALESCE(p.refunded_minor, 0)), 0) AS total
-         FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
-        WHERE i.user_id = $1 AND p.status = 'succeeded' AND p.created_at >= $3 AND p.created_at < $4
-        GROUP BY 1, 2`,
-      [dataId, ctx.mw.thisStart.toISOString(), ctx.mw.lastStart.toISOString(), ctx.mw.nextStart.toISOString()]
-    ).catch(() =>
-      query<{ period: string; currency: string; total: string | number }>(
-        `SELECT CASE WHEN p.created_at >= $2 THEN 'this' ELSE 'last' END AS period, p.currency, COALESCE(SUM(p.amount_minor), 0) AS total
-           FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
-          WHERE i.user_id = $1 AND p.status = 'succeeded' AND p.created_at >= $3 AND p.created_at < $4
-          GROUP BY 1, 2`,
-        [dataId, ctx.mw.thisStart.toISOString(), ctx.mw.lastStart.toISOString(), ctx.mw.nextStart.toISOString()]
-      )
-    );
-    const billing = await getBillingSettings(dataId).catch(() => null);
-    const reporting = billing?.reporting_currency ?? ctx.currency;
-    const rates = rows.some((r) => r.currency.toUpperCase() !== reporting) ? await listFxRates(dataId).catch(() => []) : [];
-    let unconverted = 0;
-    const sum = (period: string) =>
-      rows
-        .filter((r) => r.period === period)
-        .reduce((acc, r) => {
-          const v = convertMinor(Number(r.total), r.currency, reporting, rates);
-          if (v === null) {
-            unconverted++;
-            return acc;
-          }
-          return acc + v;
-        }, 0);
-    const cur = sum("this");
-    const prev = sum("last");
-    const delta = pctDelta(cur, prev);
+  const moneyTile = (label: string, fn: () => Promise<KpiTile | null>) => {
+    if (!scope.can("billing") && !scope.can("pos")) return;
+    tiles.push(safe(`kpi ${label}`, fn));
+  };
+  // Revenue and today's takings share one read: invoice payments, till sales (net of refunds) and donations.
+  const incomeOnce = (() => {
+    let p: Promise<{ totals: ReturnType<typeof foldIncome>; reporting: string }> | null = null;
+    return () =>
+      (p ??= (async () => {
+        const rows = await loadIncome(
+          dataId,
+          { thisStart: ctx.mw.thisStart, lastStart: ctx.mw.lastStart, nextStart: ctx.mw.nextStart, dayStart: ctx.day.start, dayEnd: ctx.day.end },
+          incomeSourcesFor((a) => scope.can(a))
+        );
+        const billing = await getBillingSettings(dataId).catch(() => null);
+        const reporting = billing?.reporting_currency ?? ctx.currency;
+        const rates = rows.some((r) => r.currency.toUpperCase() !== reporting.toUpperCase()) ? await listFxRates(dataId).catch(() => []) : [];
+        return { totals: foldIncome(rows, reporting, rates), reporting };
+      })());
+  })();
+
+  moneyTile("revenue", async () => {
+    const { totals, reporting } = await incomeOnce();
+    const delta = pctDelta(totals.thisMonth, totals.lastMonth);
+    const missing = totals.unconverted > 0 ? " · some currencies lack an FX rate" : "";
     return {
-      key: "revenue", label: "Revenue this month", value: formatMinor(cur, reporting, ctx.locale),
-      hint: unconverted > 0 ? `${deltaLabel(delta)} · some currencies lack an FX rate` : deltaLabel(delta),
-      deltaPct: delta, tone: delta === null || delta >= 0 ? "good" : "bad", href: "/billing",
+      key: "revenue", label: "Revenue this month", value: formatMinor(totals.thisMonth, reporting, ctx.locale),
+      hint: `${deltaLabel(delta)}${missing}`,
+      deltaPct: delta, tone: delta === null || delta >= 0 ? "good" : "bad", href: scope.can("billing") ? "/billing" : "/pos",
+    };
+  });
+
+  moneyTile("takings today", async () => {
+    const { totals, reporting } = await incomeOnce();
+    // Only worth a tile for a business that takes money over the counter or has taken some today.
+    if (totals.today === 0 && totals.bySource.pos === 0) return null;
+    return {
+      key: "takings", label: "Takings today", value: formatMinor(totals.today, reporting, ctx.locale),
+      hint: totals.today === 0 ? "Nothing taken yet today" : "Till sales, payments and gifts, net of refunds",
+      tone: "neutral", href: scope.can("pos") ? "/pos" : "/billing",
     };
   });
 
@@ -215,10 +226,20 @@ async function buildKpis(scope: SummaryScope, ctx: KpiCtx): Promise<KpiTile[]> {
   return out.filter((t): t is KpiTile => t !== null);
 }
 
-async function buildNeedsYou(scope: SummaryScope, nowIso: string, currency: string): Promise<NeedsYouItem[]> {
+async function buildNeedsYou(scope: SummaryScope, nowIso: string, currency: string, extra: Pick<NeedsCtx, "day" | "timezone" | "locale">): Promise<NeedsYouItem[]> {
   const { dataId } = scope;
   const items: NeedsYouItem[] = [];
   const jobs: Array<Promise<unknown>> = [];
+  const nctx: NeedsCtx = { dataId, nowIso, currency, ...extra };
+  const addKind = (kind: keyof typeof NEEDS_AREA, build: (c: NeedsCtx) => Promise<NeedsYouItem[]>) => {
+    if (!scope.can(NEEDS_AREA[kind])) return;
+    jobs.push(safe(kind, async () => { items.push(...(await build(nctx))); }));
+  };
+  addKind("lead", newLeadItems);
+  addKind("low_stock", lowStockItems);
+  addKind("bill", billsDueItems);
+  addKind("booking", bookingsTodayItems);
+  addKind("shop_order", unpaidShopOrderItems);
 
   if (scope.can("agents")) {
     jobs.push(safe("approvals", async () => {
@@ -265,7 +286,7 @@ async function buildNeedsYou(scope: SummaryScope, nowIso: string, currency: stri
           ORDER BY deal_value DESC NULLS LAST, created_at ASC LIMIT 5`,
         [dataId]
       );
-      for (const r of rows) items.push({ kind: "deal", id: r.id, title: `Stalled: ${r.full_name}`, detail: `${r.company ? r.company + " · " : ""}no touch in 7+ days`, href: `/crm?contact=${encodeURIComponent(r.id)}`, rank: 3 });
+      for (const r of rows) items.push({ kind: "deal", id: r.id, title: `Stalled: ${r.full_name}`, detail: `${r.company ? r.company + " · " : ""}no touch in 7+ days`, href: `/crm/${encodeURIComponent(r.id)}`, rank: 3 });
     }));
   }
   if (scope.can("tasks") && scope.userId) {

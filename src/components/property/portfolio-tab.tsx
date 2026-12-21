@@ -17,11 +17,12 @@ import { addDays, CANCELLATION_POLICIES, PROPERTY_KINDS, UNIT_KINDS, ymd } from 
 import type { PropertyReport } from "@/lib/property/reports";
 import type { OwnerDTO, PropertyDTO, UnitDTO } from "@/lib/property/store";
 import { errText, Facts, FormDialog, label, moneyText, opts, post, STATUS, useAction, useDay, useLoad, type FormField, type Notify } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
-const propertyFields = (p?: PropertyDTO): FormField[] => [
+const propertyFields = (p: PropertyDTO | undefined, defaultCurrency: string): FormField[] => [
   { key: "name", label: "Name", required: true, initial: p?.name ?? "" },
   { key: "kind", label: "Kind", type: "select", options: opts(PROPERTY_KINDS), initial: p?.kind ?? "residential" },
-  ...(p ? [] : [{ key: "currency", label: "Currency", required: true, initial: "USD", hint: "Three letters. It cannot change later." } satisfies FormField]),
+  ...(p ? [] : [{ key: "currency", label: "Currency", required: true, initial: defaultCurrency, hint: "Three letters. It cannot change later." } satisfies FormField]),
   { key: "timezone", label: "Timezone", required: true, initial: p?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone },
   { key: "line1", label: "Address", full: true, initial: p?.address?.line1 ?? "" },
   { key: "city", label: "City", initial: p?.address?.city ?? "" },
@@ -76,6 +77,7 @@ function unitBody(b: Record<string, unknown>): Record<string, unknown> {
 }
 
 export function PortfolioTab({ notify, orgSlug }: { notify: Notify; orgSlug: string | null }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const properties = useLoad<{ properties: PropertyDTO[] }>("/api/property/properties");
   const units = useLoad<{ units: UnitDTO[] }>("/api/property/units");
   const owners = useLoad<{ owners: OwnerDTO[] }>("/api/property/owners");
@@ -148,9 +150,9 @@ export function PortfolioTab({ notify, orgSlug }: { notify: Notify; orgSlug: str
         )}
       </section>
 
-      {dialog === "property" && <FormDialog title="Add property" fields={propertyFields()} onClose={() => setDialog(null)} onSave={async (b) => { await post("/api/property/properties", propertyBody(b)); setDialog(null); notify({ tone: "success", text: "Property added" }); await reload(); }} />}
+      {dialog === "property" && <FormDialog title="Add property" fields={propertyFields(undefined, workspaceCurrency)} onClose={() => setDialog(null)} onSave={async (b) => { await post("/api/property/properties", propertyBody(b)); setDialog(null); notify({ tone: "success", text: "Property added" }); await reload(); }} />}
       {dialog === "owner" && <FormDialog title="Add owner" fields={[{ key: "name", label: "Name", required: true }, { key: "email", label: "Email", type: "email" }, { key: "phone", label: "Phone" }, { key: "notes", label: "Notes", type: "textarea" }]} onClose={() => setDialog(null)} onSave={async (b) => { await post("/api/property/owners", b); setDialog(null); notify({ tone: "success", text: "Owner added" }); await reload(); }} />}
-      {dialog && typeof dialog === "object" && "editProperty" in dialog && <FormDialog title={`Edit ${dialog.editProperty.name}`} currency={dialog.editProperty.currency} fields={propertyFields(dialog.editProperty)} onClose={() => setDialog(null)} onSave={async (b) => { await post(`/api/property/properties/${dialog.editProperty.id}`, propertyBody(b), "PATCH"); setDialog(null); notify({ tone: "success", text: "Saved" }); await reload(); }} />}
+      {dialog && typeof dialog === "object" && "editProperty" in dialog && <FormDialog title={`Edit ${dialog.editProperty.name}`} currency={dialog.editProperty.currency} fields={propertyFields(dialog.editProperty, workspaceCurrency)} onClose={() => setDialog(null)} onSave={async (b) => { await post(`/api/property/properties/${dialog.editProperty.id}`, propertyBody(b), "PATCH"); setDialog(null); notify({ tone: "success", text: "Saved" }); await reload(); }} />}
       {dialog && typeof dialog === "object" && "unitFor" in dialog && <FormDialog title={`Add unit to ${dialog.unitFor.name}`} currency={dialog.unitFor.currency} fields={unitFields(dialog.unitFor.currency)} onClose={() => setDialog(null)} onSave={async (b) => { await post("/api/property/units", { ...unitBody(b), property_id: dialog.unitFor.id }); setDialog(null); notify({ tone: "success", text: "Unit added" }); await reload(); }} />}
       {dialog && typeof dialog === "object" && "shares" in dialog && <SharesDialog property={dialog.shares} owners={owners.data.owners.filter((o) => !o.archived)} onClose={() => setDialog(null)} onSaved={async () => { setDialog(null); notify({ tone: "success", text: "Ownership saved" }); await reload(); }} />}
       {dialog && typeof dialog === "object" && "files" in dialog && <SideDrawer title={`Files: ${dialog.files.name}`} onClose={() => setDialog(null)}><div className="p-4"><p className="mb-2 text-xs text-muted-foreground">Photos visible to customers show on every listed unit of this property.</p><AttachmentPanel entityKind="property" entityId={dialog.files.id} allowPortal compact /></div></SideDrawer>}

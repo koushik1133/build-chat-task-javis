@@ -20,7 +20,7 @@ const Body = z
 /** POST { from, cursor?, limit? } — one bounded backfill step; call again with the returned cursor until done. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const rl = await rateLimitAsync(`ledger:backfill:${scope.dataId}`, 120, 60_000);
     if (!rl.allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
     const body = await parseBody(req, Body);

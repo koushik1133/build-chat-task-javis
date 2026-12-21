@@ -16,11 +16,13 @@ import type { PosCustomer } from "@/lib/pos/customers";
 import type { RegisterDTO } from "@/lib/pos/registers";
 import type { SessionReport } from "@/lib/pos/reports";
 import type { SaleDTO } from "@/lib/pos/sales";
+import type { TillGiftCard } from "@/lib/pos/giftcards";
 import type { SessionDTO } from "@/lib/pos/sessions";
 import { minorPlaceholder, minorToText } from "@/lib/money/minor";
 import { isNetworkError, METHOD_LABEL, parseAmount, posFetch, PosApiError, safeStorage } from "./api";
 import { SessionDrawer } from "./session-drawer";
 import { TenderDialog, type TenderQuote } from "./tender-dialog";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface CartItem {
   key: string;
@@ -60,6 +62,8 @@ interface ParkedSale {
 
 interface Done {
   sale: SaleDTO | null;
+  /** Gift cards this sale issued, with their codes (shown once). */
+  gift_cards?: TillGiftCard[];
   offline: boolean;
   change_minor: number;
   total_minor: number;
@@ -85,6 +89,7 @@ function lineInput(i: CartItem) {
 }
 
 export function PosTerminal() {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [registers, setRegisters] = useState<RegisterDTO[] | null>(null);
   const [register, setRegister] = useState<RegisterDTO | null>(null);
   const [session, setSession] = useState<SessionDTO | null>(null);
@@ -122,7 +127,7 @@ export function PosTerminal() {
   const [zReport, setZReport] = useState<SessionReport | null>(null);
   const clientUuid = useRef<string>(newClientUuid());
 
-  const currency = register?.currency ?? "USD";
+  const currency = register?.currency ?? workspaceCurrency;
   const m = useCallback((v: number) => formatMoney(v, currency), [currency]);
   const rounding: RoundingRule = register?.settings.rounding ?? { increment: 1, mode: "nearest" };
 
@@ -313,13 +318,16 @@ export function PosTerminal() {
       ...(approval ? { approval } : {}),
     };
     try {
-      const r = await posFetch<{ sale: SaleDTO }>("/api/pos/sales", { json: payload });
-      setDone({ sale: r.sale, offline: false, change_minor: r.sale.change_minor, total_minor: r.sale.total_minor });
+      const r = await posFetch<{ sale: SaleDTO; gift_cards?: TillGiftCard[] }>("/api/pos/sales", { json: payload });
+      setDone({ sale: r.sale, gift_cards: r.gift_cards, offline: false, change_minor: r.sale.change_minor, total_minor: r.sale.total_minor });
       setDialog(null);
       setSheet(false);
       reset();
     } catch (err) {
-      if (isNetworkError(err) && offlineAllowed(tenders) && voucherCodes.length === 0 && points === 0) {
+      // A gift card's code exists only on the sale response, so a cart with one cannot be queued offline.
+      const giftIds = new Set(products.filter((x) => x.is_gift_card).map((x) => x.id));
+      const hasGiftCard = cart.some((c) => c.product_id && giftIds.has(c.product_id));
+      if (isNetworkError(err) && !hasGiftCard && offlineAllowed(tenders) && voucherCodes.length === 0 && points === 0) {
         await enqueueSale(clientUuid.current, payload);
         await refreshPending();
         const cashIn = tenders.filter((t) => t.method === "cash").reduce((s, t) => s + t.amount_minor, 0);
@@ -333,7 +341,7 @@ export function PosTerminal() {
         setPendingTenders(tenders);
         setDialog("approval");
       } else if (isNetworkError(err)) {
-        setTenderError("No connection. Offline sales can only be paid in cash or on the card terminal, without vouchers or points.");
+        setTenderError(hasGiftCard ? "No connection. A gift card can only be sold while you are online, so its code can be shown." : "No connection. Offline sales can only be paid in cash or on the card terminal, without vouchers or points.");
       } else setTenderError(err instanceof Error ? err.message : "Sale failed");
     } finally {
       setBusy(false);
@@ -931,8 +939,20 @@ function CameraScanner({ onClose, onCode }: { onClose: () => void; onCode: (code
 function SuccessDialog({ done, currency, onClose }: { done: Done; currency: string; onClose: () => void }) {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState<string | null>(null);
+  const [giftEmail, setGiftEmail] = useState("");
+  const [giftSent, setGiftSent] = useState<string | null>(null);
   const m = (v: number) => formatMoney(v, currency);
   const sale = done.sale;
+  const cards = done.gift_cards ?? [];
+  const sendGift = async (code: string) => {
+    if (!sale || !giftEmail.includes("@")) return setGiftSent("Enter an email address");
+    try {
+      await posFetch<{ ok: boolean }>(`/api/pos/sales/${sale.id}/gift-card/email`, { json: { code, to: giftEmail.trim() } });
+      setGiftSent(`Gift card code sent to ${giftEmail.trim()}`);
+    } catch (err) {
+      setGiftSent(err instanceof Error ? err.message : "Could not send");
+    }
+  };
   const send = async () => {
     if (!sale) return;
     try {
@@ -958,6 +978,24 @@ function SuccessDialog({ done, currency, onClose }: { done: Done; currency: stri
               <Button type="submit" variant="secondary" className="h-12">Send</Button>
             </form>
             {sent && <p className="text-sm" role="status">{sent}</p>}
+            {cards.length > 0 && (
+              <section className="rounded-lg border border-border p-3 text-left" aria-label="Gift cards sold">
+                <h3 className="text-sm font-semibold">Gift card{cards.length === 1 ? "" : "s"} sold</h3>
+                <p className="text-xs text-muted-foreground">The code is shown only now. Print it on the receipt, hand it over or email it. It cannot be looked up later.</p>
+                <ul className="mt-2 space-y-1">
+                  {cards.map((c) => (
+                    <li key={c.card_id} className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-base tracking-wide">{c.code ?? `•••• ${c.last4}`}</span>
+                      <span className="tabular-nums">{m(c.amount_minor)}</span>
+                      {c.code && <Button type="button" size="sm" variant="outline" onClick={() => void sendGift(c.code as string)}>Email this code</Button>}
+                    </li>
+                  ))}
+                </ul>
+                <Input aria-label="Email address for the gift card code" type="email" inputMode="email" placeholder={cards[0]?.emailed_to ?? "Email address"} value={giftEmail} onChange={(e) => setGiftEmail(e.target.value)} className="mt-2 h-12" />
+                {cards[0]?.emailed_to && <p className="mt-1 text-xs text-muted-foreground">Already emailed to {cards[0].emailed_to}.</p>}
+                {giftSent && <p className="mt-1 text-sm" role="status">{giftSent}</p>}
+              </section>
+            )}
             <div id="pos-receipt" aria-hidden="true">
               <p>{sale.number}</p>
               {sale.items.map((l, i) => <p key={i}>{l.qty} x {l.name} {m(l.gross_minor - l.line_discount_minor)}</p>)}
@@ -967,6 +1005,7 @@ function SuccessDialog({ done, currency, onClose }: { done: Done; currency: stri
               <p>TOTAL {m(sale.total_minor)}</p>
               {sale.payments.map((p) => <p key={p.id}>{METHOD_LABEL[p.method] ?? p.method} {m(p.tendered_minor ?? p.amount_minor)}</p>)}
               {sale.change_minor > 0 && <p>Change {m(sale.change_minor)}</p>}
+              {cards.map((c) => <p key={c.card_id}>GIFT CARD {c.code ?? `•••• ${c.last4}`} {m(c.amount_minor)}</p>)}
               <p>{new Date(sale.completed_at ?? sale.created_at).toLocaleString()}</p>
             </div>
           </>

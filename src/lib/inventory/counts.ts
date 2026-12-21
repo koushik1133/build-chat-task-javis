@@ -8,7 +8,9 @@ import { countVariance, summariseCount, type CountSummary } from "./locations-pu
 
 /**
  * Cycle counts for one location. Opening a count snapshots the expected
- * quantities; entering counts records what was found; applying creates one
+ * quantities; entering a count for a line records what was found AND re-takes
+ * the expected quantity from live stock at that moment (so sales and receipts
+ * during the count are not mistaken for shrinkage); applying creates one
  * `adjust` movement per variance (idempotent per count + product).
  */
 
@@ -124,8 +126,24 @@ export async function saveCountLines(dataId: string, id: string, input: CountLin
   if (c.status === "applied") throw new CountError("bad_state", "This count has already been applied");
   const known = new Set(c.lines.map((l) => l.product_id));
   for (const l of input.lines) if (!known.has(l.product_id)) throw new CountError("invalid", `Product ${l.product_id} is not part of this count`);
-  for (const l of input.lines) {
-    await query(`UPDATE stock_count_lines SET counted_qty = $4 WHERE user_id = $1 AND count_id = $2 AND product_id = $3`, [dataId, id, l.product_id, l.counted_qty]);
+  // What the system believed was on the shelf is captured when a line is COUNTED (not when the count was opened),
+  // so selling or receiving while you count does not distort the result: the adjustment is the difference between
+  // what was found and what was expected at that moment, and later movements stay as they are. A line saved again with
+  // the same number is left alone (nobody counted it again); a changed number is a new count and takes a new snapshot.
+  const before = new Map(c.lines.map((l) => [l.product_id, l]));
+  const changed = input.lines.filter((l) => before.get(l.product_id)?.counted_qty !== l.counted_qty);
+  const live = new Map<string, number>();
+  const toCapture = changed.filter((l) => l.counted_qty !== null).map((l) => l.product_id);
+  if (toCapture.length > 0) {
+    const levels = await query<{ product_id: string; on_hand: number | string }>(`SELECT product_id, on_hand FROM stock_levels WHERE user_id = $1 AND location_id = $2 AND product_id = ANY($3::text[])`, [dataId, c.location_id, toCapture]);
+    for (const r of levels) live.set(r.product_id, Number(r.on_hand));
+  }
+  for (const l of changed) {
+    if (l.counted_qty !== null && live.has(l.product_id)) {
+      await query(`UPDATE stock_count_lines SET counted_qty = $4, expected_qty = $5 WHERE user_id = $1 AND count_id = $2 AND product_id = $3`, [dataId, id, l.product_id, l.counted_qty, live.get(l.product_id)]);
+    } else {
+      await query(`UPDATE stock_count_lines SET counted_qty = $4 WHERE user_id = $1 AND count_id = $2 AND product_id = $3`, [dataId, id, l.product_id, l.counted_qty]);
+    }
   }
   await query(`UPDATE stock_counts SET status = 'counted' WHERE id = $1 AND user_id = $2 AND status IN ('open', 'counted')`, [id, dataId]);
   const out = await getCount(dataId, id);

@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { likeContains } from "@/lib/like";
 import { CurrencySchema } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Suppliers (vendors): who we buy from. Soft-deleted; `address` is JSON TEXT or free text. */
 
@@ -80,7 +81,7 @@ export const SupplierInputSchema = z
     tax_number: z.string().trim().max(64).nullable().optional(),
     address: AddressSchema.nullable().optional(),
     payment_terms_days: z.number().int().min(0).max(365).default(30),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     notes: z.string().trim().max(4000).nullable().optional(),
     active: z.boolean().default(true),
   })
@@ -133,10 +134,11 @@ export async function getSuppliersByIds(dataId: string, ids: string[]): Promise<
 
 export async function createSupplier(dataId: string, input: SupplierInput): Promise<SupplierDTO> {
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO suppliers (id, user_id, name, email, phone, tax_number, address, payment_terms_days, currency, notes, active)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [id, dataId, input.name, input.email ?? null, input.phone ?? null, input.tax_number ?? null, addressText(input.address), input.payment_terms_days, input.currency, input.notes ?? null, input.active]
+    [id, dataId, input.name, input.email ?? null, input.phone ?? null, input.tax_number ?? null, addressText(input.address), input.payment_terms_days, currency, input.notes ?? null, input.active]
   );
   const s = await getSupplier(dataId, id);
   if (!s) throw new Error("Supplier vanished after insert");

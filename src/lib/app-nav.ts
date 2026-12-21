@@ -79,11 +79,15 @@ import {
   CreditCard,
 } from "lucide-react";
 
+import type { Area } from "@/lib/auth/roles";
+
 export type AppNavItem = {
   href: string;
   label: string;
   icon: LucideIcon;
   group?: string;
+  /** The permission area that opens this page. The menu leaves the link out for a role that cannot view it. */
+  area?: Area;
 };
 
 export const APP_NAV_TOP: AppNavItem[] = [
@@ -108,7 +112,7 @@ export type AppNavGroup = {
  * user's connected accounts (see src/lib/nav/channel-nav.ts) and injected by
  * the sidebar, so it grows as channels are connected.
  */
-export const NAV_GROUPS: AppNavGroup[] = [
+const NAV_GROUPS_RAW: AppNavGroup[] = [
   {
     title: "Create & Publish",
     items: [
@@ -235,6 +239,64 @@ export const NAV_GROUPS: AppNavGroup[] = [
     ],
   },
 ];
+
+/**
+ * Page → the area its data comes from, only where that is certain. A role that cannot view the area does not see the
+ * link (the page itself is still protected by its own routes). Links not listed here are always shown.
+ */
+export const NAV_AREA_BY_HREF: Readonly<Record<string, Area>> = {
+  "/social": "social",
+  "/messaging": "messaging",
+  "/leads": "leads",
+  "/crm": "crm",
+  "/sales": "crm",
+  "/calendar": "calendar",
+  "/helpdesk": "helpdesk",
+  "/knowledge": "knowledge",
+  "/ads": "ads",
+  "/analytics": "reports",
+  "/production": "production",
+  "/tasks": "tasks",
+  "/projects": "tasks",
+  "/inventory": "billing",
+  "/procurement": "billing",
+  "/orders": "billing",
+  "/pos": "pos",
+  "/billing": "billing",
+  "/spend": "billing",
+  "/tax": "billing",
+  "/books": "books",
+  "/reports": "reports",
+  "/agents": "agents",
+  "/agents/swarms": "agents",
+  "/automations": "agents",
+  "/approvals": "agents",
+  "/settings/team": "team",
+  "/settings/ai": "settings",
+  "/settings/audit": "settings",
+  "/settings/outbox": "settings",
+  "/settings/api-keys": "settings",
+  "/settings/webhooks": "settings",
+  "/settings/calendar-sync": "settings",
+  "/settings/chat-apps": "settings",
+  "/settings/snapshots": "settings",
+  "/settings/plan": "settings",
+  "/settings/widgets": "settings",
+  "/settings/developers": "settings",
+  "/settings/mail": "settings",
+  "/settings/sso": "settings",
+  "/settings/accounting": "settings",
+  "/settings/privacy": "settings",
+  "/settings/security": "settings",
+  "/settings/system": "settings",
+  "/settings/branding": "settings",
+  "/settings/import": "settings",
+};
+
+export const NAV_GROUPS: AppNavGroup[] = NAV_GROUPS_RAW.map((g) => ({
+  ...g,
+  items: g.items.map((i) => (NAV_AREA_BY_HREF[i.href] ? { ...i, area: NAV_AREA_BY_HREF[i.href] } : i)),
+}));
 
 export const APP_NAV: AppNavItem[] = [
   ...APP_NAV_TOP,

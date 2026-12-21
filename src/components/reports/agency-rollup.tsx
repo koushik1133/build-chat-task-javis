@@ -9,6 +9,7 @@ import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { api } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface Row {
   org: { id: string; name: string; slug: string; archived: boolean };
@@ -20,6 +21,7 @@ const usd = (micros: number) => `$${(micros / 1e6).toFixed(2)}`;
 
 /** Agency roll-up on the Reports page. Renders nothing for workspaces without client workspaces. */
 export function AgencyRollup({ qs }: { qs: string }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [report, setReport] = useState<Report | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,7 +47,7 @@ export function AgencyRollup({ qs }: { qs: string }) {
 
   if (!loading && !error && (!report || report.rows.length === 0)) return null;
   const t = report?.totals;
-  const ccy = t?.currencies[0] ?? "USD";
+  const ccy = t?.currencies[0] ?? workspaceCurrency;
 
   return (
     <section aria-labelledby="rollup-heading" className="mt-8 rounded-xl border border-border bg-card p-4 sm:p-5">

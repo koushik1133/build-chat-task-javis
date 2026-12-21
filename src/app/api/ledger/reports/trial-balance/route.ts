@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** GET ?as_of=YYYY-MM-DD&format=json|csv|pdf */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const report = await getTrialBalance(scope.dataId, ymdParam(req, "as_of", today()));
     const format = formatParam(req);
     if (format !== "json") return exportTable(scope.dataId, trialBalanceTable(report), format);

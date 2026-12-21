@@ -5,6 +5,7 @@ import { DEFAULT_POLICY, PolicyConfigSchema, type PolicyConfig, type PolicyDTO }
 import { isLegacyScale, LEGACY_DIGITS, minorDigitsFor } from "@/lib/money/minor";
 import { SpendError } from "./errors";
 import { rescalePolicy } from "./pure";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** Who is who for spend: the caller's staff profile, line managers, payees, and the org policy row. */
 
@@ -76,7 +77,7 @@ export async function orgApproverOptions(orgId: string): Promise<Array<{ user_id
 
 export async function getPolicy(dataId: string): Promise<PolicyDTO> {
   const row = await queryOne<{ id: string; name: string; config: string; updated_at: string | Date; amount_scale: number | null }>(`SELECT id, name, config, updated_at, amount_scale FROM expense_policies WHERE user_id = $1`, [dataId]).catch(() => null);
-  if (!row) return { id: null, name: "Default policy", config: DEFAULT_POLICY, updated_at: null };
+  if (!row) return { id: null, name: "Default policy", config: { ...DEFAULT_POLICY, currency: await getWorkspaceCurrency(dataId) }, updated_at: null };
   let parsed: PolicyConfig = DEFAULT_POLICY;
   try {
     const r = PolicyConfigSchema.safeParse(JSON.parse(row.config));

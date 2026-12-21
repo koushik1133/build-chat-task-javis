@@ -15,6 +15,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
  */
 
 import { advanceNextRun, SCHEDULE_INTERVALS, type ScheduleInterval } from "./cadence";
+import { resolveCurrency } from "./workspace-currency";
 
 export { SCHEDULE_INTERVALS, type ScheduleInterval };
 export type ScheduleStatus = "active" | "paused" | "ended";
@@ -161,11 +162,12 @@ export async function createSchedule(dataId: string, input: ScheduleInput): Prom
     if (!c) throw new Error("Contact not found");
   }
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO invoice_schedules (id, user_id, contact_id, name, items, currency, interval, interval_count, day_of_month, next_run_at, end_at, auto_send, terms_days, notes, status, run_count)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'active', 0)`,
     [
-      id, dataId, input.contact_id ?? null, input.name, JSON.stringify(input.items), (input.currency ?? "USD").toUpperCase(),
+      id, dataId, input.contact_id ?? null, input.name, JSON.stringify(input.items), currency,
       input.interval, input.interval_count, input.day_of_month ?? null, normaliseInstant(input.next_run_at), input.end_at ? normaliseInstant(input.end_at) : null,
       input.auto_send, input.terms_days ?? null, input.notes ?? null,
     ]

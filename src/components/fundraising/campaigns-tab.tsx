@@ -15,6 +15,7 @@ import { fmtMinorMoney as fmtMoney, minorToText } from "@/lib/money/minor";
 import type { CampaignDTO, DesignationDTO, MatchDTO } from "@/lib/fundraising/campaigns";
 import type { PageDTO } from "@/lib/fundraising/pages";
 import { CAMPAIGN_TONE, ProgressBar, label, minorOf, type Notify } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
@@ -126,6 +127,7 @@ function CopyLink({ url, label: aria, notify }: { url: string; label: string; no
 }
 
 function CampaignDialog({ campaign, funds, onClose, onSaved }: { campaign: CampaignDTO | null; funds: DesignationDTO[]; onClose: () => void; onSaved: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const c = campaign;
   const [title, setTitle] = useState(c?.title ?? "");
   const [slug, setSlug] = useState(c?.slug ?? "");
@@ -133,11 +135,11 @@ function CampaignDialog({ campaign, funds, onClose, onSaved }: { campaign: Campa
   const [story, setStory] = useState(c?.story_md ?? "");
   const [cover, setCover] = useState(c?.cover_url ?? "");
   const [goal, setGoal] = useState(c ? minorToText(c.goal_minor, c.currency) : "");
-  const [currency, setCurrency] = useState(c?.currency ?? "USD");
+  const [currency, setCurrency] = useState(c?.currency ?? workspaceCurrency);
   const [status, setStatus] = useState<string>(c?.status ?? "active");
   const [starts, setStarts] = useState(c?.starts_at?.slice(0, 10) ?? "");
   const [ends, setEnds] = useState(c?.ends_at?.slice(0, 10) ?? "");
-  const [amounts, setAmounts] = useState((c?.suggested_amounts ?? [2500, 5000, 10000, 25000]).map((n) => minorToText(n, c?.currency ?? "USD")).join(", "));
+  const [amounts, setAmounts] = useState((c?.suggested_amounts ?? [2500, 5000, 10000, 25000]).map((n) => minorToText(n, c?.currency ?? workspaceCurrency)).join(", "));
   const [allowCustom, setAllowCustom] = useState(c?.allow_custom ?? true);
   const [monthly, setMonthly] = useState(c ? c.recurring_options.includes("month") : true);
   const [yearly, setYearly] = useState(c ? c.recurring_options.includes("year") : false);
@@ -298,6 +300,7 @@ interface Detail {
 }
 
 function CampaignDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: () => void; onChanged: () => void; notify: Notify }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sponsor, setSponsor] = useState("");
@@ -323,7 +326,7 @@ function CampaignDrawer({ id, onClose, onChanged, notify }: { id: string; onClos
     e.preventDefault();
     setBusy("match");
     try {
-      await api(`/api/fundraising/campaigns/${id}/matches`, { method: "POST", body: JSON.stringify({ sponsor_name: sponsor.trim(), ratio_bp: Math.round((Number(ratio) || 1) * 10000), cap_minor: minorOf(cap, c?.currency ?? "USD") }) });
+      await api(`/api/fundraising/campaigns/${id}/matches`, { method: "POST", body: JSON.stringify({ sponsor_name: sponsor.trim(), ratio_bp: Math.round((Number(ratio) || 1) * 10000), cap_minor: minorOf(cap, c?.currency ?? workspaceCurrency) }) });
       setSponsor("");
       setCap("");
       await load();

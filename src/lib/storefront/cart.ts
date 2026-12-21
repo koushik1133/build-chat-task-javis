@@ -169,6 +169,8 @@ export async function cartView(pub: PublicStorefront, cart: CartRow, opts: { pic
 
 export interface AbandonedSweepResult {
   emitted: number;
+  /** Unpaid online orders cancelled this tick because they outlived the shop's hold time. */
+  orders_cancelled?: number;
 }
 
 /**
@@ -179,7 +181,22 @@ export interface AbandonedSweepResult {
  * so a consent-gated reminder can run from an automation.
  */
 export async function abandonedCartSweep(limit = 100, olderThanMs = 2 * 3_600_000): Promise<AbandonedSweepResult> {
-  if (!(await tableExists("carts"))) return { emitted: 0 };
+  // Same tick, same job: carts that became orders are not reminded, and orders nobody paid for are released here.
+  let orders_cancelled = 0;
+  try {
+    const { sweepAbandonedOrders } = await import("./abandoned-orders");
+    orders_cancelled = (await sweepAbandonedOrders()).cancelled;
+  } catch (err) {
+    console.error("[storefront] abandoned order sweep failed:", err);
+  }
+  try {
+    // Credit sales: goods leave stock when the invoice is issued. Catches invoices that became "sent" without going through sendInvoice.
+    const { sweepInvoiceStock } = await import("@/lib/inventory/invoice-stock");
+    await sweepInvoiceStock();
+  } catch (err) {
+    console.error("[storefront] invoice stock sweep failed:", err);
+  }
+  if (!(await tableExists("carts"))) return { emitted: 0, orders_cancelled };
   const cutoff = new Date(Date.now() - olderThanMs).toISOString();
   const rows = await query<CartRow>(
     `SELECT ${COLS} FROM carts WHERE email IS NOT NULL AND order_id IS NULL AND reminded_at IS NULL AND updated_at < $1 AND expires_at > NOW() AND items <> '[]'
@@ -210,5 +227,5 @@ export async function abandonedCartSweep(limit = 100, olderThanMs = 2 * 3_600_00
     });
     emitted += 1;
   }
-  return { emitted };
+  return { emitted, orders_cancelled };
 }

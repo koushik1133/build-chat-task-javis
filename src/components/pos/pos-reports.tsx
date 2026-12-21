@@ -17,16 +17,18 @@ import type { SalesSummary, SessionReport } from "@/lib/pos/reports";
 import type { SessionDTO } from "@/lib/pos/sessions";
 import { METHOD_LABEL, posFetch } from "./api";
 import { ZReportBody } from "./pos-terminal";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Tab = "sessions" | "summary" | "staff";
 
 export function PosReports() {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [tab, setTab] = useState<Tab>("sessions");
   const [registers, setRegisters] = useState<RegisterDTO[]>([]);
   useEffect(() => {
     void posFetch<{ registers: RegisterDTO[] }>("/api/pos/registers?all=1").then((r) => setRegisters(r.registers)).catch(() => undefined);
   }, []);
-  const currency = registers[0]?.currency ?? "USD";
+  const currency = registers[0]?.currency ?? workspaceCurrency;
   return (
     <PageContainer
       wide
@@ -44,6 +46,7 @@ export function PosReports() {
 }
 
 function Sessions({ registers }: { registers: RegisterDTO[] }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [rows, setRows] = useState<SessionDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<SessionReport | null>(null);
@@ -74,7 +77,7 @@ function Sessions({ registers }: { registers: RegisterDTO[] }) {
           <tbody className="divide-y divide-border">
             {rows.map((s) => {
               const reg = names.get(s.register_id);
-              const m = (v: number) => formatMoney(v, reg?.currency ?? "USD");
+              const m = (v: number) => formatMoney(v, reg?.currency ?? workspaceCurrency);
               return (
                 <tr key={s.id}>
                   <td className="px-3 py-2">{reg?.name ?? "Register"}</td>

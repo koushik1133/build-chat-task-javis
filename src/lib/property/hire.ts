@@ -14,6 +14,7 @@ import { depositFor, ensureDeposit, releaseDeposit, type DepositDTO } from "./de
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { hireExtras, priceHire, ymd, type HireActionInput, type HireBookingInput, type HireItemInput, type HireItemPatch, type HirePrice, type HireStatus } from "./pure";
 import { assertContact, iso, isoOrNull, matchOrCreateContact, parseJson, setClause, type Ts } from "./store";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Vehicle and equipment hire. An item can stand for a stocked product: then its capacity is the stock on
@@ -72,10 +73,11 @@ export async function createHireItem(dataId: string, input: z.infer<typeof HireI
   if (input.product_id && !(await queryOne(`SELECT id FROM products WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, [dataId, input.product_id]))) throw notFound("Product");
   if (!input.hourly_minor && !input.daily_minor) throw new PropertyError("rate_required", "Set an hourly or a daily rate");
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   try {
     await query(
       `INSERT INTO hire_items (id, user_id, kind, name, registration, description, product_id, qty, currency, hourly_minor, daily_minor, deposit_minor, tax_bp, usage_unit, included_per_day, overage_minor, late_hourly_minor, buffer_minutes, current_reading) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
-      [id, dataId, input.kind, input.name, input.registration ?? null, input.description ?? null, input.product_id ?? null, input.qty ?? 1, input.currency ?? "USD", input.hourly_minor ?? 0, input.daily_minor ?? 0, input.deposit_minor ?? 0, input.tax_bp ?? 0, input.usage_unit ?? null, input.included_per_day ?? 0, input.overage_minor ?? 0, input.late_hourly_minor ?? 0, input.buffer_minutes ?? 0, input.current_reading ?? 0]
+      [id, dataId, input.kind, input.name, input.registration ?? null, input.description ?? null, input.product_id ?? null, input.qty ?? 1, currency, input.hourly_minor ?? 0, input.daily_minor ?? 0, input.deposit_minor ?? 0, input.tax_bp ?? 0, input.usage_unit ?? null, input.included_per_day ?? 0, input.overage_minor ?? 0, input.late_hourly_minor ?? 0, input.buffer_minutes ?? 0, input.current_reading ?? 0]
     );
   } catch (err) {
     if (isUniqueViolation(err)) throw new PropertyError("product_taken", "That product is already offered for hire", 409);
@@ -312,14 +314,28 @@ async function claimRefund(dataId: string, id: string, invoiceId: string, refund
   const back = Math.min(inv.paid_minor, refundMinor ?? inv.paid_minor);
   const kept = inv.paid_minor - back;
   const won = await withRetry(() => query(`UPDATE hire_bookings SET refund_status = $3, kept_minor = $4, refund_minor = 0, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND refund_status IS NULL RETURNING id`, [id, dataId, back > 0 ? "refunding" : "none", kept]));
-  if (won.length > 0 && back > 0) await finishRefund(dataId, id);
+  if (won.length > 0 && back > 0) await finishRefund(dataId, id, { claimed: true });
 }
 
-/** Refund down to what the business keeps, then close the invoice: void when nothing is kept, a credit note otherwise. */
-export async function finishRefund(dataId: string, id: string): Promise<void> {
+/** How long a worker that took a refund over is left alone to finish it, before another may take it from it. */
+const REFUND_LEASE_MS = 15 * 60_000;
+
+/**
+ * Refund down to what the business keeps, then close the invoice: void when nothing is kept, a credit note otherwise.
+ * Called straight after `claimRefund` won the claim (`claimed`), or later by the sweep for a refund that was
+ * interrupted. The sweep must first take a lease on the row with one conditional update, so two workers resuming the
+ * same hire cannot both refund: the loser would see its refund come back 0, take that for a part refund and issue a
+ * credit note on an invoice the winner is voiding.
+ */
+export async function finishRefund(dataId: string, id: string, opts: { claimed?: boolean; now?: Date } = {}): Promise<void> {
   const b = await queryOne<{ number: string; invoice_id: string | null; kept_minor: string | null }>(`SELECT number, invoice_id, kept_minor FROM hire_bookings WHERE id = $1 AND user_id = $2 AND refund_status = 'refunding'`, [id, dataId]);
-  const inv = b?.invoice_id ? await getInvoice(dataId, b.invoice_id) : null;
-  if (!b || !inv) return;
+  if (!b) return;
+  if (!opts.claimed) {
+    const lease = await withRetry(() => query(`UPDATE hire_bookings SET updated_at = NOW() WHERE id = $1 AND user_id = $2 AND refund_status = 'refunding' AND updated_at < $3 RETURNING id`, [id, dataId, new Date((opts.now ?? new Date()).getTime() - REFUND_LEASE_MS).toISOString()]));
+    if (lease.length === 0) return;
+  }
+  const inv = b.invoice_id ? await getInvoice(dataId, b.invoice_id) : null;
+  if (!inv) return;
   const kept = Number(b.kept_minor ?? 0);
   const want = Math.max(0, inv.paid_minor - kept);
   const back = want > 0 ? await refundInvoice(dataId, inv.id, want, `Hire ${b.number} cancelled`) : 0;
@@ -421,7 +437,7 @@ export async function resumeHires(now: Date = new Date(), limit = 50): Promise<{
   for (const r of open) {
     try {
       if (r.status === "cancelled") {
-        await finishRefund(r.user_id, r.id);
+        await finishRefund(r.user_id, r.id, { now });
         out.refunds++;
         continue;
       }

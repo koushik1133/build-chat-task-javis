@@ -16,8 +16,12 @@ export interface KpiTile {
   href?: string;
 }
 
+/** Every kind of item "Needs you" can show. Home maps each one to a label and a button, so a new kind is a type error until it has both. */
+export const NEEDS_YOU_KINDS = ["approval", "sla", "invoice", "deal", "task", "milestone", "lead", "low_stock", "bill", "booking", "shop_order"] as const;
+export type NeedsYouKind = (typeof NEEDS_YOU_KINDS)[number];
+
 export interface NeedsYouItem {
-  kind: "approval" | "sla" | "invoice" | "deal" | "task" | "milestone";
+  kind: NeedsYouKind;
   id: string;
   title: string;
   detail: string;
@@ -62,6 +66,8 @@ export interface HomeSummary {
   demo: { active: boolean; rows: number };
   /** True when the workspace has no business data yet (drives the empty state). */
   empty: boolean;
+  /** What kind of business this is (retail, restaurant, salon...), when the owner has said. Decides Home's quick actions and order. */
+  businessType: string | null;
 }
 
 /** Percent change from `previous` to `current`; null when there is no baseline. */

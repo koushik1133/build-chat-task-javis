@@ -5,6 +5,7 @@ import { parseBody } from "@/lib/money/http";
 import { importCardCsv, listCardTxns } from "@/lib/spend/cards";
 import { spendContext, spendError } from "@/lib/spend/http";
 import { Currency } from "@/lib/spend/types";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-const Body = z.object({ csv: z.string().min(1).max(2_000_000), currency: Currency.default("USD"), day_first: z.boolean().default(false) }).strict();
+const Body = z.object({ csv: z.string().min(1).max(2_000_000), currency: Currency.optional(), day_first: z.boolean().default(false) }).strict();
 
 /** POST /api/spend/cards — import a statement CSV and auto-match. Re-imports are deduplicated. */
 export async function POST(req: NextRequest) {
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
   const body = await parseBody(req, Body, 2_100_000);
   if (!body.ok) return body.res;
   try {
-    const result = await importCardCsv(s.ctx.scope.dataId, body.data.csv, { currency: body.data.currency, dayFirst: body.data.day_first });
+    const result = await importCardCsv(s.ctx.scope.dataId, body.data.csv, { currency: body.data.currency ?? (await getWorkspaceCurrency(s.ctx.scope.dataId)), dayFirst: body.data.day_first });
     void recordAudit(s.ctx.scope, { action: "expense_card.import", entity: "expense_card_import", entityId: result.batch, after: { inserted: result.inserted, matched: result.matched, duplicates: result.duplicates }, req }).catch(() => undefined);
     return NextResponse.json({ result }, { status: 201 });
   } catch (err) {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Globe, Plus, Search, Filter, Users, DollarSign,
@@ -333,7 +334,7 @@ export default function CrmPage() {
                     return (
                       <tr key={contact.id} className="hover:bg-secondary/20 transition-colors">
                         <td className="px-4 py-3">
-                          <div className="font-medium">{contact.full_name}</div>
+                          <Link href={`/crm/${encodeURIComponent(contact.id)}`} className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{contact.full_name}</Link>
                           <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
                             {contact.email && <span className="flex items-center gap-1"><Mail className="h-3 w-3" />{contact.email}</span>}
                             {contact.phone && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /><bdi dir="ltr">{contact.phone}</bdi></span>}

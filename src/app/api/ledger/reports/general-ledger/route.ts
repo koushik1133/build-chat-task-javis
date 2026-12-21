@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** GET ?account=<id or code>&from=&to=&format= — lines with a running balance. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const account = req.nextUrl.searchParams.get("account")?.trim();
     if (!account || account.length > 100) return NextResponse.json({ error: "invalid_query", detail: "account is required" }, { status: 400 });
     const t = today();

@@ -9,9 +9,12 @@ import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { createInvoice } from "@/lib/money/invoices";
 import { appOrigin } from "@/lib/share-tokens";
 import { orgSlugFor } from "@/lib/memberships/plans";
+import { findMembership, loadAccessRule, type MembershipCover } from "@/lib/memberships/class-access";
 import { getBookingType, orgTimezone, upsertBookingContact, type BookingTypeRow } from "@/lib/calendar/booking";
 import { loadTypeConfig, releaseAllocations, resourceConflicts, setAllocations, staffConflicts } from "./availability";
 import { REFUND_CREDIT_SQL, consumeCredit, consumeCreditForEmail, refundCredit } from "./packs";
+import { cancelDecision, type CancelActor } from "./cancel-rules";
+import { seatTerms, type AccessRule } from "./class-access-pure";
 import { WAITLIST_OFFER_MINUTES, planPromotions, type SeatStatus, type SessionStatus, type WaitlistStatus } from "./pure";
 import { RECURRENCE_FREQS, generateOccurrences, validateRule, type RecurrenceRule } from "./recurrence";
 
@@ -107,6 +110,8 @@ export const SessionInputSchema = z
     capacity: z.number().int().min(1).max(1000).optional(),
     /** Create even when the instructor / room is already taken. */
     force: z.boolean().optional(),
+    /** Add the session to an existing repeating class, so everyone enrolled in it is seated. */
+    recurrence_id: z.string().min(1).max(100).nullable().optional(),
   })
   .strict();
 export type SessionInput = z.infer<typeof SessionInputSchema>;
@@ -193,7 +198,19 @@ export async function createSession(dataId: string, input: SessionInput): Promis
     const conflicts = await sessionConflicts(dataId, timezone, input.staff_id ?? null, input.resource_id ?? null, start, end);
     if (conflicts.length > 0) throw new ClassError("conflict", `The ${conflicts[0].kind === "staff" ? "instructor" : "resource"} is not available at that time (${conflicts[0].reason.replace("_", " ")}).`, 409);
   }
-  return insertSession(dataId, type, { start, end, staffId: input.staff_id ?? null, resourceId: input.resource_id ?? null, capacity, recurrenceId: null });
+  let recurrenceId: string | null = null;
+  if (input.recurrence_id) {
+    const rec = await queryOne<{ id: string; booking_type_id: string | null }>(`SELECT id, booking_type_id FROM recurrences WHERE user_id = $1 AND id = $2 AND kind = 'class' AND status = 'active'`, [dataId, input.recurrence_id]);
+    if (!rec || rec.booking_type_id !== type.id) throw new ClassError("not_found", "That repeating class was not found for this booking type", 404);
+    recurrenceId = rec.id;
+  }
+  const session = await insertSession(dataId, type, { start, end, staffId: input.staff_id ?? null, resourceId: input.resource_id ?? null, capacity, recurrenceId });
+  if (recurrenceId) {
+    // Everyone enrolled in the series is seated in the new session. A failure here never undoes the session.
+    const { seatEnrolmentsInSession } = await import("./enrolments");
+    await seatEnrolmentsInSession(dataId, session.id).catch((err) => console.error("[classes] enrolled seats for a new session failed:", err));
+  }
+  return session;
 }
 
 /** Generate a timetable from a recurrence rule. Occurrences whose instructor / room is taken are skipped and reported. */
@@ -282,9 +299,12 @@ export interface SeatInput {
   email?: string | null;
   phone?: string | null;
   contactId?: string | null;
-  source: "manual" | "public" | "agent" | "waitlist";
+  source: "manual" | "public" | "agent" | "waitlist" | "enrolment";
   /** Staff may seat someone without a credit on a pay-first class. */
   waivePayment?: boolean;
+  /** Seated by a term or course enrolment: spends no credit, sends no per-session email. */
+  enrolmentId?: string | null;
+  quiet?: boolean;
   /** Public bookings: the address the visitor proved they can read. Without it no credit is looked at or spent. */
   provenEmail?: string | null;
 }
@@ -311,6 +331,7 @@ async function assertContact(dataId: string, contactId: string): Promise<void> {
  * offer proves the address its link went to: email, or the phone when the entry has no email.
  */
 async function spendableCredit(dataId: string, input: SeatInput, contactId: string | null, bookingTypeId: string): Promise<string | null> {
+  if (input.source === "enrolment") return null;
   if (input.source === "public") return input.provenEmail ? consumeCreditForEmail(dataId, input.provenEmail, bookingTypeId) : null;
   if (input.source === "waitlist") {
     const email = input.email?.trim().toLowerCase();
@@ -320,6 +341,23 @@ async function spendableCredit(dataId: string, input: SeatInput, contactId: stri
     return own ? consumeCredit(dataId, contactId, bookingTypeId) : null;
   }
   return contactId ? consumeCredit(dataId, contactId, bookingTypeId) : null;
+}
+
+/**
+ * The membership that counts for a booking, found under the same proof as a credit: staff choose the contact,
+ * a public form proves nothing without a confirmed address, a waitlist offer proves the address it went to.
+ */
+async function memberCover(dataId: string, rule: AccessRule, input: SeatInput, contactId: string | null): Promise<MembershipCover | null> {
+  if (rule.mode === "open" || input.source === "enrolment") return null;
+  if (input.source === "public") return input.provenEmail ? findMembership(dataId, rule, { email: input.provenEmail }) : null;
+  if (input.source === "waitlist") {
+    const email = input.email?.trim().toLowerCase();
+    if (email) return findMembership(dataId, rule, { email });
+    if (!contactId || !input.phone) return null;
+    const own = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2 AND phone = $3`, [dataId, contactId, input.phone]);
+    return own ? findMembership(dataId, rule, { contactId }) : null;
+  }
+  return contactId ? findMembership(dataId, rule, { contactId }) : null;
 }
 
 /**
@@ -357,8 +395,13 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     const upserted = input.contactId ? null : await upsertBookingContact(dataId, { name, email, phone: input.phone ?? null });
     const contactId = input.contactId ?? upserted?.id ?? null;
     const cfg = await loadTypeConfig(dataId, session.booking_type_id);
-    const packId = await spendableCredit(dataId, input, contactId, session.booking_type_id);
-    if (!packId && cfg.requiresPayment && !input.waivePayment) throw new ClassError("payment_required", "This class needs a session pack. Buy a pack to book.", 402);
+    // Membership first, then a pack credit, then the class's own payment rule.
+    const rule = await loadAccessRule(dataId, session.booking_type_id);
+    const cover = await memberCover(dataId, rule, input, contactId);
+    const terms = seatTerms(rule, Boolean(cover));
+    if (!terms.allowed && !input.waivePayment) throw new ClassError("members_only", "This class is for members. Sign up for a membership to book it.", 403);
+    const packId = terms.included ? null : await spendableCredit(dataId, input, contactId, session.booking_type_id);
+    if (!packId && !terms.included && cfg.requiresPayment && !input.waivePayment) throw new ClassError("payment_required", "This class needs a session pack. Buy a pack to book.", 402);
 
     const id = randomUUID();
     const cancelToken = newToken();
@@ -373,10 +416,14 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
       if (packId) await refundCredit(dataId, packId).catch(() => undefined);
       throw err;
     }
+    if (terms.included || terms.discountBp > 0 || input.enrolmentId) {
+      // What covered the seat, kept for the roster. The booking stands even if this note cannot be written.
+      await query(`UPDATE class_bookings SET subscription_id = $3, member_discount_bp = $4, enrolment_id = $5 WHERE user_id = $1 AND id = $2`, [dataId, id, cover?.subscriptionId ?? null, terms.discountBp > 0 ? terms.discountBp : null, input.enrolmentId ?? null]).catch((err) => console.error("[classes] seat note failed:", err));
+    }
     // The session was cancelled between the claim and the insert: its attendees were already told and refunded.
     const still = await getSession(dataId, sessionId);
     if (still?.status === "cancelled") {
-      await cancelSeat(dataId, id, "Session cancelled");
+      await cancelSeat(dataId, id, "Session cancelled", { actor: "system" });
       throw new ClassError("closed", "This session is not open for booking.", 409);
     }
     const seat = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE id = $1`, [id]);
@@ -384,13 +431,13 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
 
     const type = await getBookingType(dataId, session.booking_type_id);
     const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
-    if (seat.email) {
+    if (seat.email && !input.quiet) {
       try {
         const i18n = await getRecipientI18n(dataId, { email: seat.email });
         const when = fmtWhen(session.starts_at, timezone, i18n);
         let creditLine = "";
         if (packId) creditLine = emailText("email.classBooked.creditUsed", i18n.locale);
-        else if (input.source === "public") {
+        else if (input.source === "public" && !terms.included) {
           const { creditLinkForSeat } = await import("./confirmations");
           const url = await creditLinkForSeat(dataId, session, id, { name: seat.name, email: seat.email, phone: seat.phone }).catch(() => null);
           if (url) creditLine = emailText("email.classBooked.creditOffer", i18n.locale, { url });
@@ -403,7 +450,7 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
         console.error("[classes] notify failed:", err);
       }
     }
-    await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source } });
+    await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source, membership: terms.included, memberDiscountBp: terms.discountBp } });
     return { seat, cancelToken, packId, contactCreated: upserted?.created ?? false };
   } catch (err) {
     // Once the seat row exists it owns the count (and its credit): a failed email or event must not free it.
@@ -412,31 +459,51 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
   }
 }
 
-/** Cancel a seat (refunds its credit) and offer the freed seat to the waitlist. */
-export async function cancelSeat(dataId: string, seatId: string, reason?: string | null): Promise<SeatRow | null> {
-  // Seat, count and credit move together, so a cancelled seat always gives its credit back, exactly once.
+/**
+ * Cancel a seat and offer the freed seat to the waitlist. The one cancel path: the customer's link passes
+ * `actor: "customer"`, staff and the assistant pass nothing (staff), a failed booking passes "system".
+ * Once the class has started the credit is not given back unless staff gave a reason; see `cancelDecision`.
+ */
+export async function cancelSeat(dataId: string, seatId: string, reason?: string | null, opts: { actor?: CancelActor; now?: Date } = {}): Promise<SeatRow | null> {
+  const actor = opts.actor ?? "staff";
+  const now = opts.now ?? new Date();
+  const facts = await queryOne<{ status: string; starts_at: string | Date; session_status: string }>(
+    `SELECT b.status, s.starts_at, s.status AS session_status FROM class_bookings b JOIN class_sessions s ON s.id = b.session_id AND s.user_id = b.user_id WHERE b.user_id = $1 AND b.id = $2`,
+    [dataId, seatId]
+  );
+  if (!facts) return null;
+  const decision = cancelDecision({ actor, seatStatus: facts.status, sessionStatus: facts.session_status, startsAt: facts.starts_at, now, reason });
+  if (!decision.ok) throw new ClassError(decision.code, decision.message, decision.status);
+  if (decision.noop) return queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND id = $2`, [dataId, seatId]);
+  // Seat, count and credit move together, so a cancelled seat gives its credit back at most once.
   let freed: SeatRow | null = null;
   await withRetry(() =>
     transaction(async (client) => {
       freed = null;
-      const r = await client.query<SeatRow>(`UPDATE class_bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'booked' RETURNING ${SEAT_COLS}`, [dataId, seatId]);
+      // For the customer the start time is decided inside the update too, so a class that starts meanwhile is not cancelled.
+      const guard = actor === "customer" ? ` AND EXISTS (SELECT 1 FROM class_sessions s WHERE s.user_id = $1 AND s.id = class_bookings.session_id AND s.status = 'scheduled' AND s.starts_at > $3)` : "";
+      const r = await client.query<SeatRow>(`UPDATE class_bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'booked'${guard} RETURNING ${SEAT_COLS}`, actor === "customer" ? [dataId, seatId, now.toISOString()] : [dataId, seatId]);
       const row = r.rows[0];
       if (!row) return;
       await client.query(`UPDATE class_sessions SET booked_count = GREATEST(booked_count - 1, 0), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, row.session_id]);
-      if (row.pack_id) await client.query(REFUND_CREDIT_SQL, [dataId, row.pack_id]);
+      if (row.pack_id && decision.refundCredit) await client.query(REFUND_CREDIT_SQL, [dataId, row.pack_id]);
       freed = row;
     })
   );
   const seat = freed as SeatRow | null;
-  if (!seat) return queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND id = $2`, [dataId, seatId]);
-  await emitEvent(dataId, { type: "class.cancelled", entity: "class_booking", entityId: seat.id, data: { sessionId: seat.session_id, name: seat.name, reason: reason ?? null } });
+  if (!seat) {
+    const now2 = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND id = $2`, [dataId, seatId]);
+    if (actor === "customer" && now2?.status === "booked") throw new ClassError("class_started", "This class has already started, so the booking can no longer be cancelled online. Please contact the organiser.", 409);
+    return now2;
+  }
+  await emitEvent(dataId, { type: "class.cancelled", entity: "class_booking", entityId: seat.id, data: { sessionId: seat.session_id, name: seat.name, reason: reason ?? null, by: actor, creditReturned: Boolean(seat.pack_id && decision.refundCredit) } });
   await promoteWaitlist(dataId, seat.session_id).catch((err) => console.error("[classes] waitlist promotion failed:", err));
   return seat;
 }
 
 export async function cancelSeatByToken(token: string): Promise<SeatRow | null> {
   const row = await queryOne<{ id: string; user_id: string }>(`SELECT id, user_id FROM class_bookings WHERE cancel_token_hash = $1`, [sha(token)]);
-  return row ? cancelSeat(row.user_id, row.id, "Cancelled by the customer") : null;
+  return row ? cancelSeat(row.user_id, row.id, "Cancelled by the customer", { actor: "customer" }) : null;
 }
 
 /** Cancel a whole session: every seat is cancelled (credits refunded) and attendees are told. */
@@ -707,7 +774,7 @@ export async function checkInSeat(dataId: string, seatId: string, status: "atten
     if (session && cfg?.noShowFeeMinor && cfg.noShowFeeMinor > 0) {
       const inv = await createInvoice(dataId, {
         contact_id: seat.contact_id,
-        currency: type?.currency ?? "USD",
+        currency: type?.currency ?? undefined, // none: the workspace currency (createInvoice)
         items: [{ description: `No-show fee: ${type?.name ?? "Class"} on ${new Date(session.starts_at).toISOString().slice(0, 10)}`, qty: 1, unit_minor: cfg.noShowFeeMinor, tax_rate_bp: 0 }],
         notes: "No-show fee",
       });

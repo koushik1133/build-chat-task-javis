@@ -13,6 +13,7 @@ import { EMPLOYMENT_TYPES, type StaffDTO } from "@/lib/workforce/pure";
 import type { Notice } from "@/app/(app)/workforce/page";
 import { jsonFetch, money } from "./shared";
 import { inputMinor, minorStep, minorToText } from "@/lib/money/minor";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const EMPLOYMENT_LABEL: Record<StaffDTO["employment_type"], string> = { full_time: "Full-time", part_time: "Part-time", contractor: "Contractor" };
 
@@ -121,6 +122,7 @@ export function StaffTab({ staff, reload, notify }: { staff: StaffDTO[] | null; 
 }
 
 function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onClose: () => void; onSaved: (msg: string) => Promise<void> }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [form, setForm] = useState({
     display_name: staff?.display_name ?? "",
     email: staff?.email ?? "",
@@ -128,7 +130,7 @@ function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onCl
     role_title: staff?.role_title ?? "",
     employment_type: staff?.employment_type ?? ("full_time" as StaffDTO["employment_type"]),
     rate: staff ? minorToText(staff.hourly_rate_minor, staff.currency) : "",
-    currency: staff?.currency ?? "USD",
+    currency: staff?.currency ?? workspaceCurrency,
     weekly_hours: staff?.weekly_hours ?? 40,
     skills: staff?.skills.join(", ") ?? "",
     location: staff?.location ?? "",
@@ -163,8 +165,8 @@ function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onCl
         phone: form.phone.trim() || null,
         role_title: form.role_title.trim() || null,
         employment_type: form.employment_type,
-        hourly_rate_minor: inputMinor(form.rate, form.currency.trim() || "USD"),
-        currency: form.currency.trim().toUpperCase() || "USD",
+        hourly_rate_minor: inputMinor(form.rate, form.currency.trim() || workspaceCurrency),
+        currency: form.currency.trim().toUpperCase() || workspaceCurrency,
         weekly_hours: Number(form.weekly_hours) || 0,
         skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
         location: form.location.trim() || null,
@@ -208,7 +210,7 @@ function StaffDialog({ staff, onClose, onSaved }: { staff: StaffDTO | null; onCl
             <Input type="tel" value={form.phone} onChange={(e) => set("phone", e.target.value)} maxLength={40} />
           </Field>
           <Field label="Hourly rate">
-            <Input type="number" inputMode="decimal" min={0} step={minorStep(form.currency.trim() || "USD")} value={form.rate} onChange={(e) => set("rate", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(form.currency.trim() || workspaceCurrency)} value={form.rate} onChange={(e) => set("rate", e.target.value)} />
           </Field>
           <Field label="Currency" hint="3-letter code">
             <Input value={form.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} maxLength={3} autoCapitalize="characters" />

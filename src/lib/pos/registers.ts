@@ -6,6 +6,7 @@ import { CurrencySchema } from "@/lib/money/items";
 import { tableExists } from "@/lib/table-exists";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { parseRegisterSettings, type RegisterSettings } from "./cart";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** POS registers: one till / tablet, tied to a stock location. */
 
@@ -107,8 +108,8 @@ async function assertLocation(dataId: string, locationId: string | null | undefi
 }
 
 async function defaultCurrency(dataId: string): Promise<string> {
-  const row = await queryOne<{ currency: string }>(`SELECT currency FROM products WHERE user_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`, [dataId]).catch(() => null);
-  return row?.currency?.toUpperCase() || "USD";
+  // A till sells in the workspace currency, not whatever the newest product happens to use.
+  return getWorkspaceCurrency(dataId);
 }
 
 export async function listRegisters(dataId: string, opts: { includeInactive?: boolean; limit?: number; cursor?: Cursor | null } = {}): Promise<RegisterDTO[]> {

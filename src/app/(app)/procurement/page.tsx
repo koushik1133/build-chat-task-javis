@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Ban, Download, FileText, Loader2, PackageCheck, Pencil, Plus, RefreshCw, Send, ShoppingCart, Truck, Wallet } from "lucide-react";
+import { Ban, Download, FileText, Loader2, PackageCheck, Pencil, Plus, RefreshCw, Send, Undo2, PackageMinus, ShoppingCart, Truck, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { Pill, type Tone } from "@/components/ui/pill";
@@ -18,6 +18,8 @@ import { SkeletonList } from "@/components/ui/feedback";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
 import { AGING_BUCKET_LABELS, AGING_BUCKETS, type AgingBucket, type AgingRow, type BillStatus, type PoStatus, type ReorderGroup, type ReorderSuggestion } from "@/lib/procurement/pure";
+import { CloseShortDialog, ReturnGoodsDialog } from "@/components/procurement/supplier-return-dialogs";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /* ── types (mirror the lib DTOs; type-only, client safe) ─────────────────── */
 
@@ -32,7 +34,7 @@ interface PurchaseOrder {
 interface Progress { product_id: string; ordered: number; received: number }
 interface Bill {
   id: string; supplier_id: string; supplier_name: string | null; purchase_order_id: string | null; po_number: string | null; number: string; supplier_ref: string | null; status: BillStatus;
-  items: LineItem[]; subtotal_minor: number; tax_minor: number; total_minor: number; paid_minor: number; outstanding_minor: number; currency: string;
+  items: LineItem[]; subtotal_minor: number; tax_minor: number; total_minor: number; paid_minor: number; credited_minor?: number; outstanding_minor: number; currency: string;
   issued_at: string | null; due_at: string | null; paid_at: string | null; overdue: boolean; notes: string | null; created_at: string;
 }
 interface Aging { as_of: string; rows: AgingRow[]; totals: Record<AgingBucket, number>; total_minor: number; currencies: string[] }
@@ -93,6 +95,8 @@ function ProcurementInner() {
 
   const [editingPo, setEditingPo] = useState<PurchaseOrder | "new" | null>(null);
   const [receivingPo, setReceivingPo] = useState<PurchaseOrder | null>(null);
+  const [returningPo, setReturningPo] = useState<PurchaseOrder | null>(null);
+  const [closingShortPo, setClosingShortPo] = useState<PurchaseOrder | null>(null);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | "new" | null>(null);
   const [billingPo, setBillingPo] = useState<PurchaseOrder | null>(null);
   const [payingBill, setPayingBill] = useState<Bill | null>(null);
@@ -192,6 +196,8 @@ function ProcurementInner() {
     (msg: string) => {
       setEditingPo(null);
       setReceivingPo(null);
+      setReturningPo(null);
+      setClosingShortPo(null);
       setEditingSupplier(null);
       setBillingPo(null);
       setPayingBill(null);
@@ -328,7 +334,7 @@ function ProcurementInner() {
             />
           ) : (
             <>
-              <OrdersList orders={orders} busyId={busyId} onEdit={setEditingPo} onSend={onSend} onReceive={setReceivingPo} onCancel={onCancel} onBill={setBillingPo} />
+              <OrdersList orders={orders} busyId={busyId} onEdit={setEditingPo} onSend={onSend} onReceive={setReceivingPo} onReturn={setReturningPo} onCloseShort={setClosingShortPo} onCancel={onCancel} onBill={setBillingPo} />
               <LoadMore hasMore={Boolean(ordersCursor)} loading={loadingMore} count={orders.length} onMore={loadMoreOrders} noun="orders" />
             </>
           )}
@@ -405,6 +411,8 @@ function ProcurementInner() {
 
       {editingPo && <PurchaseOrderDialog po={editingPo === "new" ? null : editingPo} suppliers={activeSuppliers} onClose={() => setEditingPo(null)} onSaved={saved} />}
       {receivingPo && <ReceiveDialog po={receivingPo} onClose={() => setReceivingPo(null)} onSaved={saved} />}
+      {returningPo && <ReturnGoodsDialog po={returningPo} onClose={() => setReturningPo(null)} onSaved={saved} />}
+      {closingShortPo && <CloseShortDialog po={closingShortPo} onClose={() => setClosingShortPo(null)} onSaved={saved} />}
       {editingSupplier && <SupplierDialog supplier={editingSupplier === "new" ? null : editingSupplier} onClose={() => setEditingSupplier(null)} onSaved={saved} />}
       {billingPo && <BillFromPoDialog po={billingPo} onClose={() => setBillingPo(null)} onSaved={saved} />}
       {payingBill && <PayBillDialog bill={payingBill} onClose={() => setPayingBill(null)} onSaved={saved} />}
@@ -456,9 +464,9 @@ function SendPoDialog({ po, onClose, onSend }: { po: PurchaseOrder; onClose: () 
   );
 }
 
-type PoHandlers = { onEdit: (po: PurchaseOrder) => void; onSend: (po: PurchaseOrder) => void; onReceive: (po: PurchaseOrder) => void; onCancel: (po: PurchaseOrder) => void; onBill: (po: PurchaseOrder) => void };
+type PoHandlers = { onEdit: (po: PurchaseOrder) => void; onSend: (po: PurchaseOrder) => void; onReceive: (po: PurchaseOrder) => void; onReturn: (po: PurchaseOrder) => void; onCloseShort: (po: PurchaseOrder) => void; onCancel: (po: PurchaseOrder) => void; onBill: (po: PurchaseOrder) => void };
 
-function PoActions({ po, busy, onEdit, onSend, onReceive, onCancel, onBill }: { po: PurchaseOrder; busy: boolean } & PoHandlers) {
+function PoActions({ po, busy, onEdit, onSend, onReceive, onReturn, onCloseShort, onCancel, onBill }: { po: PurchaseOrder; busy: boolean } & PoHandlers) {
   const canEdit = po.status === "draft" || po.status === "sent";
   const canReceive = po.status === "sent" || po.status === "partially_received";
   const canBill = po.status !== "draft" && po.status !== "cancelled";
@@ -473,6 +481,16 @@ function PoActions({ po, busy, onEdit, onSend, onReceive, onCancel, onBill }: { 
       {canReceive && (
         <Button size="sm" touch onClick={() => onReceive(po)} disabled={busy}>
           <PackageCheck className="h-3.5 w-3.5" aria-hidden /> Receive
+        </Button>
+      )}
+      {po.status === "partially_received" && (
+        <Button size="sm" variant="outline" touch onClick={() => onCloseShort(po)} disabled={busy}>
+          <PackageMinus className="h-3.5 w-3.5" aria-hidden /> Close short
+        </Button>
+      )}
+      {(po.status === "partially_received" || po.status === "received") && (
+        <Button size="sm" variant="outline" touch onClick={() => onReturn(po)} disabled={busy}>
+          <Undo2 className="h-3.5 w-3.5" aria-hidden /> Return goods
         </Button>
       )}
       {canBill && (
@@ -557,11 +575,12 @@ function OrdersList({ orders, busyId, ...h }: { orders: PurchaseOrder[]; busyId:
 }
 
 function PurchaseOrderDialog({ po, suppliers, onClose, onSaved }: { po: PurchaseOrder | null; suppliers: Supplier[]; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const readOnly = Boolean(po && po.status !== "draft" && po.status !== "sent");
   const { rates, inclusive, rounding } = useTaxRates();
   const [supplierId, setSupplierId] = useState(po?.supplier_id ?? suppliers[0]?.id ?? "");
   const supplier = suppliers.find((s) => s.id === supplierId);
-  const [currency, setCurrency] = useState(po?.currency ?? supplier?.currency ?? "USD");
+  const [currency, setCurrency] = useState(po?.currency ?? supplier?.currency ?? workspaceCurrency);
   const [items, setItems] = useState<LineItem[]>(po?.items.length ? po.items : [{ ...BLANK_ITEM }]);
   const [expected, setExpected] = useState(po?.expected_at ? po.expected_at.slice(0, 10) : "");
   const [notes, setNotes] = useState(po?.notes ?? "");
@@ -818,6 +837,7 @@ function SuppliersList({ suppliers, onEdit }: { suppliers: Supplier[]; onEdit: (
 }
 
 function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | null; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [form, setForm] = useState({
     name: supplier?.name ?? "",
     email: supplier?.email ?? "",
@@ -825,7 +845,7 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
     tax_number: supplier?.tax_number ?? "",
     address: supplier?.address && !supplier.address.startsWith("{") ? supplier.address : supplier?.address ? prettyAddress(supplier.address) : "",
     payment_terms_days: String(supplier?.payment_terms_days ?? 30),
-    currency: supplier?.currency ?? "USD",
+    currency: supplier?.currency ?? workspaceCurrency,
     notes: supplier?.notes ?? "",
     active: supplier?.active ?? true,
   });
@@ -1059,8 +1079,9 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
 /* ── AP aging ────────────────────────────────────────────────────────────── */
 
 function AgingTable({ aging }: { aging: Aging }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   if (aging.rows.length === 0) return <Empty icon={<Wallet className="h-5 w-5" />} title="Nothing outstanding" text="No open supplier bills — your payables are clear." />;
-  const cur = aging.currencies[0] ?? "USD";
+  const cur = aging.currencies[0] ?? workspaceCurrency;
   const mixed = aging.currencies.length > 1;
   return (
     <div className="space-y-4">

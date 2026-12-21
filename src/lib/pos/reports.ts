@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { parseBreakdown } from "@/lib/money/tax";
 import { expectedCash, type DrawerInputs } from "./cart";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * POS reporting: the drawer position of a session, X (mid-session) and Z
@@ -184,7 +185,7 @@ export async function buildSessionReport(dataId: string, session: SessionRowLite
   return {
     kind,
     generated_at: new Date().toISOString(),
-    currency: register?.currency ?? "USD",
+    currency: register?.currency ?? (await getWorkspaceCurrency(dataId)),
     session: {
       id: session.id,
       register_id: session.register_id,

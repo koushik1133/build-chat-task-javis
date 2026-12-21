@@ -11,6 +11,9 @@ import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { buildItemsTableView, docStatusLabel, type ItemsTableView } from "@/lib/billing/doc-view";
 import { useDocI18n } from "./public-doc";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { CatalogDescription } from "./catalog-description";
+import { fillFromProduct } from "@/lib/money/catalog-line";
 
 export interface LineItem {
   description: string;
@@ -48,8 +51,9 @@ export function ItemsTable({ items, currency, totals, breakdown, view }: {
   breakdown?: TaxBreakdownRow[];
   view?: ItemsTableView;
 }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const i18n = useDocI18n();
-  const v = view ?? buildItemsTableView(items ?? [], currency ?? "USD", totals ?? { subtotal_minor: 0, tax_minor: 0, total_minor: 0 }, i18n, breakdown);
+  const v = view ?? buildItemsTableView(items ?? [], currency ?? workspaceCurrency, totals ?? { subtotal_minor: 0, tax_minor: 0, total_minor: 0 }, i18n, breakdown);
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
@@ -146,7 +150,7 @@ export const BLANK_ITEM: LineItem = { description: "", qty: 1, unit_minor: 0, ta
  * notes. Tax is picked from the catalogue when one exists; otherwise a manual
  * percentage is typed. Totals (with breakdown) are computed client-side.
  */
-export function LineItemsEditor({ items, onChange, rates, max = 100, currency, unitLabel = "Unit price" }: {
+export function LineItemsEditor({ items, onChange, rates, max = 100, currency, unitLabel = "Unit price", catalog = false }: {
   items: LineItem[];
   onChange: (next: LineItem[]) => void;
   rates: TaxRateOption[];
@@ -155,12 +159,17 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
   currency: string;
   /** Column label for `unit_minor` ("Unit cost" on purchase orders). */
   unitLabel?: string;
+  /** Suggest products and services from the catalogue while typing a description (sales documents). */
+  catalog?: boolean;
 }) {
   const hasCatalogue = rates.length > 0;
+  // What a catalogue pick could not fill in, by line: shown under that line.
+  const [fillNotes, setFillNotes] = useState<Record<number, string>>({});
   const setItem = (i: number, patch: Partial<LineItem>) => onChange(items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
   return (
     <fieldset className="min-w-0">
       <legend className="mb-2 text-xs font-medium">Line items</legend>
+      {catalog && <p className="-mt-1 mb-2 text-xs text-muted-foreground">Start typing a description to pick a product or service from your catalogue, or type anything you like.</p>}
       <ol className="space-y-3" aria-label="Line items">
         {items.map((it, i) => {
           // Labels stay visible on phones (fields stack); from `sm` up only the first row shows them as column headers.
@@ -170,7 +179,25 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
             <li key={i} className="rounded-lg border border-border p-3 sm:border-0 sm:p-0">
               <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_5rem_7rem_8rem_2.75rem]">
                 <Field label={`Description${i > 0 ? ` (line ${i + 1})` : ""}`} className={`col-span-2 sm:col-span-1 ${srOnly}`}>
-                  <Input placeholder="Service or product" value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} />
+                  {catalog ? (
+                    <CatalogDescription
+                      placeholder="Service or product"
+                      value={it.description}
+                      onText={(text) => setItem(i, { description: text })}
+                      onPick={(p) => {
+                        const { patch, note } = fillFromProduct(p, { currency, rates });
+                        setItem(i, patch);
+                        setFillNotes((n) => {
+                          const next = { ...n };
+                          if (note) next[i] = note;
+                          else delete next[i];
+                          return next;
+                        });
+                      }}
+                    />
+                  ) : (
+                    <Input placeholder="Service or product" value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} />
+                  )}
                 </Field>
                 <Field label="Qty" className={srOnly}>
                   <Input type="number" inputMode="decimal" min={0} step="0.01" value={it.qty} onChange={(e) => setItem(i, { qty: Number(e.target.value) || 0 })} />
@@ -192,10 +219,11 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
                     <Input type="number" inputMode="decimal" min={0} max={100} step="0.01" value={(it.tax_rate_bp / 100).toString()} onChange={(e) => setItem(i, { tax_rate_bp: Math.round((Number(e.target.value) || 0) * 100) })} />
                   </Field>
                 )}
-                <Button type="button" variant="ghost" size="icon" touch className="justify-self-end" onClick={() => onChange(items.filter((_, idx) => idx !== i))} aria-label={`Remove line ${i + 1}`} disabled={items.length === 1}>
+                <Button type="button" variant="ghost" size="icon" touch className="justify-self-end" onClick={() => { setFillNotes({}); onChange(items.filter((_, idx) => idx !== i)); }} aria-label={`Remove line ${i + 1}`} disabled={items.length === 1}>
                   <X className="h-4 w-4" aria-hidden />
                 </Button>
               </div>
+              {fillNotes[i] && <p role="status" className="mt-1 text-xs text-muted-foreground">{fillNotes[i]}</p>}
               {currency && (
                 <p className="mt-1.5 text-right text-xs tabular-nums text-muted-foreground sm:hidden">
                   Line amount <span className="font-medium text-foreground">{fmtMoney(net, currency)}</span>

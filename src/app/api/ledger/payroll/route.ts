@@ -14,7 +14,7 @@ const Body = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.str
 /** POST { from, to } — accrue gross pay from the payroll export (idempotent per range). */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const body = await parseBody(req, Body);
     if (!body.ok) return body.res;
     const result = await postPayroll(scope.dataId, body.data);

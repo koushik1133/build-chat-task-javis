@@ -14,6 +14,7 @@ import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import { RETURN_STATUSES } from "@/lib/shipping/types";
 import { RETURN_TONE, fmtWhen, type ReturnView, type ShipmentView } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Notice = { tone: "success" | "error"; text: string };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
@@ -72,6 +73,7 @@ export function ReturnsTab({ selectedId, onSelect, notify }: { selectedId: strin
 }
 
 function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: () => void; onChanged: () => void; notify: (n: Notice) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [ret, setRet] = useState<ReturnView | null>(null);
   const [ships, setShips] = useState<ShipmentView[]>([]);
   const [order, setOrder] = useState<(OrderInfo & { currency: string }) | null>(null);
@@ -87,7 +89,7 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
       const o = await api<OrderInfo & { returns: ReturnView[] }>(`/api/shipping/orders/${r.return.order_id}`);
       const suggested = o.returns.find((x) => x.id === id)?.suggested_refund_minor;
       setRet({ ...r.return, suggested_refund_minor: suggested });
-      setOrder({ refundable_minor: o.refundable_minor, currency: r.shipments[0]?.currency ?? "USD" });
+      setOrder({ refundable_minor: o.refundable_minor, currency: r.shipments[0]?.currency ?? workspaceCurrency });
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the return");
@@ -112,7 +114,9 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
   }
   async function receive() {
     const restock = await confirmDialog({ title: "Mark received", body: "Put the returned items back into stock?", confirmLabel: "Receive and restock", cancelLabel: "Receive without restocking" });
-    await post("receive", { restock }, restock ? "Received and restocked." : "Marked as received.");
+    // Damaged goods are never put back on the shelf as sellable stock.
+    const sellable = restock ? await confirmDialog({ title: "Condition of the goods", body: "Are the returned items in sellable condition?", confirmLabel: "Sellable: restock", cancelLabel: "Damaged: do not restock" }) : false;
+    await post("receive", { restock: restock && sellable, condition: restock && !sellable ? "damaged" : "sellable" }, restock && sellable ? "Received and restocked." : restock ? "Received as damaged; not restocked." : "Marked as received.");
   }
 
   return (
@@ -129,7 +133,7 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
         <div className="space-y-4 text-sm">
           <section><h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Reason</h3><p className="whitespace-pre-wrap break-words">{ret.reason ?? "-"}</p></section>
           <section><h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Items</h3><ul>{ret.items.map((i, k) => <li key={k}>{i.qty} × {i.description}</li>)}</ul></section>
-          {ret.refund_minor > 0 && <p>Refunded {fmtMoney(ret.refund_minor, order?.currency ?? "USD")}.</p>}
+          {ret.refund_minor > 0 && <p>Refunded {fmtMoney(ret.refund_minor, order?.currency ?? workspaceCurrency)}.</p>}
           {ret.notes && <section><h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Notes</h3><p className="whitespace-pre-wrap break-words text-muted-foreground">{ret.notes}</p></section>}
           {ships.map((s) => <p key={s.id} className="text-muted-foreground">Return shipment: {s.status_label}{s.tracking_number ? ` · ${s.tracking_number}` : ""}</p>)}
         </div>

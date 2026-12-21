@@ -19,6 +19,8 @@ import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { APP_NAV, APP_NAV_TOP, NAV_GROUPS } from "@/lib/app-nav";
+import { buildMenu, YOUR_TOOLS_TITLE } from "@/lib/nav/menu";
+import type { Area } from "@/lib/auth/roles";
 import { channelHref, iconFor } from "@/lib/channels/registry";
 import type { ChannelNavItem } from "@/lib/nav/channel-nav";
 import { PinnedNav } from "@/components/pinned-nav";
@@ -29,6 +31,9 @@ import { activeNavHref } from "@/lib/nav/active";
 import { NavGroupLabel } from "@/components/i18n/nav-label";
 
 type Chat = { id: string; title: string; updated_at: string };
+/** What the menu needs to know about the caller: which areas they may open, and the workspace's business type. */
+type MenuInfo = { can: Partial<Record<Area, boolean>>; businessType: string | null };
+const SHOW_ALL_KEY = "kh_nav_all_v1";
 type OrgOption = { id: string; name: string; slug: string; role: string; isOwner?: boolean };
 
 type SidebarProps = {
@@ -57,6 +62,8 @@ export function Sidebar({
   const ownWorkspaces = orgs.filter((o) => !isClientWorkspace(o));
   const clientWorkspaces = orgs.filter(isClientWorkspace);
   const [channels, setChannels] = useState<ChannelNavItem[]>(initialChannels);
+  const [menuInfo, setMenuInfo] = useState<MenuInfo | null>(null);
+  const [showAll, setShowAll] = useState(false);
   const [dark, setDark] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const navSignal = useNavRefreshSignal();
@@ -98,6 +105,40 @@ export function Sidebar({
       active = false;
     };
   }, [navSignal]);
+
+  // Which links this role may open, and the business type that decides which tools lead the menu.
+  // Reloaded on a workspace switch and when the business type is changed from Home.
+  useEffect(() => {
+    try {
+      setShowAll(localStorage.getItem(SHOW_ALL_KEY) === "1");
+    } catch {
+      /* storage blocked: the menu just starts short */
+    }
+    let active = true;
+    const load = () =>
+      fetch("/api/nav/menu", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (active && d && typeof d.can === "object") setMenuInfo({ can: d.can ?? {}, businessType: typeof d.businessType === "string" ? d.businessType : null });
+        })
+        .catch(() => {});
+    void load();
+    window.addEventListener("kh:business-type", load);
+    return () => {
+      active = false;
+      window.removeEventListener("kh:business-type", load);
+    };
+  }, [activeOrgId]);
+
+  function toggleShowAll() {
+    const next = !showAll;
+    setShowAll(next);
+    try {
+      localStorage.setItem(SHOW_ALL_KEY, next ? "1" : "0");
+    } catch {
+      /* not remembered */
+    }
+  }
 
   // Workspace switcher: only rendered when the user belongs to more than one org.
   useEffect(() => {
@@ -160,6 +201,12 @@ export function Sidebar({
   }
 
   const activeHref = activeNavHref(pathname, [...APP_NAV.map((i) => i.href), ...channels.map((c) => channelHref(c.id))]);
+  const menu = buildMenu(NAV_GROUPS, {
+    businessType: menuInfo?.businessType,
+    showAll,
+    can: menuInfo ? (area) => menuInfo.can[area] !== false : undefined,
+    activeHref,
+  });
 
   // Keep the current page in view: the list is longer than the screen.
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -276,9 +323,22 @@ export function Sidebar({
         )}
 
         <div className="mt-2">
-          {NAV_GROUPS.map((group) => (
-            <NavGroup key={group.title} title={group.title} items={group.items} activeHref={activeHref} onNavigate={onNavigate} defaultOpen={group.title === "Engage"} />
+          {menu.groups.map((group) => (
+            <NavGroup key={group.title} title={group.title} items={group.items} activeHref={activeHref} onNavigate={onNavigate} defaultOpen={group.title === "Engage" || group.title === YOUR_TOOLS_TITLE} />
           ))}
+          {menu.canToggle && (
+            <div className="border-t border-border px-3 py-2">
+              <button
+                type="button"
+                onClick={toggleShowAll}
+                aria-pressed={showAll}
+                className="flex min-h-11 w-full items-center justify-between rounded-lg px-2 text-start text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-9"
+              >
+                <span>{showAll ? "Show fewer tools" : "Show all tools"}</span>
+                {!showAll && menu.hiddenCount > 0 && <span className="rounded-full bg-secondary px-1.5 text-[11px] tabular-nums">{menu.hiddenCount} more</span>}
+              </button>
+            </div>
+          )}
         </div>
 
 

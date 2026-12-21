@@ -9,6 +9,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { StatusPill, type Tone } from "@/components/ui/pill";
 import { api } from "@/components/finance/shared";
+import { CustomerPicker, type JobCustomer } from "@/components/jobs/customer-picker";
 import type { JobDTO, JobEventRow } from "@/lib/scheduling/jobs";
 import type { AttachmentDTO } from "@/lib/attachments/types";
 
@@ -22,7 +23,7 @@ const NEXT: Record<string, Array<{ to: string; label: string }>> = {
   ],
   en_route: [{ to: "on_site", label: "Arrived" }],
   on_site: [{ to: "completed", label: "Complete" }],
-  completed: [{ to: "invoiced", label: "Generate invoice" }],
+  completed: [],
   cancelled: [{ to: "unscheduled", label: "Reopen" }],
   invoiced: [],
 };
@@ -31,6 +32,24 @@ interface Detail {
   job: JobDTO;
   events: JobEventRow[];
   photos: AttachmentDTO[];
+  contact: JobCustomer | null;
+}
+
+interface CompletionInfo {
+  warnings: string[];
+  invoice: { number: string } | null;
+  invoiceNotes?: string[];
+}
+
+type NoticeState = { tone: "success" | "error" | "warn"; text: string };
+
+/** One plain-words message for the end of a job: what happened to the invoice and anything left off it. */
+function completionNotice(c: CompletionInfo | null): NoticeState {
+  const base = "Job completed: parts consumed, labour logged, report filed.";
+  if (!c) return { tone: "success", text: base };
+  const notes = [...(c.invoiceNotes ?? []), ...c.warnings];
+  if (c.invoice) return { tone: notes.length ? "warn" : "success", text: [`${base} Invoice ${c.invoice.number} raised.`, ...notes].join(" ") };
+  return { tone: "warn", text: [base, ...(notes.length ? notes : ["No invoice was raised."])].join(" ") };
 }
 
 interface Product {
@@ -43,7 +62,8 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ tone: "success" | "error" | "warn"; text: string } | null>(null);
+  const [notice, setNotice] = useState<NoticeState | null>(null);
+  const [changingCustomer, setChangingCustomer] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
   const [partId, setPartId] = useState("");
   const [partQty, setPartQty] = useState("1");
@@ -84,9 +104,31 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
   async function setStatus(to: string) {
     if (!job) return;
     await run(`status:${to}`, async () => {
-      const r = await api<{ completion: { warnings: string[]; invoice: { number: string } | null } | null }>(`/api/jobs/${job.id}/status`, { method: "POST", body: JSON.stringify({ status: to }) });
-      if (r.completion?.warnings.length) setNotice({ tone: "warn", text: r.completion.warnings.join(" ") });
-    }, to === "completed" ? "Job completed: parts consumed, labour logged, report filed." : undefined);
+      const r = await api<{ completion: CompletionInfo | null }>(`/api/jobs/${job.id}/status`, { method: "POST", body: JSON.stringify({ status: to }) });
+      if (to === "completed") setNotice(completionNotice(r.completion));
+    });
+  }
+
+  /** Generate (or, after the earlier one was voided, regenerate) the invoice and say exactly what it was built from. */
+  async function raiseInvoice() {
+    if (!job) return;
+    await run("invoice", async () => {
+      const res = await fetch(`/api/jobs/${job.id}/invoice`, { method: "POST", headers: { "Content-Type": "application/json" } });
+      const data = (await res.json().catch(() => ({}))) as { invoice?: { number: string }; notes?: string[]; detail?: string; error?: string };
+      if (res.status === 422) {
+        setNotice({ tone: "warn", text: [data.detail ?? "There is nothing to bill on this job.", ...(data.notes ?? [])].join(" ") });
+        return;
+      }
+      if (!res.ok) throw new Error(data.detail ?? `Request failed (${res.status})`);
+      const notes = data.notes ?? [];
+      setNotice({ tone: notes.length ? "warn" : "success", text: [`Invoice ${data.invoice?.number ?? ""} raised.`.replace("  ", " "), ...notes].join(" ") });
+    });
+  }
+
+  async function setCustomer(c: JobCustomer | null) {
+    if (!job) return;
+    setChangingCustomer(false);
+    await run("customer", () => api(`/api/jobs/${job.id}`, { method: "PATCH", body: JSON.stringify({ contact_id: c?.id ?? null }) }), c ? `Customer set to ${c.full_name}.` : "Customer removed.");
   }
 
   async function savePart(parts: Array<{ product_id: string; qty: number }>) {
@@ -129,6 +171,12 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
                 {n.label}
               </Button>
             ))}
+            {(job.status === "completed" || (job.status === "invoiced" && !job.invoice_id)) && (
+              <Button size="sm" touch disabled={busy !== null} onClick={() => void raiseInvoice()}>
+                {busy === "invoice" ? <Loader2 className="mr-1 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Receipt className="mr-1 h-4 w-4" aria-hidden />}
+                {job.status === "invoiced" ? "Regenerate invoice" : "Generate invoice"}
+              </Button>
+            )}
             <Button asChild variant="outline" size="sm" touch>
               <a href={`/api/jobs/${job.id}/report`} target="_blank" rel="noopener noreferrer">
                 <FileText className="mr-1 h-4 w-4" aria-hidden />
@@ -151,6 +199,34 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
             </Banner>
           )}
           <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1">
+            <dt className="text-muted-foreground">Customer</dt>
+            <dd>
+              {changingCustomer ? (
+                <div className="space-y-2">
+                  <CustomerPicker value={null} onChange={(c) => void setCustomer(c)} />
+                  <Button type="button" variant="ghost" size="sm" touch onClick={() => setChangingCustomer(false)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <span className="flex flex-wrap items-center gap-x-2">
+                  {d.contact ? (
+                    <span>
+                      <bdi className="font-medium">{d.contact.full_name}</bdi>
+                      {d.contact.phone && <> · <a className="underline" href={`tel:${d.contact.phone}`}><bdi>{d.contact.phone}</bdi></a></>}
+                      {d.contact.email && <> · <a className="underline" href={`mailto:${d.contact.email}`}><bdi>{d.contact.email}</bdi></a></>}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">No customer yet: no on-the-way text, completion email or named invoice.</span>
+                  )}
+                  {!locked && (
+                    <Button type="button" variant="outline" size="sm" touch disabled={busy !== null} onClick={() => setChangingCustomer(true)}>
+                      {d.contact ? "Change" : "Add customer"}
+                    </Button>
+                  )}
+                </span>
+              )}
+            </dd>
             <dt className="text-muted-foreground">Site</dt>
             <dd>{job.address_text || "—"}</dd>
             <dt className="text-muted-foreground">Scheduled</dt>
@@ -164,9 +240,16 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
                 <dt className="text-muted-foreground">Invoice</dt>
                 <dd>
                   <a className="underline" href={`/billing?invoice=${job.invoice_id}`}>
-                    Open invoice
+                    {job.invoice_number ? `Open invoice ${job.invoice_number}` : "Open invoice"}
                   </a>
+                  {job.invoice_status && <span className="ml-2 text-xs capitalize text-muted-foreground">{job.invoice_status.replace("_", " ")}</span>}
                 </dd>
+              </>
+            )}
+            {job.status === "invoiced" && !job.invoice_id && (
+              <>
+                <dt className="text-muted-foreground">Invoice</dt>
+                <dd className="text-amber-700 dark:text-amber-300">{job.voided_invoice_number ? `Invoice ${job.voided_invoice_number} was voided.` : "The invoice is gone."} Use Regenerate invoice to raise a new one.</dd>
               </>
             )}
           </dl>

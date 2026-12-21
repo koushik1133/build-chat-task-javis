@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { CurrencySchema } from "@/lib/money/items";
 import { EMPLOYMENT_TYPES, parseSkills, type StaffDTO } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Staff profiles: people on the rota. A profile may have no login (field crew) — `membership_id` links it to a seat when it does. */
 
@@ -71,7 +72,7 @@ export const StaffInputSchema = z
     role_title: z.string().trim().max(80).nullable().optional(),
     employment_type: z.enum(EMPLOYMENT_TYPES).default("full_time"),
     hourly_rate_minor: z.number().int().min(0).max(1_000_000_000).default(0),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     weekly_hours: z.number().int().min(0).max(168).default(40),
     skills: z.array(z.string().trim().min(1).max(40)).max(50).default([]),
     location: z.string().trim().max(120).nullable().optional(),
@@ -119,6 +120,7 @@ export async function createStaff(dataId: string, input: StaffInput): Promise<St
   if (input.start_date && input.end_date && input.end_date < input.start_date) throw new WorkforceError(400, "end_date must not be before start_date");
   await assertMembership(dataId, input.membership_id);
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO staff_profiles (id, user_id, membership_id, display_name, email, phone, role_title, employment_type, hourly_rate_minor, currency, weekly_hours, skills, location, start_date, end_date, active)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
@@ -132,7 +134,7 @@ export async function createStaff(dataId: string, input: StaffInput): Promise<St
       input.role_title ?? null,
       input.employment_type,
       input.hourly_rate_minor,
-      input.currency,
+      currency,
       input.weekly_hours,
       JSON.stringify(input.skills),
       input.location ?? null,

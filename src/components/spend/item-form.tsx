@@ -12,6 +12,7 @@ import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { ItemInput, ItemKind, ReceiptSuggestion, VehicleType } from "@/lib/spend/types";
 import { minorToInput, parseMoneyInput, todayYmd } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 export interface ItemFormConfig {
   currency: string;
@@ -52,13 +53,14 @@ export function ItemForm({
   submitLabel?: string;
   idPrefix?: string;
 }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const t = useT();
   const [kind, setKind] = useState<ItemKind>("expense");
   const [spentOn, setSpentOn] = useState(suggestion?.date ?? todayYmd());
   const [merchant, setMerchant] = useState(suggestion?.merchant ?? "");
   const [category, setCategory] = useState(config.categories[0]?.key ?? "other");
-  const [amount, setAmount] = useState(minorToInput(suggestion?.total_minor, suggestion?.currency ?? "USD"));
-  const [tax, setTax] = useState(minorToInput(suggestion?.tax_minor, suggestion?.currency ?? "USD"));
+  const [amount, setAmount] = useState(minorToInput(suggestion?.total_minor, suggestion?.currency ?? workspaceCurrency));
+  const [tax, setTax] = useState(minorToInput(suggestion?.tax_minor, suggestion?.currency ?? workspaceCurrency));
   const [currency, setCurrency] = useState(suggestion?.currency ?? config.currency);
   const [fxRate, setFxRate] = useState("");
   const [notes, setNotes] = useState("");
@@ -79,8 +81,8 @@ export function ItemForm({
     if (suggestion) {
       if (suggestion.date) setSpentOn(suggestion.date);
       if (suggestion.merchant) setMerchant(suggestion.merchant);
-      if (suggestion.total_minor !== null) setAmount(minorToInput(suggestion.total_minor, suggestion.currency ?? "USD"));
-      if (suggestion.tax_minor !== null) setTax(minorToInput(suggestion.tax_minor, suggestion.currency ?? "USD"));
+      if (suggestion.total_minor !== null) setAmount(minorToInput(suggestion.total_minor, suggestion.currency ?? workspaceCurrency));
+      if (suggestion.tax_minor !== null) setTax(minorToInput(suggestion.tax_minor, suggestion.currency ?? workspaceCurrency));
       if (suggestion.currency) setCurrency(suggestion.currency);
     }
   }, [suggestion]);

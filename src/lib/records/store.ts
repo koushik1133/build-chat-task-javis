@@ -28,6 +28,8 @@ import type {
   RecordTypeViews,
   StageDef,
 } from "./types";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
+import { DEFAULT_CURRENCY } from "@/lib/i18n/format";
 
 /**
  * Records store. Every function takes `dataId` (the org's data key from
@@ -257,7 +259,9 @@ export interface CreateRecordInput {
 export async function createRecord(dataId: string, type: RecordType, input: CreateRecordInput): Promise<RecordItem> {
   const title = String(input.title ?? "").trim().slice(0, 300);
   if (!title) throw new RecordValidationError(["title is required"]);
-  const data = validateRecordData(type.fields, input.data ?? {}, false, input.currency ?? "USD");
+  // Only a type with money fields needs a currency; then it defaults to the workspace currency.
+  const currency = input.currency ?? (type.fields.some((f) => f.type === "money") ? await getWorkspaceCurrency(dataId) : DEFAULT_CURRENCY);
+  const data = validateRecordData(type.fields, input.data ?? {}, false, currency);
   const stage = resolveStage(type.stages, input.stage);
   const d = derived(type, data);
   const id = randomUUID();
@@ -274,7 +278,7 @@ export async function createRecord(dataId: string, type: RecordType, input: Crea
       input.summary?.slice(0, 4000) ?? null,
       d.contact_id,
       d.amount_minor,
-      d.amount_minor !== null ? (input.currency ?? "USD").toUpperCase().slice(0, 3) : input.currency ?? null,
+      d.amount_minor !== null ? currency.toUpperCase().slice(0, 3) : input.currency ?? null,
       d.due_at,
       input.assigned_to ?? null,
     ]
@@ -305,7 +309,8 @@ export interface UpdateRecordInput {
 export async function updateRecord(dataId: string, type: RecordType, id: string, input: UpdateRecordInput): Promise<RecordItem> {
   const existing = await getRecord(dataId, id);
   if (!existing || existing.type_id !== type.id) throw new Error("Record not found");
-  const partial = input.data === undefined ? {} : validateRecordData(type.fields, input.data, true, input.currency ?? existing.currency ?? "USD");
+  const currency = input.currency ?? existing.currency ?? (type.fields.some((f) => f.type === "money") ? await getWorkspaceCurrency(dataId) : DEFAULT_CURRENCY);
+  const partial = input.data === undefined ? {} : validateRecordData(type.fields, input.data, true, currency);
   const data: RecordData = { ...existing.data, ...partial };
   const title = input.title === undefined ? existing.title : String(input.title).trim().slice(0, 300);
   if (!title) throw new RecordValidationError(["title is required"]);
@@ -328,7 +333,7 @@ export async function updateRecord(dataId: string, type: RecordType, id: string,
       input.summary === undefined ? existing.summary : input.summary?.slice(0, 4000) ?? null,
       d.contact_id,
       d.amount_minor,
-      input.currency === undefined ? existing.currency ?? (d.amount_minor !== null ? "USD" : null) : input.currency,
+      input.currency === undefined ? existing.currency ?? (d.amount_minor !== null ? currency : null) : input.currency,
       d.due_at,
       input.assigned_to === undefined ? existing.assigned_to : input.assigned_to,
     ]

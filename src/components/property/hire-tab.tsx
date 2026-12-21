@@ -15,14 +15,15 @@ import type { HireBookingDTO, HireItemDTO } from "@/lib/property/hire";
 import { HIRE_KINDS, USAGE_UNITS } from "@/lib/property/pure";
 import { ReleaseDialog } from "./leasing-tab";
 import { Facts, FormDialog, label, moneyText, opts, post, STATUS, useAction, useLoad, type FormField, type Notify } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
-const itemFields = (products: Array<{ id: string; name: string }>, i?: HireItemDTO): FormField[] => [
+const itemFields = (products: Array<{ id: string; name: string }>, i: HireItemDTO | undefined, defaultCurrency: string): FormField[] => [
   { key: "name", label: "Name", required: true, initial: i?.name ?? "" },
   { key: "kind", label: "Kind", type: "select", options: opts(HIRE_KINDS), initial: i?.kind ?? "equipment" },
   { key: "registration", label: "Registration or serial number", initial: i?.registration ?? "" },
   ...(i ? [] : [
     { key: "product_id", label: "Stock product", type: "select", options: [{ value: "", label: "Not in inventory" }, ...products.map((p) => ({ value: p.id, label: p.name }))], hint: "Shares availability with equipment checkouts" } satisfies FormField,
-    { key: "currency", label: "Currency", required: true, initial: "USD" } satisfies FormField,
+    { key: "currency", label: "Currency", required: true, initial: defaultCurrency } satisfies FormField,
   ]),
   { key: "qty", label: "How many", type: "number", initial: String(i?.qty ?? 1), hint: "A stock product uses its stock on hand" },
   { key: "hourly_minor", label: "Per hour", type: "money", initial: i ? moneyText(i.hourly_minor, i.currency) : "0" },
@@ -39,6 +40,7 @@ const itemFields = (products: Array<{ id: string; name: string }>, i?: HireItemD
 ];
 
 export function HireTab({ notify }: { notify: Notify }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const items = useLoad<{ items: HireItemDTO[] }>("/api/property/hire/items");
   const bookings = useLoad<{ bookings: HireBookingDTO[] }>("/api/property/hire/bookings");
   const products = useLoad<{ products: Array<{ id: string; name: string }> }>("/api/products");
@@ -70,8 +72,8 @@ export function HireTab({ notify }: { notify: Notify }) {
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{items.data.items.map((i) => <li key={i.id} className="rounded-lg border border-border bg-card p-3 text-sm"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="font-medium">{i.name}</div><div className="text-xs text-muted-foreground">{[label(i.kind), i.registration, i.product_name ? `Stock: ${i.product_name}` : null].filter(Boolean).join(" · ")}</div></div><Button size="sm" variant="ghost" touch onClick={() => setDialog({ edit: i })}>Edit</Button></div><p className="mt-2 text-muted-foreground">{[i.hourly_minor ? `${money(i.hourly_minor, i.currency)} an hour` : null, i.daily_minor ? `${money(i.daily_minor, i.currency)} a day` : null, i.deposit_minor ? `deposit ${money(i.deposit_minor, i.currency)}` : null].filter(Boolean).join(", ")}</p><p className="text-muted-foreground">{i.qty} available in all{i.usage_unit ? `, meter at ${i.current_reading} ${i.usage_unit}` : ""}</p></li>)}</ul>
         )}
       </section>
-      {dialog === "item" && <FormDialog title="Add item" fields={itemFields(products.data?.products ?? [])} onClose={() => setDialog(null)} onSave={async (b) => { await post("/api/property/hire/items", b); setDialog(null); notify({ tone: "success", text: "Item added" }); await reload(); }} />}
-      {dialog && typeof dialog === "object" && <FormDialog title={`Edit ${dialog.edit.name}`} currency={dialog.edit.currency} fields={itemFields([], dialog.edit)} onClose={() => setDialog(null)} onSave={async (b) => { await post(`/api/property/hire/items/${dialog.edit.id}`, b, "PATCH"); setDialog(null); notify({ tone: "success", text: "Saved" }); await reload(); }} />}
+      {dialog === "item" && <FormDialog title="Add item" fields={itemFields(products.data?.products ?? [], undefined, workspaceCurrency)} onClose={() => setDialog(null)} onSave={async (b) => { await post("/api/property/hire/items", b); setDialog(null); notify({ tone: "success", text: "Item added" }); await reload(); }} />}
+      {dialog && typeof dialog === "object" && <FormDialog title={`Edit ${dialog.edit.name}`} currency={dialog.edit.currency} fields={itemFields([], dialog.edit, workspaceCurrency)} onClose={() => setDialog(null)} onSave={async (b) => { await post(`/api/property/hire/items/${dialog.edit.id}`, b, "PATCH"); setDialog(null); notify({ tone: "success", text: "Saved" }); await reload(); }} />}
       {dialog === "book" && <FormDialog title="New booking" saveLabel="Reserve" intro="The customer is sent the hire invoice, and the deposit request if there is one." fields={[{ key: "item_id", label: "Item", type: "select", full: true, options: items.data.items.map((i) => ({ value: i.id, label: i.name })) }, { key: "qty", label: "How many", type: "number", initial: "1" }, { key: "customer_name", label: "Customer", required: true }, { key: "customer_email", label: "Email", type: "email", required: true }, { key: "customer_phone", label: "Phone" }, { key: "starts_at", label: "From", type: "datetime", required: true }, { key: "ends_at", label: "To", type: "datetime", required: true }, { key: "notes", label: "Notes", type: "textarea" }]} onClose={() => setDialog(null)} onSave={async (b) => { const r = await post<{ booking: HireBookingDTO }>("/api/property/hire/bookings", b); setDialog(null); notify({ tone: "success", text: `${r.booking.number} reserved` }); await reload(); }} />}
       {open && <BookingDrawer id={open} notify={notify} onClose={() => setOpen(null)} reload={reload} />}
     </div>

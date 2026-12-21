@@ -23,6 +23,7 @@ import type { DonationDTO } from "@/lib/fundraising/store";
 import type { ReceiptDTO } from "@/lib/fundraising/receipts";
 import type { PledgeDTO } from "@/lib/fundraising/pledges";
 import { ContactPicker, DONATION_TONE, label, minorOf, type Notify, type PickedContact } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 const OFFLINE = DONATION_METHODS.filter((m) => m !== "card" && m !== "simulated");
@@ -134,10 +135,11 @@ export function DonationsTab({ notify }: { notify: Notify }) {
 }
 
 function RecordGiftDialog({ campaigns, onClose, onSaved }: { campaigns: CampaignDTO[]; onClose: () => void; onSaved: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [contact, setContact] = useState<PickedContact | null>(null);
   const [campaignId, setCampaignId] = useState("");
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [method, setMethod] = useState<string>("cheque");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [taxId, setTaxId] = useState("");

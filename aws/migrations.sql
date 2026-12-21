@@ -8637,3 +8637,189 @@ CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_rest_deposit_returns_open ON rest_dep
 CREATE INDEX ASYNC IF NOT EXISTS idx_rest_deposit_returns_status ON rest_deposit_returns (status, updated_at);
 CREATE INDEX ASYNC IF NOT EXISTS idx_rest_deposit_returns_reservation ON rest_deposit_returns (user_id, reservation_id);
 CREATE INDEX ASYNC IF NOT EXISTS idx_rest_reservations_deposit ON rest_reservations (deposit_status, updated_at);
+
+
+-- Phase 15: getting paid, jobs and appointments, shop and stock, members and classes, first day and enquiries.
+
+-- Getting paid and billing (Phase 15). Aurora DSQL compatible: no foreign keys, TEXT ids, JSON as TEXT,
+-- ADD COLUMN takes only a name and a type (defaults are set in code). Idempotent: safe to run twice.
+-- The lead merges this file into aws/migrations.sql.
+--
+-- invoice_payments.method            the way a payment taken outside the payment provider was made, as the person
+--                                    picked it: cash, bank_transfer, cheque, card_machine, upi or other. The
+--                                    `provider` column keeps the books' view (cash, bank or manual), so the money
+--                                    lands in the bank account and a refund is handed back by hand.
+-- invoice_payments.reference         what the person typed with it (cheque number, bank reference). Display only;
+--                                    the double click guard is `provider_ref`.
+-- invoice_payments.receipt_sent_at   when the receipt email was queued. Claimed with a conditional UPDATE
+--                                    (... WHERE receipt_sent_at IS NULL) so a repeated provider event or a double
+--                                    click sends one receipt. NULL = none sent.
+-- crm_contacts.receipt_emails_opt_out  TRUE = never email this customer a payment receipt. NULL = receipts go out.
+--
+-- Every code path that reads these columns falls back to the old column list until this has been applied.
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS method TEXT;
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS reference TEXT;
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS receipt_sent_at TIMESTAMPTZ;
+
+ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS receipt_emails_opt_out BOOLEAN;
+
+
+-- Jobs and appointments (Phase 15). Aurora DSQL compatible: no foreign keys, TEXT ids, JSON as TEXT,
+-- ADD COLUMN takes only a name and a type (defaults are set in code). Idempotent: safe to run twice.
+-- The lead merges this file into aws/migrations.sql.
+--
+-- bookings.invoice_id    the invoice raised for the finished appointment. Claimed with a conditional
+--                        UPDATE (... WHERE invoice_id IS NULL, or = the voided one) so one appointment
+--                        is never billed twice. NULL = not invoiced yet.
+-- bookings.site_address  where a home-visit appointment happens, JSON text
+--                        {line1, line2, city, state, postal_code, country}. Becomes the job's site address.
+-- booking_types.home_visit  TRUE when the public booking page must ask the customer for an address.
+
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS invoice_id TEXT;
+
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS site_address TEXT;
+
+ALTER TABLE booking_types ADD COLUMN IF NOT EXISTS home_visit BOOLEAN;
+
+
+-- Shop, stock and purchasing (Phase 15). Aurora DSQL compatible: no foreign keys, TEXT ids, JSON as TEXT,
+-- ADD COLUMN takes only a name and a type (defaults are set in code), one index per statement, ASYNC indexes.
+-- Idempotent: safe to run twice. The lead merges this file into aws/migrations.sql.
+--
+-- supplier_debit_notes   goods returned to a supplier from a received purchase order, and the credit that lowers what
+--                        is owed. items is a JSON array of lines {product_id, description, qty, unit_minor,
+--                        tax_rate_bp, tax_rate_id?}; the totals are minor units in the purchase order's currency.
+--                        applied_minor is how much of total_minor has been taken off a bill (bill_id); the rest is
+--                        credit still held with the supplier and is applied to the order's bill when one exists.
+--                        request_key makes a double click or a retry return the note already made.
+-- supplier_bills.credited_minor   debit notes applied to the bill: outstanding = total - paid - credited. NULL = 0.
+-- purchase_orders.closed_short_at / closed_short_note   the order was closed with part of it never delivered
+--                        (status becomes received so nothing more can be received against it). NULL = not closed short.
+-- idx_orders_status_created, idx_invoices_status_sent   the abandoned-checkout sweep and the credit-sale stock sweep
+--                        look across all workspaces by status and time.
+
+CREATE TABLE IF NOT EXISTS supplier_debit_notes (
+  id                 TEXT PRIMARY KEY,
+  user_id            TEXT NOT NULL,
+  supplier_id        TEXT NOT NULL,
+  purchase_order_id  TEXT NOT NULL,
+  bill_id            TEXT,
+  number             TEXT NOT NULL,
+  status             TEXT NOT NULL DEFAULT 'issued',
+  reason             TEXT,
+  items              TEXT NOT NULL DEFAULT '[]',
+  subtotal_minor     BIGINT NOT NULL DEFAULT 0,
+  tax_minor          BIGINT NOT NULL DEFAULT 0,
+  total_minor        BIGINT NOT NULL DEFAULT 0,
+  applied_minor      BIGINT NOT NULL DEFAULT 0,
+  currency           TEXT NOT NULL,
+  location_id        TEXT,
+  request_key        TEXT,
+  created_by         TEXT,
+  created_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at         TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_debit_notes_po ON supplier_debit_notes (user_id, purchase_order_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_debit_notes_supplier ON supplier_debit_notes (user_id, supplier_id, created_at);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_debit_notes_request ON supplier_debit_notes (user_id, request_key);
+
+ALTER TABLE supplier_bills ADD COLUMN IF NOT EXISTS credited_minor BIGINT;
+
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS closed_short_at TIMESTAMPTZ;
+
+ALTER TABLE purchase_orders ADD COLUMN IF NOT EXISTS closed_short_note TEXT;
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_orders_status_created ON orders (status, created_at);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_invoices_status_sent ON invoices (status, sent_at);
+
+
+-- Phase 15: members, classes and rentals.
+-- Idempotent. Aurora DSQL compatible: no foreign keys, TEXT ids, JSON stored as TEXT,
+-- ADD COLUMN takes only a name and a type (defaults are set in code), one CREATE INDEX ASYNC per statement.
+--
+--  1. A session pack sold with an invoice can wait for payment before its credits work (hold_until_paid).
+--  2. A class can be limited to, or made free or cheaper for, members of chosen plans (class_access_rules);
+--     a seat remembers the membership that covered it.
+--  3. A customer can be enrolled once for a whole repeating class (class_enrolments); the sessions they were
+--     seated in are claimed one row each in class_enrolment_seats so seating twice is impossible.
+
+-- 1. Packs: credits are usable only once the pack's invoice is paid, unless the owner releases them.
+--    NULL or FALSE = usable at once (every pack sold before this change); TRUE = waits for payment.
+ALTER TABLE session_packs ADD COLUMN IF NOT EXISTS hold_until_paid BOOLEAN;
+
+-- 2. Who may book a class and what a membership gives.
+CREATE TABLE IF NOT EXISTS class_access_rules (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  booking_type_id TEXT NOT NULL,
+  mode TEXT NOT NULL,                 -- open|members_only|members_free|members_discount
+  plan_ids TEXT,                      -- JSON array of membership_plans.id; empty or NULL = any plan
+  discount_bp INTEGER,                -- members_discount: basis points off the class price
+  updated_by TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_class_access_rules_type ON class_access_rules (user_id, booking_type_id);
+
+ALTER TABLE class_bookings ADD COLUMN IF NOT EXISTS subscription_id TEXT;
+
+ALTER TABLE class_bookings ADD COLUMN IF NOT EXISTS member_discount_bp INTEGER;
+
+ALTER TABLE class_bookings ADD COLUMN IF NOT EXISTS enrolment_id TEXT;
+
+-- 3. Term or course enrolment on a repeating class (recurrences.kind = 'class').
+CREATE TABLE IF NOT EXISTS class_enrolments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  recurrence_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT,
+  phone TEXT,
+  from_at TIMESTAMPTZ,                -- NULL = from the first session still to come
+  to_at TIMESTAMPTZ,                  -- NULL = to the end of the series
+  status TEXT NOT NULL,               -- active|ended
+  note TEXT,
+  created_by TEXT,
+  ended_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_class_enrolments_recurrence ON class_enrolments (user_id, recurrence_id, status);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_class_enrolments_contact ON class_enrolments (user_id, contact_id, status);
+
+CREATE TABLE IF NOT EXISTS class_enrolment_seats (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  enrolment_id TEXT NOT NULL,
+  session_id TEXT NOT NULL,
+  seat_id TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- The claim: one row per (enrolment, session). A second worker's INSERT ... ON CONFLICT DO NOTHING returns no row.
+CREATE UNIQUE INDEX ASYNC IF NOT EXISTS uq_class_enrolment_seats ON class_enrolment_seats (enrolment_id, session_id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_class_enrolment_seats_session ON class_enrolment_seats (user_id, session_id);
+
+
+-- Phase 15: website enquiries become customers (lead inbox).
+--
+-- Links an enquiry (site_leads) to the customer record (crm_contacts) it was turned into, so the inbox can show
+-- "Customer" with a link to their history and a second click never creates a duplicate. NULL until converted.
+-- No foreign key (DSQL): the link is checked in code against crm_contacts.user_id. Idempotent; run each statement alone.
+
+ALTER TABLE site_leads ADD COLUMN IF NOT EXISTS contact_id TEXT;
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_site_leads_contact ON site_leads (user_id, contact_id);
+

@@ -14,7 +14,7 @@ const Body = z.object({ line_id: z.string().min(1).max(100) }).strict();
 /** POST { line_id } — undo a match (reverses the settlement transfer / categorisation entry). Reconciled lines are locked. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const body = await parseBody(req, Body);
     if (!body.ok) return body.res;
     const line = await unmatchLine(scope.dataId, body.data.line_id, scope.userId);

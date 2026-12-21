@@ -6,7 +6,7 @@ import { enqueueNotification } from "@/lib/notifications/outbox";
 import { emitEvent } from "@/lib/events/bus";
 import { PaymentsNotSetUpError } from "@/lib/payments/errors";
 import type { PaymentEvent } from "@/lib/payments/types";
-import { creditedSql, outstandingOf, refundDueOf } from "./credits";
+import { creditedSql, outstandingOf, refundDueOf, refundedSql } from "./credits";
 import { parseItems, type LineItem } from "./items";
 import { emailDate, emailMoney, recipientI18n } from "./email-locale";
 import { emailText, renderEmail } from "@/lib/i18n/email";
@@ -18,6 +18,8 @@ import { parseBreakdown, type TaxBreakdownRow } from "./tax";
 import { businessName, getQuote } from "./quotes";
 import { consumeForInvoice } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { resolveCurrency } from "./workspace-currency";
+import { fmtMoney } from "./format";
 
 export { computeTotals } from "./items";
 export type { LineItem } from "./items";
@@ -39,6 +41,8 @@ export interface InvoiceRow {
   paid_minor: string | number;
   /** Issued credit notes (joined in, not a column). */
   credited_minor?: string | number | null;
+  /** Money handed back on its payments (joined in, not a column). */
+  refunded_minor?: string | number | null;
   due_at: string | null;
   items: string | null;
   notes: string | null;
@@ -68,6 +72,8 @@ export interface InvoiceDTO {
   paid_minor: number;
   /** Issued credit notes on this invoice. Never money received. */
   credited_minor: number;
+  /** Money already handed back to the customer on this invoice's payments. */
+  refunded_minor: number;
   /** What is still to pay: total, less paid, less credited. */
   outstanding_minor: number;
   /** Paid beyond the credited total: owed back to the customer. */
@@ -100,12 +106,17 @@ export interface PaymentRow {
   refunded_minor?: string | number | null;
   refunded_at?: string | null;
   refund_ref?: string | null;
+  /** How a payment taken outside the provider was made (cash, bank_transfer, cheque, card_machine, upi, other). */
+  method?: string | null;
+  /** What the person typed with it (cheque number, bank reference). */
+  reference?: string | null;
+  receipt_sent_at?: string | null;
 }
 
 type JoinedRow = InvoiceRow & { contact_name: string | null; contact_email: string | null };
 
 const SELECT_JOINED = `
-  SELECT i.*, ${creditedSql("i")} AS credited_minor, c.full_name AS contact_name, c.email AS contact_email
+  SELECT i.*, ${creditedSql("i")} AS credited_minor, ${refundedSql("i")} AS refunded_minor, c.full_name AS contact_name, c.email AS contact_email
     FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id`;
 
 function toDTO(r: JoinedRow): InvoiceDTO {
@@ -124,6 +135,7 @@ function toDTO(r: JoinedRow): InvoiceDTO {
     total_minor: money.total_minor,
     paid_minor: money.paid_minor,
     credited_minor: money.credited_minor,
+    refunded_minor: Number(r.refunded_minor ?? 0),
     outstanding_minor: outstandingOf(money),
     refund_due_minor: refundDueOf(money),
     due_at: r.due_at,
@@ -166,8 +178,7 @@ export async function getInvoiceById(id: string): Promise<InvoiceDTO | null> {
 
 export async function listPayments(invoiceId: string): Promise<PaymentRow[]> {
   return query<PaymentRow>(
-    `SELECT id, invoice_id, provider, provider_ref, payment_account_id, amount_minor, currency, status, created_at, refunded_minor, refunded_at, refund_ref
-       FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at ASC`,
+    `SELECT * FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at ASC, id ASC`,
     [invoiceId]
   );
 }
@@ -198,12 +209,13 @@ export async function createInvoice(dataId: string, input: CreateInvoiceInput): 
   assertNonNegativeTotal(totals);
   const number = await nextDocNumber(dataId, "invoice", settings.invoice_prefix);
   const terms = input.terms_days ?? (input.due_at ? null : settings.default_terms_days);
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO invoices (id, user_id, contact_id, quote_id, number, status, currency, subtotal_minor, tax_minor, total_minor,
        paid_minor, due_at, items, notes, tax_breakdown, terms_days, reminder_count, schedule_id)
      VALUES ($1, $2, $3, $4, $5, 'draft', $6, $7, $8, $9, 0, $10, $11, $12, $13, $14, 0, $15)`,
     [
-      id, dataId, input.contact_id ?? null, input.quote_id ?? null, number, (input.currency ?? "USD").toUpperCase(),
+      id, dataId, input.contact_id ?? null, input.quote_id ?? null, number, currency,
       totals.subtotal_minor, totals.tax_minor, totals.total_minor,
       input.due_at ?? null, JSON.stringify(input.items), input.notes ?? null,
       JSON.stringify(totals.breakdown), terms, input.schedule_id ?? null,
@@ -251,8 +263,15 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
   const inv = await getInvoice(dataId, id);
   if (!inv) throw new Error("Invoice not found");
   if (inv.status === "void" || inv.status === "paid") throw new Error(`Invoice is ${inv.status} and cannot be edited`);
-  if (input.items && inv.paid_minor > 0) throw new Error("Line items cannot change after a payment was recorded");
-  if (inv.credited_minor > 0 && (input.items || (input.currency !== undefined && input.currency.toUpperCase() !== inv.currency.toUpperCase()))) throw new Error("Line items and currency cannot change after a credit note was issued");
+  // A customer from another workspace can never be attached by a made-up id.
+  if (input.contact_id) {
+    const c = await queryOne(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contact_id, dataId]);
+    if (!c) throw new Error("Contact not found");
+  }
+  const currencyChange = input.currency !== undefined && input.currency.toUpperCase() !== inv.currency.toUpperCase();
+  if (inv.credited_minor > 0 && (input.items || currencyChange)) throw new Error("Line items and currency cannot change after a credit note was issued");
+  // What was paid is in the invoice's currency: it cannot change under it.
+  if (currencyChange && (inv.paid_minor > 0 || inv.refunded_minor > 0)) throw new Error("The currency cannot change after a payment was recorded");
 
   const sets: string[] = ["updated_at = NOW()"];
   const params: unknown[] = [id, dataId];
@@ -261,6 +280,8 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
     params.push(v);
     sets.push(`${col} = $${params.length}`);
   };
+  // What the invoice was worth when it was read: a payment that lands during the edit is seen by the guard below.
+  let floor: number | null = null;
   if (input.contact_id !== undefined) push("contact_id", input.contact_id);
   if (input.currency !== undefined) push("currency", input.currency.toUpperCase());
   if (input.due_at !== undefined) push("due_at", input.due_at);
@@ -272,14 +293,26 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
     const pos = saved?.place_of_supply && /^[A-Z]{2}$/.test(saved.place_of_supply) ? saved.place_of_supply : null;
     const t = await resolveDocumentTotals(dataId, input.items, { contactId: input.contact_id !== undefined ? input.contact_id : inv.contact_id, shipTo: pos ? { state: pos, country: pos } : null, reverseCharge: saved?.reverse_charge === true });
     assertNonNegativeTotal(t);
+    // An edit never takes the invoice below what the customer has already paid: that money would be owed back.
+    if (inv.paid_minor > 0 && t.total_minor < inv.paid_minor) {
+      throw new Error(`The new total (${fmtMoney(t.total_minor, inv.currency)}) is less than the ${fmtMoney(inv.paid_minor, inv.currency)} already paid. Refund the difference first, or leave the lines as they are.`);
+    }
     complianceTotals = t;
+    floor = t.total_minor;
     push("items", JSON.stringify(input.items));
     push("subtotal_minor", t.subtotal_minor);
     push("tax_minor", t.tax_minor);
     push("total_minor", t.total_minor);
     push("tax_breakdown", JSON.stringify(t.breakdown));
   }
-  await query(`UPDATE invoices SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2`, params);
+  let guard = "";
+  if (floor !== null) {
+    // The same statement refuses when a payment recorded since the read is more than the new total.
+    params.push(floor);
+    guard = ` AND COALESCE(paid_minor, 0) <= $${params.length} AND status NOT IN ('void', 'paid')`;
+  }
+  const done = await query<{ id: string }>(`UPDATE invoices SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2${guard} RETURNING id`, params);
+  if (done.length === 0) throw new Error("This invoice changed while you were editing it (a payment may have come in). Reload it and try again.");
   if (complianceTotals) await saveComplianceMeta("invoices", dataId, id, complianceTotals);
   await recomputeInvoiceStatus(id);
   const out = await getInvoice(dataId, id);
@@ -288,10 +321,13 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
 }
 
 /** Derive status from paid and credited vs total and due date. Never touches draft/void. `paid` means nothing is left to pay. */
-export function deriveStatus(inv: { status: InvoiceStatus; total_minor: number; paid_minor: number; credited_minor?: number; due_at: string | null }): InvoiceStatus {
+export function deriveStatus(inv: { status: InvoiceStatus; total_minor: number; paid_minor: number; credited_minor?: number; refunded_minor?: number; due_at: string | null }): InvoiceStatus {
   if (inv.status === "draft" || inv.status === "void") return inv.status;
   if (inv.total_minor > 0 && inv.paid_minor + (inv.credited_minor ?? 0) >= inv.total_minor) return "paid";
   if (inv.paid_minor > 0) return "partially_paid";
+  // Everything paid went back to the customer: it reads as open, but never as late. Nobody is chased for money that
+  // was just returned; the business credits it, or asks for it again on purpose.
+  if ((inv.refunded_minor ?? 0) > 0) return "sent";
   if (inv.due_at && new Date(inv.due_at).getTime() < Date.now()) return "overdue";
   return "sent";
 }
@@ -307,13 +343,13 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
       const row = (await c.query<StatusRow>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 RETURNING user_id, status, total_minor, due_at, items, quote_id, paid_minor, paid_at`, [id])).rows[0];
       if (!row) return;
       const sums = (
-        await c.query<{ paid: string | null; credited: string | null }>(
-          `SELECT (SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS paid, ${creditedSql("i")} AS credited FROM invoices i WHERE i.id = $1`,
+        await c.query<{ paid: string | null; credited: string | null; refunded: string | null }>(
+          `SELECT (SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS paid, ${refundedSql("i")} AS refunded, ${creditedSql("i")} AS credited FROM invoices i WHERE i.id = $1`,
           [id]
         )
       ).rows[0];
       const paid = Number(sums?.paid ?? 0);
-      const next = deriveStatus({ status: row.status, total_minor: Number(row.total_minor), paid_minor: paid, credited_minor: Number(sums?.credited ?? 0), due_at: row.due_at });
+      const next = deriveStatus({ status: row.status, total_minor: Number(row.total_minor), paid_minor: paid, credited_minor: Number(sums?.credited ?? 0), refunded_minor: Number(sums?.refunded ?? 0), due_at: row.due_at });
       // `paid_at` is when money settled it: an invoice that was only credited has none.
       await c.query(
         `UPDATE invoices SET paid_minor = $2, status = $3, paid_at = CASE WHEN $4::boolean THEN COALESCE(paid_at, NOW()) ELSE paid_at END, updated_at = NOW() WHERE id = $1`,
@@ -483,46 +519,111 @@ export async function voidInvoice(dataId: string, id: string): Promise<InvoiceDT
   return out ?? inv;
 }
 
-/**
- * Insert one invoice_payments row. `ref_key` makes the (invoice, provider, ref) uniqueness total —
- * provider_ref when present, else the row id — because DSQL has no partial unique indexes.
- * Falls back to the pre-Phase-10 column list when ref_key has not been migrated yet.
- */
-export async function insertPaymentRow(p: {
+export interface PaymentRowInput {
   invoiceId: string; provider: string; providerRef: string | null;
   amountMinor: number; currency: string; status: string;
   /** Workspace payment account that took (or will take) it; null for anything not paid through one. */
   accountId?: string | null;
-}): Promise<void> {
+  /** How a payment taken outside the provider was made (cash, bank_transfer, cheque, card_machine, upi, other). */
+  method?: string | null;
+  /** What the person typed with it (cheque number, bank reference). */
+  reference?: string | null;
+  /** The day the money came in, when it is not now. */
+  paidAt?: Date | null;
+}
+
+/** The INSERT for one payment row, with or without the columns that came later. */
+function paymentInsert(id: string, p: PaymentRowInput, o: { refKey: boolean; extras: boolean }): { sql: string; params: unknown[] } {
+  const cols = ["id", "invoice_id", "provider", "provider_ref"];
+  const params: unknown[] = [id, p.invoiceId, p.provider, p.providerRef];
+  const add = (col: string, v: unknown) => { cols.push(col); params.push(v); };
+  if (o.refKey) add("ref_key", p.providerRef ?? id);
+  add("amount_minor", p.amountMinor);
+  add("currency", p.currency);
+  add("status", p.status);
+  if (p.accountId) add("payment_account_id", p.accountId);
+  if (o.extras && p.method) add("method", p.method);
+  if (o.extras && p.reference) add("reference", p.reference);
+  if (p.paidAt) add("created_at", p.paidAt.toISOString());
+  return { sql: `INSERT INTO invoice_payments (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})`, params };
+}
+
+/**
+ * Insert one invoice_payments row and return its id. `ref_key` makes the (invoice, provider, ref) uniqueness total —
+ * provider_ref when present, else the row id — because DSQL has no partial unique indexes.
+ * Falls back to the older column lists when ref_key, or method and reference, have not been migrated yet.
+ */
+export async function insertPaymentRow(p: PaymentRowInput): Promise<string> {
   const id = randomUUID();
-  try {
-    if (p.accountId) {
-      await query(
-        `INSERT INTO invoice_payments (id, invoice_id, provider, provider_ref, ref_key, amount_minor, currency, status, payment_account_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [id, p.invoiceId, p.provider, p.providerRef, p.providerRef ?? id, p.amountMinor, p.currency, p.status, p.accountId]
-      );
-      return;
+  const hasExtras = Boolean(p.method || p.reference);
+  const attempts: Array<{ refKey: boolean; extras: boolean }> = [{ refKey: true, extras: hasExtras }];
+  if (hasExtras) attempts.push({ refKey: true, extras: false });
+  // Losing the account of a payment would send its refund elsewhere: that fallback is never taken with one.
+  if (!p.accountId) attempts.push({ refKey: false, extras: false });
+  let last: unknown = null;
+  for (const o of attempts) {
+    const { sql, params } = paymentInsert(id, p, o);
+    try {
+      await query(sql, params);
+      return id;
+    } catch (err) {
+      if (!isUndefinedColumn(err)) throw err;
+      last = err;
     }
-    await query(
-      `INSERT INTO invoice_payments (id, invoice_id, provider, provider_ref, ref_key, amount_minor, currency, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [id, p.invoiceId, p.provider, p.providerRef, p.providerRef ?? id, p.amountMinor, p.currency, p.status]
-    );
-  } catch (err) {
-    // Losing the account of a payment would send its refund elsewhere: fail instead.
-    if (!isUndefinedColumn(err) || p.accountId) throw err;
-    await query(
-      `INSERT INTO invoice_payments (id, invoice_id, provider, provider_ref, amount_minor, currency, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-      [id, p.invoiceId, p.provider, p.providerRef, p.amountMinor, p.currency, p.status]
-    );
   }
+  throw last;
+}
+
+/** Too much for what is owed: the amount that can be taken is `outstanding_minor`. */
+export class PaymentTooLargeError extends Error {
+  readonly code = "payment_too_large";
+  constructor(readonly outstanding_minor: number, currency: string) {
+    super(`That is more than the balance. At most ${fmtMoney(outstanding_minor, currency)} is owed on this invoice.`);
+    this.name = "PaymentTooLargeError";
+  }
+}
+
+/**
+ * Insert a payment only when it fits what is owed, in one transaction that holds the invoice row: two people
+ * recording the rest of a balance at the same moment cannot both succeed.
+ */
+async function insertPaymentWithinBalance(p: PaymentRowInput): Promise<string> {
+  const id = randomUUID();
+  const hasExtras = Boolean(p.method || p.reference);
+  const attempts = hasExtras ? [true, false] : [false];
+  let last: unknown = null;
+  for (const extras of attempts) {
+    try {
+      await withRetry(() =>
+        transaction(async (c) => {
+          const row = (await c.query<{ status: string; total_minor: string }>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 RETURNING status, total_minor`, [p.invoiceId])).rows[0];
+          if (!row) throw new Error("Invoice not found");
+          if (row.status === "void") throw new Error("Invoice is void");
+          const sums = (
+            await c.query<{ paid: string | null; credited: string | null }>(
+              `SELECT (SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS paid, ${creditedSql("i")} AS credited FROM invoices i WHERE i.id = $1`,
+              [p.invoiceId]
+            )
+          ).rows[0];
+          const owed = Math.max(0, Number(row.total_minor) - Number(sums?.paid ?? 0) - Number(sums?.credited ?? 0));
+          if (p.amountMinor > owed) throw new PaymentTooLargeError(owed, p.currency);
+          const { sql, params } = paymentInsert(id, p, { refKey: true, extras });
+          await c.query(sql, params);
+        })
+      );
+      return id;
+    } catch (err) {
+      if (!isUndefinedColumn(err)) throw err;
+      last = err;
+    }
+  }
+  throw last;
 }
 
 /**
  * Record a payment against an invoice and recompute status. Idempotent on
  * (provider, provider_ref) for succeeded payments so replays cannot double-count.
+ * A customer receipt follows a succeeded payment unless that route already sends its own (see ./receipts).
  */
 export async function recordPayment(input: {
   invoiceId: string;
@@ -532,7 +633,15 @@ export async function recordPayment(input: {
   currency: string;
   status?: "succeeded" | "failed";
   accountId?: string | null;
-}): Promise<{ status: InvoiceStatus | null; duplicate: boolean }> {
+  method?: string | null;
+  reference?: string | null;
+  /** The day the money came in, when it is not now. */
+  paidAt?: Date | null;
+  /** Refuse an amount above what is still owed (payments typed in by people; online ones are held for a decision instead). */
+  withinBalance?: boolean;
+  /** `false`: this route sends its own confirmation, or the person chose not to send one. */
+  receipt?: boolean;
+}): Promise<{ status: InvoiceStatus | null; duplicate: boolean; paymentId?: string }> {
   const st = input.status ?? "succeeded";
   if (!Number.isInteger(input.amountMinor) || input.amountMinor < 0) throw new Error("amountMinor must be a non-negative integer");
   const inv = await getInvoiceById(input.invoiceId);
@@ -557,7 +666,7 @@ export async function recordPayment(input: {
       [input.invoiceId, input.provider, input.providerRef]
     );
     // A first delivery may have died between writing the payment and updating the invoice.
-    if (existing?.status === "succeeded") return { status: st === "failed" || inv.status === "paid" ? inv.status : await recomputeInvoiceStatus(input.invoiceId), duplicate: true };
+    if (existing?.status === "succeeded") return { status: st === "failed" || inv.status === "paid" ? inv.status : await recomputeInvoiceStatus(input.invoiceId), duplicate: true, paymentId: existing.id };
     if (existing) {
       const promoted = await query<{ id: string }>(
         `UPDATE invoice_payments SET status = $2, amount_minor = $3, currency = $4,
@@ -566,27 +675,51 @@ export async function recordPayment(input: {
         [existing.id, st, input.amountMinor, input.currency.toUpperCase()]
       );
       // Lost a race with a concurrent success for the same provider object: nothing more to record.
-      if (promoted.length === 0) return { status: inv.status, duplicate: true };
+      if (promoted.length === 0) return { status: inv.status, duplicate: true, paymentId: existing.id };
       const status = await recomputeInvoiceStatus(input.invoiceId);
-      if (st === "succeeded") await afterOnlinePayment(input.invoiceId, input.provider);
-      return { status, duplicate: false };
+      if (st === "succeeded") {
+        await afterOnlinePayment(input.invoiceId, input.provider);
+        if (input.receipt !== false) await receiptFor(existing.id);
+      }
+      return { status, duplicate: false, paymentId: existing.id };
     }
   }
+  let paymentId: string;
   try {
-    await insertPaymentRow({
+    const row: PaymentRowInput = {
       invoiceId: input.invoiceId, provider: input.provider, providerRef: input.providerRef,
       amountMinor: input.amountMinor, currency: input.currency.toUpperCase(), status: st, accountId: input.accountId,
-    });
+      method: input.method ?? null, reference: input.reference ?? null, paidAt: input.paidAt ?? null,
+    };
+    paymentId = input.withinBalance && st === "succeeded" ? await insertPaymentWithinBalance(row) : await insertPaymentRow(row);
   } catch (err) {
     // Concurrent first write for the same provider_ref won the unique index: treat as the duplicate it is.
     const code = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
     const cause = err && typeof err === "object" && "cause" in err ? (err as { cause?: { code?: unknown } }).cause : null;
     if (input.providerRef && (code === "23505" || String(cause?.code ?? "") === "23505")) return { status: inv.status, duplicate: true };
+    // The same submission already took what was owed (a double click): that is the duplicate, not an overpayment.
+    if (err instanceof PaymentTooLargeError && input.providerRef) {
+      const same = await queryOne<{ id: string }>(`SELECT id FROM invoice_payments WHERE invoice_id = $1 AND provider = $2 AND provider_ref = $3 AND status = 'succeeded' LIMIT 1`, [input.invoiceId, input.provider, input.providerRef]);
+      if (same) return { status: (await getInvoiceById(input.invoiceId))?.status ?? inv.status, duplicate: true, paymentId: same.id };
+    }
     throw err;
   }
   const status = await recomputeInvoiceStatus(input.invoiceId);
-  if (st === "succeeded") await afterOnlinePayment(input.invoiceId, input.provider);
-  return { status, duplicate: false };
+  if (st === "succeeded") {
+    await afterOnlinePayment(input.invoiceId, input.provider);
+    if (input.receipt !== false) await receiptFor(paymentId);
+  }
+  return { status, duplicate: false, paymentId };
+}
+
+/** The customer's receipt for a payment just recorded. Never blocks or undoes the payment. */
+async function receiptFor(paymentId: string): Promise<void> {
+  try {
+    const { sendPaymentReceipt } = await import("./receipts");
+    await sendPaymentReceipt(paymentId);
+  } catch (err) {
+    console.error(`[invoices] receipt for payment ${paymentId} failed:`, err);
+  }
 }
 
 /** Too much came in? Held for a decision. Never undoes or blocks the payment itself. */

@@ -9,6 +9,7 @@ import { cashVariance } from "./cart";
 import { hasManagerPin, PinError, requireManager, resolveStaffToken } from "./pins";
 import { getRegister, PosError, posAvailable } from "./registers";
 import { buildSessionReport, sessionDrawer, type SessionReport, type SessionRowLite } from "./reports";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Cash sessions (shifts on a till). One open session per register: the
@@ -285,7 +286,7 @@ export async function closeSession(dataId: string, sessionId: string, input: z.i
 
   const register = await getRegister(dataId, closed.register_id);
   const threshold = register?.settings.variance_alert_minor ?? 0;
-  const currency = register?.currency ?? "USD";
+  const currency = register?.currency ?? (await getWorkspaceCurrency(dataId));
   void emitEvent(dataId, {
     type: "pos.session_closed",
     entity: "pos_session",

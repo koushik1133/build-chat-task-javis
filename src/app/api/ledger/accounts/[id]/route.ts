@@ -12,7 +12,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(_req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const account = await getAccount(scope.dataId, await paramId(ctx));
     if (!account) return NextResponse.json({ error: "not_found" }, { status: 404 });
     return NextResponse.json({ account });
@@ -24,7 +24,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 /** PATCH { name?, code?, archived? } */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const id = await paramId(ctx);
     const body = await parseBody(req, AccountPatchSchema);
     if (!body.ok) return body.res;

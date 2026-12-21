@@ -2,6 +2,8 @@ import { randomUUID } from "crypto";
 import { query } from "@/lib/dsql";
 import { parseContactLanguage } from "@/lib/crm/contact-language";
 import type { Area } from "@/lib/auth/roles";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
+import { OPENING_STOCK_NOTE } from "@/lib/ledger/rules";
 
 /**
  * Import targets: what a CSV can land in, which fields exist, how rows are
@@ -35,6 +37,10 @@ export interface ImportTarget {
   table: string;
   area: Area;
   fields: ImportField[];
+  /** At least one of these fields must end up with a value on every row (e.g. a name, or a first and last name). */
+  requireOneOf?: { fields: string[]; label: string };
+  /** Fill derived values after coercion and before validation (join first and last name). */
+  prepare?(row: NormalisedRow): void;
   /** Field keys whose combined value identifies a duplicate. Blank → not de-duplicated. */
   dedupeKey: string[];
   /** Existing dedupe keys for the workspace (lower-cased, joined by "|"). */
@@ -71,6 +77,14 @@ async function insertRows(table: string, cols: string[], values: unknown[][], ch
   }
 }
 
+/** A full name wins; otherwise first and last name are joined ("Ada", "Lovelace" → "Ada Lovelace"). Empty parts are skipped. */
+export function joinName(full: unknown, first: unknown, last: unknown): string | null {
+  const f = s(full);
+  if (f) return f;
+  const joined = [s(first), s(last)].filter(Boolean).join(" ");
+  return joined || null;
+}
+
 const contacts: ImportTarget = {
   key: "crm_contacts",
   label: "Contacts",
@@ -79,10 +93,12 @@ const contacts: ImportTarget = {
   area: "crm",
   dedupeKey: ["email"],
   fields: [
-    { key: "full_name", label: "Full name", type: "string", required: true, synonyms: ["name", "full name", "contact", "contact name", "person", "first name"] },
+    { key: "full_name", label: "Full name", type: "string", synonyms: ["name", "full name", "contact", "contact name", "person", "customer", "customer name", "client", "client name"], description: "Or map First name and Last name; they are joined for you." },
+    { key: "first_name", label: "First name", type: "string", synonyms: ["first name", "first", "given name", "forename", "fname"] },
+    { key: "last_name", label: "Last name", type: "string", synonyms: ["last name", "last", "surname", "family name", "lname"] },
     { key: "email", label: "Email", type: "email", synonyms: ["email", "e-mail", "email address", "mail"] },
     { key: "phone", label: "Phone", type: "phone", synonyms: ["phone", "telephone", "mobile", "cell", "phone number", "tel"] },
-    { key: "company", label: "Company", type: "string", synonyms: ["company", "organisation", "organization", "business", "account", "employer"] },
+    { key: "company", label: "Company", type: "string", synonyms: ["company", "company name", "organisation", "organization", "organisation name", "organization name", "business", "business name", "account", "employer"] },
     { key: "role", label: "Role / title", type: "string", synonyms: ["role", "title", "job title", "position"] },
     {
       key: "lifecycle",
@@ -95,8 +111,12 @@ const contacts: ImportTarget = {
     { key: "deal_value", label: "Deal value", type: "money", synonyms: ["deal value", "value", "amount", "deal", "revenue", "deal size"] },
     { key: "last_contact", label: "Last contacted", type: "datetime", synonyms: ["last contact", "last contacted", "last touch", "last activity"] },
     { key: "language", label: "Language", type: "string", synonyms: ["language", "lang", "locale", "preferred language"], description: "Code (fr, pt-BR) or name (French, Français). Unknown languages are left blank." },
-    { key: "notes", label: "Notes", type: "string", synonyms: ["notes", "note", "comments", "description", "remarks"] },
+    { key: "notes", label: "Notes", type: "string", synonyms: ["notes", "note", "memo", "comments", "comment", "description", "remarks", "internal notes"] },
   ],
+  requireOneOf: { fields: ["full_name", "first_name", "last_name"], label: "Name" },
+  prepare(row) {
+    row.full_name = joinName(row.full_name, row.first_name, row.last_name);
+  },
   async existingKeys(dataId) {
     const rows = await query<{ email: string | null }>(
       `SELECT email FROM crm_contacts WHERE user_id = $1 AND email IS NOT NULL AND deleted_at IS NULL`,
@@ -231,31 +251,48 @@ const products: ImportTarget = {
     { key: "sku", label: "SKU", type: "string", synonyms: ["sku", "code", "product code", "item code", "part number", "id"] },
     { key: "name", label: "Name", type: "string", required: true, synonyms: ["name", "product", "product name", "item", "title", "service"] },
     { key: "kind", label: "Kind", type: "enum", values: ["product", "service"], synonyms: ["kind", "type", "category"] },
-    { key: "unit_price_minor", label: "Unit price", type: "money", synonyms: ["price", "unit price", "amount", "cost", "rate", "unit cost"] },
+    { key: "unit_price_minor", label: "Selling price", type: "money", synonyms: ["price", "selling price", "sell price", "sale price", "retail price", "unit price", "amount", "rate"], description: "What a customer pays." },
+    { key: "cost_minor", label: "Cost", type: "money", synonyms: ["cost", "unit cost", "cost price", "buy price", "buying price", "purchase price", "wholesale", "wholesale price"], description: "What it costs you. Used for margin and the value of your stock." },
     { key: "currency", label: "Currency", type: "string", synonyms: ["currency", "ccy", "currency code"] },
-    { key: "stock_on_hand", label: "Stock on hand", type: "number", synonyms: ["stock", "stock on hand", "quantity", "qty", "inventory", "on hand"] },
+    { key: "stock_on_hand", label: "Stock on hand", type: "number", synonyms: ["stock", "stock on hand", "quantity", "qty", "inventory", "on hand", "in stock"], description: "When given, stock tracking is switched on and the quantity is recorded as opening stock." },
+    { key: "reorder_point", label: "Reorder level", type: "number", synonyms: ["reorder level", "reorder point", "reorder", "low stock", "min stock", "minimum stock", "par level"] },
   ],
   async existingKeys(dataId) {
     const rows = await query<{ sku: string | null }>(`SELECT sku FROM products WHERE user_id = $1 AND sku IS NOT NULL`, [dataId]);
     return new Set(rows.map((r) => (r.sku ?? "").trim().toLowerCase()).filter(Boolean));
   },
   async insert(dataId, rows) {
+    const fallback = await getWorkspaceCurrency(dataId);
+    const plans = rows.map((r) => productPlan(r, fallback));
+    const ids = plans.map(() => randomUUID());
     await insertRows(
       "products",
-      ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "currency", "stock_on_hand"],
-      rows.map((r) => [
-        randomUUID(),
-        dataId,
-        s(r.sku),
-        s(r.name) ?? "(unnamed)",
-        s(r.kind) ?? "product",
-        n(r.unit_price_minor) ?? 0,
-        (s(r.currency) ?? "USD").toUpperCase().slice(0, 3),
-        n(r.stock_on_hand) ?? 0,
-      ])
+      ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "cost_minor", "currency", "track_stock", "stock_on_hand", "reorder_point"],
+      plans.map((p, i) => [ids[i], dataId, p.sku, p.name, p.kind, p.price, p.cost, p.currency, p.track, p.qty, p.reorder])
     );
+    // The opening quantity is a real stock movement, so the books carry it as the owner's stock (never as income).
+    const opening = plans.flatMap((p, i) => (p.track && p.qty > 0 ? [[randomUUID(), dataId, ids[i], "receive", p.qty, "manual", null, OPENING_STOCK_NOTE]] : []));
+    if (opening.length) await insertRows("stock_movements", ["id", "user_id", "product_id", "kind", "qty", "ref_kind", "ref_id", "note"], opening);
   },
 };
+
+/** What one imported product row becomes: a quantity switches stock tracking on (goods only), and money is never negative. */
+export function productPlan(r: NormalisedRow, fallbackCurrency: string) {
+  const kind = s(r.kind) ?? "product";
+  const given = n(r.stock_on_hand);
+  const track = kind === "product" && given !== null;
+  return {
+    sku: s(r.sku),
+    name: s(r.name) ?? "(unnamed)",
+    kind,
+    price: Math.max(0, n(r.unit_price_minor) ?? 0),
+    cost: Math.max(0, n(r.cost_minor) ?? 0),
+    currency: (s(r.currency) ?? fallbackCurrency).toUpperCase().slice(0, 3),
+    track,
+    qty: track ? Math.max(0, Math.round(given as number)) : 0,
+    reorder: Math.max(0, Math.round(n(r.reorder_point) ?? 0)),
+  };
+}
 
 /** YYYY-MM-DD from whatever pg returned for a date/timestamp column. */
 export function isoDay(v: string | Date | null | undefined): string {
@@ -294,6 +331,7 @@ const expenses: ImportTarget = {
     return new Set(rows.map((r) => expenseDedupeKey(r.vendor, r.amount_minor, r.spent_at)));
   },
   async insert(dataId, rows) {
+    const fallback = await getWorkspaceCurrency(dataId);
     await insertRows(
       "expenses",
       ["id", "user_id", "category", "vendor", "description", "amount_minor", "currency", "spent_at"],
@@ -305,7 +343,7 @@ const expenses: ImportTarget = {
         s(r.vendor),
         s(r.description),
         n(r.amount_minor) ?? 0,
-        (s(r.currency) ?? "USD").toUpperCase().slice(0, 3),
+        (s(r.currency) ?? fallback).toUpperCase().slice(0, 3),
         s(r.spent_at),
       ])
     );
@@ -325,9 +363,9 @@ export function getImportTarget(key: ImportTargetKey): ImportTarget {
 }
 
 /** Serialisable description for the UI (no functions). */
-export function describeTargets(): Array<{ key: ImportTargetKey; label: string; description: string; fields: ImportField[]; dedupeKey: string[] }> {
+export function describeTargets(): Array<{ key: ImportTargetKey; label: string; description: string; fields: ImportField[]; dedupeKey: string[]; requireOneOf?: { fields: string[]; label: string } }> {
   return IMPORT_TARGET_KEYS.map((k) => {
     const t = IMPORT_TARGETS[k];
-    return { key: t.key, label: t.label, description: t.description, fields: t.fields, dedupeKey: t.dedupeKey };
+    return { key: t.key, label: t.label, description: t.description, fields: t.fields, dedupeKey: t.dedupeKey, requireOneOf: t.requireOneOf };
   });
 }

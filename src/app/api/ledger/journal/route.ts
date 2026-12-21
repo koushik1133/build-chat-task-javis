@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 /** GET /api/ledger/journal?status=&source_kind=&account_id=&from=&to=&q=&before=&limit= (newest number first; `before` is the keyset cursor). */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const sp = req.nextUrl.searchParams;
     const limit = Math.min(Math.max(Number(sp.get("limit") ?? 50) || 50, 1), 200);
     const before = Number(sp.get("before"));
@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
 /** POST manual journal { entry_date, memo?, currency?, lines[], post? } — saved as a draft unless post: true. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const body = await parseBody(req, JournalInputSchema, 256_000);
     if (!body.ok) return body.res;
     const entry = await createManualEntry(scope.dataId, body.data, scope.userId);

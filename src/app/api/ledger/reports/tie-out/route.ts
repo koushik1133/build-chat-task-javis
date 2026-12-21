@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** GET ?from=&to= (tax window) — receivables, payables and tax tie-out against invoices, bills and the tax reports. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const t = today();
     const report = await getTieOut(scope.dataId, { from: ymdParam(req, "from", monthStart(t)), to: ymdParam(req, "to", t) });
     const format = formatParam(req);

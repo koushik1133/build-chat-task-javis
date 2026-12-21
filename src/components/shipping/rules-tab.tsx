@@ -10,6 +10,7 @@ import { Input, Select } from "@/components/ui/input";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import { RULE_KINDS, evaluateRules, type RuleKind, type ShippingRule } from "@/lib/shipping/rules";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Notice = { tone: "success" | "error"; text: string };
 const KIND_LABEL: Record<RuleKind, string> = { flat: "Flat rate", weight_tiers: "Weight tiers", free_over: "Free over amount", carrier_calculated: "Carrier calculated" };
@@ -32,12 +33,13 @@ function fromRule(r: ShippingRule, currency: string): Draft {
 }
 
 export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [rules, setRules] = useState<ShippingRule[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   // Rules carry no currency of their own: they are in the shop's.
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [sample, setSample] = useState({ country: "US", subtotal: "40.00", weight: "800" });
   const [settings, setSettings] = useState<{ return_window_days: number; shipping_tax_bp: number } | null>(null);
 

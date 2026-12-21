@@ -8,8 +8,10 @@ import {
   createBooking,
   recordBookingConsent,
   getBookingTypeBySlug,
+  homeVisitTypeIds,
   resolveOrgBySlug,
 } from "@/lib/calendar/booking";
+import { parseVisitAddress } from "@/lib/calendar/visit-address";
 import { publicPayState } from "@/lib/payments/resolve";
 import { orgCurrency } from "@/lib/payment-plans/hooks";
 import { bookingTerms } from "@/lib/payment-plans/rules";
@@ -58,9 +60,10 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const to = sp.get("to") ? new Date(sp.get("to") as string) : new Date(from.getTime() + 14 * 86_400_000);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return NextResponse.json({ error: "invalid range" }, { status: 400 });
     if (to.getTime() - from.getTime() > 62 * 86_400_000) return NextResponse.json({ error: "range too large" }, { status: 400 });
-    const [{ timezone, slots }, terms] = await Promise.all([
+    const [{ timezone, slots }, terms, homeVisit] = await Promise.all([
       availableSlots(r.type, from, to, now),
       bookingTerms(r.org.dataId, r.type.id, () => orgCurrency(r.org.dataId)).catch(() => null),
+      homeVisitTypeIds(r.org.dataId, [r.type.id]).then((ids) => ids.has(r.type.id)).catch(() => false),
     ]);
     const t = r.type;
     // A deposit or card is only announced when the workspace's payment account can take it.
@@ -76,6 +79,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           priceMinor: t.price_minor,
           currency: t.currency,
           maxDaysAhead: t.max_days_ahead,
+          // The page then asks where the visit takes place.
+          homeVisit,
           deposit: terms?.deposit && pay?.checkout ? { amountMinor: terms.deposit.amount_minor, currency: terms.deposit.currency } : null,
           card: terms?.card_max_minor && pay?.savedMethods ? { maxMinor: terms.card_max_minor, currency: terms.currency } : null,
         },
@@ -91,7 +96,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }
 }
 
-/** POST /api/book/[org]/[type] — { name, email, phone?, startsAt, notes? } → 201 | 409 */
+/** POST /api/book/[org]/[type] — { name, email, phone?, startsAt, notes?, address? } → 201 | 400 | 409. `address` is required for home-visit types. */
 export async function POST(req: NextRequest, ctx: Ctx) {
   const block = await limited(req);
   if (block) return block;
@@ -100,7 +105,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!r) return NextResponse.json({ error: "not_found" }, { status: 404 });
     const raw = await readCappedText(req, 8_192);
     if (raw === null) return NextResponse.json({ error: "payload too large" }, { status: 413 });
-    let body: { name?: unknown; email?: unknown; phone?: unknown; startsAt?: unknown; notes?: unknown; consent?: unknown; language?: unknown } = {};
+    let body: { name?: unknown; email?: unknown; phone?: unknown; startsAt?: unknown; notes?: unknown; consent?: unknown; language?: unknown; address?: unknown } = {};
     try {
       body = JSON.parse(raw || "{}");
     } catch {
@@ -114,8 +119,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     // Optional visitor browser language (navigator.language, BCP-47).
     if (!BookingLanguage.safeParse(body.language).success) return NextResponse.json({ error: "invalid language" }, { status: 400 });
 
+    // Home-visit types need an address the technician can drive to; other types never store one.
+    let siteAddress = null;
+    if (await homeVisitTypeIds(r.org.dataId, [r.type.id]).then((ids) => ids.has(r.type.id)).catch(() => false)) {
+      const a = parseVisitAddress(body.address);
+      if (!a.ok) return NextResponse.json({ error: a.error }, { status: 400 });
+      siteAddress = a.address;
+    }
+
     const created = await createBooking(r.org.dataId, {
       bookingTypeId: r.type.id,
+      siteAddress,
       name,
       email,
       phone: typeof body.phone === "string" ? body.phone : null,

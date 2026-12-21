@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { fmtMoney } from "@/lib/money/format";
 import { api, Banner, Empty, Field, Loading, todayLocalISODate } from "@/components/finance/shared";
 import { AgencyRollup } from "@/components/reports/agency-rollup";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /** Built-in widgets: job costing (revenue vs cost per job) and the agency roll-up, with a shared date range. */
 
@@ -72,6 +73,7 @@ export function useReportRange() {
 
 /** Job costing section (the original Reports page body). `compact` hides the accounting export block. */
 export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; compact?: boolean; onShowYear?: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [report, setReport] = useState<Report | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -127,7 +129,7 @@ export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; comp
   }
 
   const t = report?.totals;
-  const ccy = report?.totals.currencies[0] ?? "USD";
+  const ccy = report?.totals.currencies[0] ?? workspaceCurrency;
   const mixed = (report?.totals.currencies.length ?? 0) > 1;
   const active = providers.find((p) => p.active);
   const jobCount = report ? report.jobs.filter((j) => j.key !== "none:").length : 0;

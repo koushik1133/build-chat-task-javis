@@ -167,7 +167,7 @@ export const ProjectInputSchema = z
     starts_on: Ymd.nullable().optional(),
     due_on: Ymd.nullable().optional(),
     budget_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     billing_mode: z.enum(BILLING_MODES).default("none"),
     hourly_rate_minor: z.number().int().min(0).max(1_000_000_000).default(0),
     owner_member_id: z.string().trim().max(100).nullable().optional(),

@@ -28,14 +28,38 @@ export function refundDueOf(i: OwedInput): number {
   return i.status === "void" || i.status === "draft" ? 0 : Math.max(0, i.paid_minor + (i.credited_minor ?? 0) - i.total_minor);
 }
 
-/** Status to show people: an invoice settled by credit alone was not paid. */
-export function shownStatus(i: { status: string; paid_minor: number; credited_minor?: number | null }): string {
-  return i.status === "paid" && i.paid_minor <= 0 && (i.credited_minor ?? 0) > 0 ? "credited" : i.status;
+/**
+ * Status to show people: an invoice settled by credit alone was not paid, and one whose money went back to the
+ * customer without a credit note is refunded (it is not chased, see `isRefundedOpen`).
+ */
+export function shownStatus(i: { status: string; paid_minor: number; credited_minor?: number | null; refunded_minor?: number | null }): string {
+  if (i.status === "paid" && i.paid_minor <= 0 && (i.credited_minor ?? 0) > 0) return "credited";
+  if (isRefundedOpen(i)) return "refunded";
+  return i.status;
+}
+
+/**
+ * Everything paid went back to the customer and no credit note covers it, so the invoice reads as unpaid again.
+ * Nobody asks that customer for the money by themselves: the business decides whether it is still owed (and can
+ * send a reminder or a pay link) or credits it.
+ */
+export function isRefundedOpen(i: { status: string; paid_minor: number; credited_minor?: number | null; refunded_minor?: number | null }): boolean {
+  return (i.refunded_minor ?? 0) > 0 && i.paid_minor <= 0 && (i.credited_minor ?? 0) <= 0 && ["sent", "overdue", "partially_paid"].includes(i.status);
 }
 
 /** SQL: issued credits on the invoice behind `alias` (a table or alias of `invoices`). */
 export function creditedSql(alias = "invoices"): string {
   return `COALESCE((SELECT SUM(icn.total_minor) FROM credit_notes icn WHERE icn.invoice_id = ${alias}.id AND icn.user_id = ${alias}.user_id AND icn.status <> 'draft' AND icn.currency = ${alias}.currency), 0)`;
+}
+
+/** SQL: money handed back on the invoice behind `alias` (what its payments say was refunded). */
+export function refundedSql(alias = "invoices"): string {
+  return `COALESCE((SELECT SUM(COALESCE(rp.refunded_minor, 0)) FROM invoice_payments rp WHERE rp.invoice_id = ${alias}.id AND rp.status = 'succeeded'), 0)`;
+}
+
+/** SQL: true when a refund was made on the invoice behind `alias`. Used to keep refunded customers out of reminders. */
+export function hasRefundSql(alias = "invoices"): string {
+  return `EXISTS (SELECT 1 FROM invoice_payments rq WHERE rq.invoice_id = ${alias}.id AND rq.status = 'succeeded' AND COALESCE(rq.refunded_minor, 0) > 0)`;
 }
 
 /** SQL: what is still to pay on the invoice behind `alias`. */

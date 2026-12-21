@@ -22,4 +22,6 @@ export const STATUS_TONE: Record<string, string> = {
   expired: "bg-red-500/15 text-red-600 dark:text-red-300",
   overdue: "bg-red-500/15 text-red-600 dark:text-red-300",
   void: "bg-secondary text-muted-foreground line-through",
+  credited: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
+  refunded: "bg-secondary text-muted-foreground",
 };

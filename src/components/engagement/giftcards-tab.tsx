@@ -14,12 +14,14 @@ import { formatMoney } from "@/lib/money/items";
 import type { GiftCardDTO } from "@/lib/engagement/giftcards";
 import { inputMinor, minorStep } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const TONE = { active: "success", redeemed: "neutral", void: "danger", expired: "warning" } as const;
 
 function IssueDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);

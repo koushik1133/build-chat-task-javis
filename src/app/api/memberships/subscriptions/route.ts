@@ -1,8 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
+import { recordAudit } from "@/lib/audit";
+import { parseBody } from "@/lib/money/http";
 import { memberErrorResponse } from "@/lib/memberships/http";
 import { SUB_STATUSES, type SubStatus } from "@/lib/memberships/pure";
-import { listSubscriptions } from "@/lib/memberships/store";
+import { AddMemberSchema, addMember } from "@/lib/memberships/subscriptions";
+import { getSubscription, listSubscriptions } from "@/lib/memberships/store";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
 export const runtime = "nodejs";
@@ -28,5 +31,23 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ subscriptions: pg.data, next_cursor: pg.next_cursor });
   } catch (err) {
     return memberErrorResponse(err, "memberships.subscriptions.GET");
+  }
+}
+
+/**
+ * POST /api/memberships/subscriptions: staff add a member without the public sign-up page.
+ * { plan_id, contact_id | contact{name,email}, start_date?, payment: invoice | cash | pay_link, reference? }
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const scope = await requireScope({ area: "billing", edit: true });
+    const body = await parseBody(req, AddMemberSchema);
+    if (!body.ok) return body.res;
+    const out = await addMember(scope.dataId, body.data);
+    await recordAudit(scope, { action: "membership.added", entity: "customer_subscription", entityId: out.subscription_id, after: { plan_id: body.data.plan_id, payment: body.data.payment }, req });
+    const subscription = await getSubscription(scope.dataId, out.subscription_id);
+    return NextResponse.json({ subscription, pay_url: out.pay_url, invoice_id: out.invoice_id }, { status: 201 });
+  } catch (err) {
+    return memberErrorResponse(err, "memberships.subscriptions.POST");
   }
 }

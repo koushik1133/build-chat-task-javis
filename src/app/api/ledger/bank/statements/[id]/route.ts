@@ -14,7 +14,7 @@ type Ctx = { params: Promise<{ id: string }> };
 /** GET — reconcile summary: statement vs ledger balance, counts, unreconciled lines. */
 export async function GET(_req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     return NextResponse.json({ summary: await reconcileSummary(scope.dataId, await paramId(ctx)) });
   } catch (err) {
     return ledgerErrorResponse(err, "ledger.bank.statement.GET");
@@ -26,7 +26,7 @@ const Body = z.object({ action: z.enum(["auto_match", "reconcile"]) }).strict();
 /** POST { action: "auto_match" | "reconcile" } — reconcile locks every line of the statement. */
 export async function POST(req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const id = await paramId(ctx);
     const body = await parseBody(req, Body);
     if (!body.ok) return body.res;

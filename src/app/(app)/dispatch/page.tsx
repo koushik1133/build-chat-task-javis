@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ChevronLeft, ChevronRight, FileText, Loader2, MapPin, Plus, RefreshCw, Route, Truck, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Loader2, MapPin, Plus, RefreshCw, Route, Settings2, Truck, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -10,10 +10,13 @@ import { Input, Select, Textarea } from "@/components/ui/input";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill, StatusPill, type Tone } from "@/components/ui/pill";
 import { PageContainer } from "@/components/page-container";
-import { api } from "@/components/finance/shared";
+import { api, fromMinor, minorStep, toMinor } from "@/components/finance/shared";
+import { CustomerPicker, type JobCustomer } from "@/components/jobs/customer-picker";
 import { cn } from "@/lib/utils";
 import type { DispatchDay, JobDTO } from "@/lib/scheduling/jobs";
 import { JobDrawer } from "./job-drawer";
+
+type DayBooking = DispatchDay["bookings"][number];
 
 const STATUS_TONE: Record<string, Tone> = { unscheduled: "neutral", scheduled: "info", en_route: "accent", on_site: "warning", completed: "success", cancelled: "neutral", invoiced: "violet" };
 const PRIORITY_TONE: Record<string, Tone> = { low: "neutral", normal: "info", high: "warning", urgent: "danger" };
@@ -63,6 +66,8 @@ function Board() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [assigning, setAssigning] = useState<JobDTO | null>(null);
   const [creating, setCreating] = useState(false);
+  const [billing, setBilling] = useState(false);
+  const [openBooking, setOpenBooking] = useState<DayBooking | null>(null);
   const [openJob, setOpenJob] = useState<string | null>(() => search.get("job"));
   const [routing, setRouting] = useState(false);
 
@@ -131,6 +136,10 @@ function Board() {
             {routing ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Route className="h-4 w-4" aria-hidden />}
             <span className="ml-1">Order routes</span>
           </Button>
+          <Button variant="outline" size="sm" touch onClick={() => setBilling(true)}>
+            <Settings2 className="h-4 w-4" aria-hidden />
+            <span className="ml-1">Billing settings</span>
+          </Button>
           <Button size="sm" touch onClick={() => setCreating(true)}>
             <Plus className="h-4 w-4" aria-hidden />
             <span className="ml-1">New job</span>
@@ -197,14 +206,17 @@ function Board() {
                           {lane.bookings.map((b) => {
                             const p = pos(b.starts_at, b.ends_at, day.timezone);
                             return (
-                              <div
+                              <button
                                 key={b.id}
-                                className="absolute top-1 h-5 truncate rounded bg-secondary px-1 text-[11px] text-muted-foreground"
+                                type="button"
+                                onClick={() => setOpenBooking(b)}
+                                className="absolute top-1 h-5 truncate rounded bg-secondary px-1 text-start text-[11px] text-muted-foreground hover:bg-secondary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 style={{ left: `${p.left}%`, width: `${p.width}%` }}
-                                title={`${b.type_name ?? "Booking"}: ${b.name}`}
+                                title={`${b.type_name ?? "Booking"}: ${b.name}. Open to create a job.`}
+                                aria-label={`Booking ${b.type_name ?? ""} ${b.name}, ${fmtTime(b.starts_at, day.timezone)}. Create a job from it.`}
                               >
                                 {b.type_name ?? "Booking"} · {b.name}
-                              </div>
+                              </button>
                             );
                           })}
                           {lane.jobs.map((j) => {
@@ -318,6 +330,19 @@ function Board() {
           }}
         />
       )}
+      {billing && <BillingSettingsDialog onClose={() => setBilling(false)} onSaved={(text) => { setBilling(false); setNotice({ tone: "success", text }); }} />}
+      {openBooking && day && (
+        <BookingJobDialog
+          booking={openBooking}
+          timezone={day.timezone}
+          onClose={() => setOpenBooking(null)}
+          onCreated={async (job) => {
+            setOpenBooking(null);
+            await load();
+            setOpenJob(job.id);
+          }}
+        />
+      )}
       {openJob && <JobDrawer jobId={openJob} onClose={() => setOpenJob(null)} onChanged={() => void load()} />}
     </PageContainer>
   );
@@ -416,9 +441,115 @@ function AssignDialog({ job, day, date, onClose, onDone }: { job: JobDTO; day: D
   );
 }
 
+interface UpcomingBooking {
+  id: string;
+  name: string;
+  starts_at: string;
+  status: string;
+}
+
+function BillingSettingsDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (msg: string) => void }) {
+  const [currency, setCurrency] = useState<string>("");
+  const [rate, setRate] = useState("");
+  const [canEdit, setCanEdit] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api<{ settings: { labour_rate_minor: number | null; labour_currency: string }; canEdit: boolean }>("/api/jobs/settings")
+      .then((r) => {
+        setCurrency(r.settings.labour_currency);
+        setRate(r.settings.labour_rate_minor ? fromMinor(r.settings.labour_rate_minor, r.settings.labour_currency) : "");
+        setCanEdit(r.canEdit);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Could not load the settings"))
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const minor = rate.trim() ? toMinor(rate, currency) : null;
+      if (minor !== null && !(minor >= 0)) throw new Error("Enter the rate as a number, for example 85.00.");
+      const r = await api<{ settings: { labour_rate_minor: number | null } }>("/api/jobs/settings", { method: "PUT", body: JSON.stringify({ labour_rate_minor: minor && minor > 0 ? minor : null, labour_currency: currency }) });
+      onSaved(r.settings.labour_rate_minor ? "Customer labour rate saved. New invoices for finished jobs use it." : "Customer labour rate cleared. Finished jobs will bill parts only until you set one.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog title="Job billing settings" description="How a finished job is priced when you generate its invoice." onClose={onClose}>
+      {loading ? (
+        <Loading label="Loading…" />
+      ) : (
+        <form onSubmit={(e) => void save(e)} className="space-y-3">
+          <Field
+            label={`Customer labour rate per hour (${currency})`}
+            hint="What you charge a customer for an hour of work. It is separate from what you pay your team, which is set under Workforce. Leave empty to bill parts only; the job will tell you when labour was left off."
+          >
+            <Input inputMode="decimal" step={minorStep(currency)} value={rate} onChange={(e) => setRate(e.target.value)} disabled={!canEdit} placeholder="0.00" />
+          </Field>
+          <p className="text-xs text-muted-foreground">Tax follows your tax settings: your tax profile if you have one, else your default tax rate. A job made from an accepted quote bills the invoice of that quote instead.</p>
+          {!canEdit && <Banner tone="info">You can see this setting. Changing it needs billing access.</Banner>}
+          {error && <Banner tone="error">{error}</Banner>}
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose} touch>
+              Close
+            </Button>
+            {canEdit && (
+              <Button type="submit" disabled={busy} touch>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            )}
+          </DialogFooter>
+        </form>
+      )}
+    </Dialog>
+  );
+}
+
+/** A booking on the board: make it a job (idempotent: an existing job for it opens instead). */
+function BookingJobDialog({ booking, timezone, onClose, onCreated }: { booking: DayBooking; timezone: string; onClose: () => void; onCreated: (j: JobDTO) => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function create() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<{ job: JobDTO }>("/api/jobs/from", { method: "POST", body: JSON.stringify({ kind: "booking", id: booking.id }) });
+      await onCreated(r.job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create the job");
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={`${booking.type_name ?? "Booking"}: ${booking.name}`} description={`${fmtTime(booking.starts_at, timezone)}–${fmtTime(booking.ends_at, timezone)}`} onClose={onClose}>
+      <p className="text-sm text-muted-foreground">Turn this booking into a field job. It keeps the time, customer and team member of the booking, and the address if the customer gave one.</p>
+      {error && <Banner tone="error" className="mt-3">{error}</Banner>}
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={onClose} touch>
+          Close
+        </Button>
+        <Button type="button" onClick={() => void create()} disabled={busy} touch>
+          <FileText className="h-4 w-4" aria-hidden />
+          <span className="ml-1">{busy ? "Creating…" : "Create job"}</span>
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
 function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (j: JobDTO) => Promise<void> }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [customer, setCustomer] = useState<JobCustomer | null>(null);
   const [line1, setLine1] = useState("");
   const [city, setCity] = useState("");
   const [lat, setLat] = useState("");
@@ -427,6 +558,7 @@ function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreate
   const [templateId, setTemplateId] = useState("");
   const [bookingId, setBookingId] = useState("");
   const [templates, setTemplates] = useState<Array<{ id: string; name: string }>>([]);
+  const [bookings, setBookings] = useState<UpcomingBooking[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -434,6 +566,12 @@ function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreate
     api<{ templates: Array<{ id: string; name: string }> }>("/api/jobs/templates")
       .then((r) => setTemplates(r.templates))
       .catch(() => setTemplates([]));
+    // Upcoming confirmed bookings to start from: picked from a list, never typed as an id.
+    const from = new Date(Date.now() - 86_400_000);
+    const to = new Date(Date.now() + 21 * 86_400_000);
+    api<{ bookings: UpcomingBooking[] }>(`/api/bookings?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&status=confirmed`)
+      .then((r) => setBookings(r.bookings))
+      .catch(() => setBookings([]));
   }, []);
 
   async function submit(e: React.FormEvent) {
@@ -441,8 +579,8 @@ function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreate
     setBusy(true);
     setError(null);
     try {
-      if (bookingId.trim()) {
-        const r = await api<{ job: JobDTO }>("/api/jobs/from", { method: "POST", body: JSON.stringify({ kind: "booking", id: bookingId.trim(), ...(templateId ? { checklist_template_id: templateId } : {}) }) });
+      if (bookingId) {
+        const r = await api<{ job: JobDTO }>("/api/jobs/from", { method: "POST", body: JSON.stringify({ kind: "booking", id: bookingId, ...(customer ? { contact_id: customer.id } : {}), ...(title.trim() ? { title: title.trim() } : {}), ...(templateId ? { checklist_template_id: templateId } : {}) }) });
         await onCreated(r.job);
         return;
       }
@@ -453,6 +591,7 @@ function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreate
         body: JSON.stringify({
           title,
           description: description || null,
+          contact_id: customer?.id ?? null,
           priority,
           site_address: line1 || city ? { line1: line1 || null, city: city || null } : null,
           lat: Number.isFinite(latN) ? latN : null,
@@ -469,31 +608,41 @@ function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreate
   }
 
   return (
-    <Dialog title="New job" description="Create a field job, or turn an existing booking into one." onClose={onClose} size="lg">
+    <Dialog title="New job" description="Create a field job for a customer, or turn an upcoming booking into one." onClose={onClose} size="lg">
       <form onSubmit={(e) => void submit(e)} className="grid gap-3 sm:grid-cols-2">
-        <Field label="From booking (id, optional)" hint="Keeps the booking's time and assignee." className="sm:col-span-2">
-          <Input value={bookingId} onChange={(e) => setBookingId(e.target.value)} maxLength={100} />
+        <Field label="Customer" hint="Gets the on-the-way text and the completion email, and is named on the invoice." className="sm:col-span-2">
+          <CustomerPicker value={customer} onChange={setCustomer} />
+        </Field>
+        <Field label="Start from a booking (optional)" hint="Keeps the booking's time, team member and customer." className="sm:col-span-2">
+          <Select value={bookingId} onChange={(e) => setBookingId(e.target.value)}>
+            <option value="">No, start from scratch</option>
+            {bookings.map((b) => (
+              <option key={b.id} value={b.id}>
+                {new Date(b.starts_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} · {b.name}
+              </option>
+            ))}
+          </Select>
         </Field>
         <Field label="Title" required={!bookingId} className="sm:col-span-2">
           <Input value={title} onChange={(e) => setTitle(e.target.value)} required={!bookingId} maxLength={200} />
         </Field>
         <Field label="Description" className="sm:col-span-2">
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={5000} />
+          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={5000} disabled={Boolean(bookingId)} />
         </Field>
         <Field label="Street address">
-          <Input value={line1} onChange={(e) => setLine1(e.target.value)} maxLength={200} autoComplete="street-address" />
+          <Input value={line1} onChange={(e) => setLine1(e.target.value)} maxLength={200} autoComplete="street-address" disabled={Boolean(bookingId)} />
         </Field>
         <Field label="City">
-          <Input value={city} onChange={(e) => setCity(e.target.value)} maxLength={120} />
+          <Input value={city} onChange={(e) => setCity(e.target.value)} maxLength={120} disabled={Boolean(bookingId)} />
         </Field>
         <Field label="Latitude" hint="Optional; used for route ordering.">
-          <Input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} />
+          <Input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} disabled={Boolean(bookingId)} />
         </Field>
         <Field label="Longitude">
-          <Input inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} />
+          <Input inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} disabled={Boolean(bookingId)} />
         </Field>
         <Field label="Priority">
-          <Select value={priority} onChange={(e) => setPriority(e.target.value)}>
+          <Select value={priority} onChange={(e) => setPriority(e.target.value)} disabled={Boolean(bookingId)}>
             {["low", "normal", "high", "urgent"].map((p) => (
               <option key={p} value={p}>
                 {p}

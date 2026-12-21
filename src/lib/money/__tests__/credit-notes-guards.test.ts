@@ -21,10 +21,22 @@ vi.mock("@/lib/dsql", () => ({
 vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/docs/numbering", () => ({ nextDocNumber: vi.fn(async () => "CN-1") }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
-const refund = vi.hoisted(() => vi.fn(async () => ({ refundRef: "re_1" })));
+// Like the real sender: it writes the open refund row, calls `afterOpen`, and only then asks the provider.
+const events = vi.hoisted(() => [] as string[]);
+const refund = vi.hoisted(() =>
+  vi.fn(async (input: { afterOpen?: () => Promise<void> }) => {
+    events.push("opened");
+    await input.afterOpen?.();
+    events.push("provider");
+    return { refundRef: "re_1" };
+  })
+);
 vi.mock("@/lib/payments/refunds", () => ({ refundOnce: refund }));
 vi.mock("@/lib/money/settings", () => ({ getBillingSettings: vi.fn(async () => ({ credit_note_prefix: "CN", prices_include_tax: false, tax_rounding: "per_line" })) }));
-vi.mock("@/lib/money/tax-rates", () => ({ resolveDocumentTotals: vi.fn(async (_d: string, items: Array<{ unit_price_minor: number; quantity: number }>) => { const t = items.reduce((a, i) => a + i.unit_price_minor * i.quantity, 0); return { subtotal_minor: t, tax_minor: 0, total_minor: t, breakdown: [] }; }) }));
+vi.mock("@/lib/money/tax-rates", () => ({ resolveDocumentTotals: vi.fn(async (_d: string, items: Array<{ unit_price_minor?: number; quantity?: number; unit_minor?: number; qty?: number }>) => { const t = items.reduce((a, i) => a + (i.unit_price_minor ?? i.unit_minor ?? 0) * (i.quantity ?? i.qty ?? 1), 0); return { subtotal_minor: t, tax_minor: 0, total_minor: t, breakdown: [] }; }) }));
+vi.mock("@/lib/payment-plans/plans", () => ({ reconcilePlan: vi.fn(async () => undefined) }));
+vi.mock("@/lib/payments/holds", () => ({ checkOverpayment: vi.fn(async () => undefined), openHoldTotal: vi.fn(async () => 0) }));
+vi.mock("@/lib/payments/notify", () => ({ notifyTeam: vi.fn(async () => undefined) }));
 
 const invoices = vi.hoisted(() => ({
   getInvoice: vi.fn<(d: string, id: string) => Promise<unknown>>(async () => null),
@@ -33,7 +45,8 @@ const invoices = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/money/invoices", () => invoices);
 
-import { createCreditNote, issueCreditNote, refundPayment } from "@/lib/money/credit-notes";
+import { createCreditNote, issueCreditNote, refundCreditLines, refundPayment } from "@/lib/money/credit-notes";
+import { computeTotals } from "@/lib/money/items";
 
 const item = { description: "Work", quantity: 1, unit_price_minor: 300 };
 const inv = { id: "inv1", number: "INV-1", status: "sent", items: [item], contact_id: "c-own", currency: "USD", total_minor: 1000 };
@@ -49,6 +62,7 @@ describe("credit note guards", () => {
     invoices.getInvoice.mockReset();
     invoices.listPayments.mockReset();
     refund.mockClear();
+    events.length = 0;
   });
 
   it("rejects a contact from another org even when an invoice is referenced", async () => {
@@ -99,21 +113,56 @@ describe("credit note guards", () => {
     expect(refund).not.toHaveBeenCalled();
   });
 
-  it("refund: claims the amount on the payment row before the provider moves money", async () => {
+  it("refund: the claim on the payment row is made once the open refund row exists, before the provider is asked", async () => {
     invoices.getInvoice.mockResolvedValue(inv);
     const payment = { id: "p1", provider: "simulated", provider_ref: "pi_1", amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 100 };
     invoices.listPayments.mockResolvedValue([payment]);
-    db.query.mockResolvedValueOnce([{ id: "p1" }]); // claim
-    db.query.mockResolvedValueOnce([]); // refund_ref
-    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200 });
+    db.query.mockImplementation(async (sql: string) => {
+      if (/SET refunded_minor = COALESCE\(refunded_minor, 0\) \+ \$2/.test(sql)) {
+        events.push("claim");
+        return [{ id: "p1" }];
+      }
+      return [];
+    });
+    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200, also_credit: false });
     expect(out.refund_ref).toBe("re_1");
-    const [claimSql, claimParams] = db.query.mock.calls[0];
-    expect(claimSql).toMatch(/SET refunded_minor = COALESCE\(refunded_minor, 0\) \+ \$2/);
-    expect(claimSql).toMatch(/COALESCE\(refunded_minor, 0\) = \$3/);
-    expect(claimParams).toEqual(["p1", 200, 100]);
-    expect(db.query.mock.invocationCallOrder[0]).toBeLessThan(refund.mock.invocationCallOrder[0]);
-    expect(db.query.mock.calls[1][0]).toMatch(/SET refund_ref = \$2/);
-    expect(db.query.mock.calls[1][1]).toEqual(["p1", "re_1"]);
+    // The books read the open refund row to tell a refund in flight from one that is done: the amount is never
+    // recorded on the payment before that row is there.
+    expect(events).toEqual(["opened", "claim", "provider"]);
+    const claim = db.query.mock.calls.find(([sql]) => /refunded_minor = COALESCE\(refunded_minor, 0\) \+ \$2/.test(sql));
+    expect(claim?.[0]).toMatch(/COALESCE\(refunded_minor, 0\) = \$3/);
+    expect(claim?.[1]).toEqual(["p1", 200, 100]);
+    expect(db.query.mock.calls.some(([sql, p]) => /SET refund_ref = \$2/.test(sql) && JSON.stringify(p) === JSON.stringify(["p1", "re_1"]))).toBe(true);
+  });
+
+  it("refund: a sender that opens no row still gets the amount recorded, after its answer", async () => {
+    invoices.getInvoice.mockResolvedValue(inv);
+    invoices.listPayments.mockResolvedValue([{ id: "p1", provider: "stripe", provider_ref: "cs_1", amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 0 }]);
+    refund.mockImplementationOnce(async () => {
+      events.push("provider");
+      return { refundRef: "re_9" };
+    });
+    db.query.mockImplementation(async (sql: string) => {
+      if (/SET refunded_minor = COALESCE\(refunded_minor, 0\) \+ \$2/.test(sql)) events.push("claim");
+      return /RETURNING id/.test(sql) ? [{ id: "p1" }] : [];
+    });
+    await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200, also_credit: false });
+    expect(events).toEqual(["provider", "claim"]);
+  });
+
+  it("refund: a payment taken in cash is claimed before anything else (nothing is in flight)", async () => {
+    invoices.getInvoice.mockResolvedValue(inv);
+    invoices.listPayments.mockResolvedValue([{ id: "p1", provider: "cash", provider_ref: null, amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 0 }]);
+    refund.mockImplementationOnce(async () => {
+      events.push("provider");
+      return { refundRef: "manual_1" };
+    });
+    db.query.mockImplementation(async (sql: string) => {
+      if (/SET refunded_minor = COALESCE\(refunded_minor, 0\) \+ \$2/.test(sql)) events.push("claim");
+      return /RETURNING id/.test(sql) ? [{ id: "p1" }] : [];
+    });
+    await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200, also_credit: false });
+    expect(events).toEqual(["claim", "provider"]);
   });
 
   it("refund: a lost claim race never reaches the provider", async () => {
@@ -121,14 +170,17 @@ describe("credit note guards", () => {
     invoices.listPayments.mockResolvedValue([{ id: "p1", provider: "simulated", provider_ref: "pi_1", amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 0 }]);
     db.query.mockResolvedValueOnce([]); // claim matched 0 rows
     await expect(refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200 })).rejects.toThrow(/Payment changed while refunding/);
-    expect(refund).not.toHaveBeenCalled();
+    expect(events).toEqual(["opened"]);
   });
 
   it("refund: a provider failure releases the claim so the amount stays refundable", async () => {
     invoices.getInvoice.mockResolvedValue(inv);
     invoices.listPayments.mockResolvedValue([{ id: "p1", provider: "stripe", provider_ref: "cs_1", amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 100 }]);
     db.query.mockResolvedValueOnce([{ id: "p1" }]); // claim
-    refund.mockRejectedValueOnce(new Error("Stripe refunds are not wired yet"));
+    refund.mockImplementationOnce(async (input: { afterOpen?: () => Promise<void> }) => {
+      await input.afterOpen?.();
+      throw new Error("Stripe refunds are not wired yet");
+    });
     db.query.mockResolvedValueOnce([{ id: "p1" }]); // release
     await expect(refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200 })).rejects.toThrow(/not wired/);
     const [releaseSql, releaseParams] = db.query.mock.calls[1];
@@ -137,9 +189,126 @@ describe("credit note guards", () => {
     expect(db.query.mock.calls.some(([sql]) => /credit_notes SET status = 'refunded'/.test(sql))).toBe(false);
   });
 
+  it("refund: a refusal before anything was claimed has nothing to release", async () => {
+    invoices.getInvoice.mockResolvedValue(inv);
+    invoices.listPayments.mockResolvedValue([{ id: "p1", provider: "stripe", provider_ref: "cs_1", amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 0 }]);
+    refund.mockRejectedValueOnce(new Error("busy"));
+    await expect(refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200 })).rejects.toThrow(/busy/);
+    expect(db.query.mock.calls.some(([sql]) => /refunded_minor = COALESCE\(refunded_minor, 0\) -/.test(sql))).toBe(false);
+  });
+
   it("rejects a credit note in a different currency than the invoice", async () => {
     invoices.getInvoice.mockResolvedValue(inv);
     await expect(createCreditNote("org1", { invoice_id: "inv1", currency: "EUR" })).rejects.toThrow(/currency EUR does not match invoice currency USD/);
     expect(db.query.mock.calls.filter(([sql]) => /INSERT INTO credit_notes/.test(sql))).toHaveLength(0);
+  });
+});
+
+
+/* ─── a refund that credits what it gives back ─────────────────────────────── */
+
+describe("refund that also credits", () => {
+  const sale = (over: Record<string, unknown> = {}) => ({
+    id: "inv1", number: "INV-1", status: "paid", currency: "USD", total_minor: 1000, subtotal_minor: 1000, tax_minor: 0, paid_minor: 1000, credited_minor: 0, contact_id: "c-own",
+    items: [{ description: "Order", quantity: 1, unit_price_minor: 1000 }], ...over,
+  });
+  const payment = (over: Record<string, unknown> = {}) => ({ id: "p1", provider: "cash", provider_ref: null, amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 0, ...over });
+
+  /** Wires the mocks by what is asked, not by the order it is asked in. `after` is the payment as it stands once refunded. */
+  function wire(o: { invoice: ReturnType<typeof sale>; pay: ReturnType<typeof payment>; refunded: number; shop?: boolean }) {
+    const inserts: unknown[][] = [];
+    invoices.getInvoice.mockResolvedValue(o.invoice);
+    invoices.listPayments.mockResolvedValueOnce([o.pay]).mockResolvedValue([{ ...o.pay, refunded_minor: Number(o.pay.refunded_minor) + o.refunded }]);
+    db.queryOne.mockImplementation(async (sql: string) => {
+      if (/FROM orders WHERE invoice_id/.test(sql)) return o.shop ? { id: "o1" } : null;
+      if (/FROM credit_notes n/.test(sql)) {
+        const row = inserts[inserts.length - 1];
+        return row ? cnRow({ id: row[0], invoice_id: "inv1", total_minor: row[8], status: "draft", items: row[5], currency: "USD" }) : null;
+      }
+      if (/UPDATE invoices SET updated_at = updated_at/.test(sql)) return { status: "paid", total_minor: String(o.invoice.total_minor), currency: "USD", contact_id: "c-own" };
+      if (/SUM\(total_minor\) AS total FROM credit_notes/.test(sql)) return { total: null };
+      return null;
+    });
+    db.query.mockImplementation(async (sql: string, p?: unknown[]) => {
+      if (/INSERT INTO credit_notes/.test(sql)) inserts.push(p ?? []);
+      if (/UPDATE invoice_payments SET refunded_minor = COALESCE\(refunded_minor, 0\) \+/.test(sql) || /UPDATE credit_notes SET status = \$3/.test(sql)) return [{ id: "x" }];
+      return [];
+    });
+    return inserts;
+  }
+
+  it("a shop order refund is credited by default: the sale comes out of the books and the customer owes nothing", async () => {
+    const inserts = wire({ invoice: sale(), pay: payment(), refunded: 1000, shop: true });
+    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 1000 });
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0][2]).toBe("inv1");
+    expect(inserts[0][8]).toBe(1000);
+    expect(out.credit_note).toEqual({ id: expect.any(String), number: "CN-1", total_minor: 1000 });
+  });
+
+  it("anything else is credited only when asked (it may be a refund the customer still owes)", async () => {
+    let inserts = wire({ invoice: sale(), pay: payment(), refunded: 1000 });
+    await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 1000 });
+    expect(inserts).toHaveLength(0);
+
+    db.query.mockReset();
+    db.queryOne.mockReset();
+    invoices.listPayments.mockReset();
+    inserts = wire({ invoice: sale(), pay: payment(), refunded: 1000 });
+    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 1000, also_credit: true });
+    expect(inserts).toHaveLength(1);
+    expect(out.credit_note?.total_minor).toBe(1000);
+  });
+
+  it("also_credit false keeps even a shop order owing", async () => {
+    const inserts = wire({ invoice: sale(), pay: payment(), refunded: 1000, shop: true });
+    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 1000, also_credit: false });
+    expect(inserts).toHaveLength(0);
+    expect(out.credit_note).toBeNull();
+  });
+
+  it("a part refund credits just that part, as one line", async () => {
+    const inserts = wire({ invoice: sale(), pay: payment(), refunded: 400, shop: true });
+    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 400 });
+    expect(inserts).toHaveLength(1);
+    expect(inserts[0][8]).toBe(400);
+    expect(JSON.parse(String(inserts[0][5]))).toEqual([{ description: "Refund on invoice INV-1", qty: 1, unit_minor: 400, tax_rate_bp: 0 }]);
+    expect(out.credit_note?.total_minor).toBe(400);
+  });
+
+  it("money paid beyond the invoice that goes back is not credited (the invoice never owed it)", async () => {
+    // 500 was paid on a 300 invoice; 200 goes back: the invoice is still covered, so there is nothing to credit.
+    const inserts = wire({ invoice: sale({ total_minor: 300, paid_minor: 500, items: [{ description: "Work", quantity: 1, unit_price_minor: 300 }] }), pay: payment({ amount_minor: 500 }), refunded: 200, shop: true });
+    const out = await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200 });
+    expect(inserts).toHaveLength(0);
+    expect(out.credit_note).toBeNull();
+  });
+
+  it("a refund tied to a credit note the person picked does not write a second one", async () => {
+    const inserts = wire({ invoice: sale(), pay: payment(), refunded: 300, shop: true });
+    db.queryOne.mockImplementationOnce(async () => cnRow({ status: "applied", total_minor: 300 }));
+    await refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 300, credit_note_id: "cn1" });
+    expect(inserts).toHaveLength(0);
+  });
+});
+
+describe("refundCreditLines", () => {
+  const taxed = { subtotal_minor: 10_000, tax_minor: 2_000 };
+
+  it("credits exactly the amount, split into net and tax at the invoice's own rate", () => {
+    for (const gross of [12_000, 6_000, 3_333, 1, 999]) {
+      const lines = refundCreditLines(taxed, gross, "Refund", false);
+      expect(computeTotals(lines).total_minor).toBe(gross);
+    }
+    const [line] = refundCreditLines(taxed, 6_000, "Refund", false);
+    expect(line).toMatchObject({ unit_minor: 5_000, tax_rate_bp: 2_000 });
+  });
+
+  it("is one untaxed line when the invoice has no tax", () => {
+    expect(refundCreditLines({ subtotal_minor: 500, tax_minor: 0 }, 250, "Refund", false)).toEqual([{ description: "Refund", qty: 1, unit_minor: 250, tax_rate_bp: 0 }]);
+  });
+
+  it("lets the tax come out of the amount when prices include tax", () => {
+    expect(refundCreditLines(taxed, 6_000, "Refund", true)).toEqual([{ description: "Refund", qty: 1, unit_minor: 6_000, tax_rate_bp: 2_000 }]);
   });
 });

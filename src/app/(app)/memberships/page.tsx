@@ -24,6 +24,9 @@ import { cn } from "@/lib/utils";
 import { SUB_STATUSES, type MembershipMetrics, type PlanBenefit, type SubStatus } from "@/lib/memberships/pure";
 import type { PlanDTO } from "@/lib/memberships/plans";
 import type { ChargeDTO, SubscriptionDTO } from "@/lib/memberships/store";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import type { PaymentCapabilities } from "@/lib/payments/resolve";
+import { AddMemberDialog } from "./add-member-dialog";
 
 type Tab = "plans" | "members" | "revenue";
 type Notice = { tone: "success" | "error"; text: string };
@@ -56,7 +59,7 @@ function Inner() {
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <Tabs id="mem-tabs" label="Memberships" value={tab} onChange={setTab} className="mb-4 w-fit" tabs={[{ id: "plans", label: "Plans" }, { id: "members", label: "Members" }, { id: "revenue", label: "Revenue" }]} />
       <TabPanel id="mem-tabs" value="plans" className={cn(tab !== "plans" && "hidden")}>{tab === "plans" && <PlansTab notify={setNotice} />}</TabPanel>
-      <TabPanel id="mem-tabs" value="members" className={cn(tab !== "members" && "hidden")}>{tab === "members" && <MembersTab notify={setNotice} />}</TabPanel>
+      <TabPanel id="mem-tabs" value="members" className={cn(tab !== "members" && "hidden")}>{tab === "members" && <MembersTab notify={setNotice} caps={caps} />}</TabPanel>
       <TabPanel id="mem-tabs" value="revenue" className={cn(tab !== "revenue" && "hidden")}>{tab === "revenue" && <RevenueTab />}</TabPanel>
     </PageContainer>
   );
@@ -176,11 +179,12 @@ function PlansTab({ notify }: { notify: (n: Notice) => void }) {
 }
 
 function PlanDialog({ plan, onClose, onSaved }: { plan: PlanRow | null; onClose: () => void; onSaved: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [name, setName] = useState(plan?.name ?? "");
   const [slug, setSlug] = useState(plan?.slug ?? "");
   const [desc, setDesc] = useState(plan?.description_md ?? "");
   const [amount, setAmount] = useState(plan ? fromMinor(plan.amount_minor, plan.currency) : "");
-  const [currency, setCurrency] = useState(plan?.currency ?? "USD");
+  const [currency, setCurrency] = useState(plan?.currency ?? workspaceCurrency);
   const [interval, setIntervalV] = useState<string>(plan?.interval ?? "month");
   const [count, setCount] = useState(String(plan?.interval_count ?? 1));
   const [trial, setTrial] = useState(String(plan?.trial_days ?? 0));
@@ -289,11 +293,20 @@ function PlanDialog({ plan, onClose, onSaved }: { plan: PlanRow | null; onClose:
 
 /* ───────────────────────────── Members ───────────────────────────── */
 
-function MembersTab({ notify }: { notify: (n: Notice) => void }) {
+function MembersTab({ notify, caps }: { notify: (n: Notice) => void; caps: PaymentCapabilities | null }) {
   const [filter, setFilter] = useState<"all" | SubStatus>("all");
   const [q, setQ] = useState("");
   const query = useDebouncedValue(q.trim(), 250);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [adding, setAdding] = useState<PlanDTO[] | null>(null);
+
+  async function openAdd() {
+    try {
+      setAdding((await api<{ plans: PlanRow[] }>("/api/memberships/plans")).plans);
+    } catch (e) {
+      notify({ tone: "error", text: e instanceof Error ? e.message : "Could not load plans" });
+    }
+  }
 
   const fetchPage = useCallback(
     async (cursor: string | null) => {
@@ -318,6 +331,7 @@ function MembersTab({ notify }: { notify: (n: Notice) => void }) {
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <Tabs id="mem-status" label="Member status" tabs={filters} value={filter} onChange={setFilter} />
         <div className="flex items-center gap-2">
+          <Button type="button" touch onClick={() => void openAdd()}><Plus className="h-4 w-4" aria-hidden /> Add member</Button>
           <SearchField value={q} onChange={setQ} label="Search members" placeholder="Name, email or plan" className="min-w-0 flex-1 lg:w-72 lg:flex-none" />
           <Button type="button" variant="outline" size="icon" touch aria-label="Refresh members" onClick={() => void reload()} disabled={list.loading}>
             {list.loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
@@ -330,7 +344,7 @@ function MembersTab({ notify }: { notify: (n: Notice) => void }) {
         ) : list.error ? (
           <ErrorState message={list.error} onRetry={() => void reload()} />
         ) : list.rows.length === 0 ? (
-          <Empty icon={<IdCard className="h-5 w-5" aria-hidden />} title={filter !== "all" || query ? "No members match" : "No members yet"} text="Members appear here after someone signs up through a plan link." />
+          <Empty icon={<IdCard className="h-5 w-5" aria-hidden />} title={filter !== "all" || query ? "No members match" : "No members yet"} text="Members appear here after someone signs up through a plan link, or you add them yourself." action={filter === "all" && !query ? <Button touch onClick={() => void openAdd()}>Add a member</Button> : undefined} />
         ) : (
           <>
             <TableScroller label="Members">
@@ -360,6 +374,18 @@ function MembersTab({ notify }: { notify: (n: Notice) => void }) {
           </>
         )}
       </TabPanel>
+      {adding && (
+        <AddMemberDialog
+          plans={adding}
+          caps={caps}
+          onClose={() => setAdding(null)}
+          onAdded={(text) => {
+            setAdding(null);
+            notify({ tone: "success", text });
+            void reload();
+          }}
+        />
+      )}
       {openId && <MemberDrawer id={openId} onClose={() => setOpenId(null)} onChanged={() => void reload()} notify={notify} />}
     </div>
   );

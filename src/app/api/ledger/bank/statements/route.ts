@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const statements = await listStatements(scope.dataId, { account_id: req.nextUrl.searchParams.get("account_id") });
     return NextResponse.json({ statements });
   } catch (err) {
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
 /** POST { account_id, csv, filename?, mapping?, date_order?, opening_minor?, closing_minor?, dry_run? } — CSV import, deduped per account. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const rl = await rateLimitAsync(`ledger:bank-import:${scope.dataId}`, 30, 60_000);
     if (!rl.allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
     const body = await parseBody(req, ImportSchema, 2_200_000);

@@ -9,10 +9,12 @@ import { api } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import type { PlannerView } from "@/lib/manufacturing/planner";
 import { errText, type Notice } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const day = (iso: string) => new Date(iso).toLocaleDateString();
 
 export function PlannerTab({ notify }: { notify: (n: Notice) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [plan, setPlan] = useState<PlannerView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pick, setPick] = useState<Set<string>>(new Set());
@@ -103,7 +105,7 @@ export function PlannerTab({ notify }: { notify: (n: Notice) => void }) {
                         <td className="px-3 py-2">{day(p.order_by)}</td>
                         <td className="px-3 py-2">{day(p.need_by)}</td>
                         <td className="px-3 py-2">{plan.products[p.product_id]?.supplier_name ?? <span className="text-amber-600">No supplier</span>}</td>
-                        <td className="px-3 py-2 tabular-nums">{fmtMoney(p.qty * p.unit_cost_minor, "USD")}</td>
+                        <td className="px-3 py-2 tabular-nums">{fmtMoney(p.qty * p.unit_cost_minor, workspaceCurrency)}</td>
                       </tr>
                     ))}
                   </tbody>

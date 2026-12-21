@@ -7,6 +7,7 @@ import { likeContains } from "@/lib/like";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { FundError } from "./http";
 import { CAMPAIGN_STATUSES, RECURRING_INTERVALS, RESERVED_CAMPAIGN_SLUGS, progressOf, slugify, type CampaignStatus, type Progress, type RecurringInterval } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Campaigns, designations (funds) and matching sponsors. */
 
@@ -219,7 +220,7 @@ const CampaignFields = {
 };
 
 export const CampaignInputSchema = z
-  .object({ ...CampaignFields, slug: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,59}$/).optional(), currency: Currency.default("USD") })
+  .object({ ...CampaignFields, slug: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,59}$/).optional(), currency: Currency.optional() })
   .strict();
 export type CampaignInput = z.infer<typeof CampaignInputSchema>;
 export const CampaignPatchSchema = z.object(CampaignFields).partial().strict();
@@ -258,17 +259,18 @@ export async function createCampaign(dataId: string, input: CampaignInput, actor
     slug = await uniqueSlug(dataId, slugify(input.title));
   }
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   const row = await queryOne<CampaignRow>(
     `INSERT INTO fund_campaigns (id, user_id, slug, title, summary, story_md, cover_url, goal_minor, currency, starts_at, ends_at, status, suggested_amounts, allow_custom, min_amount_minor,
        recurring_options, allow_cover_fees, default_cover_fees, allow_tribute, allow_peer_pages, fund_ids, default_fund_id, thank_you_subject, thank_you_body, created_by, amount_scale)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
      ON CONFLICT (user_id, slug) DO NOTHING RETURNING ${CAMPAIGN_COLS}`,
     [
-      id, dataId, slug, input.title, input.summary ?? null, input.story_md ?? null, input.cover_url ?? null, input.goal_minor, input.currency,
+      id, dataId, slug, input.title, input.summary ?? null, input.story_md ?? null, input.cover_url ?? null, input.goal_minor, currency,
       input.starts_at ?? null, input.ends_at ?? null, input.status ?? "draft", JSON.stringify(input.suggested_amounts ?? [2500, 5000, 10000, 25000]),
       input.allow_custom ?? true, input.min_amount_minor ?? 100, JSON.stringify(input.recurring_options ?? ["month"]), input.allow_cover_fees ?? true,
       input.default_cover_fees ?? true, input.allow_tribute ?? true, input.allow_peer_pages ?? false, JSON.stringify(fundIds), input.default_fund_id ?? null,
-      input.thank_you_subject ?? null, input.thank_you_body ?? null, actor, minorDigitsFor(input.currency),
+      input.thank_you_subject ?? null, input.thank_you_body ?? null, actor, minorDigitsFor(currency),
     ]
   );
   if (!row) throw new FundError("slug_taken", "That link name is already used", 409);

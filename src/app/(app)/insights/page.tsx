@@ -20,6 +20,7 @@ import type { CapacityPlan } from "@/lib/optimize/capacity";
 import type { PricingSuggestion } from "@/lib/optimize/pricing";
 import { inputMinor, minorStep, minorToText } from "@/lib/money/minor";
 import { useFormat } from "@/components/i18n/provider";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Tab = "cashflow" | "capacity" | "pricing";
 interface Narrative { summary: string; actions: string[] }
@@ -122,6 +123,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "go
 // ── Cash flow ────────────────────────────────────────────────────────────────
 
 function CashflowTab() {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [weeks, setWeeks] = useState(12);
   const [opening, setOpening] = useState("");
   const [data, setData] = useState<(CashflowForecast & { currency: string }) | null>(null);
@@ -158,7 +160,7 @@ function CashflowTab() {
     void load(false);
   }, [load]);
 
-  const ccy = data?.currency ?? "USD";
+  const ccy = data?.currency ?? workspaceCurrency;
   const s = data?.summary;
   const noData = data?.risks.some((r) => r.kind === "no_data");
 
@@ -408,9 +410,10 @@ interface Row { description: string; qty: string; price: string }
 interface QuoteLite { id: string; number: string; status: string; currency: string; items: Array<{ description: string; qty: number; unit_minor: number }> }
 
 function PricingTab() {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [rows, setRows] = useState<Row[]>([{ description: "", qty: "1", price: "" }]);
   const [quotes, setQuotes] = useState<QuoteLite[]>([]);
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [data, setData] = useState<PricingSuggestion | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);

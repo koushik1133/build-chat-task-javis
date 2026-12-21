@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** GET ?as_of=&format= — retained earnings are computed from all income/expense up to the date. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const report = await getBalanceSheet(scope.dataId, ymdParam(req, "as_of", today()));
     const format = formatParam(req);
     if (format !== "json") return exportTable(scope.dataId, balanceSheetTable(report), format);

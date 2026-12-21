@@ -28,6 +28,7 @@ import {
 } from "@/lib/contracts/types";
 import { ContractDrawer } from "./drawer";
 import { ContractStatusPill, errText, inputToMinor, minorToInput, useMembers, type Notify } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const EMPTY: ContractFilters = { status: null, type: null, counterparty_kind: null, tag: null, ending_within_days: null };
 
@@ -235,6 +236,7 @@ type Mode = "manual" | "quote" | "extract";
 interface Option { id: string; label: string }
 
 function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (c: ContractDTO) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [mode, setMode] = useState<Mode>("manual");
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<(typeof COUNTERPARTY_KINDS)[number]>("customer");
@@ -243,7 +245,7 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
   const [cpEmail, setCpEmail] = useState("");
   const [type, setType] = useState<(typeof CONTRACT_TYPES)[number]>("service_agreement");
   const [value, setValue] = useState("0.00");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [autoRenew, setAutoRenew] = useState(false);
@@ -328,8 +330,8 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
           counterparty_name: cpName.trim() || null,
           counterparty_email: cpEmail.trim() || null,
           contract_type: type,
-          value_minor: inputToMinor(value, currency.trim().toUpperCase() || "USD"),
-          currency: currency.trim().toUpperCase() || "USD",
+          value_minor: inputToMinor(value, currency.trim().toUpperCase() || workspaceCurrency),
+          currency: currency.trim().toUpperCase() || workspaceCurrency,
           start_date: start || null,
           end_date: end || null,
           auto_renew: autoRenew,

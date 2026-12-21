@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 /** GET — connected banks, their accounts, and what can be connected here. Tokens are never returned. */
 export async function GET() {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const [feeds, institutions] = await Promise.all([listFeeds(scope.dataId), listInstitutions()]);
     return NextResponse.json({ feeds, institutions, options: feedOptions() });
   } catch (err) {
@@ -24,7 +24,7 @@ export async function GET() {
 /** POST { institution_id, public_token? } — connect a bank. Owner or admin, with a fresh confirmation. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const denied = requireOwnerAdmin(scope.role);
     if (denied) return denied;
     if (!(await rateLimitAsync(`bankfeeds:connect:${scope.dataId}`, 10, 3_600_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });

@@ -18,6 +18,7 @@ import {
   type TicketTypeInput,
   type TicketTypePatch,
 } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Events + ticket types persistence. Every query is keyed by the org data id. */
 
@@ -225,6 +226,7 @@ async function uniqueSlug(dataId: string, base: string): Promise<string> {
 export async function createEvent(dataId: string, input: EventInput, actorId: string | null = null): Promise<EventDTO> {
   checkTimes(input.starts_at, input.ends_at, input.timezone);
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   const slug = input.slug ? input.slug : await uniqueSlug(dataId, slugify(input.title));
   if (input.slug && (await getEventBySlug(dataId, input.slug))) throw new TicketingError("slug_taken", "Another event already uses that link name", 409);
   try {
@@ -235,7 +237,7 @@ export async function createEvent(dataId: string, input: EventInput, actorId: st
       [
         id, dataId, slug, input.title, input.summary ?? null, input.description_md ?? null, input.kind ?? "meetup", input.cover_url ?? null, input.location_kind ?? "venue",
         input.venue_name ?? null, input.venue_address ?? null, input.map_url ?? null, input.online_url ?? null, input.timezone ?? "UTC", input.starts_at, input.ends_at,
-        input.visibility ?? "public", input.capacity ?? null, input.currency ?? "USD", input.organiser_name ?? null, input.organiser_email ?? null, input.organiser_phone ?? null,
+        input.visibility ?? "public", input.capacity ?? null, currency, input.organiser_name ?? null, input.organiser_email ?? null, input.organiser_phone ?? null,
         input.refund_policy ?? null, JSON.stringify(input.agenda ?? []), JSON.stringify(input.questions ?? []), input.survey_id ?? null, input.hold_minutes ?? null, actorId,
       ]
     );

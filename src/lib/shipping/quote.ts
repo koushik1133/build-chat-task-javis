@@ -4,6 +4,7 @@ import { tableExists } from "@/lib/table-exists";
 import { resolveShipping } from "./index";
 import { applyMarkup, evaluateRules, type RuleInput, type ShippingRule, type RuleKind } from "./rules";
 import { parseJson, ShippingError, type Address, type CarrierRate } from "./types";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Shipping rules (CRUD) and the checkout quote: rules first, live carrier rates for carrier_calculated rules. */
 
@@ -136,7 +137,7 @@ export async function quoteShipping(dataId: string, input: { items: QuoteItem[];
   const hit = cache.get(key);
   if (hit && nowMs - hit.at < TTL_MS) return hit.value;
 
-  const currency = (input.currency ?? "USD").toUpperCase();
+  const currency = await resolveCurrency(dataId, input.currency);
   const base = evaluateRules(rules, { country: input.address.country, subtotal_minor: facts.subtotal_minor, weight_grams: facts.weight_grams });
   const options: ShippingOption[] = [];
   let carrierRates: CarrierRate[] | null = null;

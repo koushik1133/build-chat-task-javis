@@ -15,6 +15,7 @@ import { getBillingSettings } from "./settings";
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { deleteInBatches } from "@/lib/db/batch";
+import { resolveCurrency } from "./workspace-currency";
 
 export { computeTotals } from "./items";
 export type { LineItem } from "./items";
@@ -155,7 +156,7 @@ export async function createQuote(dataId: string, input: CreateQuoteInput): Prom
   const [settings, totals] = await Promise.all([getBillingSettings(dataId), resolveDocumentTotals(dataId, input.items, { contactId: input.contact_id ?? null })]);
   assertNonNegativeTotal(totals);
   const number = await nextDocNumber(dataId, "quote", settings.quote_prefix);
-  const currency = (input.currency ?? "USD").toUpperCase();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO quotes (id, user_id, contact_id, number, status, currency, subtotal_minor, tax_minor, total_minor,
        valid_until, terms_version, terms_text, notes, current_version, tax_breakdown)
@@ -196,8 +197,11 @@ export async function updateQuote(dataId: string, id: string, input: UpdateQuote
   const q = await getQuote(dataId, id);
   if (!q) throw new Error("Quote not found");
   if (q.status === "accepted" || q.status === "declined") throw new Error(`Quote is ${q.status} and cannot be edited`);
-
-  if (input.items) await updateQuoteItems(dataId, id, input.items);
+  // A customer from another workspace can never be attached by a made-up id.
+  if (input.contact_id) {
+    const c = await queryOne(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contact_id, dataId]);
+    if (!c) throw new Error("Contact not found");
+  }
 
   const sets: string[] = ["updated_at = NOW()"];
   const params: unknown[] = [id, dataId];
@@ -211,6 +215,8 @@ export async function updateQuote(dataId: string, id: string, input: UpdateQuote
   if (input.terms_text !== undefined) push("terms_text", input.terms_text);
   if (input.notes !== undefined) push("notes", input.notes);
   await query(`UPDATE quotes SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2`, params);
+  // After the customer and currency are saved: the new version's tax is worked out for the customer it now belongs to.
+  if (input.items) await updateQuoteItems(dataId, id, input.items);
 
   const out = await getQuote(dataId, id);
   if (!out) throw new Error("Quote not found");

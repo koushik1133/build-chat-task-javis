@@ -3,6 +3,7 @@ import { planGate } from "@/lib/plans/http";
 import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { parseContactLanguage } from "@/lib/crm/contact-language";
+import { likePattern, phoneDigitsOf } from "@/lib/crm/phone-search";
 import { emitEvent } from "@/lib/events/bus";
 import { keysetClause, keysetOrder, normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
@@ -33,6 +34,7 @@ function normaliseTags(value: unknown): string[] {
 /**
  * GET /api/crm/contacts?q=&domain=&lifecycle=&cursor=&limit=
  *
+ * `q` matches name, email and company, and a typed phone number by its digits ("+1 (555) 010-2030" finds 5550102030).
  * Keyset-paginated (created_at DESC, id DESC; see src/lib/public-api/pagination.ts).
  * Without `cursor`/`limit` the first page (50 rows) is returned together with
  * `next_cursor`, so existing callers keep working and can opt into paging.
@@ -60,9 +62,17 @@ export async function GET(req: NextRequest) {
     if (domain) { sql += ` AND domain = $${params.length + 1}`; params.push(domain); }
     if (lifecycle) { sql += ` AND lifecycle = $${params.length + 1}`; params.push(lifecycle); }
     if (search) {
+      const like = likePattern(search);
       const idx = params.length + 1;
-      sql += ` AND (full_name ILIKE $${idx} OR email ILIKE $${idx + 1} OR company ILIKE $${idx + 2})`;
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      params.push(like, like, like);
+      let match = `full_name ILIKE $${idx} OR email ILIKE $${idx + 1} OR company ILIKE $${idx + 2}`;
+      // A number someone typed finds the contact however it was saved ("+1 (555) 010-2030" and "5550102030" are one phone).
+      const digits = phoneDigitsOf(search);
+      if (digits) {
+        params.push(`%${digits}%`);
+        match += ` OR regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE $${params.length}`;
+      }
+      sql += ` AND (${match})`;
     }
 
     sql += keysetClause(list.cursor, params);
@@ -127,7 +137,7 @@ export async function PATCH(req: NextRequest) {
     const { id, ...updates } = body;
     if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
-    const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out", "language"];
+    const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out", "receipt_emails_opt_out", "language"];
     if (updates.language && !parseContactLanguage(updates.language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
     const fields: string[] = [];
     const values: unknown[] = [];

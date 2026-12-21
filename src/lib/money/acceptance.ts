@@ -1,7 +1,7 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { enqueueNotification } from "@/lib/notifications/outbox";
-import { businessName, declineQuote, getQuoteById, quoteIsExpired, type QuoteDTO } from "./quotes";
+import { businessName, declineQuote, getQuote, getQuoteById, quoteIsExpired, type QuoteDTO } from "./quotes";
 import { createInvoiceFromQuote } from "./invoices";
 import { reserveForQuote } from "@/lib/inventory/stock";
 import { fingerprintAcceptance } from "@/lib/pdf/documents";
@@ -150,13 +150,29 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
   );
   await query(`UPDATE quotes SET status = 'accepted', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`, [quoteId]);
 
+  const done = await afterAcceptance(quoteId, q, row.id, { name: input.name, email: input.email, signature: (input.signatureText ?? input.name).trim().slice(0, 200) || input.name, how: "online" });
+  const out = await getQuoteById(quoteId);
+  return { quote: out ?? q, invoiceId: done.invoiceId, depositUrl: done.depositUrl };
+}
+
+/**
+ * What follows an accepted quote, however it was accepted: the signed copy is fingerprinted, stock is reserved,
+ * the invoice is drafted, a deposit is asked for, the deal is won and the owner is told. Each step stands alone:
+ * the quote stays accepted when one fails.
+ */
+async function afterAcceptance(
+  quoteId: string,
+  q: QuoteDTO,
+  acceptanceId: string,
+  who: { name: string; email: string | null; signature: string; how: "online" | "by_staff" }
+): Promise<{ invoiceId: string | null; depositUrl: string | null }> {
   let invoiceId: string | null = null;
   let depositUrl: string | null = null;
   const owner = await ownerOf(quoteId);
   if (owner) {
     // E-sign: fingerprint the unsigned document, render the stamped copy and store both hashes + the typed signature.
     try {
-      await fingerprintAcceptance(owner, q, row.id, (input.signatureText ?? input.name).trim().slice(0, 200) || input.name);
+      await fingerprintAcceptance(owner, q, acceptanceId, who.signature);
     } catch (err) {
       console.error("[acceptance] document fingerprint failed", err);
     }
@@ -173,8 +189,11 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
       console.error("[acceptance] auto-invoice failed", err);
     }
     try {
-      const { requestQuoteDeposit } = await import("@/lib/payment-plans/hooks");
-      depositUrl = await requestQuoteDeposit(owner, q, invoiceId, input.email);
+      // A deposit request is emailed to whoever accepted; a phone agreement with no address on file has no one to email.
+      if (who.email) {
+        const { requestQuoteDeposit } = await import("@/lib/payment-plans/hooks");
+        depositUrl = await requestQuoteDeposit(owner, q, invoiceId, who.email);
+      }
     } catch (err) {
       console.error("[acceptance] deposit request failed", err);
     }
@@ -189,10 +208,52 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
       channel: "in_app",
       recipient: owner,
       subject: `Quote ${q.number} accepted`,
-      body: `${input.name} (${input.email}) accepted quote ${q.number}.${invoiceId ? " A draft invoice was created." : ""}`,
+      body:
+        who.how === "by_staff"
+          ? `Quote ${q.number} was marked accepted for ${who.name} (agreed by phone or in person).${invoiceId ? " A draft invoice was created." : ""}`
+          : `${who.name} (${who.email ?? ""}) accepted quote ${q.number}.${invoiceId ? " A draft invoice was created." : ""}`,
       data: { kind: "quote_accepted", quote_id: quoteId, invoice_id: invoiceId },
     }).catch(() => undefined);
   }
+  return { invoiceId, depositUrl };
+}
+
+export interface StaffAcceptInput {
+  /** Who in the business recorded it (shown on the signed copy). */
+  recordedBy: string;
+  /** How it was agreed, e.g. "by phone on Monday". Shown on the signed copy. */
+  note?: string | null;
+}
+
+/**
+ * A person at the business records that the customer agreed to a quote without using the online link (by phone, in
+ * person). It follows the same path as an online acceptance, so stock is reserved and the invoice is drafted the same
+ * way; the signed copy says it was recorded by staff and nothing was verified by code. One person wins when two
+ * press it at the same moment.
+ */
+export async function acceptQuoteByStaff(dataId: string, quoteId: string, input: StaffAcceptInput): Promise<{ quote: QuoteDTO; invoiceId: string | null; depositUrl: string | null }> {
+  const q = await getQuote(dataId, quoteId);
+  if (!q) throw new Error("Quote not found");
+  if (q.status === "accepted") throw new Error("This quote has already been accepted");
+  if (q.status === "declined") throw new Error("This quote was declined");
+  if (q.status === "expired" || quoteIsExpired(q)) throw new Error("This quote has expired. Move its valid-until date first, then mark it accepted.");
+  if (q.items.length === 0) throw new Error("Add at least one line item before marking the quote accepted");
+  const name = (q.contact_name ?? "").trim() || "Customer";
+  const how = (input.note ?? "").trim().slice(0, 300);
+  const text = `Recorded by ${input.recordedBy} on the customer's behalf (agreed by phone or in person; not verified online).${how ? ` ${how}` : ""}${q.terms_text ? `\n\n${q.terms_text}` : ""}`;
+  // The claim: only one caller moves the quote to accepted.
+  const claimed = await query<{ id: string }>(
+    `UPDATE quotes SET status = 'accepted', accepted_at = NOW(), sent_at = COALESCE(sent_at, NOW()), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('draft', 'sent', 'viewed') RETURNING id`,
+    [quoteId, dataId]
+  );
+  if (claimed.length === 0) throw new Error("This quote can no longer be accepted");
+  const acceptanceId = randomUUID();
+  await query(
+    `INSERT INTO quote_acceptances (id, quote_id, version, accepted_at, accepted_name, accepted_email, consent_terms_version, consent_terms_text, ip, user_agent, purpose)
+     VALUES ($1, $2, $3, NOW(), $4, $5, $6, $7, NULL, $8, 'accept')`,
+    [acceptanceId, quoteId, q.current_version, name, q.contact_email ?? "", q.terms_version, text, "recorded by staff"]
+  );
+  const done = await afterAcceptance(quoteId, q, acceptanceId, { name, email: q.contact_email, signature: `${name} (agreed by phone, recorded by ${input.recordedBy})`.slice(0, 200), how: "by_staff" });
   const out = await getQuoteById(quoteId);
-  return { quote: out ?? q, invoiceId, depositUrl };
+  return { quote: out ?? { ...q, status: "accepted" }, invoiceId: done.invoiceId, depositUrl: done.depositUrl };
 }

@@ -37,6 +37,8 @@ export interface SupplierBillRow {
   issued_at: string | null;
   due_at: string | null;
   paid_minor: string | number;
+  /** Debit notes taken off this bill (column exists after the Phase 15 migration). */
+  credited_minor?: string | number | null;
   paid_at: string | null;
   notes: string | null;
   created_at: string;
@@ -59,6 +61,8 @@ export interface SupplierBillDTO {
   tax_minor: number;
   total_minor: number;
   paid_minor: number;
+  /** Credit from debit notes (goods returned to the supplier) already taken off this bill. */
+  credited_minor: number;
   outstanding_minor: number;
   currency: string;
   issued_at: string | null;
@@ -76,6 +80,7 @@ const SELECT = `SELECT b.*, s.name AS supplier_name, po.number AS po_number
 function toDTO(r: JoinedRow): SupplierBillDTO {
   const total = Number(r.total_minor);
   const paid = Number(r.paid_minor);
+  const credited = Number(r.credited_minor ?? 0);
   return {
     id: r.id,
     supplier_id: r.supplier_id,
@@ -90,7 +95,8 @@ function toDTO(r: JoinedRow): SupplierBillDTO {
     tax_minor: Number(r.tax_minor),
     total_minor: total,
     paid_minor: paid,
-    outstanding_minor: Math.max(total - paid, 0),
+    credited_minor: credited,
+    outstanding_minor: Math.max(total - paid - credited, 0),
     currency: r.currency,
     issued_at: r.issued_at,
     due_at: r.due_at,
@@ -196,7 +202,7 @@ export async function createBillFromPO(dataId: string, poId: string, opts: { sup
   if (!po) throw new Error("Purchase order not found");
   if (po.status === "cancelled") throw new Error("Purchase order is cancelled");
   if (po.items.length === 0) throw new Error("Purchase order has no line items");
-  return createSupplierBill(dataId, {
+  const bill = await createSupplierBill(dataId, {
     supplier_id: po.supplier_id,
     purchase_order_id: po.id,
     supplier_ref: opts.supplier_ref ?? null,
@@ -206,6 +212,14 @@ export async function createBillFromPO(dataId: string, poId: string, opts: { sup
     notes: po.notes,
     status: "open",
   });
+  // Goods already sent back before the bill existed: their credit comes straight off it.
+  try {
+    const { applyDebitNotesToPoBill } = await import("./debit-notes");
+    if ((await applyDebitNotesToPoBill(dataId, po.id)) > 0) return (await getSupplierBill(dataId, bill.id)) ?? bill;
+  } catch (err) {
+    console.error(`[bills] applying debit notes to ${bill.number} failed:`, err);
+  }
+  return bill;
 }
 
 export async function updateSupplierBill(dataId: string, id: string, patch: SupplierBillPatch): Promise<SupplierBillDTO> {
@@ -213,6 +227,7 @@ export async function updateSupplierBill(dataId: string, id: string, patch: Supp
   if (!bill) throw new Error("Bill not found");
   if (bill.status === "void" || bill.status === "paid") throw new Error(`Bill is ${bill.status} and cannot be edited`);
   if (patch.items && bill.paid_minor > 0) throw new Error("Line items cannot change after a payment was recorded");
+  if (patch.items && bill.credited_minor > 0) throw new Error("Line items cannot change after a debit note was applied to this bill");
   const sets: string[] = ["updated_at = NOW()"];
   const params: unknown[] = [id, dataId];
   const push = (col: string, v: unknown) => {
@@ -237,6 +252,7 @@ export async function updateSupplierBill(dataId: string, id: string, patch: Supp
   if (patch.notes !== undefined) push("notes", patch.notes);
   if (patch.status !== undefined) {
     if (patch.status === "void" && bill.paid_minor > 0) throw new Error("A bill with payments cannot be voided");
+    if (patch.status === "void" && bill.credited_minor > 0) throw new Error("A bill with a debit note applied cannot be voided");
     if (patch.status === "draft" && bill.status !== "draft") throw new Error("An open bill cannot go back to draft");
     push("status", patch.status);
   }
@@ -312,21 +328,22 @@ export async function recordBillPayment(dataId: string, billId: string, input: B
   const paymentId = randomUUID();
 
   const next = await withRetry(async () => {
-    const cur = await queryOne<{ paid_minor: string | number; total_minor: string | number; status: BillStatus }>(
-      `SELECT paid_minor, total_minor, status FROM supplier_bills WHERE id = $1 AND user_id = $2`,
+    const cur = await queryOne<{ paid_minor: string | number; total_minor: string | number; credited_minor: string | number | null; status: BillStatus }>(
+      `SELECT paid_minor, total_minor, credited_minor, status FROM supplier_bills WHERE id = $1 AND user_id = $2`,
       [billId, dataId]
     );
     if (!cur) throw new Error("Bill not found");
     if (cur.status !== "open" && cur.status !== "partially_paid") throw new Error(`Bill is ${cur.status}`);
     const paid = Number(cur.paid_minor);
     const total = Number(cur.total_minor);
-    if (paid + input.amount_minor > total) throw new Error(`Payment exceeds the outstanding balance (${Math.max(total - paid, 0)})`);
+    const credited = Number(cur.credited_minor ?? 0);
+    if (paid + credited + input.amount_minor > total) throw new Error(`Payment exceeds the outstanding balance (${Math.max(total - paid - credited, 0)})`);
     const newPaid = paid + input.amount_minor;
-    const status = deriveBillStatus({ status: cur.status, total_minor: total, paid_minor: newPaid });
+    const status = deriveBillStatus({ status: cur.status, total_minor: total, paid_minor: newPaid, credited_minor: credited });
     const rows = await query<{ id: string }>(
       `UPDATE supplier_bills SET paid_minor = $3, status = $4, paid_at = CASE WHEN $4 = 'paid' THEN COALESCE(paid_at, $5::timestamptz) ELSE paid_at END, updated_at = NOW()
-        WHERE id = $1 AND user_id = $2 AND paid_minor = $6 RETURNING id`,
-      [billId, dataId, newPaid, status, paidAt, paid]
+        WHERE id = $1 AND user_id = $2 AND paid_minor = $6 AND COALESCE(credited_minor, 0) = $7 RETURNING id`,
+      [billId, dataId, newPaid, status, paidAt, paid, credited]
     );
     if (rows.length === 0) throw new PaidRace();
     return { status, newPaid };
@@ -384,7 +401,7 @@ export interface ApAging {
 
 export async function apAging(dataId: string, now = Date.now()): Promise<ApAging> {
   const rows = await query<{ supplier_id: string; supplier_name: string | null; currency: string; total_minor: string | number; paid_minor: string | number; due_at: string | null }>(
-    `SELECT b.supplier_id, s.name AS supplier_name, b.currency, b.total_minor, b.paid_minor, b.due_at
+    `SELECT b.supplier_id, s.name AS supplier_name, b.currency, b.total_minor, (b.paid_minor + COALESCE(b.credited_minor, 0)) AS paid_minor, b.due_at
        FROM supplier_bills b LEFT JOIN suppliers s ON s.id = b.supplier_id
       WHERE b.user_id = $1 AND b.status IN ('open', 'partially_paid')`,
     [dataId]

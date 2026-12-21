@@ -5,6 +5,8 @@ import { parseBody } from "@/lib/money/http";
 import { recordConsent } from "@/lib/privacy/consent";
 import { resolveOrgBySlug } from "@/lib/calendar/booking";
 import { loadTypeConfig } from "@/lib/scheduling/availability";
+import { loadAccessRule, publicAccessFor } from "@/lib/memberships/class-access";
+import { needsProvenEmail } from "@/lib/scheduling/class-access-pure";
 import { ClassError, bookSeat, getSession, joinWaitlist, listSessions } from "@/lib/scheduling/classes";
 import { requestSeat } from "@/lib/scheduling/confirmations";
 import { NO_STORE, schedulingError } from "@/lib/scheduling/http";
@@ -33,6 +35,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const to = sp.get("to") ? new Date(sp.get("to") as string) : new Date(from.getTime() + 14 * 86_400_000);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || to.getTime() - from.getTime() > 62 * 86_400_000) return NextResponse.json({ error: "invalid_range" }, { status: 400 });
     const rows = await listSessions(org.dataId, { from: from < now ? now : from, to, status: "scheduled", limit: 300 });
+    // What a membership means for each class, so the page can say whether it is members only, free or cheaper for members.
+    const access = await publicAccessFor(org.dataId, [...new Set(rows.map((s) => s.booking_type_id))]).catch(() => new Map());
     const sessions = rows.map((s) => ({
       id: s.id,
       name: s.type_name,
@@ -45,6 +49,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       waitlist: s.waitlist_count,
       priceMinor: s.price_minor,
       currency: s.currency,
+      access: access.get(s.booking_type_id) ?? null,
     }));
     return NextResponse.json({ org: { name: org.name, slug: org.slug }, sessions }, { headers: NO_STORE });
   } catch (err) {
@@ -80,8 +85,9 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     try {
       const session = await getSession(org.dataId, d.session_id);
       if (!session) return NextResponse.json({ error: "not_found", detail: "Session not found" }, { status: 404 });
-      if ((await loadTypeConfig(org.dataId, session.booking_type_id)).requiresPayment) {
-        // Same answer for every address: whether it holds a credit only shows in the email it receives.
+      const [cfg, rule] = await Promise.all([loadTypeConfig(org.dataId, session.booking_type_id), loadAccessRule(org.dataId, session.booking_type_id)]);
+      if (needsProvenEmail(rule.mode, cfg.requiresPayment)) {
+        // Same answer for every address: whether it holds a credit or a membership only shows in the email it receives.
         await requestSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, marketing: d.consent?.marketing ?? null });
         return NextResponse.json({ confirm: { sent: true } }, { status: 202, headers: NO_STORE });
       }

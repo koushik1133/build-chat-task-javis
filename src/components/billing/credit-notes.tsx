@@ -152,6 +152,8 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
   const [amount, setAmount] = useState("");
   const [creditNoteId, setCreditNoteId] = useState("");
   const [reason, setReason] = useState("");
+  // Ticked by default: money that goes back should not leave the customer owing it (and being reminded for it).
+  const [alsoCredit, setAlsoCredit] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -186,6 +188,9 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
           ? `Enter at most ${fmtMoney(refundable, selected.currency)} (what is left on this payment).`
           : null;
   const [amountTouched, setAmountTouched] = useState(false);
+  // What the refund would leave owing: that is the part a credit note covers (money paid beyond the invoice has none).
+  const owedAfter = Math.max(0, invoice.total_minor - (invoice.paid_minor - (amountError ? 0 : minor)) - invoice.credited_minor);
+  const creditable = amountError || creditNoteId ? 0 : Math.min(minor, owedAfter);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -195,14 +200,15 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
     setError(null);
     try {
       if (!selected) throw new Error("Pick a payment to refund.");
-      const r = await api<{ refund_ref: string; invoice_status: string | null }>(`/api/invoices/${invoice.id}/refund`, {
+      const r = await api<{ refund_ref: string; invoice_status: string | null; credit_note: { number: string } | null }>(`/api/invoices/${invoice.id}/refund`, {
         method: "POST",
-        body: JSON.stringify({ paymentId: selected.id, amount_minor: minor, credit_note_id: creditNoteId || null, reason: reason || null }),
+        body: JSON.stringify({ paymentId: selected.id, amount_minor: minor, credit_note_id: creditNoteId || null, reason: reason || null, ...(creditNoteId ? {} : { also_credit: alsoCredit }) }),
       });
+      const credited = r.credit_note ? ` Credit note ${r.credit_note.number} was issued, so the customer does not owe it again.` : "";
       onDone(
-        r.refund_ref.startsWith("pending_")
+        (r.refund_ref.startsWith("pending_")
           ? `The refund of ${fmtMoney(minor, selected.currency)} on ${invoice.number} was sent and is being confirmed.`
-          : `Refunded ${fmtMoney(minor, selected.currency)} on ${invoice.number} (ref ${r.refund_ref}).`
+          : `Refunded ${fmtMoney(minor, selected.currency)} on ${invoice.number} (ref ${r.refund_ref}).`) + credited
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Refund failed.");
@@ -243,6 +249,16 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
                   {notes.map((n) => <option key={n.id} value={n.id}>{n.number} · {fmtMoney(n.total_minor, n.currency)}</option>)}
                 </Select>
               </Field>
+            )}
+            {!creditNoteId && creditable > 0 && selected && (
+              <div className="rounded-lg border border-border p-3">
+                <Checkbox checked={alsoCredit} onChange={(e) => setAlsoCredit(e.target.checked)} label={`Also credit ${fmtMoney(creditable, selected.currency)}`} />
+                <p className="ms-6 text-xs text-muted-foreground">
+                  {alsoCredit
+                    ? "A credit note is issued for it, so the customer does not owe this money again and is not sent payment reminders. The sale also comes out of your income and tax."
+                    : "Nothing is credited: the invoice goes back to owing this amount. Reminders are still not sent for it automatically."}
+                </p>
+              </div>
             )}
             <Field label="Reason" hint="Optional">
               <Input value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />

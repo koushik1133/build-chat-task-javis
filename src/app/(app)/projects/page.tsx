@@ -19,6 +19,7 @@ import { PROJECT_STATUSES, PROJECT_STATUS_LABEL, type ProjectBudget, type Projec
 import { cn } from "@/lib/utils";
 import { PROJECT_TONE, cap, fmtDay, jsonFetch, loadMemberOptions, memberLabel, type MemberOption } from "@/components/projects/shared";
 import { inputMinor, minorStep } from "@/lib/money/minor";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Row = ProjectDTO & { progress: ProjectProgress | null; budget: ProjectBudget | null };
 type Filter = ProjectStatus | "all" | "open";
@@ -224,6 +225,7 @@ interface QuoteOpt {
 }
 
 function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOption[]; onClose: () => void; onCreated: (p: ProjectDTO) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [mode, setMode] = useState<"scratch" | "quote">("scratch");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -231,7 +233,7 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
   const [startsOn, setStartsOn] = useState("");
   const [dueOn, setDueOn] = useState("");
   const [budget, setBudget] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [billing, setBilling] = useState<"fixed" | "hourly" | "none">("none");
   const [rate, setRate] = useState("");
   const [owner, setOwner] = useState("");
@@ -272,10 +274,10 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
           status,
           starts_on: startsOn || null,
           due_on: dueOn || null,
-          budget_minor: inputMinor(budget, currency.trim() || "USD"),
-          currency: currency.trim().toUpperCase() || "USD",
+          budget_minor: inputMinor(budget, currency.trim() || workspaceCurrency),
+          currency: currency.trim().toUpperCase() || workspaceCurrency,
           billing_mode: billing,
-          hourly_rate_minor: inputMinor(rate, currency.trim() || "USD"),
+          hourly_rate_minor: inputMinor(rate, currency.trim() || workspaceCurrency),
           owner_member_id: owner || null,
           color: color || null,
         }),
@@ -364,7 +366,7 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
             </div>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="Budget">
-                <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="0.00" />
+                <Input type="number" min={0} step={minorStep(currency.trim() || workspaceCurrency)} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="0.00" />
               </Field>
               <Field label="Currency">
                 <Input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
@@ -379,7 +381,7 @@ function NewProjectDialog({ members, onClose, onCreated }: { members: MemberOpti
             </div>
             {billing === "hourly" && (
               <Field label="Hourly rate" hint="Used for time entries logged without a rate.">
-                <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+                <Input type="number" min={0} step={minorStep(currency.trim() || workspaceCurrency)} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
               </Field>
             )}
             <Field label="Description">

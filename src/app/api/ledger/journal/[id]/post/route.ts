@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 /** POST — post a balanced draft (rejected with 409 period_closed when its period is closed). */
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const id = await paramId(ctx);
     const entry = await postDraft(scope.dataId, id);
     void recordAudit(scope, { action: "ledger.journal_posted", entity: "journal_entry", entityId: id, after: { number: entry.number, total_minor: entry.total_minor ?? 0 }, req });

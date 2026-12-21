@@ -151,6 +151,13 @@ export function heuristicMapping(headers: string[], sampleRows: string[][], targ
     confidence[p.field] = Math.round(p.score * 100) / 100;
     usedHeaders.add(p.header);
   }
+  // First and last name columns are the name. A loose guess for "Full name" ("Nickname", "Company name") must not
+  // override them, because a mapped full name always wins over the joined parts.
+  if ((mapping.first_name || mapping.last_name) && mapping.full_name && (confidence.full_name ?? 0) < 0.9) {
+    usedHeaders.delete(mapping.full_name);
+    mapping.full_name = null;
+    delete confidence.full_name;
+  }
   return {
     mapping,
     confidence,

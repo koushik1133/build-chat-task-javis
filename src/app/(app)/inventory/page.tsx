@@ -20,11 +20,13 @@ import { ProductTaxFields } from "@/components/tax/product-tax-fields";
 import { StockBreakdown } from "@/components/inventory/stock-breakdown";
 import type { LocationItem } from "@/components/inventory/types";
 import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface Product {
   id: string; sku: string | null; name: string; description: string | null; kind: "product" | "service" | "rental"; unit: string;
   unit_price_minor: number; cost_minor: number; currency: string; tax_rate_bp: number; track_stock: boolean;
   stock_on_hand: number; stock_reserved: number; stock_available: number; reorder_point: number; low_stock: boolean; active: boolean;
+  barcode?: string | null; pos_quick_key?: boolean; pos_category?: string | null; is_gift_card?: boolean;
 }
 interface Checkout {
   id: string; product_id: string; product_name: string; product_sku: string | null; qty: number; checked_out_to: string | null;
@@ -508,11 +510,13 @@ function EquipmentList({ checkouts, busyId, onCheckin, onCheckout }: { checkouts
 }
 
 function ProductDialog({ product, onClose, onSaved }: { product: Product | null; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [form, setForm] = useState({
     name: product?.name ?? "", sku: product?.sku ?? "", description: product?.description ?? "", kind: product?.kind ?? "product",
-    unit: product?.unit ?? "each", price: fromMinor(product?.unit_price_minor ?? 0, product?.currency ?? "USD"), cost: fromMinor(product?.cost_minor ?? 0, product?.currency ?? "USD"),
-    currency: product?.currency ?? "USD", tax: ((product?.tax_rate_bp ?? 0) / 100).toString(), track: product?.track_stock ?? false,
+    unit: product?.unit ?? "each", price: fromMinor(product?.unit_price_minor ?? 0, product?.currency ?? workspaceCurrency), cost: fromMinor(product?.cost_minor ?? 0, product?.currency ?? workspaceCurrency),
+    currency: product?.currency ?? workspaceCurrency, tax: ((product?.tax_rate_bp ?? 0) / 100).toString(), track: product?.track_stock ?? false,
     onHand: String(product?.stock_on_hand ?? 0), reorder: String(product?.reorder_point ?? 0), active: product?.active ?? true,
+    barcode: product?.barcode ?? "", posCategory: product?.pos_category ?? "", quickKey: product?.pos_quick_key ?? false, gift: product?.is_gift_card ?? false,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -526,7 +530,8 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
       const body: Record<string, unknown> = {
         name: form.name.trim(), sku: form.sku.trim() || null, description: form.description.trim() || null, kind: form.kind, unit: form.unit.trim() || "each",
         unit_price_minor: toMinor(form.price, form.currency), cost_minor: toMinor(form.cost, form.currency), currency: form.currency.toUpperCase(),
-        tax_rate_bp: Math.round((Number(form.tax) || 0) * 100), track_stock: form.track, reorder_point: Math.max(0, Math.trunc(Number(form.reorder) || 0)), active: form.active,
+        tax_rate_bp: Math.round((Number(form.tax) || 0) * 100), track_stock: form.gift ? false : form.track, reorder_point: Math.max(0, Math.trunc(Number(form.reorder) || 0)), active: form.active,
+        barcode: form.barcode.trim() || null, pos_category: form.posCategory.trim() || null, pos_quick_key: form.quickKey, is_gift_card: form.gift,
       };
       if (!product) body.stock_on_hand = Math.max(0, Math.trunc(Number(form.onHand) || 0));
       const r = await api<{ product: Product }>(product ? `/api/products/${product.id}` : "/api/products", { method: product ? "PATCH" : "POST", body: JSON.stringify(body) });
@@ -575,6 +580,31 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
           </Field>
         </div>
         <fieldset className="rounded-lg border border-border p-3">
+          <legend className="px-1 text-sm font-medium">Till and barcode</legend>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Barcode" hint="Click here and scan it with your barcode scanner, or type it. The till finds the product by it.">
+              <Input
+                maxLength={100}
+                value={form.barcode}
+                onChange={(e) => set("barcode", e.target.value)}
+                // A scanner ends with Enter: keep it from saving the form half-filled.
+                onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+                inputMode="numeric"
+                spellCheck={false}
+                autoComplete="off"
+              />
+            </Field>
+            <Field label="Till category" hint="Groups the product on a tab at the till, for example Drinks.">
+              <Input maxLength={60} value={form.posCategory} onChange={(e) => set("posCategory", e.target.value)} autoComplete="off" />
+            </Field>
+          </div>
+          <div className="mt-3 space-y-2">
+            <Checkbox checked={form.quickKey} onChange={(e) => set("quickKey", e.target.checked)} label="Show as a quick key on the till" />
+            <Checkbox checked={form.gift} onChange={(e) => set("gift", e.target.checked)} label="This is a gift card" />
+            {form.gift && <p className="text-sm text-muted-foreground">Selling it issues a gift card with a code and a balance equal to the price. Gift cards are not stock and carry no tax. The code is shown once after the sale, to print or email.</p>}
+          </div>
+        </fieldset>
+        <fieldset className="rounded-lg border border-border p-3" hidden={form.gift}>
           <legend className="px-1 text-sm font-medium">Stock</legend>
           <Checkbox checked={form.track} onChange={(e) => set("track", e.target.checked)} label="Track stock for this item" />
           {form.track && (

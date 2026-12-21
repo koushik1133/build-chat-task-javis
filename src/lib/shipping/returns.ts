@@ -7,7 +7,7 @@ import { tableExists } from "@/lib/table-exists";
 import { recordAudit } from "@/lib/audit";
 import { getBranding } from "@/lib/branding";
 import { appOrigin } from "@/lib/share-tokens";
-import { adjustStock } from "@/lib/inventory/stock";
+import { restockSoldGoods, type ReturnCondition } from "@/lib/inventory/restock";
 import { getInvoice, listPayments } from "@/lib/money/invoices";
 import { formatMoney } from "@/lib/money/items";
 import { getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
@@ -258,18 +258,28 @@ export async function sendReturnLabel(dataId: string, id: string, opts: { provid
   return { ret: (await getReturn(dataId, id)) as ReturnDTO, shipment };
 }
 
-/** Goods arrived. `restock` receives the returned lines back into inventory. */
-export async function markReturnReceived(dataId: string, id: string, opts: { restock?: boolean; actorId?: string | null } = {}): Promise<ReturnDTO> {
-  const { ret } = await load(dataId, id);
+/**
+ * Goods arrived. `restock` puts the returned lines back into inventory: only units that were really taken from
+ * stock for the order, kits as their components, at the location they left from, and never more than has not
+ * already come back. A `damaged` return is recorded but not put back on the shelf.
+ */
+export async function markReturnReceived(dataId: string, id: string, opts: { restock?: boolean; condition?: ReturnCondition; actorId?: string | null } = {}): Promise<ReturnDTO> {
+  const { ret, order } = await load(dataId, id);
   if (ret.status === "received") return ret;
   if (!(await move(dataId, id, ["approved", "label_sent"], "received"))) throw new ShippingError("conflict", `Return is ${ret.status}; it must be approved before it is received`, 409);
+  const condition: ReturnCondition = opts.condition === "damaged" ? "damaged" : "sellable";
   if (opts.restock) {
-    for (const l of ret.items) {
-      if (!l.product_id) continue;
-      await adjustStock(dataId, l.product_id, { kind: "receive", qty: l.qty, ref_kind: "return", ref_id: id, note: "Customer return: restocked" }, opts.actorId ?? null).catch((e) => console.error("[returns] restock failed:", e));
-    }
+    await restockSoldGoods(dataId, {
+      invoiceId: order.invoice_id,
+      orderId: order.id,
+      lines: ret.items.filter((l) => l.product_id).map((l) => ({ product_id: l.product_id, qty: l.qty })),
+      ref: { kind: "return", id },
+      condition,
+      actorId: opts.actorId ?? null,
+      note: "Customer return: restocked",
+    }).catch((e) => console.error("[returns] restock failed:", e));
   }
-  void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.received", entity: "return", entityId: id, after: { restock: Boolean(opts.restock) } });
+  void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.received", entity: "return", entityId: id, after: { restock: Boolean(opts.restock), condition } });
   return (await getReturn(dataId, id)) as ReturnDTO;
 }
 

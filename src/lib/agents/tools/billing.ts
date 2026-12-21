@@ -78,7 +78,7 @@ registerTool<z.infer<typeof DraftQuoteInput>>({
     type: "object",
     properties: {
       contact_id: { type: "string", description: "CRM contact id (from crm.search_contacts)" },
-      currency: { type: "string", description: "ISO 4217, e.g. USD" },
+      currency: { type: "string", description: "ISO 4217, e.g. EUR; defaults to the workspace currency" },
       items: ITEMS_PARAM,
       valid_days: { type: "integer", description: "Days until the quote expires (default 30)" },
       notes: { type: "string" },

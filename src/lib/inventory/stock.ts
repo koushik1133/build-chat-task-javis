@@ -319,6 +319,22 @@ export async function issueAtLocation(dataId: string, productId: string, qty: nu
   if (held > 0) await logMovement(dataId, { product_id: productId, kind: "release", qty: held, ref_kind: ref.kind, ref_id: ref.id, note: "Issued from reservation", created_by: ref.actorId ?? null, location_id: locationId });
 }
 
+/**
+ * Put units back after a sale was cancelled or returned. Unlike `adjustStock` this NEVER switches stock tracking on:
+ * an untracked product has nothing to put back, so it returns false and changes nothing. The caller decides how many
+ * units were actually taken (see restock.ts). Logged as a `receive` with the order/return reference, which the books
+ * read as cost of goods sold coming back.
+ */
+export async function returnToStock(dataId: string, productId: string, qty: number, locationId: string | null, ref: LedgerRef): Promise<boolean> {
+  const q = Math.trunc(qty);
+  if (q <= 0) return false;
+  const ok = await withRetry(() => moveStock(dataId, productId, locationId, { onHand: q, reserved: 0, requireTracked: true }));
+  if (!ok) return false;
+  await logMovement(dataId, { product_id: productId, kind: "receive", qty: q, ref_kind: ref.kind, ref_id: ref.id, note: ref.note ?? null, created_by: ref.actorId ?? null, location_id: locationId });
+  void emitEvent(dataId, { type: "product.stock_changed", entity: "product", entityId: productId, data: { kind: "receive", qty: q, location_id: locationId, ref_kind: ref.kind } });
+  return true;
+}
+
 export interface AdjustStockInput {
   kind: Extract<MovementKind, "receive" | "adjust" | "consume">;
   /** receive/consume: positive. adjust: signed delta. */

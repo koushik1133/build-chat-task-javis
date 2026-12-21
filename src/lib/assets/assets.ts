@@ -26,6 +26,7 @@ import {
   type DepreciationRow,
   type MaintenanceKind,
 } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Fixed-asset register: cost, useful life, depreciation method, location and
@@ -48,7 +49,7 @@ export const AssetInputSchema = z
     assigned_staff_id: z.string().max(100).nullable().optional(),
     purchase_date: Ymd,
     cost_minor: z.number().int().min(0).max(1_000_000_000_000),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     salvage_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
     useful_life_months: z.number().int().min(1).max(1200).default(60),
     method: z.enum(DEPRECIATION_METHODS).default("straight_line"),
@@ -275,13 +276,14 @@ async function assertLinks(dataId: string, input: { location_id?: string | null;
 export async function createAsset(dataId: string, input: AssetInput, actorId?: string | null): Promise<AssetDTO> {
   await assertLinks(dataId, input);
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await withRetry(async () => {
     const code = input.code ?? (await nextAssetCode(dataId));
     try {
       await query(
         `INSERT INTO assets (id, user_id, code, name, category, serial_number, location_id, assigned_staff_id, purchase_date, cost_minor, currency, salvage_minor, useful_life_months, method, status, supplier_bill_id, attachment_ids, notes, created_by)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'in_service', $15, $16, $17, $18)`,
-        [id, dataId, code, input.name, input.category ?? null, input.serial_number ?? null, input.location_id ?? null, input.assigned_staff_id ?? null, input.purchase_date, input.cost_minor, input.currency, input.salvage_minor, input.useful_life_months, input.method, input.supplier_bill_id ?? null, JSON.stringify(input.attachment_ids), input.notes ?? null, actorId ?? null]
+        [id, dataId, code, input.name, input.category ?? null, input.serial_number ?? null, input.location_id ?? null, input.assigned_staff_id ?? null, input.purchase_date, input.cost_minor, currency, input.salvage_minor, input.useful_life_months, input.method, input.supplier_bill_id ?? null, JSON.stringify(input.attachment_ids), input.notes ?? null, actorId ?? null]
       );
     } catch (err) {
       if ((err as { code?: string }).code === "23505") {

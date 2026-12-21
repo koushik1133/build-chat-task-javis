@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** GET ?from=&to=&format= — profit and loss with the previous equal period and budget columns. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const t = today();
     const report = await getProfitAndLoss(scope.dataId, ymdParam(req, "from", monthStart(t)), ymdParam(req, "to", t));
     const format = formatParam(req);

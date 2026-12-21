@@ -132,6 +132,7 @@ export const PosProductPatchSchema = z
 export async function updatePosProduct(dataId: string, id: string, patch: z.infer<typeof PosProductPatchSchema>): Promise<PosProduct> {
   const sets: string[] = ["updated_at = NOW()"];
   const params: unknown[] = [id, dataId];
+  let guard = "";
   if (patch.barcode !== undefined) {
     const code = patch.barcode?.trim() || null;
     if (code) {
@@ -140,6 +141,8 @@ export async function updatePosProduct(dataId: string, id: string, patch: z.infe
     }
     params.push(code);
     sets.push(`barcode = $${params.length}`);
+    // Claimed in the same statement, so two cashiers saving the same code at once cannot both win.
+    if (code) guard = ` AND NOT EXISTS (SELECT 1 FROM products x WHERE x.user_id = $2 AND x.barcode = $${params.length} AND x.id <> $1 AND x.deleted_at IS NULL)`;
   }
   if (patch.pos_quick_key !== undefined) {
     params.push(patch.pos_quick_key);
@@ -149,8 +152,12 @@ export async function updatePosProduct(dataId: string, id: string, patch: z.infe
     params.push(patch.pos_category?.trim() || null);
     sets.push(`pos_category = $${params.length}`);
   }
-  const rows = await query<{ id: string }>(`UPDATE products SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id`, params);
-  if (rows.length === 0) throw new PosError(404, "not_found", "Product not found");
+  const rows = await query<{ id: string }>(`UPDATE products SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL${guard} RETURNING id`, params);
+  if (rows.length === 0) {
+    const exists = await queryOne<{ id: string }>(`SELECT id FROM products WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [id, dataId]);
+    if (exists && guard) throw new PosError(409, "barcode_taken", "That barcode is already on another product");
+    throw new PosError(404, "not_found", "Product not found");
+  }
   const p: unknown[] = [dataId];
   const row = await queryOne<Row>(`${from(null, p)} WHERE p.user_id = $1 AND p.id = $2`, [dataId, id]);
   if (!row) throw new PosError(404, "not_found", "Product not found");

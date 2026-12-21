@@ -17,6 +17,7 @@ import { fmtDate, fmtMoney } from "@/lib/money/format";
 import type { CardChargeDTO, SavedMethodDTO } from "@/lib/payment-plans/cards";
 import type { DepositDTO } from "@/lib/payment-plans/deposits";
 import type { PlanDTO } from "@/lib/payment-plans/plans";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const TONE: Record<string, Tone> = { active: "success", completed: "success", paid: "success", applied: "success", succeeded: "success", held: "info", proposed: "warning", pending: "warning", requested: "warning", claimed: "info", past_due: "danger", defaulted: "danger", failed: "danger", forfeited: "neutral" };
 const LABEL: Record<string, string> = { proposed: "Waiting for the customer", past_due: "Past due", held: "Held", claimed: "In progress", requested: "Waiting for the customer", forfeited: "Kept", refunding: "Refund in progress", applying: "Being applied" };
@@ -276,11 +277,12 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; on
 }
 
 function RequestDialog({ kind, onClose, onDone }: { kind: "deposit" | "card"; onClose: () => void; onDone: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [contactId, setContactId] = useState("");
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {

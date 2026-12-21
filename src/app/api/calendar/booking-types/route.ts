@@ -4,6 +4,7 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { BOOKING_TYPE_COLS, ensureDefaultCalendar, type BookingTypeRow } from "@/lib/calendar/booking";
 import { query, queryOne } from "@/lib/dsql";
 import { intField, readTypeBody, slugifyType } from "@/lib/calendar/booking-types";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 export const runtime = "nodejs";
 
@@ -35,6 +36,9 @@ export async function POST(req: NextRequest) {
     if (!owned) return NextResponse.json({ error: "unknown calendar" }, { status: 400 });
 
     const id = randomUUID();
+    const priceMinor = body.price_minor == null || body.price_minor === "" ? null : intField(body.price_minor, 0, 0, 1_000_000_000);
+    // A priced type always carries a currency: the one typed, else the workspace's own.
+    const currency = priceMinor === null ? null : await resolveCurrency(scope.dataId, typeof body.currency === "string" ? body.currency : null);
     await query(
       `INSERT INTO booking_types (id, user_id, calendar_id, slug, name, description, duration_minutes, buffer_before, buffer_after, min_notice_minutes, max_days_ahead, price_minor, currency, active)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
@@ -50,8 +54,8 @@ export async function POST(req: NextRequest) {
         intField(body.buffer_after, 0, 0, 240),
         intField(body.min_notice_minutes, 60, 0, 60 * 24 * 30),
         intField(body.max_days_ahead, 30, 1, 365),
-        body.price_minor == null || body.price_minor === "" ? null : intField(body.price_minor, 0, 0, 1_000_000_000),
-        typeof body.currency === "string" && body.currency.trim() ? body.currency.trim().toUpperCase().slice(0, 3) : null,
+        priceMinor,
+        currency,
         body.active === undefined ? true : Boolean(body.active),
       ]
     );

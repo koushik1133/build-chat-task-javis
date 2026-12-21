@@ -7,6 +7,10 @@ import { getProductsByIds } from "@/lib/inventory/products";
 import { getPurchaseOrder, listReceipts, type PurchaseOrderDTO, type ReceiptDTO, toReceiptDTO, type ReceiptRow } from "./purchase-orders";
 import { addLotsIfTracked } from "@/lib/manufacturing/lots";
 import { findDefaultLocationId } from "@/lib/inventory/locations";
+import { getBillingSettings } from "@/lib/money/settings";
+import { listFxRates } from "@/lib/money/fx";
+import { listTaxRates } from "@/lib/money/tax-rates";
+import { productUnitCost } from "./costing";
 import { orderedByProduct, overReceipts, receiptProgress, receiveStatus, receivedByProduct, weightedAverageCost } from "./pure";
 
 /**
@@ -120,14 +124,22 @@ async function receiveOnce(dataId: string, poId: string, input: ReceiveLinesInpu
   const over = overReceipts(input.lines, ordered, received);
   if (over.length > 0) throw new OverReceiptError(over);
 
-  // Unit cost per product from the PO lines (first matching line wins; qty-weighted when several).
-  const costByProduct = new Map<string, number>();
-  for (const it of po.items) {
-    if (!it.product_id || costByProduct.has(it.product_id)) continue;
-    costByProduct.set(it.product_id, it.unit_minor);
-  }
   const products = await getProductsByIds(dataId, input.lines.map((l) => l.product_id));
   for (const l of input.lines) if (!products.has(l.product_id)) throw new Error(`Product ${l.product_id} no longer exists`);
+
+  // Unit cost per product from the PO lines (first matching line wins): recoverable tax taken out when prices include
+  // tax, and converted from the PO currency into the product's currency. A missing exchange rate stops the receipt
+  // here, before anything is written, instead of averaging a foreign price into the cost as if it were local.
+  const costByProduct = new Map<string, number>();
+  {
+    const [rates, billing, fx] = await Promise.all([listTaxRates(dataId, { includeInactive: true }).catch(() => []), getBillingSettings(dataId), listFxRates(dataId).catch(() => [])]);
+    for (const it of po.items) {
+      if (!it.product_id || costByProduct.has(it.product_id)) continue;
+      const product = products.get(it.product_id);
+      if (!product) continue;
+      costByProduct.set(it.product_id, productUnitCost(it, po.currency, product.currency, { inclusive: billing.prices_include_tax, rounding: billing.tax_rounding, rates, fx }));
+    }
+  }
 
   // Claim + append atomically: the PO row must be unchanged since we read it (ms precision: JS Dates carry no microseconds).
   const receiptId = randomUUID();

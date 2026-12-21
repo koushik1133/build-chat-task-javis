@@ -95,7 +95,7 @@ registerTool<z.infer<typeof LogExpenseInput>>({
     type: "object",
     properties: {
       amount_minor: { type: "integer", description: "Amount before tax in minor units (cents)" },
-      currency: { type: "string", description: "ISO 4217, default USD" },
+      currency: { type: "string", description: "ISO 4217; defaults to the workspace currency" },
       category: { type: "string", description: `One of ${EXPENSE_CATEGORIES.join(", ")} (free text allowed)` },
       vendor: { type: "string" },
       description: { type: "string" },
@@ -109,12 +109,12 @@ registerTool<z.infer<typeof LogExpenseInput>>({
   },
   scope: "write",
   requiresApproval: true,
-  preview: (i) => `Log expense of ${i.amount_minor} ${i.currency ?? "USD"} minor units${i.vendor ? ` at ${i.vendor}` : ""}`,
+  preview: (i) => `Log expense of ${i.amount_minor} ${i.currency ?? "(workspace currency)"} minor units${i.vendor ? ` at ${i.vendor}` : ""}`,
   async run(ctx, input) {
     try {
       const e = await createExpense(ctx.userId, {
         amount_minor: input.amount_minor,
-        currency: input.currency ?? "USD",
+        currency: input.currency,
         category: input.category ?? "general",
         vendor: input.vendor ?? null,
         description: input.description ?? null,
@@ -172,7 +172,7 @@ registerTool<z.infer<typeof LogTimeInput>>({
         started_at,
         description: input.description ?? null,
         rate_minor: input.rate_minor ?? 0,
-        currency: input.currency ?? "USD",
+        currency: input.currency,
         ref_kind: input.ref_kind ?? null,
         ref_id: input.ref_id ?? null,
         billable: input.billable ?? true,

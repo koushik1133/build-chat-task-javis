@@ -16,6 +16,7 @@ import { fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
 import { CONTRACT_MERGE_FIELDS, CONTRACT_TYPES, CONTRACT_TYPE_LABELS, type ApprovalRuleDTO, type ClauseDTO, type ContractTemplateDTO, type ContractType } from "@/lib/contracts/types";
 import { errText, inputToMinor, memberLabel, minorToInput, useMembers, type Notify } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /* ─── clauses ─────────────────────────────────────────────────────────── */
 
@@ -289,6 +290,7 @@ function TemplateDialog({ template, clauses, onClose, onSaved }: { template: Con
 /* ─── approval rules ──────────────────────────────────────────────────── */
 
 export function RulesTab({ notify }: { notify: Notify }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [rules, setRules] = useState<ApprovalRuleDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ApprovalRuleDTO | "new" | null>(null);
@@ -332,8 +334,8 @@ export function RulesTab({ notify }: { notify: Notify }) {
                 <p className="font-medium">{r.priority}. {r.name} {!r.active && <Pill tone="neutral">off</Pill>}</p>
                 <p className="text-xs text-muted-foreground">
                   {r.contract_types.length ? r.contract_types.map((t) => CONTRACT_TYPE_LABELS[t]).join(", ") : "Any type"}
-                  {r.min_value_minor !== null ? ` · from ${fmtMoney(r.min_value_minor, r.currency ?? "USD")}` : ""}
-                  {r.max_value_minor !== null ? ` · up to ${fmtMoney(r.max_value_minor, r.currency ?? "USD")}` : ""}
+                  {r.min_value_minor !== null ? ` · from ${fmtMoney(r.min_value_minor, r.currency ?? workspaceCurrency)}` : ""}
+                  {r.max_value_minor !== null ? ` · up to ${fmtMoney(r.max_value_minor, r.currency ?? workspaceCurrency)}` : ""}
                   {r.currency ? ` · ${r.currency} only` : ""}
                 </p>
                 <p className="text-xs text-muted-foreground">Approvers: {r.approver_user_ids.map((id) => memberLabel(members, id, me)).join(" → ")}</p>
@@ -354,11 +356,12 @@ export function RulesTab({ notify }: { notify: Notify }) {
 }
 
 function RuleDialog({ rule, members, me, onClose, onSaved }: { rule: ApprovalRuleDTO | null; members: ReturnType<typeof useMembers>["members"]; me: string | null; onClose: () => void; onSaved: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [name, setName] = useState(rule?.name ?? "");
   const [priority, setPriority] = useState(String(rule?.priority ?? 100));
   const [types, setTypes] = useState<ContractType[]>(rule?.contract_types ?? []);
-  const [min, setMin] = useState(rule?.min_value_minor !== null && rule?.min_value_minor !== undefined ? minorToInput(rule.min_value_minor, rule.currency ?? "USD") : "");
-  const [max, setMax] = useState(rule?.max_value_minor !== null && rule?.max_value_minor !== undefined ? minorToInput(rule.max_value_minor, rule.currency ?? "USD") : "");
+  const [min, setMin] = useState(rule?.min_value_minor !== null && rule?.min_value_minor !== undefined ? minorToInput(rule.min_value_minor, rule.currency ?? workspaceCurrency) : "");
+  const [max, setMax] = useState(rule?.max_value_minor !== null && rule?.max_value_minor !== undefined ? minorToInput(rule.max_value_minor, rule.currency ?? workspaceCurrency) : "");
   const [currency, setCurrency] = useState(rule?.currency ?? "");
   const [approvers, setApprovers] = useState<string[]>(rule?.approver_user_ids ?? []);
   const [active, setActive] = useState(rule?.active ?? true);
@@ -369,7 +372,7 @@ function RuleDialog({ rule, members, me, onClose, onSaved }: { rule: ApprovalRul
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const payload = { name: name.trim(), priority: Number(priority) || 0, contract_types: types, min_value_minor: min.trim() ? inputToMinor(min, currency.trim() || "USD") : null, max_value_minor: max.trim() ? inputToMinor(max, currency.trim() || "USD") : null, currency: currency.trim() ? currency.trim().toUpperCase() : null, approver_user_ids: approvers, active };
+    const payload = { name: name.trim(), priority: Number(priority) || 0, contract_types: types, min_value_minor: min.trim() ? inputToMinor(min, currency.trim() || workspaceCurrency) : null, max_value_minor: max.trim() ? inputToMinor(max, currency.trim() || workspaceCurrency) : null, currency: currency.trim() ? currency.trim().toUpperCase() : null, approver_user_ids: approvers, active };
     try {
       if (rule) await api(`/api/contracts/rules/${rule.id}`, { method: "PATCH", body: JSON.stringify(payload) });
       else await api("/api/contracts/rules", { method: "POST", body: JSON.stringify(payload) });

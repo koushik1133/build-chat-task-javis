@@ -25,6 +25,7 @@ import type { RecurringDTO } from "@/lib/fundraising/recurring";
 import type { PledgeDTO } from "@/lib/fundraising/pledges";
 import type { CampaignDTO } from "@/lib/fundraising/campaigns";
 import { ContactPicker, DONATION_TONE, PLEDGE_TONE, RECURRING_TONE, SEGMENT_TONE, label, minorOf, type Notify, type PickedContact } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 const linkBtn = "inline-flex min-h-11 max-w-full items-center truncate rounded font-medium underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0";
@@ -305,11 +306,12 @@ export function PledgesTab({ notify }: { notify: Notify }) {
 }
 
 function PledgeDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [contact, setContact] = useState<PickedContact | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignDTO[]>([]);
   const [campaignId, setCampaignId] = useState("");
   const [total, setTotal] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [schedule, setSchedule] = useState<string>("monthly");
   const [count, setCount] = useState("12");
   const [start, setStart] = useState(new Date().toISOString().slice(0, 10));

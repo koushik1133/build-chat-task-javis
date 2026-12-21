@@ -35,6 +35,7 @@ import {
   type SavedViewDTO,
   type VersionKind,
 } from "./types";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 export { ContractError };
 
@@ -295,6 +296,7 @@ export async function createContract(dataId: string, input: ContractCreateInput,
   if (input.start_date && end && compareDates(end, input.start_date) < 0) throw new ContractError("end_date must be on or after start_date");
   const id = randomUUID();
   const number = await nextDocNumber(dataId, "contract");
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO contracts (id, user_id, number, title, counterparty_kind, counterparty_id, counterparty_name, counterparty_email, owner_user_id, contract_type,
        status, approval_status, approval_round, value_minor, currency, start_date, end_date, auto_renew, renewal_term_months, notice_period_days, governing_law,
@@ -302,7 +304,7 @@ export async function createContract(dataId: string, input: ContractCreateInput,
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'draft','none',0,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,0,0,$25)`,
     [
       id, dataId, number, input.title.trim(), input.counterparty_kind, input.counterparty_id ?? null, name, email, input.owner_user_id ?? actorId ?? null,
-      input.contract_type ?? "other", input.value_minor ?? 0, (input.currency ?? "USD").toUpperCase(), input.start_date ?? null, end,
+      input.contract_type ?? "other", input.value_minor ?? 0, currency, input.start_date ?? null, end,
       input.auto_renew ?? false, input.renewal_term_months ?? null, input.notice_period_days ?? null, input.governing_law?.trim() || null,
       extras.document_id ?? null, input.parent_id ?? null, input.quote_id ?? null, extras.template_id ?? null, JSON.stringify(normaliseTags(input.tags)),
       input.notes ?? null, actorId,

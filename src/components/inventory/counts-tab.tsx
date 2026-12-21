@@ -117,7 +117,7 @@ function OpenDialog({ locations, onClose, onOpened }: { locations: LocationItem[
     }
   }
   return (
-    <Dialog title="Start a stock count" description="Expected quantities are frozen when you start." onClose={onClose} size="sm">
+    <Dialog title="Start a stock count" description="The expected quantity for each product is taken when you save its counted number, so sales while you count do not skew the result." onClose={onClose} size="sm">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Location">
           <Select data-autofocus value={loc} onChange={(e) => setLoc(e.target.value)}>

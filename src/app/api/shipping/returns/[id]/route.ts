@@ -29,7 +29,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("approve"), notes: z.string().trim().max(1000).optional(), resolution: z.enum(RETURN_RESOLUTIONS).optional() }).strict(),
   z.object({ action: z.literal("reject"), notes: z.string().trim().max(1000).optional() }).strict(),
   z.object({ action: z.literal("label"), provider: z.enum(["simulated", "easypost", "shippo"]).optional(), instructions: z.string().trim().max(2000).optional(), manual: z.object({ carrier: z.string().trim().min(1).max(80), tracking_number: z.string().trim().max(120).optional(), tracking_url: z.string().trim().max(2048).optional() }).strict().optional() }).strict(),
-  z.object({ action: z.literal("receive"), restock: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("receive"), restock: z.boolean().optional(), condition: z.enum(["sellable", "damaged"]).optional() }).strict(),
   z.object({ action: z.literal("refund"), amount_minor: z.number().int().min(0).max(1_000_000_000).optional(), resolution: z.enum(RETURN_RESOLUTIONS).optional() }).strict(),
   z.object({ action: z.literal("close") }).strict(),
 ]);
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         return NextResponse.json({ return: r.ret, shipment: r.shipment });
       }
       case "receive":
-        return NextResponse.json({ return: await markReturnReceived(scope.dataId, id, { restock: b.restock, actorId }) });
+        return NextResponse.json({ return: await markReturnReceived(scope.dataId, id, { restock: b.restock, condition: b.condition, actorId }) });
       case "refund": {
         const r = await refundReturn(scope.dataId, id, { amount_minor: b.amount_minor, resolution: b.resolution, actorId });
         return NextResponse.json({ return: r.ret, refunded_minor: r.refunded_minor });

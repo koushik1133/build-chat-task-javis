@@ -9,6 +9,7 @@ import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
 import { api } from "@/components/finance/shared";
 import { EVENT_KIND_LABEL, EVENT_KINDS, utcToZonedInput, zonedInputToUtc, type AgendaItem, type EventDTO, type Question } from "@/lib/ticketing/pure";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /** Event builder: details, place/online, schedule, capacity, organiser, agenda, per-attendee questions. */
 
@@ -26,6 +27,7 @@ type AgendaRow = { title: string; start: string; end: string; speaker: string; d
 type QuestionRow = { id: string; label: string; type: Question["type"]; required: boolean; options: string };
 
 export function EventFormDialog({ event, onClose, onSaved }: { event: EventDTO | null; onClose: () => void; onSaved: (e: EventDTO) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const tz0 = event?.timezone ?? browserTz();
   const [title, setTitle] = useState(event?.title ?? "");
   const [slug, setSlug] = useState(event?.slug ?? "");
@@ -42,7 +44,7 @@ export function EventFormDialog({ event, onClose, onSaved }: { event: EventDTO |
   const [starts, setStarts] = useState(event ? utcToZonedInput(event.starts_at, tz0) : "");
   const [ends, setEnds] = useState(event ? utcToZonedInput(event.ends_at, tz0) : "");
   const [capacity, setCapacity] = useState(event?.capacity ? String(event.capacity) : "");
-  const [currency, setCurrency] = useState(event?.currency ?? "USD");
+  const [currency, setCurrency] = useState(event?.currency ?? workspaceCurrency);
   const [visibility, setVisibility] = useState<string>(event?.visibility ?? "public");
   const [orgName, setOrgName] = useState(event?.organiser_name ?? "");
   const [orgEmail, setOrgEmail] = useState(event?.organiser_email ?? "");

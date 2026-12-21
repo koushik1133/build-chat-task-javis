@@ -437,7 +437,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [draft, setDraft] = useState<{ title: string; slug: string; intro_md: string; terms_md: string; currency: string; collect_shipping: boolean; shipping_flat: string; pickup_enabled: boolean; max_qty: string } | null>(null);
+  const [draft, setDraft] = useState<{ title: string; slug: string; intro_md: string; terms_md: string; currency: string; collect_shipping: boolean; shipping_flat: string; pickup_enabled: boolean; max_qty: string; hold_minutes: string } | null>(null);
   const [imageFor, setImageFor] = useState<StorefrontProductDTO | null>(null);
 
   const load = useCallback(async () => {
@@ -448,7 +448,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
       setSf(s.storefront);
       setPublicUrl(s.public_url);
       setProducts(p.products);
-      setDraft({ title: s.storefront.title ?? "", slug: s.storefront.slug, intro_md: s.storefront.intro_md ?? "", terms_md: s.storefront.terms_md ?? "", currency: s.storefront.currency, collect_shipping: s.storefront.collect_shipping, shipping_flat: fromMinor(s.storefront.shipping_flat_minor, s.storefront.currency), pickup_enabled: s.storefront.pickup_enabled, max_qty: String(s.storefront.settings.max_qty_per_line) });
+      setDraft({ title: s.storefront.title ?? "", slug: s.storefront.slug, intro_md: s.storefront.intro_md ?? "", terms_md: s.storefront.terms_md ?? "", currency: s.storefront.currency, collect_shipping: s.storefront.collect_shipping, shipping_flat: fromMinor(s.storefront.shipping_flat_minor, s.storefront.currency), pickup_enabled: s.storefront.pickup_enabled, max_qty: String(s.storefront.settings.max_qty_per_line), hold_minutes: String(s.storefront.settings.order_hold_minutes ?? 60) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the storefront.");
     } finally {
@@ -486,7 +486,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
         collect_shipping: draft.collect_shipping,
         shipping_flat_minor: toMinor(draft.shipping_flat, draft.currency),
         pickup_enabled: draft.pickup_enabled,
-        settings: { max_qty_per_line: Math.max(1, Number(draft.max_qty) || 20) },
+        settings: { max_qty_per_line: Math.max(1, Number(draft.max_qty) || 20), order_hold_minutes: Math.min(10080, Math.max(15, Math.round(Number(draft.hold_minutes)) || 60)) },
       },
       "Storefront settings saved."
     );
@@ -571,6 +571,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
         <Field label="URL slug" hint="/shop/<slug>"><Input value={draft.slug} onChange={(e) => setDraft({ ...draft, slug: e.target.value.toLowerCase() })} pattern="[a-z0-9-]+" maxLength={64} required /></Field>
         <Field label="Currency" hint="ISO code; product prices are shown as stored."><Input value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} maxLength={3} className="uppercase" required /></Field>
         <Field label="Max quantity per product" hint="Per order line."><Input inputMode="numeric" min={1} value={draft.max_qty} onChange={(e) => setDraft({ ...draft, max_qty: e.target.value })} /></Field>
+        <Field label="Hold unpaid orders for (minutes)" hint="If a shopper has not paid by then, the order is cancelled, the stock goes back on sale and the invoice is voided. 15 to 10080."><Input type="number" inputMode="numeric" min={15} max={10080} step={1} value={draft.hold_minutes} onChange={(e) => setDraft({ ...draft, hold_minutes: e.target.value })} /></Field>
         <Field label="Intro (markdown)" className="sm:col-span-2"><Textarea value={draft.intro_md} onChange={(e) => setDraft({ ...draft, intro_md: e.target.value })} rows={3} /></Field>
         <Field label="Terms & conditions (markdown)" hint="Shoppers must accept these at checkout when set." className="sm:col-span-2"><Textarea value={draft.terms_md} onChange={(e) => setDraft({ ...draft, terms_md: e.target.value })} rows={4} /></Field>
         <div className="space-y-2 sm:col-span-2">

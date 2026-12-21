@@ -11,6 +11,7 @@ import type { Tone } from "@/components/ui/pill";
 import { useFormat } from "@/components/i18n/provider";
 import { api } from "@/components/finance/shared";
 import { majorToMinor, minorDigitsFor, minorToMajor } from "@/lib/i18n/format";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /** Shared client bits for the property page (no server imports). */
 
@@ -133,7 +134,9 @@ function toApi(f: FormField, v: Value, currency: string): unknown {
  * One dialog for the module's forms: labelled fields, money in the given currency, server errors shown in
  * place. `onSave` gets the body for the API.
  */
-export function FormDialog({ title, fields, currency = "USD", saveLabel = "Save", intro, onSave, onClose }: { title: string; fields: readonly FormField[]; currency?: string; saveLabel?: string; intro?: React.ReactNode; onSave: (body: Record<string, unknown>) => Promise<void>; onClose: () => void }) {
+export function FormDialog({ title, fields, currency: currencyProp, saveLabel = "Save", intro, onSave, onClose }: { title: string; fields: readonly FormField[]; currency?: string; saveLabel?: string; intro?: React.ReactNode; onSave: (body: Record<string, unknown>) => Promise<void>; onClose: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
+  const currency = currencyProp ?? workspaceCurrency;
   const [values, setValues] = useState<Record<string, Value>>(() => Object.fromEntries(fields.map((f) => [f.key, f.initial ?? (f.type === "checkbox" ? false : f.type === "contact" ? null : f.type === "select" ? f.options?.[0]?.value ?? "" : "")])));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

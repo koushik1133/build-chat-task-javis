@@ -6,6 +6,7 @@ import { Users, Loader2, RefreshCw, Copy, Check, Trash2, X, UserPlus } from "luc
 import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/page-container";
 import { ROLES, canManageRole, type Role } from "@/lib/auth/roles";
+import { RoleAccessEditor } from "@/components/team/role-access-editor";
 import { cn } from "@/lib/utils";
 
 interface Member { id: string; userId: string | null; email: string | null; role: Role; isOwner: boolean; isSelf: boolean; joinedAt: string }
@@ -115,7 +116,7 @@ export default function TeamSettingsPage() {
       wide
       title="Team"
       description="Invite teammates to this workspace and control what each role can see and change."
-      tooltip="Members share this workspace's data. Owners and admins manage the team; managers, members and viewers get scoped access."
+      tooltip="Members share this workspace's data. Owners and admins manage the team; managers, staff members and viewers get the access you choose below. The books and the bank are off for staff until you turn them on."
     >
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -255,6 +256,8 @@ export default function TeamSettingsPage() {
           </ul>
         </section>
       )}
+
+      {data && <RoleAccessEditor />}
     </PageContainer>
   );
 }

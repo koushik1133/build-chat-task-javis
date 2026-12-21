@@ -417,6 +417,43 @@ export async function unfulfillOrder(dataId: string, id: string, actorId?: strin
   return fresh;
 }
 
+/**
+ * Everything that follows an unpaid order being marked cancelled: the stock reservation goes back, voucher uses and
+ * points are returned, gift card money applied to it is restored and the invoice is voided (so nothing stays due).
+ * Callers claim the status change first (conditional UPDATE), so this runs once per order; each step is idempotent.
+ * Returns the number of products whose reservation was released.
+ */
+export async function finishUnpaidCancel(dataId: string, order: Pick<OrderDTO, "id" | "invoice_id" | "contact_id">, note = "Order cancelled"): Promise<number> {
+  const id = order.id;
+  const released = (await releaseForOrder(dataId, id, note)).length;
+  // Voucher uses and redeemed points go back, so abandoned checkouts cannot exhaust a capped code or strand a member's points.
+  await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, id, order.contact_id)).catch(() => undefined);
+  if (order.invoice_id) {
+    // A partially gift-card-paid checkout leaves the card debited: put each applied amount back (idempotent per ledger entry).
+    const invId = order.invoice_id;
+    await (async () => {
+      const gc = await query<{ provider_ref: string | null; amount_minor: string | number }>(`SELECT provider_ref, amount_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = 'gift_card' AND status = 'succeeded'`, [invId]).catch(() => []);
+      if (gc.length === 0) return;
+      const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
+      for (const p of gc) {
+        if (!p.provider_ref) continue;
+        const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [p.provider_ref, dataId]);
+        if (!led) continue;
+        try {
+          await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` });
+          // The payment row must say the money went back, or the invoice and the books keep treating it as received.
+          await query(`UPDATE invoice_payments SET refunded_minor = amount_minor, refunded_at = NOW() WHERE invoice_id = $1 AND provider = 'gift_card' AND provider_ref = $2 AND status = 'succeeded'`, [invId, p.provider_ref]);
+        } catch (err) {
+          console.error(`[orders] gift card restore failed for ${id}:`, err);
+        }
+      }
+      await recomputeInvoiceStatus(invId).catch(() => undefined);
+    })();
+    await voidInvoice(dataId, invId).catch((err) => console.error(`[orders] void invoice failed for ${id}:`, err));
+  }
+  return released;
+}
+
 export interface CancelResult {
   order: OrderDTO;
   released: number;
@@ -438,32 +475,7 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
   if (order.status === "pending_payment") {
     const moved = await setStatus(dataId, id, "pending_payment", "cancelled", { cancelled_at: new Date().toISOString() });
     if (!moved) throw new Error("Order changed while cancelling; reload and try again");
-    released = (await releaseForOrder(dataId, id, "Order cancelled")).length;
-    // Voucher uses and redeemed points go back, so abandoned checkouts cannot exhaust a capped code or strand a member's points.
-    await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, id, order.contact_id)).catch(() => undefined);
-    if (order.invoice_id) {
-      // A partially gift-card-paid checkout leaves the card debited: put each applied amount back (idempotent per ledger entry).
-      const invId = order.invoice_id;
-      await (async () => {
-        const gc = await query<{ provider_ref: string | null; amount_minor: string | number }>(`SELECT provider_ref, amount_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = 'gift_card' AND status = 'succeeded'`, [invId]).catch(() => []);
-        if (gc.length === 0) return;
-        const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
-        for (const p of gc) {
-          if (!p.provider_ref) continue;
-          const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [p.provider_ref, dataId]);
-          if (!led) continue;
-          try {
-            await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` });
-            // The payment row must say the money went back, or the invoice and the books keep treating it as received.
-            await query(`UPDATE invoice_payments SET refunded_minor = amount_minor, refunded_at = NOW() WHERE invoice_id = $1 AND provider = 'gift_card' AND provider_ref = $2 AND status = 'succeeded'`, [invId, p.provider_ref]);
-          } catch (err) {
-            console.error(`[orders] gift card restore failed for ${id}:`, err);
-          }
-        }
-        if (gc.length > 0) await recomputeInvoiceStatus(invId).catch(() => undefined);
-      })();
-    }
-    if (order.invoice_id) await voidInvoice(dataId, order.invoice_id).catch((err) => console.error(`[orders] void invoice failed for ${id}:`, err));
+    released = await finishUnpaidCancel(dataId, order);
   } else {
     if (!canTransition(order.status, "refunded")) throw new Error(`Order is ${order.status_label.toLowerCase()} and cannot be cancelled`);
     refunded = await refundOrder(dataId, order, { reason: opts.reason ?? "Order cancelled" });
@@ -474,12 +486,9 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
       if (!moved) throw new Error("Order changed while cancelling; reload and try again");
     }
     if (opts.restock) {
-      const { adjustStock } = await import("@/lib/inventory/stock");
-      for (const it of order.items) {
-        if (!it.product_id) continue;
-        const qty = Math.ceil(Number(it.qty) || 0);
-        if (qty > 0) await adjustStock(dataId, it.product_id, { kind: "receive", qty, ref_kind: "order", ref_id: id, note: "Order cancelled: restocked" }, opts.actorId ?? null).catch(() => undefined);
-      }
+      // Only what actually left the shelf for this order, less what a return already put back, at the place it left from.
+      const { restockSoldGoods } = await import("@/lib/inventory/restock");
+      await restockSoldGoods(dataId, { invoiceId: order.invoice_id, orderId: id, ref: { kind: "order", id }, actorId: opts.actorId ?? null, note: "Order cancelled: restocked" }).catch((err) => console.error(`[orders] restock failed for ${id}:`, err));
     }
   }
   const fresh = (await getOrder(dataId, id)) ?? order;

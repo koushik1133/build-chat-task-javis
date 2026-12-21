@@ -159,10 +159,11 @@ export function buildAging(
 }
 
 /** Bill status from paid vs total; draft/void never change. */
-export function deriveBillStatus(b: { status: BillStatus; total_minor: number; paid_minor: number }): BillStatus {
+export function deriveBillStatus(b: { status: BillStatus; total_minor: number; paid_minor: number; credited_minor?: number }): BillStatus {
   if (b.status === "draft" || b.status === "void") return b.status;
-  if (b.total_minor > 0 && b.paid_minor >= b.total_minor) return "paid";
-  if (b.paid_minor > 0) return "partially_paid";
+  const settled = b.paid_minor + (b.credited_minor ?? 0);
+  if (b.total_minor > 0 && settled >= b.total_minor) return "paid";
+  if (b.paid_minor > 0 || (b.credited_minor ?? 0) > 0) return "partially_paid";
   return "open";
 }
 

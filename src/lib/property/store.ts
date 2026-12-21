@@ -6,6 +6,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { appOrigin } from "@/lib/share-tokens";
 import { isUniqueViolation, notFound, PropertyError } from "./errors";
 import { RESERVED_SLUGS, slugify, type CancellationPolicy, type LengthRule, type OwnerInput, type OwnerPatch, type OwnershipInput, type PropertyInput, type PropertyPatch, type UnitInput, type UnitPatch } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Portfolio: properties, units, owners and ownership shares. Every query is keyed by the org data id. */
 
@@ -128,9 +129,10 @@ export async function requireProperty(dataId: string, id: string): Promise<Prope
 
 export async function createProperty(dataId: string, input: z.infer<typeof PropertyInput>, actor: string | null): Promise<PropertyDTO> {
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO prop_properties (id, user_id, name, kind, address, description, amenities, currency, timezone, mgmt_fee_bp, maintenance_limit_minor, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-    [id, dataId, input.name, input.kind ?? "residential", input.address ? JSON.stringify(input.address) : null, input.description ?? null, JSON.stringify(input.amenities ?? []), input.currency ?? "USD", input.timezone ?? "UTC", input.mgmt_fee_bp ?? 0, input.maintenance_limit_minor ?? 0, actor]
+    [id, dataId, input.name, input.kind ?? "residential", input.address ? JSON.stringify(input.address) : null, input.description ?? null, JSON.stringify(input.amenities ?? []), currency, input.timezone ?? "UTC", input.mgmt_fee_bp ?? 0, input.maintenance_limit_minor ?? 0, actor]
   );
   return requireProperty(dataId, id);
 }

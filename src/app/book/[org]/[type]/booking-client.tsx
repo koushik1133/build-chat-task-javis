@@ -6,12 +6,14 @@ import { CalendarDays, Check, Clock, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useFormat, useT, useTn } from "@/components/i18n/provider";
 import { formatDate, formatTime } from "@/lib/i18n/format";
+import type { MessageKey } from "@/lib/i18n";
+import { visit } from "@/lib/i18n/locales/public/source/visit";
 import { cn } from "@/lib/utils";
 import { BookingCalendar, dayKey, formatDayKey } from "./booking-calendar";
 
 interface Payload {
   org: { name: string; slug: string };
-  type: { slug: string; name: string; description: string | null; durationMinutes: number; priceMinor: number | null; currency: string | null; maxDaysAhead: number; deposit?: { amountMinor: number; currency: string } | null; card?: { maxMinor: number; currency: string } | null };
+  type: { slug: string; name: string; description: string | null; durationMinutes: number; priceMinor: number | null; currency: string | null; maxDaysAhead: number; homeVisit?: boolean; deposit?: { amountMinor: number; currency: string } | null; card?: { maxMinor: number; currency: string } | null };
   timezone: string;
   slots: string[];
   byDay: Record<string, string[]>;
@@ -42,6 +44,11 @@ export function BookingClient() {
   const tn = useTn();
   const fmt = useFormat();
   const { tag } = fmt;
+  // Visit-address labels: the translation when the catalog has it, else the English source.
+  const tv = (key: keyof typeof visit): string => {
+    const v = t(key as unknown as MessageKey);
+    return v === key ? visit[key] : v;
+  };
 
   const [data, setData] = useState<Payload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,6 +60,7 @@ export function BookingClient() {
   const [day, setDay] = useState<string | null>(null);
   const [slot, setSlot] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", email: "", phone: "", notes: "" });
+  const [address, setAddress] = useState({ line1: "", line2: "", city: "", state: "", postal_code: "", country: "" });
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState<{ startsAt: string; cancelPath: string; depositUrl?: string | null; cardUrl?: string | null } | null>(null);
 
@@ -126,7 +134,7 @@ export function BookingClient() {
         res = await fetch(`/api/book/${params.org}/${params.type}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...form, startsAt: slot, ...(language ? { language: language.slice(0, 35) } : {}) }),
+          body: JSON.stringify({ ...form, startsAt: slot, ...(data?.type.homeVisit ? { address } : {}), ...(language ? { language: language.slice(0, 35) } : {}) }),
         });
       } catch {
         throw new ShownError(t("public.common.networkError"));
@@ -138,6 +146,7 @@ export function BookingClient() {
         throw new ShownError(t("public.booking.slotTaken"));
       }
       if (res.status === 429) throw new ShownError(t("public.common.tooManyRequests"));
+      if (res.status === 400 && (json?.error === "address_required" || json?.error === "address_invalid")) throw new ShownError(tv("public.booking.visit.invalid"));
       if (!res.ok || !json?.booking) throw new ShownError(t("public.booking.bookFailed"));
       setDone({ startsAt: json.booking.startsAt, cancelPath: json.cancelPath, depositUrl: json.depositUrl, cardUrl: json.cardUrl });
     } catch (err) {
@@ -306,6 +315,70 @@ export function BookingClient() {
                 rows={2}
                 className={inputClass}
               />
+              {data?.type.homeVisit && (
+                <fieldset className="space-y-3 border-t border-border pt-3">
+                  <legend className="mb-1 text-sm font-medium">{tv("public.booking.visit.heading")}</legend>
+                  <input
+                    required
+                    value={address.line1}
+                    onChange={(e) => setAddress({ ...address, line1: e.target.value })}
+                    placeholder={tv("public.booking.visit.line1")}
+                    aria-label={tv("public.booking.visit.line1")}
+                    autoComplete="address-line1"
+                    maxLength={200}
+                    className={inputClass}
+                  />
+                  <input
+                    value={address.line2}
+                    onChange={(e) => setAddress({ ...address, line2: e.target.value })}
+                    placeholder={tv("public.booking.visit.line2")}
+                    aria-label={tv("public.booking.visit.line2")}
+                    autoComplete="address-line2"
+                    maxLength={200}
+                    className={inputClass}
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      required
+                      value={address.city}
+                      onChange={(e) => setAddress({ ...address, city: e.target.value })}
+                      placeholder={tv("public.booking.visit.city")}
+                      aria-label={tv("public.booking.visit.city")}
+                      autoComplete="address-level2"
+                      maxLength={120}
+                      className={inputClass}
+                    />
+                    <input
+                      value={address.state}
+                      onChange={(e) => setAddress({ ...address, state: e.target.value })}
+                      placeholder={tv("public.booking.visit.state")}
+                      aria-label={tv("public.booking.visit.state")}
+                      autoComplete="address-level1"
+                      maxLength={120}
+                      className={inputClass}
+                    />
+                    <input
+                      value={address.postal_code}
+                      onChange={(e) => setAddress({ ...address, postal_code: e.target.value })}
+                      placeholder={tv("public.booking.visit.postalCode")}
+                      aria-label={tv("public.booking.visit.postalCode")}
+                      autoComplete="postal-code"
+                      maxLength={20}
+                      dir="ltr"
+                      className={cn(inputClass, "text-start")}
+                    />
+                    <input
+                      value={address.country}
+                      onChange={(e) => setAddress({ ...address, country: e.target.value })}
+                      placeholder={tv("public.booking.visit.country")}
+                      aria-label={tv("public.booking.visit.country")}
+                      autoComplete="country-name"
+                      maxLength={60}
+                      className={inputClass}
+                    />
+                  </div>
+                </fieldset>
+              )}
               <Button type="submit" disabled={submitting} className="w-full">
                 {submitting ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
                 {t("public.booking.confirmBooking")}

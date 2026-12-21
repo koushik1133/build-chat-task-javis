@@ -30,6 +30,7 @@ import {
   type TimelineEntry,
 } from "@/lib/recruiting/types";
 import type { RecruitingMeta } from "./posting-dialog";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface Detail {
   application: ApplicationDTO;
@@ -422,12 +423,13 @@ function ScorecardSection({ d, onDone, onError }: SectionProps) {
 /* ---------- offer + hire ---------- */
 
 function OfferSection({ d, onDone, onError }: SectionProps) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const app = d.application;
   const offer = d.offers.find((o) => o.status === "draft" || o.status === "sent" || o.status === "accepted") ?? d.offers[0] ?? null;
   const [open, setOpen] = useState(false);
   const [start, setStart] = useState("");
   const [salary, setSalary] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [period, setPeriod] = useState("year");
   const [invite, setInvite] = useState("member");
   const [busy, setBusy] = useState(false);

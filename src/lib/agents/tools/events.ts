@@ -125,7 +125,7 @@ registerTool<z.infer<typeof CreateInput>>({
       venue_address: { type: "string" },
       summary: { type: "string", description: "One-line teaser" },
       capacity: { type: "integer", description: "Total seats (omit for no event-wide cap)" },
-      currency: { type: "string", description: "ISO 4217, e.g. USD" },
+      currency: { type: "string", description: "ISO 4217, e.g. EUR; defaults to the workspace currency" },
     },
     required: ["title", "starts_at", "ends_at"],
   },

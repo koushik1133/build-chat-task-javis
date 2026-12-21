@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 /** GET /api/ledger/settings/enable — bookkeeping switch, base currency, start date. */
 export async function GET() {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const [settings, accounts] = await Promise.all([getLedgerSettings(scope.dataId), listAccounts(scope.dataId)]);
     return NextResponse.json({ settings, account_count: accounts.length });
   } catch (err) {
@@ -22,7 +22,7 @@ export async function GET() {
 /** POST { enabled, base_currency?, start_date? } — turning it on seeds the chart of accounts. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const denied = requireOwnerAdmin(scope.role);
     if (denied) return denied;
     const body = await parseBody(req, EnableSchema);

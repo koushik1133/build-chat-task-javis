@@ -55,6 +55,8 @@ export interface PurchaseOrderRow {
   notes: string | null;
   sent_at: string | null;
   received_at: string | null;
+  closed_short_at?: string | null;
+  closed_short_note?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -78,6 +80,9 @@ export interface PurchaseOrderDTO {
   notes: string | null;
   sent_at: string | null;
   received_at: string | null;
+  /** Set when the order was closed with part of it never delivered. */
+  closed_short_at: string | null;
+  closed_short_note: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -102,6 +107,8 @@ function toDTO(r: JoinedRow): PurchaseOrderDTO {
     notes: r.notes,
     sent_at: r.sent_at,
     received_at: r.received_at,
+    closed_short_at: r.closed_short_at ?? null,
+    closed_short_note: r.closed_short_note ?? null,
     created_by: r.created_by,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -248,6 +255,29 @@ export async function cancelPurchaseOrder(dataId: string, id: string): Promise<P
   await query(`UPDATE purchase_orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('draft', 'sent')`, [id, dataId]);
   const out = await getPurchaseOrder(dataId, id);
   return out ?? po;
+}
+
+/**
+ * Close a part-received order short: the rest will never arrive. The order becomes `received` (nothing more can be
+ * received against it) and is marked as closed short, with an optional note. Only an order that has received
+ * something can be closed short; one with nothing received is cancelled instead. A bill already entered for the
+ * full amount is not changed here: edit it or ask the supplier for a credit.
+ */
+export async function closePurchaseOrderShort(dataId: string, id: string, opts: { note?: string | null } = {}): Promise<PurchaseOrderDTO> {
+  const po = await getPurchaseOrder(dataId, id);
+  if (!po) throw new Error("Purchase order not found");
+  if (po.status === "received" && po.closed_short_at) return po;
+  if (po.status !== "partially_received") throw new Error(po.status === "received" ? "This purchase order was received in full" : "Only a part-received purchase order can be closed short (cancel one that has received nothing)");
+  const rows = await query<{ id: string }>(
+    `UPDATE purchase_orders SET status = 'received', received_at = COALESCE(received_at, NOW()), closed_short_at = NOW(), closed_short_note = $3, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND status = 'partially_received' RETURNING id`,
+    [id, dataId, opts.note?.trim() ? opts.note.trim().slice(0, 1000) : null]
+  );
+  if (rows.length === 0) throw new Error("The purchase order changed while closing it; reload and try again");
+  const progress = await purchaseOrderProgress(dataId, po);
+  const missing = progress.reduce((s, p) => s + Math.max(p.ordered - p.received, 0), 0);
+  void emitEvent(dataId, { type: "purchase_order.closed_short", entity: "purchase_order", entityId: id, data: { number: po.number, supplier_id: po.supplier_id, units_not_delivered: missing } });
+  return (await getPurchaseOrder(dataId, id)) ?? po;
 }
 
 export async function deletePurchaseOrder(dataId: string, id: string): Promise<boolean> {

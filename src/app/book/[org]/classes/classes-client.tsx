@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Loader2, Users } from "lucide-react";
-import { useT } from "@/components/i18n/provider";
+import { useLocale, useT } from "@/components/i18n/provider";
 import { fmtMinorMoney } from "@/lib/money/minor";
+import { ACCESS_TEXT, accessLine, type PublicAccessInfo } from "./access-text";
 
 interface PublicSession {
   id: string;
@@ -17,6 +18,8 @@ interface PublicSession {
   waitlist: number;
   priceMinor: number | null;
   currency: string | null;
+  /** What a membership means for this class; null for an open class. */
+  access: PublicAccessInfo | null;
 }
 
 interface Offer {
@@ -40,6 +43,7 @@ function fmtPrice(minor: number | null, currency: string | null): string | null 
 
 export function ClassesClient({ org, claimToken, confirmToken }: { org: string; claimToken: string | null; confirmToken: string | null }) {
   const t = useT();
+  const locale = useLocale();
   const [sessions, setSessions] = useState<PublicSession[] | null>(null);
   const [orgName, setOrgName] = useState("");
   const [error, setError] = useState(false);
@@ -116,6 +120,7 @@ export function ClassesClient({ org, claimToken, confirmToken }: { org: string; 
                       {s.waitlist > 0 ? ` · ${t("public.classes.waitlistCount", { count: s.waitlist })}` : ""}
                       {price ? ` · ${price}` : ""}
                     </p>
+                    {accessLine(s.access, locale) && <p className="mt-0.5 text-xs font-medium text-primary">{accessLine(s.access, locale)}</p>}
                   </div>
                   <button
                     type="button"
@@ -283,11 +288,12 @@ interface Confirmation {
   timezone: string;
 }
 
-type ConfirmState = "loading" | "open" | "seat" | "seatCredit" | "credit" | "noCredit" | "full" | "duplicate" | "expired" | "invalid" | "error";
+type ConfirmState = "loading" | "open" | "seat" | "seatCredit" | "credit" | "noCredit" | "notMember" | "full" | "duplicate" | "expired" | "invalid" | "error";
 
 /** The link from a booking email: shows what it does and only acts on a press, so link scanners do nothing. */
 function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; onConfirmed: () => void }) {
   const t = useT();
+  const locale = useLocale();
   const [view, setView] = useState<Confirmation | null>(null);
   const [state, setState] = useState<ConfirmState>("loading");
   const [cancelPath, setCancelPath] = useState<string | null>(null);
@@ -314,7 +320,8 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
         setCancelPath(data.cancelPath ?? null);
         setState(data.credit ? "credit" : data.seat?.usedCredit ? "seatCredit" : "seat");
         onConfirmed();
-      } else if (data.error === "payment_required") setState("noCredit");
+      } else if (data.error === "members_only") setState("notMember");
+      else if (data.error === "payment_required") setState("noCredit");
       else if (data.error === "full") setState("full");
       else if (data.error === "already_booked") setState("duplicate");
       else setState(res.status === 410 ? "expired" : res.status === 404 ? "invalid" : "error");
@@ -331,6 +338,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
     seatCredit: `${t("public.classes.confirmed")} ${t("public.classes.usedCredit")}`,
     credit: t("public.classes.usedCredit"),
     noCredit: t("public.classes.noCredit"),
+    notMember: (ACCESS_TEXT[locale] ?? ACCESS_TEXT.en).notMember,
     full: t("public.classes.confirmFull"),
     duplicate: t("public.classes.alreadyBooked"),
     expired: t("public.classes.confirmExpired"),
@@ -343,7 +351,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
       <h2 id="confirm-h" className="font-semibold">
         {t("public.classes.confirmTitle")}
       </h2>
-      {view && (state === "open" || state === "noCredit" || state === "full") && (
+      {view && (state === "open" || state === "noCredit" || state === "notMember" || state === "full") && (
         <p className="mt-1 text-sm">{t(view.kind === "seat" ? "public.classes.confirmSeatBody" : "public.classes.confirmCreditBody", { name: view.name, className: view.className, when })}</p>
       )}
       {message[state] && (

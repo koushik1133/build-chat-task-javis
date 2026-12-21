@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 /** POST { entry_date?, memo? } — mirror entry; the original becomes `reversed`. */
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const id = await paramId(ctx);
     const body = await parseBody(req, ReverseSchema);
     if (!body.ok) return body.res;

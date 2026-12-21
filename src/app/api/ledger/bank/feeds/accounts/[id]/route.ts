@@ -13,7 +13,7 @@ type Ctx = { params: Promise<{ id: string }> };
 /** PATCH { account_id?, start_date?, auto_match?, paused? } — owner or admin. */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const denied = requireOwnerAdmin(scope.role);
     if (denied) return denied;
     const body = await parseBody(req, MapSchema, 2_048);
@@ -29,7 +29,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
 /** POST — fetch new lines now. */
 export async function POST(_req: NextRequest, ctx: Ctx) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     if (!(await rateLimitAsync(`bankfeeds:sync:${scope.dataId}`, 20, 600_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
     const result = await syncFeedAccount(scope.dataId, await paramId(ctx), { actor: scope.userId });
     if (result.status === "busy") return NextResponse.json({ error: "busy", detail: "This account is already being updated" }, { status: 409 });

@@ -16,6 +16,7 @@ import { parseBreakdown, type TaxBreakdownRow, type TaxRateLike } from "@/lib/mo
 import { getProvider } from "@/lib/payments";
 import { capabilities } from "@/lib/payments/resolve";
 import { insertOrder } from "@/lib/storefront/orders";
+import { issueTillGiftCards, planGiftCards, type TillGiftCard } from "./giftcards";
 import { tableExists } from "@/lib/table-exists";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import {
@@ -55,6 +56,8 @@ export interface SaleLine extends PricedLine {
   stock_consumed: number;
   location_id: string | null;
   refunded_qty: number;
+  /** A gift card line: selling it issued a card (see giftcards.ts). Such a sale cannot be voided or refunded here. */
+  gift_card?: boolean;
   /** Kit lines: the component units taken out of stock for the whole line (the kit itself holds no stock). */
   kit?: Array<{ product_id: string; qty: number }>;
 }
@@ -192,6 +195,7 @@ export function parseSaleLines(raw: string | null | undefined): SaleLine[] {
       stock_consumed: Number(x.stock_consumed ?? 0),
       location_id: typeof x.location_id === "string" ? x.location_id : null,
       refunded_qty: Number(x.refunded_qty ?? 0),
+      ...(x.gift_card === true ? { gift_card: true } : {}),
       ...(Array.isArray(x.kit)
         ? { kit: x.kit.filter((k): k is { product_id: string; qty: number } => Boolean(k) && typeof k === "object" && typeof (k as { product_id?: unknown }).product_id === "string" && Number((k as { qty?: unknown }).qty) > 0) }
         : {}),
@@ -288,6 +292,8 @@ export const CompleteSaleSchema = z
     approval: ApprovalSchema.optional(),
     /** When the sale was rung up on the device (offline queue); ignored when implausible. */
     offline_at: z.string().datetime({ offset: true }).optional(),
+    /** Where to email the code of a gift card sold on this sale (default: the attached customer's email). */
+    gift_card_email: z.string().trim().toLowerCase().email().max(320).optional(),
   })
   .strict();
 export type CompleteSaleInput = z.infer<typeof CompleteSaleSchema>;
@@ -611,6 +617,8 @@ export interface CompleteResult {
   sale: SaleDTO;
   /** True when this client_uuid had already been completed and the stored sale is returned. */
   duplicate: boolean;
+  /** Gift cards this sale issued, with their codes (shown once; never returned for a replay). */
+  gift_cards?: TillGiftCard[];
 }
 
 /** Set by server modules that price a sale themselves (never from a request body). */
@@ -643,11 +651,14 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
   const staff = await staffFromToken(dataId, input.staff_token);
 
   // 2. Price everything on the server and check what needs a manager.
-  const { tenders, client_uuid, parked_sale_id: _parked, staff_token: _token, approval, offline_at, ...cartInput } = input;
+  const { tenders, client_uuid, parked_sale_id: _parked, staff_token: _token, approval, offline_at, gift_card_email, ...cartInput } = input;
   void _parked;
   void _token;
   const priced = await priceSale(dataId, register, cartInput);
   const { totals, products, discount, contact } = priced;
+  // Gift card lines are checked before anything moves: no discount, no tax, whole units, a price.
+  const giftPlan = planGiftCards(totals.lines, (pid) => Boolean(pid && products.get(pid)?.is_gift_card));
+  if (!giftPlan.ok) throw new PosError(400, giftPlan.code, giftPlan.message);
   let approvedBy: string | null = null;
   const approvals = trusted.menuPriced ? priced.approvals.filter((a) => a !== "price_override") : priced.approvals;
   if (approvals.length > 0) {
@@ -708,10 +719,11 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
   }
 
   const undo: Array<() => Promise<unknown>> = [];
+  let issuedCards: TillGiftCard[] = [];
   try {
     // 5. Stock at the register's location. Conditional updates; the oversell policy decides what a shortage means.
     const loc = await resolveLocation(dataId, register.location_id);
-    const lines: SaleLine[] = totals.lines.map((l) => ({ ...l, stock_consumed: 0, location_id: loc, refunded_qty: 0 }));
+    const lines: SaleLine[] = totals.lines.map((l) => ({ ...l, stock_consumed: 0, location_id: loc, refunded_qty: 0, ...(l.product_id && products.get(l.product_id)?.is_gift_card ? { gift_card: true } : {}) }));
     const lotPicks: Array<{ product_id: string; qty: number }> = [];
     const stockItems = lines.filter((l) => l.product_id).map((l) => ({ product_id: l.product_id, qty: l.qty }));
     const hints = await ledgerHints(dataId, stockItems);
@@ -815,6 +827,9 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
       );
     }
 
+    // 8b. Gift cards sold on this sale. Inside the rollback scope: a sale that fails afterwards removes its cards again.
+    issuedCards = await issueTillGiftCards(dataId, { saleId, attempt, orderId: order.id, currency: register.currency, units: giftPlan.units, contact: contact ? { id: contact.id, email: contact.email } : null, email: gift_card_email ?? null, undo });
+
     // 9. Finalise. The number is taken last so a failed sale does not leave a gap.
     const number = await nextDocNumber(dataId, "pos_sale");
     const discounts: SaleDiscounts = {
@@ -860,7 +875,7 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
   }
   const sale = await getSale(dataId, saleId);
   if (!sale) throw new Error("Sale vanished after completion");
-  return { sale, duplicate: false };
+  return { sale, duplicate: false, ...(issuedCards.length > 0 ? { gift_cards: issuedCards } : {}) };
 }
 
 /**
@@ -945,6 +960,7 @@ export async function voidSale(dataId: string, actor: PosActor, id: string, inpu
   if (!sale) throw new PosError(404, "not_found", "Sale not found");
   if (sale.status === "voided") return sale;
   if (sale.status !== "completed") throw new PosError(409, "not_voidable", sale.status === "parked" ? "A parked sale is discarded, not voided" : "A refunded sale cannot be voided");
+  if (sale.items.some((l) => l.gift_card)) throw new PosError(409, "gift_card_sale", "This sale includes a gift card. Void the card under Engagement, gift cards, then deal with the money there.");
   const session = sale.session_id ? await queryOne<{ status: string }>(`SELECT status FROM pos_sessions WHERE id = $1 AND user_id = $2`, [sale.session_id, dataId]) : null;
   if (!session || session.status !== "open") throw new PosError(409, "session_closed", "The session for this sale is closed. Refund it instead.");
   const register = await getRegister(dataId, sale.register_id);
@@ -1008,6 +1024,7 @@ export async function refundSale(dataId: string, actor: PosActor, id: string, in
   } catch (err) {
     throw new PosError(400, "invalid_refund", err instanceof Error ? err.message : "Invalid refund");
   }
+  if (parts.some((p) => sale.items[p.line]?.gift_card)) throw new PosError(409, "gift_card_sale", "A gift card cannot be refunded here. Void the card under Engagement, gift cards, then deal with the money there.");
   const items = sale.items.map((l) => ({ ...l }));
   for (const p of parts) items[p.line].refunded_qty += p.qty;
   const full = items.every((l) => l.refunded_qty >= l.qty);

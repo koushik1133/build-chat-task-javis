@@ -14,6 +14,7 @@ import { cn, timeAgo } from "@/lib/utils";
 import type { ImportField, ImportTargetKey } from "@/lib/import/targets";
 import type { MappingSuggestion } from "@/lib/import/mapping";
 import type { ImportJobRow, ImportResult } from "@/lib/import/run";
+import { detectCustomerList, type CustomerListGuess } from "@/lib/import/customer-list";
 
 interface TargetInfo {
   key: ImportTargetKey;
@@ -21,10 +22,11 @@ interface TargetInfo {
   description: string;
   fields: ImportField[];
   dedupeKey: string[];
+  requireOneOf?: { fields: string[]; label: string };
 }
 
 interface Preview {
-  target: { key: ImportTargetKey; label: string; fields: ImportField[]; dedupeKey: string[] };
+  target: { key: ImportTargetKey; label: string; fields: ImportField[]; dedupeKey: string[]; requireOneOf?: { fields: string[]; label: string } };
   headers: string[];
   delimiter: string;
   rowCount: number;
@@ -56,6 +58,44 @@ const TYPE_LABEL: Record<ImportField["type"], string> = {
   tags: "tags",
 };
 
+function PreviewTable({ rows }: { rows: NonNullable<ImportResult["preview"]> }) {
+  const columns = Array.from(new Set(rows.flatMap((r) => Object.keys(r.values))));
+  return (
+    <div className="mt-4">
+      <h3 className="text-sm font-medium">First {rows.length} row{rows.length === 1 ? "" : "s"}, as they will be saved</h3>
+      <TableScroller label="Preview of the first rows">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-secondary text-muted-foreground">
+            <tr>
+              <th scope="col" className="px-3 py-2 font-medium">Row</th>
+              <th scope="col" className="px-3 py-2 font-medium">Result</th>
+              {columns.map((c) => (
+                <th key={c} scope="col" className="px-3 py-2 font-medium">{c}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((r) => (
+              <tr key={r.row} className={r.status === "skipped" ? "bg-amber-500/5" : undefined}>
+                <td className="px-3 py-1.5 tabular-nums">{r.row}</td>
+                <td className="px-3 py-1.5">
+                  <Pill tone={r.status === "ok" ? "success" : "warning"}>{r.status === "ok" ? "Will import" : "Will skip"}</Pill>
+                  {r.problems.map((p, i) => (
+                    <span key={i} className="mt-1 block text-amber-800 dark:text-amber-300">{p}</span>
+                  ))}
+                </td>
+                {columns.map((c) => (
+                  <td key={c} className="max-w-[14rem] truncate px-3 py-1.5" title={r.values[c]}>{r.values[c] ?? ""}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </TableScroller>
+    </div>
+  );
+}
+
 const JOB_TONE: Record<string, Tone> = { dry_run: "neutral", failed: "danger", done: "success", completed: "success" };
 
 const STEP_HEADING = "flex items-center gap-2 text-sm font-semibold";
@@ -74,6 +114,9 @@ export default function ImportExportSettingsPage() {
   const [result, setResult] = useState<ImportResult | null>(null);
   const [jobs, setJobs] = useState<ImportJobRow[]>([]);
   const [busy, setBusy] = useState<"preview" | "dry" | "run" | null>(null);
+  /** What people in a contacts file are when the file does not say. Preselected from the column names. */
+  const [lifecycle, setLifecycle] = useState<"customer" | "lead">("lead");
+  const [guess, setGuess] = useState<CustomerListGuess | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [exportFrom, setExportFrom] = useState("");
   const [exportTo, setExportTo] = useState("");
@@ -114,6 +157,7 @@ export default function ImportExportSettingsPage() {
     setPreview(null);
     setMapping({});
     setResult(null);
+    setGuess(null);
   }
 
   function onFile(file: File | null) {
@@ -146,6 +190,12 @@ export default function ImportExportSettingsPage() {
       if (!res.ok || !data) throw new Error(data?.detail ?? data?.error ?? "Could not read the CSV.");
       setPreview(data);
       setMapping(data.suggestion.mapping);
+      const g = target === "crm_contacts" ? detectCustomerList(data.headers) : null;
+      setGuess(g);
+      const initial = g?.suggestedLifecycle ?? "lead";
+      setLifecycle(initial);
+      // Look the file over straight away, so problems show before the owner has to ask.
+      await runImport(true, { preview: data, mapping: data.suggestion.mapping, lifecycle: initial });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not read the CSV.");
     } finally {
@@ -153,21 +203,29 @@ export default function ImportExportSettingsPage() {
     }
   }
 
-  async function runImport(dryRun: boolean) {
-    if (!preview) return;
-    const missing = preview.target.fields.filter((f) => f.required && !mapping[f.key]);
+  async function runImport(dryRun: boolean, over?: { preview: Preview; mapping: Record<string, string | null>; lifecycle: "customer" | "lead" }) {
+    const pv = over?.preview ?? preview;
+    const map = over?.mapping ?? mapping;
+    const life = over?.lifecycle ?? lifecycle;
+    if (!pv) return;
+    const missing = pv.target.fields.filter((f) => f.required && !map[f.key]);
     if (missing.length) {
       setError(`Map the required field${missing.length === 1 ? "" : "s"}: ${missing.map((f) => f.label).join(", ")}.`);
       return;
     }
-    if (!dryRun && !window.confirm(`Import ${preview.rowCount} row${preview.rowCount === 1 ? "" : "s"} into ${preview.target.label}? Duplicates are skipped; this cannot be undone.`)) return;
+    const oneOf = pv.target.requireOneOf;
+    if (oneOf && !oneOf.fields.some((k) => map[k])) {
+      setError(`Map ${oneOf.label.toLowerCase()}: either Full name, or First name and Last name.`);
+      return;
+    }
+    if (!dryRun && !window.confirm(`Import ${pv.rowCount} row${pv.rowCount === 1 ? "" : "s"} into ${pv.target.label}? Duplicates are skipped; this cannot be undone.`)) return;
     setBusy(dryRun ? "dry" : "run");
     setError(null);
     try {
-      const res = await fetch("/api/import/run", {
+      const res = await fetch("/api/import/guided", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ csv, target, mapping, dryRun, fileName: fileName ?? undefined }),
+        body: JSON.stringify({ csv, target, mapping: map, defaults: target === "crm_contacts" ? { lifecycle: life } : undefined, dryRun, fileName: fileName ?? undefined }),
       });
       const data = (await res.json().catch(() => null)) as (ImportResult & { error?: string; detail?: string }) | null;
       if (!res.ok || !data) throw new Error(data?.detail ?? data?.error ?? "Import failed.");
@@ -209,7 +267,7 @@ export default function ImportExportSettingsPage() {
       wide
       title="Import & export"
       description="Bring data in from a spreadsheet, or take any list out as CSV or JSON."
-      tooltip="Imports de-duplicate against existing records and never overwrite them. Run a dry run first: it checks every row without writing anything."
+      tooltip="Imports de-duplicate against existing records and never overwrite them. Your file is checked first: every row is looked over and the first few are shown as they will be saved, without writing anything."
     >
       {error && (
         <Banner tone="error" onDismiss={() => setError(null)}>
@@ -359,7 +417,10 @@ export default function ImportExportSettingsPage() {
                         <Select
                           id={`map-${f.key}`}
                           value={mapping[f.key] ?? ""}
-                          onChange={(e) => setMapping((m) => ({ ...m, [f.key]: e.target.value || null }))}
+                          onChange={(e) => {
+                            setMapping((m) => ({ ...m, [f.key]: e.target.value || null }));
+                            setResult(null);
+                          }}
                           aria-describedby={sampleId}
                           className={cn(unsure && "border-amber-500/70")}
                         >
@@ -379,18 +440,50 @@ export default function ImportExportSettingsPage() {
                   );
                 })}
               </ul>
+              {preview.target.key === "crm_contacts" && (
+                <fieldset className="mt-4 rounded-lg border border-border p-3">
+                  <legend className="px-1 text-sm font-medium">Who are these people?</legend>
+                  <p className="text-xs text-muted-foreground">
+                    {guess?.looksLikeCustomerList
+                      ? `This looks like a customer list (${guess.because.join(", ")}), so they are set to customers. `
+                      : "Used for every row that has no stage of its own. "}
+                    Customers do not show up as stalled leads or get follow-up emails meant for new enquiries.
+                  </p>
+                  <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:gap-4">
+                    {([
+                      { value: "customer", label: "Existing customers" },
+                      { value: "lead", label: "New leads" },
+                    ] as const).map((o) => (
+                      <label key={o.value} className="flex min-h-11 cursor-pointer items-center gap-2 text-sm sm:min-h-0">
+                        <input
+                          type="radio"
+                          name="lifecycle"
+                          value={o.value}
+                          checked={lifecycle === o.value}
+                          onChange={() => {
+                            setLifecycle(o.value);
+                            setResult(null);
+                          }}
+                          className="h-4 w-4 accent-primary"
+                        />
+                        {o.label}
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
               <UpgradePrompt metric="contacts" increment={preview.rowCount} className="mt-3" />
               {ignored.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Ignored columns: {ignored.join(", ")}</p>}
               <div className="mt-4 flex flex-wrap items-center gap-2">
                 <Button type="button" variant="outline" touch onClick={() => void runImport(true)} disabled={busy !== null}>
                   {busy === "dry" ? spinner : <FlaskConical className="h-4 w-4" aria-hidden />}
-                  Dry run
+                  Check my file
                 </Button>
                 <Button type="button" touch onClick={() => void runImport(false)} disabled={busy !== null || !result?.dryRun}>
                   {busy === "run" ? spinner : <FileSpreadsheet className="h-4 w-4" aria-hidden />}
                   Import {preview.rowCount.toLocaleString()} rows
                 </Button>
-                {!result?.dryRun && <span className="text-xs text-muted-foreground">Run a dry run first.</span>}
+                {!result?.dryRun && !result && <span className="text-xs text-muted-foreground">Check your file first. Nothing is saved until you import.</span>}
               </div>
             </section>
           )}
@@ -401,7 +494,7 @@ export default function ImportExportSettingsPage() {
                 <span className={STEP_BADGE} aria-hidden>
                   4
                 </span>{" "}
-                {result.dryRun ? "Dry run" : "Import"} results
+                {result.dryRun ? "What will happen" : "Import results"}
               </h2>
               <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-lg bg-emerald-500/10 p-3">
@@ -417,6 +510,7 @@ export default function ImportExportSettingsPage() {
                   <dt className="text-xs text-muted-foreground">issues</dt>
                 </div>
               </dl>
+              {result.dryRun && result.preview && result.preview.length > 0 && <PreviewTable rows={result.preview} />}
               {!result.dryRun && result.inserted > 0 && (
                 <p className="mt-3 flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300">
                   <CheckCircle2 className="h-4 w-4" aria-hidden /> Done. Your {preview?.target.label.toLowerCase()} are ready.

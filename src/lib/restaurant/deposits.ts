@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { createInvoice, createPayLink, listPayments, voidInvoice } from "@/lib/money/invoices";
 import { tableExists } from "@/lib/table-exists";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Reservation deposits. A deposit is sold like a gift card: an invoice with one
@@ -71,7 +72,7 @@ export async function onPaidForRestaurant(dataId: string, invoiceId: string): Pr
   const r = await queryOne<DepositRow>(`SELECT ${COLS} FROM rest_reservations WHERE user_id = $1 AND deposit_invoice_id = $2`, [dataId, invoiceId]);
   if (!r) return;
   const { issueGiftCard } = await import("@/lib/engagement/giftcards");
-  const { card } = await issueGiftCard(dataId, { amountMinor: Number(r.deposit_minor), currency: r.currency ?? "USD", purchaserContactId: r.contact_id, recipientEmail: null, message: "Table deposit", issuedVia: "storefront", refId: `inv:${invoiceId}:0:0`, sendEmail: false });
+  const { card } = await issueGiftCard(dataId, { amountMinor: Number(r.deposit_minor), currency: await resolveCurrency(dataId, r.currency), purchaserContactId: r.contact_id, recipientEmail: null, message: "Table deposit", issuedVia: "storefront", refId: `inv:${invoiceId}:0:0`, sendEmail: false });
   // A first attempt that died between the two steps leaves the card issued; this claim is still the only one that books the table.
   const moved = await withRetry(() =>
     query<{ id: string }>(`UPDATE rest_reservations SET status = CASE WHEN status = 'pending_deposit' THEN 'booked' ELSE status END, deposit_status = 'paid', deposit_card_id = $3, hold_expires_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deposit_status = 'due' RETURNING id`, [r.id, dataId, card.id])

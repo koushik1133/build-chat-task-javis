@@ -5,6 +5,7 @@ import { likeContains } from "@/lib/like";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { tableExists } from "@/lib/table-exists";
 import { DONOR_SEGMENTS, rfmSegment, type DonorSegment } from "./pure";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** Donor identity (CRM contacts) and per-donor giving rollups with RFM segments. */
 
@@ -141,7 +142,7 @@ export async function refreshDonor(dataId: string, contactId: string, now: Date 
      ON CONFLICT (user_id, contact_id) DO UPDATE SET currency = EXCLUDED.currency, lifetime_minor = EXCLUDED.lifetime_minor, gift_count = EXCLUDED.gift_count,
        gifts_12m = EXCLUDED.gifts_12m, largest_minor = EXCLUDED.largest_minor, first_gift_at = EXCLUDED.first_gift_at, last_gift_at = EXCLUDED.last_gift_at,
        recurring_active = EXCLUDED.recurring_active, segment = EXCLUDED.segment, rfm = EXCLUDED.rfm, updated_at = NOW()`,
-    [dataId, contactId, agg?.currency ?? existing?.currency ?? "USD", stats.lifetime_minor, legacy, stats.gift_count, stats.gifts_12m, stats.largest_minor, stats.first_gift_at, stats.last_gift_at, stats.recurring_active, rfm.segment, JSON.stringify({ r: rfm.r, f: rfm.f, m: rfm.m })]
+    [dataId, contactId, agg?.currency ?? existing?.currency ?? (await getWorkspaceCurrency(dataId)), stats.lifetime_minor, legacy, stats.gift_count, stats.gifts_12m, stats.largest_minor, stats.first_gift_at, stats.last_gift_at, stats.recurring_active, rfm.segment, JSON.stringify({ r: rfm.r, f: rfm.f, m: rfm.m })]
   );
   return getDonor(dataId, contactId);
 }
@@ -203,9 +204,9 @@ export async function importLegacyDonors(dataId: string, limit = 1000): Promise<
     const legacy = Math.max(0, Math.round(Number(r.total_donated ?? 0) * 100));
     const contact = await matchOrCreateDonor(dataId, { name: r.full_name, email: r.email, phone: r.phone });
     await query(
-      `INSERT INTO fund_donors (user_id, contact_id, currency, legacy_minor, legacy_last_at, updated_at) VALUES ($1, $2, 'USD', $3, $4, NOW())
+      `INSERT INTO fund_donors (user_id, contact_id, currency, legacy_minor, legacy_last_at, updated_at) VALUES ($1, $2, $5, $3, $4, NOW())
        ON CONFLICT (user_id, contact_id) DO UPDATE SET legacy_minor = EXCLUDED.legacy_minor, legacy_last_at = EXCLUDED.legacy_last_at, updated_at = NOW()`,
-      [dataId, contact.id, legacy, r.last_donation ? new Date(r.last_donation).toISOString() : null]
+      [dataId, contact.id, legacy, r.last_donation ? new Date(r.last_donation).toISOString() : null, await getWorkspaceCurrency(dataId)]
     );
     await refreshDonor(dataId, contact.id);
     imported++;

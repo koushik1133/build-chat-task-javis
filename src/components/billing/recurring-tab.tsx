@@ -12,8 +12,9 @@ import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { previewRuns, SCHEDULE_INTERVALS, type ScheduleInterval } from "@/lib/money/cadence";
 import { BLANK_ITEM, LineItemsEditor, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { CustomerPicker, type PickedCustomer } from "./customer-picker";
 
-interface Contact { id: string; full_name: string; email: string | null; company: string | null }
 export interface Schedule {
   id: string; name: string; contact_id: string | null; contact_name: string | null; contact_email: string | null;
   items: LineItem[]; currency: string; interval: ScheduleInterval; interval_count: number; day_of_month: number | null;
@@ -180,11 +181,11 @@ function toLocalInput(iso: string): string {
 }
 
 function ScheduleDialog({ schedule, onClose, onSaved }: { schedule: Schedule | null; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const { rates, inclusive, rounding } = useTaxRates();
-  const [contacts, setContacts] = useState<Contact[]>([]);
   const [name, setName] = useState(schedule?.name ?? "");
-  const [contactId, setContactId] = useState(schedule?.contact_id ?? "");
-  const [currency, setCurrency] = useState(schedule?.currency ?? "USD");
+  const [customer, setCustomer] = useState<PickedCustomer | null>(schedule?.contact_id ? { id: schedule.contact_id, full_name: schedule.contact_name ?? "Customer", email: schedule.contact_email } : null);
+  const [currency, setCurrency] = useState(schedule?.currency ?? workspaceCurrency);
   const [items, setItems] = useState<LineItem[]>(schedule?.items.length ? schedule.items : [{ ...BLANK_ITEM }]);
   const [interval, setInterval_] = useState<ScheduleInterval>(schedule?.interval ?? "monthly");
   const [count, setCount] = useState(schedule?.interval_count ?? 1);
@@ -198,15 +199,6 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule: Schedule | n
   const [error, setError] = useState<string | null>(null);
   const totalOpts = useMemo(() => ({ inclusive, rounding }), [inclusive, rounding]);
   const totals = useDocTotals(items, rates, totalOpts);
-
-  useEffect(() => {
-    const ctrl = new AbortController();
-    fetch("/api/crm/contacts?limit=200", { signal: ctrl.signal })
-      .then((r) => r.json())
-      .then((d) => setContacts(d.contacts ?? []))
-      .catch(() => setContacts([]));
-    return () => ctrl.abort();
-  }, []);
 
   const startIso = start ? new Date(`${start}T09:00:00`).toISOString() : null;
   const preview = useMemo(() => {
@@ -224,7 +216,7 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule: Schedule | n
       if (!startIso) throw new Error("Pick a first run date.");
       const body = {
         name,
-        contact_id: contactId || null,
+        contact_id: customer?.id ?? null,
         currency,
         items: clean,
         interval,
@@ -261,13 +253,8 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule: Schedule | n
           <Field label="Currency" hint="Three-letter code">
             <Input value={currency} maxLength={3} autoCapitalize="characters" onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
           </Field>
-          <Field label="Contact" className="sm:col-span-3">
-            <Select value={contactId} onChange={(e) => setContactId(e.target.value)}>
-              <option value="">No contact</option>
-              {contacts.map((c) => (
-                <option key={c.id} value={c.id}>{c.full_name}{c.company ? ` (${c.company})` : ""}{c.email ? ` · ${c.email}` : ""}</option>
-              ))}
-            </Select>
+          <Field label="Customer" className="sm:col-span-3">
+            <CustomerPicker value={customer} onChange={setCustomer} />
           </Field>
           <Field label="Repeats">
             <Select value={interval} onChange={(e) => setInterval_(e.target.value as ScheduleInterval)}>
@@ -295,7 +282,7 @@ function ScheduleDialog({ schedule, onClose, onSaved }: { schedule: Schedule | n
             Next runs: {preview.map((d) => fmtDate(d.toISOString())).join(" → ")}
           </p>
         )}
-        <LineItemsEditor items={items} onChange={setItems} rates={rates} currency={currency} />
+        <LineItemsEditor items={items} onChange={setItems} rates={rates} currency={currency} catalog />
         <Field label="Notes" hint="Printed on every invoice">
           <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>

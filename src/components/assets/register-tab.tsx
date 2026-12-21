@@ -17,10 +17,12 @@ import { minorToText } from "@/lib/money/minor";
 import { previousPeriodKey, type DepreciationRow } from "@/lib/assets/pure";
 import type { AssetDTO, MaintenanceDTO } from "@/lib/assets/assets";
 import { errText, SideDrawer, type Notice } from "@/components/manufacturing/shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const STATUS_MAP = { in_service: "success", maintenance: "warning", disposed: "neutral" } as const;
 
 export function RegisterTab({ selected, onSelect, notify }: { selected: string | null; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [assets, setAssets] = useState<AssetDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -56,7 +58,7 @@ export function RegisterTab({ selected, onSelect, notify }: { selected: string |
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!assets) return <Loading label="Loading assets…" />;
   const total = assets.filter((a) => a.status !== "disposed").reduce((s, a) => s + a.book_value_minor, 0);
-  const currency = assets[0]?.currency ?? "USD";
+  const currency = assets[0]?.currency ?? workspaceCurrency;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -97,6 +99,7 @@ export function RegisterTab({ selected, onSelect, notify }: { selected: string |
 }
 
 function CreateAssetDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (a: AssetDTO) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [f, setF] = useState({ name: "", category: "", serial_number: "", purchase_date: new Date().toISOString().slice(0, 10), cost: "", salvage: "0", life: "60", method: "straight_line", notes: "" });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -104,7 +107,7 @@ function CreateAssetDialog({ onClose, onCreated }: { onClose: () => void; onCrea
     setBusy(true);
     setErr(null);
     try {
-      const body = { name: f.name, category: f.category || null, serial_number: f.serial_number || null, purchase_date: f.purchase_date, cost_minor: toMinor(f.cost, "USD"), salvage_minor: toMinor(f.salvage, "USD"), useful_life_months: Math.max(1, Math.trunc(Number(f.life) || 60)), method: f.method, notes: f.notes || null };
+      const body = { name: f.name, category: f.category || null, serial_number: f.serial_number || null, purchase_date: f.purchase_date, cost_minor: toMinor(f.cost, workspaceCurrency), salvage_minor: toMinor(f.salvage, workspaceCurrency), useful_life_months: Math.max(1, Math.trunc(Number(f.life) || 60)), method: f.method, notes: f.notes || null };
       onCreated((await api<{ asset: AssetDTO }>("/api/assets", { method: "POST", body: JSON.stringify(body) })).asset);
     } catch (e) {
       setErr(errText(e, "Could not save the asset"));

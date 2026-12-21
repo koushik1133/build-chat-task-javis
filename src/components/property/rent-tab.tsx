@@ -16,6 +16,7 @@ import type { Ageing } from "@/lib/property/pure";
 import type { PropertyDTO } from "@/lib/property/store";
 import { PropertySelect } from "./portfolio-tab";
 import { FormDialog, moneyText, opts, post, STATUS, useAction, useDay, useLoad, type Notify } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const lastMonth = (): string => {
   const d = new Date();
@@ -107,6 +108,7 @@ function StatementDrawer({ id, title, currency, onClose }: { id: string; title: 
 }
 
 function OwnerStatements({ properties, notify }: { properties: PropertyDTO[]; notify: Notify }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [propertyId, setPropertyId] = useState(properties[0].id);
   const [period, setPeriod] = useState(lastMonth());
   const load = useLoad<{ statements: OwnerStatementDTO[]; preview: OwnerPreview | null }>(`/api/property/owner-statements?property_id=${encodeURIComponent(propertyId)}&period=${period}`);
@@ -127,7 +129,7 @@ function OwnerStatements({ properties, notify }: { properties: PropertyDTO[]; no
             load.data.preview.owners.length === 0 ? <p className="text-sm text-muted-foreground">This property has no owners recorded, so its income is yours.</p> : (
               <div className="mb-4 rounded-lg border border-border p-3 text-sm">
                 <p>Collected {money(load.data.preview.collected_minor, load.data.preview.currency)}, fee {money(load.data.preview.fee_minor, load.data.preview.currency)}, repairs {money(load.data.preview.costs_minor, load.data.preview.currency)}</p>
-                <ul className="mt-2 space-y-1 text-muted-foreground">{load.data.preview.owners.map((o) => <li key={o.owner_id}>{o.name} ({o.share_bp / 100}%): {money(o.net_minor, load.data?.preview?.currency ?? "USD")}</li>)}</ul>
+                <ul className="mt-2 space-y-1 text-muted-foreground">{load.data.preview.owners.map((o) => <li key={o.owner_id}>{o.name} ({o.share_bp / 100}%): {money(o.net_minor, load.data?.preview?.currency ?? workspaceCurrency)}</li>)}</ul>
                 <Button className="mt-3" size="sm" touch disabled={busy} onClick={async () => { if (await confirmDialog({ title: `Close ${period}?`, body: "Statements cannot change after the month is closed.", confirmLabel: "Close month" })) await run(() => post("/api/property/owner-statements", { property_id: propertyId, period_key: period }), "Month closed", load.reload); }}>Close month</Button>
               </div>
             )

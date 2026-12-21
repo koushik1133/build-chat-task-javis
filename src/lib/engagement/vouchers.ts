@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { evaluateVoucher, type DiscountItem, type VoucherEvaluation, type VoucherInput, type VoucherLike } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Vouchers / discount codes: CRUD, validation against a context, idempotent redemption. */
 
@@ -140,7 +141,7 @@ export async function issuePersonalVoucher(dataId: string, input: { name: string
     name: input.name,
     kind: input.kind,
     value: input.value,
-    currency: input.kind === "fixed" ? (input.currency ?? "USD") : null,
+    currency: input.kind === "fixed" ? await resolveCurrency(dataId, input.currency) : null,
     max_uses: 1,
     per_contact_limit: 1,
     ends_at: input.endsInDays ? new Date(Date.now() + input.endsInDays * 86_400_000).toISOString() : null,

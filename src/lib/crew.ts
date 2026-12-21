@@ -15,6 +15,7 @@ import { isValidYmd, LEAVE_KINDS, type LeaveKind } from "@/lib/workforce/pure";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { JobError, getJobRow, setJobParts, setJobStatus, signJob, toJobDTO, updateChecklistItem, type JobRow } from "@/lib/scheduling/jobs";
 import { formatAddress, parseAddress, parseChecklist, parseParts, parseStringArray, type ChecklistItem, type JobPart, type JobStatus } from "@/lib/scheduling/pure";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** Crew clock-ins are ordinary time_entries rows keyed by ref_kind/ref_id = crew/<token id>. */
 export const CREW_REF_KIND = "crew";
@@ -320,12 +321,13 @@ async function crewTimeEntry(dataId: string, t: CrewToken, who: string, action: 
   if (action === "clock_in") {
     const id = randomUUID();
     const startedAt = new Date().toISOString();
+    const currency = await getWorkspaceCurrency(dataId);
     const inserted = await query<{ id: string }>(
       `INSERT INTO time_entries (id, user_id, member_id, ref_kind, ref_id, description, started_at, rate_minor, currency, billable)
-       SELECT $1, $2, NULL, $3, $4, $5, $6, 0, 'USD', FALSE
+       SELECT $1, $2, NULL, $3, $4, $5, $6, 0, $7, FALSE
         WHERE NOT EXISTS (SELECT 1 FROM time_entries WHERE user_id = $2 AND ref_kind = $3 AND ref_id = $4 AND ended_at IS NULL)
        RETURNING id`,
-      [id, dataId, CREW_REF_KIND, t.id, `Crew: ${who}`, startedAt]
+      [id, dataId, CREW_REF_KIND, t.id, `Crew: ${who}`, startedAt, currency]
     );
     if (inserted.length === 0) return null;
     if (t.staff_id) await query(`UPDATE time_entries SET staff_id = $3 WHERE id = $1 AND user_id = $2`, [id, dataId, t.staff_id]).catch(() => undefined);

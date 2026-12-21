@@ -42,16 +42,24 @@ async function insertRule(dataId: string, r: ScoreRuleInput): Promise<string> {
   return id;
 }
 
-/** Starter rules the first time scoring is opened. Deterministic ids keep two first visits from doubling them. */
+/**
+ * Starter rules the first time scoring is opened. Deterministic ids keep two first visits from doubling them,
+ * and the whole set goes in as ONE statement so a scoring run racing a first visit sees either none or all of
+ * the starter rules, never a partial set (a partial set scores low and wrongly cools a qualified lead).
+ */
 export async function ensureRules(dataId: string): Promise<ScoreRule[]> {
   const have = await listRules(dataId);
   if (have.length) return have;
-  for (const [i, r] of DEFAULT_RULES.entries()) {
-    await query(
-      `INSERT INTO lead_score_rules (id, user_id, label, kind, signal, op, value, points, half_life_days, max_points, active) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, TRUE) ON CONFLICT (id) DO NOTHING`,
-      [`${dataId}:starter:${i}`, dataId, r.label, r.kind, r.signal, r.op, r.value, r.points, r.half_life_days, r.max_points]
-    );
-  }
+  const params: unknown[] = [];
+  const tuples = DEFAULT_RULES.map((r, i) => {
+    const at = params.length;
+    params.push(`${dataId}:starter:${i}`, dataId, r.label, r.kind, r.signal, r.op, r.value, r.points, r.half_life_days, r.max_points);
+    return `(${Array.from({ length: 10 }, (_, k) => `$${at + k + 1}`).join(", ")}, TRUE)`;
+  });
+  await query(
+    `INSERT INTO lead_score_rules (id, user_id, label, kind, signal, op, value, points, half_life_days, max_points, active) VALUES ${tuples.join(", ")} ON CONFLICT (id) DO NOTHING`,
+    params
+  );
   return listRules(dataId);
 }
 

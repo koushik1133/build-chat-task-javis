@@ -5,6 +5,7 @@ import { formatMoney } from "@/lib/money/items";
 import { listRegisters, posAvailable } from "@/lib/pos/registers";
 import { salesSummary, sessionDrawer } from "@/lib/pos/reports";
 import { currentSession, getSessionRow } from "@/lib/pos/sessions";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** Point-of-sale tools (read only). Scoped to ctx.userId (org data id). */
 
@@ -45,7 +46,7 @@ registerTool<z.infer<typeof SummaryInput>>({
       }
       if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from >= to) return fail("Invalid date range");
       const s = await salesSummary(ctx.userId, { from, to, registerId: input.register_id ?? null, timezone: input.timezone ?? null });
-      const cur = s.currency ?? "USD";
+      const cur = s.currency ?? (await getWorkspaceCurrency(ctx.userId));
       return { ok: true, summary: `${s.count} sale${s.count === 1 ? "" : "s"}, ${formatMoney(s.gross_minor, cur)} gross, ${formatMoney(s.net_minor, cur)} net of refunds`, data: s };
     } catch (err) {
       return fail(errMsg(err));

@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { computeTotalsClient, type LineItem } from "@/components/billing/shared";
 import { api, Banner, Dialog, DialogFooter, Empty, Field, fmtMinutes, fmtTime, fromMinor, Loading, minorStep, TabPanel, Tabs, todayLocalISODate, toMinor } from "@/components/finance/shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface Expense {
   id: string; category: string; vendor: string | null; description: string | null; amount_minor: number; tax_minor: number; total_minor: number; currency: string;
@@ -622,9 +623,10 @@ function FormError({ error, onDismiss }: { error: string | null; onDismiss: () =
 }
 
 function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense | null; docs: Docs; onClose: () => void; onSaved: (m: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [f, setF] = useState({
-    category: expense?.category ?? "general", vendor: expense?.vendor ?? "", description: expense?.description ?? "", amount: fromMinor(expense?.amount_minor ?? 0, expense?.currency ?? "USD"),
-    tax: fromMinor(expense?.tax_minor ?? 0, expense?.currency ?? "USD"), currency: expense?.currency ?? "USD", date: expense ? expense.spent_at.slice(0, 10) : todayLocalISODate(),
+    category: expense?.category ?? "general", vendor: expense?.vendor ?? "", description: expense?.description ?? "", amount: fromMinor(expense?.amount_minor ?? 0, expense?.currency ?? workspaceCurrency),
+    tax: fromMinor(expense?.tax_minor ?? 0, expense?.currency ?? workspaceCurrency), currency: expense?.currency ?? workspaceCurrency, date: expense ? expense.spent_at.slice(0, 10) : todayLocalISODate(),
     receipt: expense?.receipt_url ?? "", refKind: expense?.ref_kind ?? "", refId: expense?.ref_id ?? "", billable: expense?.billable ?? false,
   });
   const [saving, setSaving] = useState(false);
@@ -705,11 +707,12 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
 }
 
 function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: TimeEntry | null; docs: Docs; hasRunning: boolean; onClose: () => void; onSaved: (m: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [mode, setMode] = useState<"timer" | "manual">(entry ? "manual" : hasRunning ? "manual" : "timer");
   const [f, setF] = useState({
     description: entry?.description ?? "", date: entry ? entry.started_at.slice(0, 10) : todayLocalISODate(),
     start: entry ? new Date(entry.started_at).toTimeString().slice(0, 5) : "09:00", minutes: String(entry?.minutes ?? 60),
-    rate: fromMinor(entry?.rate_minor ?? 0, entry?.currency ?? "USD"), currency: entry?.currency ?? "USD", refKind: entry?.ref_kind ?? "", refId: entry?.ref_id ?? "", billable: entry?.billable ?? true,
+    rate: fromMinor(entry?.rate_minor ?? 0, entry?.currency ?? workspaceCurrency), currency: entry?.currency ?? workspaceCurrency, refKind: entry?.ref_kind ?? "", refId: entry?.ref_id ?? "", billable: entry?.billable ?? true,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -811,11 +814,12 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
 const BLANK: LineItem = { description: "", qty: 1, unit_minor: 0, tax_rate_bp: 0 };
 
 function ChangeOrderDialog({ co, docs, onClose, onSaved }: { co: ChangeOrder | null; docs: Docs; onClose: () => void; onSaved: (m: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [title, setTitle] = useState(co?.title ?? "");
   const [description, setDescription] = useState(co?.description ?? "");
   const [quoteId, setQuoteId] = useState(co?.quote_id ?? "");
   const [invoiceId, setInvoiceId] = useState(co?.invoice_id ?? "");
-  const [currency, setCurrency] = useState(co?.currency ?? "USD");
+  const [currency, setCurrency] = useState(co?.currency ?? workspaceCurrency);
   const [items, setItems] = useState<LineItem[]>(co?.items.length ? co.items : [{ ...BLANK }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

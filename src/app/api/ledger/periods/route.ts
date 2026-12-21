@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 /** GET ?period=YYYY-MM — periods with status; with `period` also that month's close checklist. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const period = req.nextUrl.searchParams.get("period");
     const [periods, checklist] = await Promise.all([periodOverview(scope.dataId), period && isPeriodKey(period) ? closeChecklist(scope.dataId, period) : Promise.resolve(null)]);
     return NextResponse.json({ periods, checklist });
@@ -27,7 +27,7 @@ const Body = z.object({ period_key: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
 /** POST { period_key, action: "close" | "reopen", force? } — owner/admin only. */
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const denied = requireOwnerAdmin(scope.role);
     if (denied) return denied;
     const body = await parseBody(req, Body);

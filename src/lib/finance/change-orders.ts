@@ -4,6 +4,7 @@ import { query, queryOne, withRetry } from "@/lib/dsql";
 import { computeTotals, CurrencySchema, LineItemsSchema, parseItems, type LineItem } from "@/lib/money/items";
 import { createInvoice, getInvoice, updateInvoice, type InvoiceDTO } from "@/lib/money/invoices";
 import { getQuote } from "@/lib/money/quotes";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Change orders: scope changes priced as quote-style line items against a
@@ -160,7 +161,7 @@ async function resolveLinks(dataId: string, quoteId: string | null | undefined, 
 
 export async function createChangeOrder(dataId: string, input: ChangeOrderInput): Promise<ChangeOrderDTO> {
   const { quote, invoice } = await resolveLinks(dataId, input.quote_id, input.invoice_id);
-  const currency = (input.currency ?? invoice?.currency ?? quote?.currency ?? "USD").toUpperCase();
+  const currency = await resolveCurrency(dataId, input.currency ?? invoice?.currency ?? quote?.currency);
   const totals = computeTotals(input.items);
   const id = randomUUID();
   const number = await nextChangeOrderNumber(dataId);

@@ -9,8 +9,10 @@ import { Input, Select, Textarea } from "@/components/ui/input";
 import { PROJECT_STATUSES, PROJECT_STATUS_LABEL, type BillingMode, type ProjectDTO, type ProjectStatus } from "@/lib/projects/pure";
 import { jsonFetch, type MemberOption } from "./shared";
 import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 export function EditProjectDialog({ project, members, onClose, onSaved }: { project: ProjectDTO; members: MemberOption[]; onClose: () => void; onSaved: (p: ProjectDTO) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [name, setName] = useState(project.name);
   const [code, setCode] = useState(project.code ?? "");
   const [description, setDescription] = useState(project.description_md ?? "");
@@ -40,10 +42,10 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
           status,
           starts_on: startsOn || null,
           due_on: dueOn || null,
-          budget_minor: inputMinor(budget, currency.trim() || "USD"),
-          currency: currency.trim().toUpperCase() || "USD",
+          budget_minor: inputMinor(budget, currency.trim() || workspaceCurrency),
+          currency: currency.trim().toUpperCase() || workspaceCurrency,
           billing_mode: billing,
-          hourly_rate_minor: inputMinor(rate, currency.trim() || "USD"),
+          hourly_rate_minor: inputMinor(rate, currency.trim() || workspaceCurrency),
           owner_member_id: owner || null,
           color: color || null,
         }),
@@ -105,7 +107,7 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Budget">
-            <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
+            <Input type="number" min={0} step={minorStep(currency.trim() || workspaceCurrency)} inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
           </Field>
           <Field label="Currency">
             <Input value={currency} onChange={(e) => setCurrency(e.target.value)} maxLength={3} />
@@ -119,7 +121,7 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
           </Field>
         </div>
         <Field label="Hourly rate" hint="Used for time entries logged without a rate.">
-          <Input type="number" min={0} step={minorStep(currency.trim() || "USD")} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
+          <Input type="number" min={0} step={minorStep(currency.trim() || workspaceCurrency)} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} />
         </Field>
         <Field label="Description">
           <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={4} maxLength={20_000} />

@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { createPayLink, voidInvoice } from "@/lib/money/invoices";
+import { createPayLink, recordPayment, voidInvoice } from "@/lib/money/invoices";
 import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
 import { canSaveFor, capabilities, providerFor } from "@/lib/payments/resolve";
 import { startSetup, type SavedMethod } from "@/lib/payments/setups";
@@ -10,10 +10,11 @@ import { hashToken } from "@/lib/share-tokens";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { logger } from "@/lib/log/logger";
 import { claimCharge, issueChargeInvoice, onInvoicePaid } from "./billing";
-import { notifyMember } from "./notify";
-import { emailDate } from "@/lib/money/email-locale";
+import { notifyMember, payUrlFor } from "./notify";
+import { emailDate, emailMoney } from "@/lib/money/email-locale";
+import { emailText } from "@/lib/i18n/email";
 import { MembershipError, getPlanBySlug, getPlanRowById, seatsUsed, type PlanDTO, type PlanRow } from "./plans";
-import { ACCESS_STATUSES, advancePeriod, membershipMetrics, prorate, type MembershipMetrics, type MetricRow, type PlanInterval, type SubStatus } from "./pure";
+import { ACCESS_STATUSES, RETRY_DAYS, advancePeriod, membershipMetrics, prorate, type MembershipMetrics, type MetricRow, type PlanInterval, type SubStatus } from "./pure";
 import { SUB_COLS, getSubRow, getSubscription, type SubRow, type SubscriptionDTO } from "./store";
 
 const DAY_MS = 86_400_000;
@@ -79,72 +80,178 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
   if (contact.created && input.consent.marketing !== undefined) {
     void recordConsent(dataId, { kind: "contact", id: contact.id }, "marketing_email", input.consent.marketing ? "granted" : "withdrawn", "form", { ...evidence, text: "Membership sign-up" }).catch(() => undefined);
   }
+  return startSubscription(dataId, plan, contact.id, input.quantity, pay.provider, { kind: "public" }, now);
+}
+
+/** How a member is paying when staff add them: access now and an invoice, access once paid by link, or cash already taken. */
+export const ADD_PAYMENT_MODES = ["invoice", "cash", "pay_link"] as const;
+export type AddPaymentMode = (typeof ADD_PAYMENT_MODES)[number];
+
+export const AddMemberSchema = z
+  .object({
+    plan_id: z.string().min(1).max(100),
+    /** An existing contact of the workspace. */
+    contact_id: z.string().min(1).max(100).optional(),
+    /** Or a customer typed in: matched by email, created when new. */
+    contact: z.object({ name: z.string().trim().min(1).max(200), email: z.string().trim().toLowerCase().email().max(320), phone: z.string().trim().max(40).optional() }).strict().optional(),
+    quantity: z.number().int().min(1).max(100).default(1),
+    /** The day the membership starts, YYYY-MM-DD. Up to a year back (moving a member across) or ahead. */
+    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    payment: z.enum(ADD_PAYMENT_MODES),
+    /** Cash and transfers: a receipt number or note kept with the payment. */
+    reference: z.string().trim().max(120).nullable().optional(),
+  })
+  .strict()
+  .refine((v) => Boolean(v.contact_id) !== Boolean(v.contact), { message: "Choose a customer, or type a new one" });
+export type AddMemberInput = z.infer<typeof AddMemberSchema>;
+
+export interface AddMemberResult extends SubscribeResult {
+  invoice_id: string | null;
+  contact_id: string;
+}
+
+/** The start of a day as a date; null when the text is not a real date or is more than a year from today. */
+export function parseStartDate(ymd: string, now: Date): Date | null {
+  const d = new Date(`${ymd}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== ymd) return null;
+  return Math.abs(d.getTime() - now.getTime()) > 366 * DAY_MS ? null : d;
+}
+
+/**
+ * Staff add a member without the public page: through the same sign-up path (`startSubscription`), billed with the
+ * first invoice, but the way of paying is staff's choice. No free trial: they are being paid for.
+ */
+export async function addMember(dataId: string, input: AddMemberInput, now: Date = new Date()): Promise<AddMemberResult> {
+  const planRow = await getPlanRowById(input.plan_id);
+  if (!planRow || planRow.user_id !== dataId) throw new MembershipError("plan_unavailable", "That plan was not found", 404);
+  const plan = await getPlanBySlug(dataId, planRow.slug);
+  if (!plan || !plan.active) throw new MembershipError("plan_unavailable", "That plan is archived. Restore it before adding members.", 409);
+  if (input.quantity > 1 && !plan.allow_quantity) throw new MembershipError("quantity_not_allowed", "This plan is sold one at a time");
+  if (plan.max_members !== null && (await seatsUsed(plan.id)) >= plan.max_members) throw new MembershipError("plan_full", "This plan is full", 409);
+  const startAt = input.start_date ? parseStartDate(input.start_date, now) : now;
+  if (!startAt) throw new MembershipError("invalid_date", "Pick a start date within a year of today");
+
+  const pay = await capabilities(dataId, plan.currency);
+  if (input.payment === "pay_link" && !pay.checkout.supported && (plan.amount_minor > 0 || plan.setup_fee_minor > 0)) {
+    throw new MembershipError("payments_unavailable", "Online payment is not set up, so a pay link cannot be sent. Invoice them or mark the payment as paid.", 409);
+  }
+  let contactId: string;
+  if (input.contact_id) {
+    const c = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, [dataId, input.contact_id]);
+    if (!c) throw new MembershipError("contact_not_found", "That customer was not found", 404);
+    contactId = c.id;
+  } else {
+    contactId = (await matchOrCreateContact(dataId, input.contact as NonNullable<AddMemberInput["contact"]>)).id;
+  }
+  const res = await startSubscription(dataId, plan, contactId, input.quantity, pay.provider, { kind: "staff", payment: input.payment, reference: input.reference ?? null, startAt }, now);
+  return { ...res, contact_id: contactId };
+}
+
+type HowStarted = { kind: "public" } | { kind: "staff"; payment: AddPaymentMode; reference: string | null; startAt: Date };
+
+/** Everything after the customer is known: the subscription row, its first charge and invoice, and how it gets paid. */
+async function startSubscription(dataId: string, plan: PlanDTO, contactId: string, quantity: number, provider: string | null, how: HowStarted, now: Date): Promise<AddMemberResult> {
+  const staff = how.kind === "staff" ? how : null;
+  const begin = staff ? staff.startAt : now;
+  const planRow = await getPlanRowById(plan.id);
+  if (!planRow) throw new MembershipError("plan_unavailable", "This plan is not available", 404);
+  const token = randomBytes(18).toString("base64url");
 
   // A repeat submit while the first sign-up is still unpaid resumes it instead of piling up duplicates.
   const open = await queryOne<SubRow>(
     `SELECT ${SUB_COLS} FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND status = 'incomplete' ORDER BY created_at DESC LIMIT 1`,
-    [dataId, plan.id, contact.id]
+    [dataId, plan.id, contactId]
   );
-  const token = randomBytes(18).toString("base64url");
-  const planRow = await getPlanRowById(plan.id);
-  if (!planRow) throw new MembershipError("plan_unavailable", "This plan is not available", 404);
-
-  if (open) {
+  if (staff) {
+    const live = await queryOne<{ id: string }>(`SELECT id FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND status IN ('trialing', 'active', 'past_due', 'paused') LIMIT 1`, [dataId, plan.id, contactId]);
+    if (live) throw new MembershipError("already_member", "This customer is already a member of this plan", 409);
+    // An unpaid sign-up from the public page is replaced, so the customer is not billed twice.
+    if (open) await cancelSubscription(dataId, open.id, { atPeriodEnd: false, by: "staff", reason: "replaced_by_staff" });
+  } else if (open) {
     const charge = await queryOne<{ invoice_id: string | null }>(`SELECT invoice_id FROM subscription_charges WHERE subscription_id = $1 ORDER BY period_start ASC LIMIT 1`, [open.id]);
     const payUrl = charge?.invoice_id ? (await createPayLink(dataId, charge.invoice_id).catch(() => null))?.url ?? null : null;
     if (payUrl) {
       await query(`UPDATE customer_subscriptions SET join_token_hash = $2, updated_at = NOW() WHERE id = $1`, [open.id, hashToken(token)]);
-      return { subscription_id: open.id, status: "incomplete", pay_url: payUrl, trial_ends_at: null, join_token: token };
+      return { subscription_id: open.id, status: "incomplete", pay_url: payUrl, trial_ends_at: null, join_token: token, invoice_id: charge?.invoice_id ?? null, contact_id: contactId };
     }
   }
 
   const id = randomUUID();
   // One trial per (contact, plan): a repeat sign-up with the same email starts billing immediately instead of restarting the trial.
-  const priorTrial = plan.trial_days > 0 ? await queryOne(`SELECT id FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND trial_ends_at IS NOT NULL LIMIT 1`, [dataId, plan.id, contact.id]) : null;
-  const trial = plan.trial_days > 0 && !priorTrial;
-  const trialEnd = trial ? new Date(now.getTime() + plan.trial_days * DAY_MS) : null;
-  const periodEnd = trialEnd ?? advancePeriod(now, plan.interval, plan.interval_count, now.getUTCDate());
-  const provider = pay.provider;
+  const priorTrial = plan.trial_days > 0 && !staff ? await queryOne(`SELECT id FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND trial_ends_at IS NOT NULL LIMIT 1`, [dataId, plan.id, contactId]) : null;
+  const trial = plan.trial_days > 0 && !priorTrial && !staff;
+  const trialEnd = trial ? new Date(begin.getTime() + plan.trial_days * DAY_MS) : null;
+  const periodEnd = trialEnd ?? advancePeriod(begin, plan.interval, plan.interval_count, begin.getUTCDate());
   await query(
     `INSERT INTO customer_subscriptions (id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at,
        cancel_at_period_end, payment_ref, provider, failed_attempts, pending_adjustment_minor, join_token_hash)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$7,$9,$10,FALSE,NULL,$11,0,0,$12)`,
-    [id, dataId, plan.id, contact.id, trial ? "trialing" : "incomplete", input.quantity, iso(now), trialEnd ? iso(trialEnd) : null, iso(periodEnd), trialEnd ? iso(trialEnd) : null, provider, hashToken(token)]
+    [id, dataId, plan.id, contactId, trial ? "trialing" : "incomplete", quantity, iso(begin), trialEnd ? iso(trialEnd) : null, iso(periodEnd), trialEnd ? iso(trialEnd) : null, provider, hashToken(token)]
   );
   const sub = await getSubRow(dataId, id);
   if (!sub) throw new Error("Subscription vanished after insert");
 
   let payUrl: string | null = null;
+  let invoiceId: string | null = null;
+  let status: SubStatus = trial ? "trialing" : "incomplete";
   const setupFee = plan.setup_fee_minor;
-  // Trial: only a setup fee is billed now. No trial: setup fee + the first period.
+  // Trial: only a setup fee is billed now. No trial: setup fee + first period.
   if (!trial || setupFee > 0) {
-    const { charge } = await claimCharge(dataId, sub, now, periodEnd, plan.currency);
-    const made = await issueChargeInvoice(dataId, sub, planRow, charge, { includePeriod: !trial, setupFeeMinor: setupFee, adjustmentMinor: 0, periodStart: now, periodEnd, now });
+    const { charge } = await claimCharge(dataId, sub, begin, periodEnd, plan.currency);
+    const due = staff && begin.getTime() > now.getTime() ? begin : now;
+    const made = await issueChargeInvoice(dataId, sub, planRow, charge, { includePeriod: !trial, setupFeeMinor: setupFee, adjustmentMinor: 0, periodStart: begin, periodEnd, now: due });
     if (made && made.invoice.total_minor > 0) {
+      invoiceId = made.invoice.id;
       await query(`UPDATE customer_subscriptions SET last_invoice_id = $2 WHERE id = $1`, [id, made.invoice.id]);
-      payUrl = (await createPayLink(dataId, made.invoice.id)).url;
+      if (!staff) {
+        payUrl = (await createPayLink(dataId, made.invoice.id)).url;
+      } else if (staff.payment === "cash") {
+        // Money already in hand: the invoice's paid step activates the membership.
+        await recordPayment({ invoiceId: made.invoice.id, provider: "cash", providerRef: staff.reference ? `${staff.reference}`.slice(0, 120) : `member:${id}`, amountMinor: made.invoice.total_minor, currency: made.invoice.currency, status: "succeeded" });
+        status = ((await getSubRow(dataId, id))?.status as SubStatus | undefined) ?? "active";
+      } else {
+        payUrl = await payUrlFor(dataId, made.invoice.id);
+        if (staff.payment === "pay_link" && !payUrl) throw new MembershipError("payments_unavailable", "The pay link could not be made. Invoice them or mark the payment as paid.", 409);
+        const total = made.invoice.total_minor;
+        const currency = made.invoice.currency;
+        await notifyMember(dataId, contactId, {
+          kind: "membership_invoice",
+          subscriptionId: id,
+          template: "membershipInvoice",
+          vars: (t) => ({ plan: plan.name, amount: emailMoney(t, total, currency), payLine: payUrl ? emailText("email.membershipInvoice.payLine", t.locale, { url: payUrl }) : "" }),
+          extra: { pay_url: payUrl },
+        });
+        if (staff.payment === "invoice") {
+          // Access now, paid later: the same follow-up a renewal that waits for the customer gets.
+          const next = new Date(Math.max(begin.getTime(), now.getTime()) + RETRY_DAYS[0] * DAY_MS);
+          await query(`UPDATE customer_subscriptions SET status = 'active', failed_attempts = 1, next_charge_at = $2, updated_at = NOW() WHERE id = $1 AND status = 'incomplete'`, [id, iso(next)]);
+          status = "active";
+        }
+      }
     } else if (made) {
       // Free plan: nothing to pay, the membership starts now.
+      invoiceId = made.invoice.id;
       await query(`UPDATE subscription_charges SET status = 'paid' WHERE id = $1`, [charge.id]);
       await query(`UPDATE customer_subscriptions SET status = 'active', next_charge_at = $2, last_invoice_id = $3 WHERE id = $1 AND status = 'incomplete'`, [id, iso(periodEnd), made.invoice.id]);
+      status = "active";
     }
   }
-  const status: SubStatus = trial ? "trialing" : payUrl ? "incomplete" : "active";
+  if (!trial && !invoiceId) status = "active";
   await emitEvent(dataId, {
     type: "membership.subscribed",
     entity: "subscription",
     entityId: id,
-    data: { contact_id: contact.id, plan_id: plan.id, plan_slug: plan.slug, plan: plan.name, quantity: input.quantity, trial_ends_at: trialEnd ? iso(trialEnd) : null, amount_minor: plan.amount_minor * input.quantity, currency: plan.currency },
+    data: { contact_id: contactId, plan_id: plan.id, plan_slug: plan.slug, plan: plan.name, quantity, trial_ends_at: trialEnd ? iso(trialEnd) : null, amount_minor: plan.amount_minor * quantity, currency: plan.currency, ...(staff ? { added_by: "staff", payment: staff.payment } : {}) },
   });
   if (trial) {
-    await notifyMember(dataId, contact.id, {
+    await notifyMember(dataId, contactId, {
       kind: "membership_trial_started",
       subscriptionId: id,
       template: "membershipTrialStarted",
       vars: (t) => ({ plan: plan.name, date: trialEnd ? emailDate(t, trialEnd) : "" }),
     });
   }
-  return { subscription_id: id, status, pay_url: payUrl, trial_ends_at: trialEnd ? iso(trialEnd) : null, join_token: token };
+  return { subscription_id: id, status, pay_url: payUrl, trial_ends_at: trialEnd ? iso(trialEnd) : null, join_token: token, invoice_id: invoiceId, contact_id: contactId };
 }
 
 /* ── lifecycle actions ────────────────────────────────────────────────────── */

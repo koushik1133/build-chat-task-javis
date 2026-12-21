@@ -22,6 +22,7 @@ import {
   type FormFieldType,
   type PostingDTO,
 } from "@/lib/recruiting/types";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 export interface RecruitingMeta {
   members: Array<{ user_id: string; name: string; role: string }>;
@@ -38,14 +39,15 @@ type FieldRow = { key?: string; label: string; type: FormFieldType; required: bo
 const lines = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
 
 export function PostingDialog({ posting, meta, onClose, onSaved }: { posting: PostingDTO | null; meta: RecruitingMeta; onClose: () => void; onSaved: (p: PostingDTO) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [title, setTitle] = useState(posting?.title ?? "");
   const [department, setDepartment] = useState(posting?.department ?? "");
   const [location, setLocation] = useState(posting?.location ?? "");
   const [type, setType] = useState<string>(posting?.employment_type ?? "full_time");
   const [remote, setRemote] = useState(posting?.remote ?? false);
-  const [salMin, setSalMin] = useState(posting?.salary_min_minor != null ? minorToText(posting.salary_min_minor, posting.salary_currency ?? "USD") : "");
-  const [salMax, setSalMax] = useState(posting?.salary_max_minor != null ? minorToText(posting.salary_max_minor, posting.salary_currency ?? "USD") : "");
-  const [currency, setCurrency] = useState(posting?.salary_currency ?? "USD");
+  const [salMin, setSalMin] = useState(posting?.salary_min_minor != null ? minorToText(posting.salary_min_minor, posting.salary_currency ?? workspaceCurrency) : "");
+  const [salMax, setSalMax] = useState(posting?.salary_max_minor != null ? minorToText(posting.salary_max_minor, posting.salary_currency ?? workspaceCurrency) : "");
+  const [currency, setCurrency] = useState(posting?.salary_currency ?? workspaceCurrency);
   const [period, setPeriod] = useState<string>(posting?.salary_period ?? "year");
   const [description, setDescription] = useState(posting?.description_md ?? "");
   const [status, setStatus] = useState<string>(posting?.status ?? "draft");

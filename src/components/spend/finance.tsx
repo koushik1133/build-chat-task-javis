@@ -15,6 +15,7 @@ import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
 import { REIMBURSEMENT_METHODS, type CardTxnDTO, type ClaimDTO, type ReimbursementDTO, type ReimbursementMethod } from "@/lib/spend/types";
 import { PolicyEditor } from "./policy-editor";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Sub = "pay" | "cards" | "analytics" | "policy";
 const METHOD_LABEL: Record<ReimbursementMethod, string> = { bank_transfer: "Bank transfer", payroll: "Next payroll", cash: "Cash" };
@@ -71,6 +72,7 @@ export function FinancePanel({ onOpen, version, onChanged }: { onOpen: (id: stri
 /* ───────────────────────── to pay + batches ───────────────────────── */
 
 function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; version: number; onChanged: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [claims, setClaims] = useState<ClaimDTO[] | null>(null);
   const [batches, setBatches] = useState<ReimbursementDTO[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -127,7 +129,7 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (claims === null) return <SkeletonList count={3} label="Loading payouts…" />;
   const pickedTotal = claims.filter((c) => picked.has(c.id)).reduce((s, c) => s + c.reimbursable_minor, 0);
-  const currency = claims.find((c) => picked.has(c.id))?.currency ?? claims[0]?.currency ?? "USD";
+  const currency = claims.find((c) => picked.has(c.id))?.currency ?? claims[0]?.currency ?? workspaceCurrency;
   return (
     <div className="space-y-5">
       {notice && (
@@ -244,10 +246,11 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
 /* ───────────────────────── card matching ───────────────────────── */
 
 function CardsTab({ onChanged }: { onChanged: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [txns, setTxns] = useState<CardTxnDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [dayFirst, setDayFirst] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [suggest, setSuggest] = useState<{ txn: string; items: Array<{ item_id: string; score: number; merchant: string | null; spent_on: string; amount_minor: number }> } | null>(null);

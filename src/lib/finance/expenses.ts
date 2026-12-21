@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { CurrencySchema } from "@/lib/money/items";
 import { emitEvent } from "@/lib/events/bus";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /** Expenses: cash out, optionally tied to a job (ref_kind/ref_id) and billable to a client. */
 
@@ -80,7 +81,7 @@ export const ExpenseInputSchema = z
     vendor: z.string().trim().max(200).nullable().optional(),
     description: z.string().trim().max(2000).nullable().optional(),
     amount_minor: z.number().int().min(0).max(1_000_000_000_000),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     tax_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
     spent_at: z.string().datetime({ offset: true }).optional(),
     receipt_url: z.string().url().max(2000).nullable().optional(),
@@ -144,11 +145,12 @@ export async function getExpense(dataId: string, id: string): Promise<ExpenseDTO
 
 export async function createExpense(dataId: string, input: ExpenseInput, actorId?: string | null, opts: { claimItemId?: string | null } = {}): Promise<ExpenseDTO> {
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO expenses (id, user_id, category, vendor, description, amount_minor, currency, tax_minor, spent_at, receipt_url, ref_kind, ref_id, billable, created_by${opts.claimItemId ? ", claim_item_id" : ""})
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14${opts.claimItemId ? ", $15" : ""})`,
     [
-      id, dataId, input.category, input.vendor ?? null, input.description ?? null, input.amount_minor, input.currency, input.tax_minor,
+      id, dataId, input.category, input.vendor ?? null, input.description ?? null, input.amount_minor, currency, input.tax_minor,
       input.spent_at ?? new Date().toISOString(), input.receipt_url ?? null, input.ref_kind ?? null, input.ref_id ?? null, input.billable, actorId ?? null, ...(opts.claimItemId ? [opts.claimItemId] : []),
     ]
   );

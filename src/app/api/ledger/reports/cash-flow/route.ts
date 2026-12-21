@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 /** GET ?from=&to=&format= — direct-method cash flow from bank and clearing accounts. */
 export async function GET(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing" });
+    const scope = await requireScope({ area: "books" });
     const t = today();
     const report = await getCashFlow(scope.dataId, ymdParam(req, "from", monthStart(t)), ymdParam(req, "to", t));
     const format = formatParam(req);

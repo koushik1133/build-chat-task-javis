@@ -7,8 +7,8 @@ import { optedOutOf } from "@/lib/notifications/optouts";
 import { emailText, renderEmail, renderSms } from "@/lib/i18n/email";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { nextDocNumber } from "@/lib/docs/numbering";
-import { createInvoice, type InvoiceDTO } from "@/lib/money/invoices";
-import type { LineItem } from "@/lib/money/items";
+import { createInvoice, getInvoice, voidInvoice, type InvoiceDTO } from "@/lib/money/invoices";
+import { buildJobBill, defaultLabourTax, getJobBillingSettings, quoteInvoiceForJob } from "@/lib/money/job-invoice";
 import { consumeLots, trackingFor } from "@/lib/manufacturing/lots";
 import { getProductsByIds } from "@/lib/inventory/products";
 import { issueAtLocation } from "@/lib/inventory/stock";
@@ -16,7 +16,7 @@ import { findDefaultLocationId } from "@/lib/inventory/locations";
 import { createTimeEntry } from "@/lib/finance/time";
 import { entityExists, uploadAttachment, listAttachments } from "@/lib/attachments/store";
 import { getBranding } from "@/lib/branding";
-import { orgTimezone } from "@/lib/calendar/booking";
+import { getBookingExtras, orgTimezone, upsertBookingContact } from "@/lib/calendar/booking";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { localMidnightUtc, addDays } from "@/lib/workforce/pure";
 import { releaseAllocations, resourceConflicts, setAllocations, staffConflicts, type StaffConflict } from "./availability";
@@ -44,6 +44,7 @@ import {
   type JobStatus,
   type SiteAddress,
 } from "./pure";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Field service jobs: create (manually or from a booking / quote / ticket), schedule and assign
@@ -96,6 +97,11 @@ export interface JobRow {
 }
 
 export interface JobDTO extends Omit<JobRow, "site_address" | "assigned_staff_ids" | "checklist" | "parts" | "customer_signature" | "user_id"> {
+  /** Set by `getJob`: status and number of the linked invoice (`invoice_id` is null when that invoice was voided). */
+  invoice_status?: string | null;
+  invoice_number?: string | null;
+  /** Set by `getJob` when the job's invoice was voided: its number, so the screen can offer to raise a new one. */
+  voided_invoice_number?: string | null;
   site_address: SiteAddress | null;
   address_text: string;
   assigned_staff_ids: string[];
@@ -233,7 +239,19 @@ export async function getJobRow(dataId: string, id: string): Promise<JobRow | nu
 
 export async function getJob(dataId: string, id: string): Promise<JobDTO | null> {
   const r = await getJobRow(dataId, id);
-  return r ? toJobDTO(r) : null;
+  if (!r) return null;
+  const dto = toJobDTO(r);
+  if (r.invoice_id) {
+    const inv = await queryOne<{ status: string; number: string }>(`SELECT status, number FROM invoices WHERE user_id = $1 AND id = $2`, [dataId, r.invoice_id]).catch(() => null);
+    dto.invoice_status = inv?.status ?? null;
+    dto.invoice_number = inv?.number ?? null;
+    // A voided invoice is never presented as the job's invoice: the job can raise a new one.
+    if (!inv || inv.status === "void") {
+      dto.invoice_id = null;
+      dto.voided_invoice_number = inv?.number ?? null;
+    }
+  }
+  return dto;
 }
 
 async function requireJob(dataId: string, id: string): Promise<JobRow> {
@@ -364,17 +382,29 @@ export async function createJobFrom(dataId: string, kind: JobSourceKind, sourceI
     if (j) return j;
   }
   if (kind === "booking") {
-    const b = await queryOne<{ id: string; name: string; notes: string | null; contact_id: string | null; starts_at: string; ends_at: string; staff_id: string | null; booking_type_id: string | null }>(
-      `SELECT id, name, notes, contact_id, starts_at, ends_at, staff_id, booking_type_id FROM bookings WHERE user_id = $1 AND id = $2`,
+    const b = await queryOne<{ id: string; name: string; email: string | null; phone: string | null; notes: string | null; contact_id: string | null; starts_at: string; ends_at: string; staff_id: string | null; booking_type_id: string | null }>(
+      `SELECT id, name, email, phone, notes, contact_id, starts_at, ends_at, staff_id, booking_type_id FROM bookings WHERE user_id = $1 AND id = $2`,
       [dataId, sourceId]
     );
     if (!b) throw new JobError("not_found", "Booking not found", 404);
     const type = b.booking_type_id ? await queryOne<{ name: string }>(`SELECT name FROM booking_types WHERE user_id = $1 AND id = $2`, [dataId, b.booking_type_id]) : null;
+    // The customer comes with the booking: a booking taken by hand with only a phone or email gets its contact now.
+    let contactId = b.contact_id;
+    if (!contactId && (b.email || b.phone)) {
+      const c = await upsertBookingContact(dataId, { name: b.name, email: b.email, phone: b.phone });
+      if (c) {
+        contactId = c.id;
+        await query(`UPDATE bookings SET contact_id = $3 WHERE user_id = $1 AND id = $2 AND contact_id IS NULL`, [dataId, b.id, c.id]).catch(() => undefined);
+      }
+    }
+    // Home visits carry the address the customer gave when they booked.
+    const where = (await getBookingExtras(dataId, [b.id])).get(b.id)?.site_address ?? null;
     return createJob(dataId, {
       title: `${type?.name ?? "Visit"}: ${b.name}`.slice(0, 200),
       description: b.notes,
-      contact_id: b.contact_id,
+      contact_id: contactId,
       booking_id: b.id,
+      ...(where ? { site_address: where } : {}),
       scheduled_start: new Date(b.starts_at).toISOString(),
       scheduled_end: new Date(b.ends_at).toISOString(),
       assigned_staff_ids: b.staff_id ? [b.staff_id] : undefined,
@@ -489,6 +519,8 @@ export interface CompletionResult {
   partsConsumed: Array<{ product_id: string; qty: number }>;
   timeEntryIds: string[];
   invoice: InvoiceDTO | null;
+  /** Plain-words account of the billing: why there is no invoice, what was left off, where the invoice came from. */
+  invoiceNotes: string[];
   reportAttachmentId: string | null;
   warnings: string[];
 }
@@ -504,7 +536,8 @@ export async function setJobStatus(dataId: string, id: string, to: JobStatus, op
     if (missing.length > 0) throw new JobError("checklist_incomplete", `Required checklist items are open: ${missing.map((m) => m.label).join(", ")}`, 409, { missing: missing.map((m) => m.id) });
   }
   if (to === "invoiced") {
-    await generateJobInvoice(dataId, id, opts.actor ?? null);
+    const billed = await billJob(dataId, id, opts.actor ?? null);
+    if (!billed.invoice) throw new JobError("nothing_to_invoice", billed.reason ?? "There is nothing to bill on this job.", 422);
     return { job: (await getJob(dataId, id)) as JobDTO };
   }
   const stamp: Partial<Record<JobStatus, string>> = { en_route: "en_route_at", on_site: "on_site_at", completed: "completed_at", cancelled: "cancelled_at" };
@@ -601,22 +634,14 @@ export async function addJobNote(dataId: string, id: string, note: string, actor
 
 /* ---------- completion side effects ---------- */
 
-/** Customer-facing labour rate per hour: `organizations.settings.field_labour_rate_minor`, else the assignee's pay rate. */
-async function labourRate(dataId: string, staffIds: string[]): Promise<{ rateMinor: number; currency: string }> {
-  const org = await queryOne<{ settings: string | null }>(`SELECT settings FROM organizations WHERE owner_user_id = $1`, [dataId]).catch(() => null);
-  try {
-    const s = org?.settings ? (JSON.parse(org.settings) as Record<string, unknown>) : {};
-    const v = Number(s.field_labour_rate_minor);
-    const cur = typeof s.field_labour_currency === "string" && /^[A-Z]{3}$/.test(s.field_labour_currency) ? s.field_labour_currency : null;
-    if (Number.isFinite(v) && v > 0) return { rateMinor: Math.floor(v), currency: cur ?? "USD" };
-  } catch {
-    // fall through
-  }
-  if (staffIds.length > 0) {
-    const r = await queryOne<{ hourly_rate_minor: string | number; currency: string }>(`SELECT hourly_rate_minor, currency FROM staff_profiles WHERE user_id = $1 AND id = $2`, [dataId, staffIds[0]]).catch(() => null);
-    if (r) return { rateMinor: Number(r.hourly_rate_minor) || 0, currency: r.currency || "USD" };
-  }
-  return { rateMinor: 0, currency: "USD" };
+/**
+ * What the customer is charged per hour of labour: the workspace's own labour rate setting (Dispatch > Billing
+ * settings). It is never the staff member's pay rate, which drives payroll. Unset = 0, and labour is then left off the
+ * invoice with a message saying why.
+ */
+async function chargeRate(dataId: string): Promise<{ rateMinor: number; currency: string }> {
+  const s = await getJobBillingSettings(dataId);
+  return { rateMinor: s.labour_rate_minor ?? 0, currency: s.labour_currency };
 }
 
 async function stockLocationFor(dataId: string, job: JobRow): Promise<string | null> {
@@ -668,46 +693,99 @@ async function logLabour(dataId: string, job: JobRow, minutes: number, rate: { r
   return ids;
 }
 
-/** Labour + parts lines for a job (pure-ish: needs product prices). */
-async function invoiceLines(dataId: string, job: JobRow, minutes: number, rate: { rateMinor: number }): Promise<LineItem[]> {
-  const lines: LineItem[] = [];
-  if (minutes > 0 && rate.rateMinor > 0) lines.push({ description: `Labour: ${job.title} (${job.number})`.slice(0, 500), qty: Math.round((minutes / 60) * 100) / 100, unit_minor: rate.rateMinor, tax_rate_bp: 0 });
-  const parts = parseParts(job.parts);
-  const products = await getProductsByIds(dataId, parts.map((p) => p.product_id));
-  for (const p of parts) {
-    const prod = products.get(p.product_id);
-    if (!prod) continue;
-    lines.push({ description: prod.name.slice(0, 500), qty: p.qty, unit_minor: Number(prod.unit_price_minor) || 0, tax_rate_bp: Number(prod.tax_rate_bp) || 0, product_id: prod.id });
-  }
-  return lines;
+export type JobBillingSource = "existing" | "quote" | "labour_parts";
+
+export interface JobBillingResult {
+  invoice: InvoiceDTO | null;
+  /** Where the invoice came from; null when there was nothing to bill. */
+  source: JobBillingSource | null;
+  /** Things the owner should know (labour left off, quote not accepted, no customer…). */
+  notes: string[];
+  /** Why no invoice was raised (set only when `invoice` is null). */
+  reason: string | null;
 }
 
-/** Raise the job's invoice (idempotent). Moves a completed job to `invoiced`. */
-export async function generateJobInvoice(dataId: string, id: string, actor: string | null = null): Promise<InvoiceDTO | null> {
+/**
+ * Raise the job's invoice (idempotent). Moves a completed job to `invoiced`.
+ *
+ * 1. A live (not void) invoice already on the job is returned as it is.
+ * 2. A job from an accepted quote uses that quote's invoice instead of a second one.
+ * 3. Otherwise labour (customer rate, not pay rate) and parts are priced, with the workspace tax setup.
+ * 4. A voided earlier invoice is replaced: the new one takes over the job's link.
+ * Never silent: when nothing can be billed the result says why.
+ */
+export async function billJob(dataId: string, id: string, actor: string | null = null): Promise<JobBillingResult> {
   const job = await requireJob(dataId, id);
+  let replacing: string | null = null;
   if (job.invoice_id) {
-    const { getInvoice } = await import("@/lib/money/invoices");
-    return getInvoice(dataId, job.invoice_id);
+    const cur = await getInvoice(dataId, job.invoice_id);
+    if (cur && cur.status !== "void") return { invoice: cur, source: "existing", notes: [], reason: null };
+    replacing = job.invoice_id;
   }
-  if (job.status !== "completed") throw new JobError("invalid_state", "Only completed jobs can be invoiced.", 409);
-  const minutes = labourMinutes(job);
-  const rate = await labourRate(dataId, parseStringArray(job.assigned_staff_ids));
-  const lines = await invoiceLines(dataId, job, minutes, rate);
-  if (lines.length === 0) return null;
-  const currency = lines.find((l) => l.product_id) ? (await getProductsByIds(dataId, [lines.find((l) => l.product_id)?.product_id ?? ""])).values().next().value?.currency ?? rate.currency : rate.currency;
-  const inv = await createInvoice(dataId, { contact_id: job.contact_id, currency, items: lines, notes: `Job ${job.number}: ${job.title}` });
+  if (job.status !== "completed" && !(job.status === "invoiced" && replacing)) throw new JobError("invalid_state", "Only completed jobs can be invoiced.", 409);
+
+  const notes: string[] = [];
+  let invoice: InvoiceDTO | null = null;
+  let created = false;
+  let source: JobBillingSource = "labour_parts";
+
+  const fromQuote = await quoteInvoiceForJob(dataId, job.quote_id);
+  if (fromQuote.kind === "invoice") {
+    const holder = await queryOne<{ number: string }>(`SELECT number FROM service_jobs WHERE user_id = $1 AND invoice_id = $2 AND id <> $3 LIMIT 1`, [dataId, fromQuote.invoice.id, id]);
+    if (holder) throw new JobError("conflict", `Invoice ${fromQuote.invoice.number} from quote ${fromQuote.quoteNumber} is already billed on job ${holder.number}.`, 409);
+    invoice = fromQuote.invoice;
+    source = "quote";
+    notes.push(`Billed from accepted quote ${fromQuote.quoteNumber} (invoice ${invoice.number}). Extra labour or parts are not added to it: edit the draft in Billing if needed.`);
+  } else if (fromQuote.kind === "skip") {
+    notes.push(fromQuote.reason);
+  }
+
+  if (!invoice) {
+    const parts = parseParts(job.parts);
+    const [rate, labourTax, products, fallbackCurrency] = await Promise.all([
+      chargeRate(dataId),
+      defaultLabourTax(dataId),
+      getProductsByIds(dataId, parts.map((p) => p.product_id)),
+      getWorkspaceCurrency(dataId),
+    ]);
+    const bill = buildJobBill({
+      number: job.number,
+      title: job.title,
+      minutes: labourMinutes(job),
+      rate,
+      parts,
+      products: new Map([...products].map(([k, p]) => [k, { id: p.id, name: p.name, unit_price_minor: Number(p.unit_price_minor) || 0, tax_rate_bp: Number(p.tax_rate_bp) || 0, currency: p.currency }])),
+      labourTax,
+      fallbackCurrency,
+    });
+    notes.push(...bill.notes);
+    if (bill.lines.length === 0) return { invoice: null, source: null, notes, reason: bill.emptyReason };
+    invoice = await createInvoice(dataId, { contact_id: job.contact_id, currency: bill.currency, items: bill.lines, notes: `Job ${job.number}: ${job.title}` });
+    created = true;
+    if (!job.contact_id) notes.push("This job has no customer, so the invoice has none either. Add the customer to the invoice in Billing before sending it.");
+  }
+
   // Claim the link conditionally so a double click never yields two invoices for one job.
-  const claimed = await query<{ id: string }>(`UPDATE service_jobs SET invoice_id = $3, status = 'invoiced', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND invoice_id IS NULL RETURNING id`, [dataId, id, inv.id]);
+  const claimed = await query<{ id: string }>(
+    `UPDATE service_jobs SET invoice_id = $3, status = 'invoiced', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND invoice_id IS NOT DISTINCT FROM $4::text AND status IN ('completed', 'invoiced') RETURNING id`,
+    [dataId, id, invoice.id, replacing]
+  );
   if (!claimed[0]) {
-    await query(`UPDATE invoices SET status = 'void', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'draft'`, [dataId, inv.id]).catch(() => undefined);
+    if (created) await voidInvoice(dataId, invoice.id).catch(() => undefined);
     const again = await requireJob(dataId, id);
-    const { getInvoice } = await import("@/lib/money/invoices");
-    return again.invoice_id ? getInvoice(dataId, again.invoice_id) : null;
+    const won = again.invoice_id && again.invoice_id !== replacing ? await getInvoice(dataId, again.invoice_id) : null;
+    if (won && won.status !== "void") return { invoice: won, source: "existing", notes: [], reason: null };
+    throw new JobError("conflict", "The job changed while the invoice was being raised. Refresh and try again.", 409);
   }
-  await query(`UPDATE time_entries SET invoice_id = $3 WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND invoice_id IS NULL`, [dataId, id, inv.id]).catch(() => undefined);
-  await logJobEvent(dataId, id, "invoiced", inv.number, actor, { invoiceId: inv.id });
-  await emitEvent(dataId, { type: "job.invoiced", entity: "service_job", entityId: id, data: { number: job.number, invoiceId: inv.id, totalMinor: inv.total_minor } });
-  return inv;
+  await query(`UPDATE time_entries SET invoice_id = $3 WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND (invoice_id IS NULL OR invoice_id = $4::text)`, [dataId, id, invoice.id, replacing]).catch(() => undefined);
+  await logJobEvent(dataId, id, "invoiced", invoice.number, actor, { invoiceId: invoice.id, source, replaced: replacing });
+  await emitEvent(dataId, { type: "job.invoiced", entity: "service_job", entityId: id, data: { number: job.number, invoiceId: invoice.id, totalMinor: invoice.total_minor } });
+  return { invoice, source, notes, reason: null };
+}
+
+/** Same as `billJob`, returning only the invoice (null when there was nothing to bill). */
+export async function generateJobInvoice(dataId: string, id: string, actor: string | null = null): Promise<InvoiceDTO | null> {
+  return (await billJob(dataId, id, actor)).invoice;
 }
 
 /** Build the job report PDF bytes. */
@@ -772,7 +850,7 @@ async function runCompletion(dataId: string, id: string, actor: string | null, o
   await query(`UPDATE service_jobs SET labour_minutes = $3 WHERE user_id = $1 AND id = $2`, [dataId, id, minutes]);
   job = await requireJob(dataId, id);
   const partsConsumed = await consumeParts(dataId, job, actor, warnings);
-  const rate = await labourRate(dataId, parseStringArray(job.assigned_staff_ids));
+  const rate = await chargeRate(dataId);
   let timeEntryIds: string[] = [];
   try {
     timeEntryIds = await logLabour(dataId, job, minutes, rate, actor);
@@ -786,18 +864,26 @@ async function runCompletion(dataId: string, id: string, actor: string | null, o
     warnings.push(`Job report could not be filed: ${err instanceof Error ? err.message : "error"}`);
   }
   let invoice: InvoiceDTO | null = null;
-  if (!opts.skipInvoice) {
+  const invoiceNotes: string[] = [];
+  if (opts.skipInvoice) {
+    invoiceNotes.push("No invoice was raised yet. Use Generate invoice on the job when you are ready (it needs billing access).");
+  } else {
     try {
-      invoice = await generateJobInvoice(dataId, id, actor);
+      const billed = await billJob(dataId, id, actor);
+      invoice = billed.invoice;
+      invoiceNotes.push(...billed.notes);
+      if (!billed.invoice && billed.reason) invoiceNotes.unshift(`No invoice was raised. ${billed.reason}`);
     } catch (err) {
-      warnings.push(`Invoice was not created: ${err instanceof Error ? err.message : "error"}`);
+      const why = err instanceof Error ? err.message : "error";
+      warnings.push(`Invoice was not created: ${why}`);
+      invoiceNotes.push(`No invoice was raised: ${why}`);
     }
   }
   const c = await contactOf(dataId, job.contact_id);
   if (c?.email) {
     await enqueueNotification(dataId, { channel: "email", recipient: c.email, subject: `Job complete: ${job.title}`, body: `Hi ${c.name ?? "there"},\n\nJob ${job.number} is complete. The job report is available in your customer portal.\n`, data: { jobId: id, kind: "job.completed" } }).catch(() => undefined);
   }
-  return { partsConsumed, timeEntryIds, invoice, reportAttachmentId, warnings };
+  return { partsConsumed, timeEntryIds, invoice, invoiceNotes, reportAttachmentId, warnings };
 }
 
 /* ---------- dispatch ---------- */

@@ -18,6 +18,7 @@ import type { QuizStaffDTO } from "@/lib/learning/builder";
 import { QuizEditor } from "./quiz-editor";
 import { api, errText, fmtDay, type Notice } from "./shared";
 import { inputMinor } from "@/lib/money/minor";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface BuilderData {
   course: CourseDTO;
@@ -352,8 +353,9 @@ function SettingsCard({ course, onSave }: { course: CourseDTO; onSave: (b: Recor
 }
 
 function PricingCard({ course, op, onUnlink }: { course: CourseDTO; op: Op; onUnlink: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   return (
     <section aria-labelledby="pricing-h" className="rounded-lg border border-border bg-card p-4">
       <h2 id="pricing-h" className="mb-2 text-base font-semibold">Price</h2>

@@ -13,7 +13,7 @@ const Body = z.object({ line_id: z.string().min(1).max(100), entry_id: z.string(
 
 export async function POST(req: NextRequest) {
   try {
-    const scope = await requireScope({ area: "billing", edit: true });
+    const scope = await requireScope({ area: "books", edit: true });
     const body = await parseBody(req, Body);
     if (!body.ok) return body.res;
     const line = await matchLine(scope.dataId, body.data.line_id, body.data.entry_id, scope.userId);

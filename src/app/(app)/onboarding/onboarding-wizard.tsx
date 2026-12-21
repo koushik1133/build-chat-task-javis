@@ -11,6 +11,8 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
+import { currencyForCountry } from "@/lib/i18n/country-currency";
+import { BUSINESS_TYPE_LIST, getBusinessType } from "@/lib/business-type";
 
 /* ── types ─────────────────────────────────────────────────────────────── */
 
@@ -27,6 +29,8 @@ type ModuleKey = "booking" | "invoicing" | "helpdesk" | "inventory" | "voice_mai
 
 interface WizardState {
   companyName: string;
+  /** What kind of business (retail, restaurant, salon...). Decides the starter record types, modules, menu and Home. */
+  businessType: string;
   industry: string;
   country: string;
   currency: string;
@@ -42,7 +46,7 @@ interface WizardState {
 }
 
 const STEPS = [
-  { id: "basics", label: "Your business", hint: "Name, industry and locale", icon: Building2 },
+  { id: "basics", label: "Your business", hint: "Name, type of business and locale", icon: Building2 },
   { id: "modules", label: "What you do", hint: "Record packs and modules", icon: Wrench },
   { id: "team", label: "Team", hint: "Invite teammates", icon: Users },
   { id: "ai", label: "AI preferences", hint: "How much agents may do", icon: Bot },
@@ -95,7 +99,7 @@ export function OnboardingWizard() {
   const [integrations, setIntegrations] = useState<IntegrationsView | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<"companyName" | "industry" | "invite", string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<"companyName" | "businessType" | "invite", string>>>({});
   const [inviteResults, setInviteResults] = useState<Record<string, "sent" | "member" | "failed">>({});
   const [finish, setFinish] = useState<{ packsInstalled: string[]; agentsCreated: number; warnings: string[] } | null>(null);
   const [seeding, setSeeding] = useState(false);
@@ -105,6 +109,7 @@ export function OnboardingWizard() {
 
   const [s, setS] = useState<WizardState>({
     companyName: "",
+    businessType: "",
     industry: "",
     country: "United States",
     currency: "USD",
@@ -157,21 +162,37 @@ export function OnboardingWizard() {
   const validateBasics = useCallback((): boolean => {
     const errs: typeof fieldErrors = {};
     if (!s.companyName.trim()) errs.companyName = "Give your business a name.";
-    if (!s.industry) errs.industry = "Pick the industry closest to what you do.";
+    if (!s.businessType) errs.businessType = "Pick the kind of business closest to yours.";
     setFieldErrors(errs);
     return Object.keys(errs).length === 0;
-  }, [s.companyName, s.industry]);
+  }, [s.companyName, s.businessType]);
+
+  /** Choosing a type preselects its starter record types and modules; the owner can still change both. */
+  const chooseType = (id: string) => {
+    const t = getBusinessType(id);
+    if (!t) {
+      patch({ businessType: id });
+      return;
+    }
+    const prevPack = getBusinessType(s.businessType)?.pack ?? "";
+    // Keep an industry the owner picked by hand; replace one the previous type chose.
+    const industry = !s.industry || s.industry === prevPack ? (t.pack ?? "") : s.industry;
+    patch({ businessType: id, industry, modules: { ...s.modules, ...t.modules } });
+    if (fieldErrors.businessType) setFieldErrors((f) => ({ ...f, businessType: undefined }));
+  };
+  /** The industry sent on: the chosen record pack, or the business type when no pack fits ("Something else"). */
+  const industryValue = s.industry || s.businessType;
 
   const saveBasics = useCallback(async () => {
     const [a, b, c] = await Promise.all([
       fetch("/api/orgs/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ locale: s.locale, currency: s.currency, timezone: s.timezone }) }),
       fetch("/api/orgs/branding", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ brand_name: s.companyName.trim() }) }),
-      fetch("/api/onboarding", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ company_name: s.companyName.trim(), industry: s.industry, stage: "", team_size: "", geography: s.country, modules: Object.entries(s.modules).filter(([, v]) => v).map(([k]) => k) }) }),
+      fetch("/api/onboarding", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ company_name: s.companyName.trim(), industry: industryValue, stage: "", team_size: "", geography: s.country, modules: Object.entries(s.modules).filter(([, v]) => v).map(([k]) => k) }) }),
     ]);
     if (!a.ok) throw new Error(await readError(a, "Could not save locale settings"));
     if (!b.ok && b.status !== 404) throw new Error(await readError(b, "Could not save the brand name"));
     if (!c.ok) throw new Error(await readError(c, "Could not save the business profile"));
-  }, [s]);
+  }, [s, industryValue]);
 
   const sendInvites = useCallback(async () => {
     const results: Record<string, "sent" | "member" | "failed"> = {};
@@ -184,14 +205,16 @@ export function OnboardingWizard() {
   }, [s.invites, inviteResults]);
 
   const complete = useCallback(async () => {
+    // The business type drives the menu and Home. Not being able to save it must not stop setup, so it is best effort.
+    await fetch("/api/business-type", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: s.businessType }) }).catch(() => undefined);
     const res = await fetch("/api/onboarding/complete", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ industry: s.industry, packs: s.packs, modules: s.modules, ai: { autonomy: s.autonomy, playbooks: s.playbooks, outcome_pricing: s.outcomePricing } }),
+      body: JSON.stringify({ industry: industryValue, packs: s.packs, modules: s.modules, ai: { autonomy: s.autonomy, playbooks: s.playbooks, outcome_pricing: s.outcomePricing } }),
     });
     if (!res.ok) throw new Error(await readError(res, "Could not finish setup"));
     setFinish((await res.json()) as { packsInstalled: string[]; agentsCreated: number; warnings: string[] });
-  }, [s]);
+  }, [s, industryValue]);
 
   const next = async () => {
     setError(null);
@@ -245,6 +268,7 @@ export function OnboardingWizard() {
   };
 
   const loading = packs === null || options === null;
+  const typeLabel = getBusinessType(s.businessType)?.label ?? "";
   const industryName = packs?.find((p) => p.slug === s.industry)?.name ?? s.industry;
   const chosenPacks = useMemo(() => (packs ?? []).filter((p) => p.slug === s.industry || s.packs.includes(p.slug) || p.installed), [packs, s.industry, s.packs]);
   const enabledModules = MODULES.filter((m) => s.modules[m.key]);
@@ -318,18 +342,24 @@ export function OnboardingWizard() {
               <Field label="Business name" required error={fieldErrors.companyName} className="sm:col-span-2">
                 <Input value={s.companyName} onChange={(e) => { patch({ companyName: e.target.value }); if (fieldErrors.companyName) setFieldErrors((f) => ({ ...f, companyName: undefined })); }} placeholder="e.g. Northwind Studio" maxLength={80} autoComplete="organization" />
               </Field>
-              <Field label="Industry" required hint="Picks your starter record types and agents." error={fieldErrors.industry} className="sm:col-span-2">
-                <Select value={s.industry} onChange={(e) => { patch({ industry: e.target.value }); if (fieldErrors.industry) setFieldErrors((f) => ({ ...f, industry: undefined })); }}>
-                  <option value="">Choose an industry…</option>
+              <Field label="Type of business" required hint={getBusinessType(s.businessType)?.blurb ?? "We will put the tools you use first. Nothing is taken away."} error={fieldErrors.businessType} className="sm:col-span-2">
+                <Select value={s.businessType} onChange={(e) => chooseType(e.target.value)}>
+                  <option value="">Choose a type of business…</option>
+                  {BUSINESS_TYPE_LIST.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Starter record types" hint="Optional. Picks the extra record types and starter agents you begin with." className="sm:col-span-2">
+                <Select value={s.industry} onChange={(e) => patch({ industry: e.target.value })}>
+                  <option value="">Just what my business type needs</option>
                   {packs!.map((p) => <option key={p.slug} value={p.slug}>{p.name}</option>)}
                 </Select>
               </Field>
               <Field label="Country">
-                <Select value={s.country} onChange={(e) => patch({ country: e.target.value })} autoComplete="country-name">
+                <Select value={s.country} onChange={(e) => { const cur = currencyForCountry(e.target.value); patch(cur && options?.currencies.some((c) => c.code === cur) ? { country: e.target.value, currency: cur } : { country: e.target.value }); }} autoComplete="country-name">
                   {COUNTRIES.map((c) => <option key={c}>{c}</option>)}
                 </Select>
               </Field>
-              <Field label="Currency">
+              <Field label="Currency" hint="New quotes, invoices, products and services start in this currency. You can change it later in Settings.">
                 <Select value={s.currency} onChange={(e) => patch({ currency: e.target.value })}>
                   {options!.currencies.map((c) => <option key={c.code} value={c.code}>{c.code} — {c.name}</option>)}
                 </Select>
@@ -374,7 +404,7 @@ export function OnboardingWizard() {
               </fieldset>
               <fieldset>
                 <legend className="text-sm font-semibold">Modules</legend>
-                <p className="mb-2 mt-0.5 text-xs text-muted-foreground">Turn on what you use today. Everything stays available in the sidebar.</p>
+                <p className="mb-2 mt-0.5 text-xs text-muted-foreground">Turn on what you use today. Everything stays available: the menu has a &ldquo;Show all tools&rdquo; switch.</p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   {MODULES.map((m) => (
                     <Checkbox key={m.key} labelClassName="items-start rounded-lg border border-border p-3 [&>input]:mt-0.5" label={<span><span className="font-medium">{m.label}</span><span className="block text-xs text-muted-foreground">{m.text}</span></span>}
@@ -477,7 +507,7 @@ export function OnboardingWizard() {
               <section aria-labelledby="summary-heading">
                 <h3 id="summary-heading" className="text-sm font-semibold">Summary</h3>
                 <dl className="mt-2 divide-y divide-border rounded-lg border border-border text-sm">
-                  <SummaryRow label="Business" value={`${s.companyName.trim() || "—"} · ${industryName || "—"}`} onEdit={() => goTo("basics")} />
+                  <SummaryRow label="Business" value={`${s.companyName.trim() || "—"} · ${typeLabel || "—"}${industryName && industryName !== typeLabel ? ` · ${industryName}` : ""}`} onEdit={() => goTo("basics")} />
                   <SummaryRow label="Locale" value={`${s.country} · ${s.currency} · ${s.timezone} · ${options!.locales.find((l) => l.code === s.locale)?.label ?? s.locale}`} onEdit={() => goTo("basics")} />
                   <SummaryRow label="Record packs" value={chosenPacks.length ? chosenPacks.map((p) => p.name).join(", ") : "None"} onEdit={() => goTo("modules")} />
                   <SummaryRow label="Modules" value={enabledModules.length ? enabledModules.map((m) => m.label).join(", ") : "None turned on"} onEdit={() => goTo("modules")} />

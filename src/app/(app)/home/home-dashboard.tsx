@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Bot, CalendarDays, CheckCircle2, ChevronRight, Command, Database,
-  FilePlus2, LayoutDashboard, LifeBuoy, Loader2, Minus, RefreshCw, Sparkles, Timer, TrendingUp, UserPlus, X, Zap,
+  FilePlus2, IdCard, LayoutDashboard, LifeBuoy, Loader2, Minus, PackagePlus, RefreshCw, ScanLine, Sparkles, Ticket, Timer, TrendingUp, Truck, UserPlus, Users, X, Zap,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { PageContainer } from "@/components/page-container";
@@ -14,9 +14,11 @@ import { Banner, Empty, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { Pill, StatusPill, type Tone } from "@/components/ui/pill";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { cn } from "@/lib/utils";
-import { sparklineScale, type AgentRunItem, type HomeSummary, type KpiTile, type NeedsYouItem, type TimelineItem } from "@/lib/home/kpis";
+import { sparklineScale, type AgentRunItem, type HomeSummary, type KpiTile, type NeedsYouItem, type NeedsYouKind, type TimelineItem } from "@/lib/home/kpis";
 import type { Checklist } from "@/lib/onboarding/checklist";
 import { minorToMajor } from "@/lib/money/minor";
+import { homeLayoutFor, orderKpis, type QuickIcon } from "@/lib/business-type";
+import { BusinessTypeCard } from "@/components/onboarding/business-type-card";
 
 /* ── types & helpers ───────────────────────────────────────────────────── */
 
@@ -42,23 +44,26 @@ const TONE_TEXT: Record<NonNullable<KpiTile["tone"]>, string> = {
 };
 
 /** What each "needs you" kind is, and the verb that resolves it. */
-const NEEDS: Record<NeedsYouItem["kind"], { label: string; cta: string; tone: Tone }> = {
+const NEEDS: Record<NeedsYouKind, { label: string; cta: string; tone: Tone }> = {
   approval: { label: "Approval", cta: "Review", tone: "violet" },
   sla: { label: "Response due", cta: "Reply", tone: "danger" },
   invoice: { label: "Overdue invoice", cta: "Chase", tone: "warning" },
   deal: { label: "Stalled deal", cta: "Follow up", tone: "info" },
   task: { label: "Overdue task", cta: "Update", tone: "warning" },
   milestone: { label: "Milestone", cta: "Open project", tone: "accent" },
+  lead: { label: "New enquiry", cta: "Reply", tone: "info" },
+  low_stock: { label: "Low stock", cta: "Reorder", tone: "warning" },
+  bill: { label: "Bill to pay", cta: "Open bills", tone: "warning" },
+  booking: { label: "Today", cta: "Open calendar", tone: "accent" },
+  shop_order: { label: "Unpaid order", cta: "View orders", tone: "warning" },
 };
 
 const AGENT_TONES: Record<string, Tone> = { done: "success", running: "info", queued: "neutral", awaiting_approval: "warning", failed: "danger", cancelled: "neutral" };
 
-const QUICK_ACTIONS: ReadonlyArray<{ href: string; label: string; text: string; icon: LucideIcon }> = [
-  { href: "/billing?new=quote", label: "New quote", text: "Price a job and send it for e-signature.", icon: FilePlus2 },
-  { href: "/crm?new=contact", label: "New contact", text: "Add a customer, lead or supplier.", icon: UserPlus },
-  { href: "/helpdesk?new=ticket", label: "New ticket", text: "Log a support request by hand.", icon: LifeBuoy },
-  { href: "/finance?timer=start", label: "Start timer", text: "Track time against a job.", icon: Timer },
-];
+const QUICK_ICONS: Record<QuickIcon, LucideIcon> = {
+  sale: ScanLine, quote: FilePlus2, contact: UserPlus, booking: CalendarDays, timer: Timer, product: PackagePlus,
+  ticket: LifeBuoy, job: Truck, membership: IdCard, event: Ticket, staff: Users, reorder: PackagePlus,
+};
 
 const linkCls = "inline-flex min-h-11 items-center rounded text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0";
 
@@ -165,6 +170,10 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
   const attention = summary?.needsYou?.length ?? 0;
   const description = attention > 0 ? `${dateLine} · ${attention} item${attention === 1 ? "" : "s"} need${attention === 1 ? "s" : ""} you` : dateLine;
   const showChecklist = Boolean(status && !status.checklistDismissed && !status.checklist.complete);
+  // Home follows the kind of business: the primary button, the quick actions and which numbers come first.
+  const layout = useMemo(() => homeLayoutFor(summary?.businessType), [summary?.businessType]);
+  const PrimaryIcon = QUICK_ICONS[layout.primary.icon];
+  const kpis = useMemo(() => (summary?.kpis ? orderKpis(summary.kpis, layout.kpiOrder) : null), [summary?.kpis, layout.kpiOrder]);
 
   // Which cards exist drives the grid so role-gated (null) sections never leave holes.
   const hasMain = Boolean(summary && (summary.needsYou || summary.today));
@@ -183,8 +192,8 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
             {refreshing ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
           </Button>
           <Button touch asChild>
-            <Link href="/billing?new=quote">
-              <FilePlus2 className="h-4 w-4" aria-hidden /> New quote
+            <Link href={layout.primary.href}>
+              <PrimaryIcon className="h-4 w-4" aria-hidden /> {layout.primary.label}
             </Link>
           </Button>
         </>
@@ -220,7 +229,7 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
             <Empty
               icon={<Sparkles className="h-5 w-5" />}
               title="Your workspace is ready"
-              text="Add your first contact or quote, or look around with realistic sample data that you can remove at any time."
+              text="Add your first contact, quote or sale, or look around with realistic sample data that you can remove at any time."
               action={
                 <>
                   <Button touch onClick={() => void seed()} disabled={busy !== null}>
@@ -234,11 +243,11 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
             />
           )}
 
-          {summary.kpis && summary.kpis.length > 0 && (
+          {kpis && kpis.length > 0 && (
             <section aria-labelledby="kpi-heading">
               <h2 id="kpi-heading" className="sr-only">Key numbers</h2>
               <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(9rem,1fr))]">
-                {summary.kpis.map((k) => (
+                {kpis.map((k) => (
                   <li key={k.key} className="min-w-0">
                     <KpiCard tile={k} />
                   </li>
@@ -259,7 +268,8 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
               <div className={cn("min-w-0 space-y-6", !hasMain && "lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0")}>
                 {summary.cashflow && summary.cashflow.points.length > 1 && <CashflowCard data={summary.cashflow} />}
                 {summary.agents && <AgentsCard runs={summary.agents} />}
-                <QuickActionsCard />
+                <QuickActionsCard actions={layout.quickActions} />
+                <BusinessTypeCard current={summary.businessType} onChanged={() => void load()} />
                 {!summary.empty && !summary.demo.active && (
                   <p className="text-xs text-muted-foreground">
                     Want to see every module populated?{" "}
@@ -422,7 +432,7 @@ const AgentsCard = memo(function AgentsCard({ runs }: { runs: AgentRunItem[] }) 
   );
 });
 
-function QuickActionsCard() {
+function QuickActionsCard({ actions }: { actions: ReturnType<typeof homeLayoutFor>["quickActions"] }) {
   const [isMac, setIsMac] = useState(false);
   useEffect(() => {
     setIsMac(/Mac|iPhone|iPad/.test(navigator.platform));
@@ -430,16 +440,19 @@ function QuickActionsCard() {
   return (
     <Card title="Quick actions" icon={<Zap className="h-4 w-4" />}>
       <ul className="grid grid-cols-2 gap-2">
-        {QUICK_ACTIONS.map((a) => (
+        {actions.map((a) => {
+          const Icon = QUICK_ICONS[a.icon];
+          return (
           <li key={a.href}>
             <Link href={a.href} className="flex h-full min-h-11 flex-col gap-1 rounded-lg border border-border p-3 text-sm transition-colors hover:border-foreground/25 hover:bg-secondary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none">
               <span className="flex items-center gap-2 font-medium">
-                <a.icon className="h-4 w-4 text-primary" aria-hidden /> {a.label}
+                <Icon className="h-4 w-4 text-primary" aria-hidden /> {a.label}
               </span>
               <span className="text-xs text-muted-foreground">{a.text}</span>
             </Link>
           </li>
-        ))}
+          );
+        })}
       </ul>
       <p className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
         <Command className="h-3.5 w-3.5" aria-hidden /> Press <kbd className="rounded border border-border bg-secondary px-1 font-sans text-[11px]">{isMac ? "⌘" : "Ctrl"}</kbd>+<kbd className="rounded border border-border bg-secondary px-1 font-sans text-[11px]">K</kbd> to search anything.

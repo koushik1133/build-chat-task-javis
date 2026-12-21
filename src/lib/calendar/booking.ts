@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { recordConsent, type ConsentSubject } from "@/lib/privacy/consent";
 import { enqueueNotification } from "@/lib/notifications/outbox";
@@ -13,6 +13,7 @@ import { listSlots, wouldClash, zonedParts, type AvailabilityRule, type Interval
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { advancedSlots, isAdvanced, loadTypeConfig, moveAllocations, releaseAllocations, resolveAssignment, resourceConflicts, setAllocations, staffAllocation, staffConflicts, type TypeConfig } from "@/lib/scheduling/availability";
 import type { OfferedSlot } from "@/lib/scheduling/engine";
+import { parseAddress, type SiteAddress } from "@/lib/scheduling/pure";
 
 /**
  * Booking domain: calendars, availability, booking types, bookings.
@@ -267,6 +268,8 @@ export interface CreateBookingInput {
   quiet?: boolean;
   /** Booker's language (BCP-47) — stored on the CRM contact when it has none yet. */
   language?: string | null;
+  /** Where a home-visit appointment takes place (already validated with `parseVisitAddress`). */
+  siteAddress?: SiteAddress | null;
 }
 
 export interface CreatedBooking {
@@ -508,6 +511,10 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
 
   const booking = await queryOne<BookingRow>(`SELECT ${BOOKING_COLS} FROM bookings WHERE id = $1`, [id]);
   if (!booking) throw new Error("booking insert failed");
+  if (input.siteAddress) {
+    // Its own statement: a database without the column still takes the booking (the address is logged, not lost silently).
+    await query(`UPDATE bookings SET site_address = $3 WHERE user_id = $1 AND id = $2`, [dataId, id, JSON.stringify(input.siteAddress)]).catch((err) => console.error("[booking] site address not stored:", err));
+  }
 
   const when = fmtWhen(booking.starts_at, cal.timezone);
   const label = type?.name ?? "Appointment";
@@ -563,6 +570,48 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
 
 export async function getBooking(dataId: string, id: string): Promise<BookingRow | null> {
   return queryOne<BookingRow>(`SELECT ${BOOKING_COLS} FROM bookings WHERE user_id = $1 AND id = $2`, [dataId, id]);
+}
+
+export interface BookingExtras {
+  /** Where a home-visit appointment takes place. */
+  site_address: SiteAddress | null;
+  /** The invoice raised for the finished appointment (may be void: see `getBookingBilling`). */
+  invoice_id: string | null;
+}
+
+/**
+ * Columns added after the first release (`site_address`, `invoice_id`) are read on their own, so a database that has
+ * not been migrated yet still serves plain bookings.
+ */
+export async function getBookingExtras(dataId: string, ids: readonly string[]): Promise<Map<string, BookingExtras>> {
+  const out = new Map<string, BookingExtras>();
+  if (ids.length === 0) return out;
+  try {
+    const rows = await query<{ id: string; site_address: string | null; invoice_id: string | null }>(`SELECT id, site_address, invoice_id FROM bookings WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, [...new Set(ids)]]);
+    for (const r of rows) out.set(r.id, { site_address: parseAddress(r.site_address), invoice_id: r.invoice_id });
+  } catch (err) {
+    if (!isUndefinedColumn(err)) throw err;
+  }
+  return out;
+}
+
+/** Booking types whose public page asks for the visit address (`booking_types.home_visit`). */
+export async function homeVisitTypeIds(dataId: string, typeIds?: readonly string[]): Promise<Set<string>> {
+  try {
+    const rows = typeIds
+      ? typeIds.length === 0 ? [] : await query<{ id: string }>(`SELECT id FROM booking_types WHERE user_id = $1 AND home_visit = TRUE AND id = ANY($2::text[])`, [dataId, [...typeIds]])
+      : await query<{ id: string }>(`SELECT id FROM booking_types WHERE user_id = $1 AND home_visit = TRUE`, [dataId]);
+    return new Set(rows.map((r) => r.id));
+  } catch (err) {
+    if (!isUndefinedColumn(err)) throw err;
+    return new Set();
+  }
+}
+
+/** Turn the "ask for the visit address" setting on or off. False when the type is not in this workspace. */
+export async function setTypeHomeVisit(dataId: string, typeId: string, on: boolean): Promise<boolean> {
+  const rows = await query<{ id: string }>(`UPDATE booking_types SET home_visit = $3 WHERE user_id = $1 AND id = $2 RETURNING id`, [dataId, typeId, on]);
+  return rows.length > 0;
 }
 
 export interface ListBookingsOptions {
@@ -699,7 +748,14 @@ export async function setBookingStatus(dataId: string, id: string, status: "comp
   await query(`UPDATE bookings SET status = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id, status]);
   const deposits = await import("@/lib/payment-plans/deposits");
   if (status === "no_show") await deposits.onBookingEnded(dataId, existing, "no_show");
-  else await deposits.invoiceForBookingDeposit(dataId, id).catch((err: unknown) => console.error("[booking] deposit invoice failed:", err));
+  else {
+    const depositInvoice = await deposits.invoiceForBookingDeposit(dataId, id).catch((err: unknown) => {
+      console.error("[booking] deposit invoice failed:", err);
+      return null;
+    });
+    // The invoice a deposit drafts is this appointment's invoice: link it, so staff are not offered a second one.
+    if (depositInvoice) await import("./booking-invoice").then((m) => m.linkDepositInvoice(dataId, id, depositInvoice)).catch(() => undefined);
+  }
   return { ...existing, status };
 }
 

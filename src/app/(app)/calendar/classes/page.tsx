@@ -16,12 +16,13 @@ import { api } from "@/components/finance/shared";
 import type { SeatRow, SessionRow, SessionView, WaitlistRow } from "@/lib/scheduling/classes";
 import type { ResourceDTO } from "@/lib/scheduling/resources";
 import type { TypeConfig } from "@/lib/scheduling/availability";
-import type { SessionPackRow } from "@/lib/scheduling/packs";
 import { RESOURCE_KINDS, STAFF_MODES_LABEL } from "./labels";
-import { inputMinor } from "@/lib/money/minor";
-import { useFormat } from "@/components/i18n/provider";
+import { PacksTab } from "./packs-tab";
+import { TermsTab } from "./terms-tab";
+import { AccessPanel } from "./access-panel";
+import { CancelSeatDialog } from "./cancel-seat-dialog";
 
-type Tab = "classes" | "resources" | "staffing" | "packs";
+type Tab = "classes" | "resources" | "staffing" | "packs" | "terms";
 type Notice = { tone: "success" | "error" | "warn"; text: string };
 interface BookingType {
   id: string;
@@ -49,7 +50,7 @@ function Inner() {
   const router = useRouter();
   const search = useSearchParams();
   const raw = search.get("tab");
-  const tab: Tab = raw === "resources" || raw === "staffing" || raw === "packs" ? raw : "classes";
+  const tab: Tab = raw === "resources" || raw === "staffing" || raw === "packs" || raw === "terms" ? raw : "classes";
   const [types, setTypes] = useState<BookingType[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
   const [resources, setResources] = useState<ResourceDTO[]>([]);
@@ -91,6 +92,7 @@ function Inner() {
           { id: "resources", label: "Resources", count: resources.length },
           { id: "staffing", label: "Staff & capacity" },
           { id: "packs", label: "Session packs" },
+          { id: "terms", label: "Terms & courses" },
         ]}
       />
       {notice && (
@@ -103,6 +105,7 @@ function Inner() {
         {tab === "resources" && <ResourcesTab resources={resources} onChanged={loadShared} onNotice={setNotice} />}
         {tab === "staffing" && <StaffingTab types={types} staff={staff} resources={resources} onNotice={setNotice} />}
         {tab === "packs" && <PacksTab types={types} onNotice={setNotice} />}
+        {tab === "terms" && <TermsTab onNotice={setNotice} />}
       </TabPanel>
     </PageContainer>
   );
@@ -326,10 +329,14 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [msg, setMsg] = useState<Notice | null>(null);
+  const [notes, setNotes] = useState<Record<string, { membership: string | null; discount_percent: number | null; enrolled: boolean }>>({});
+  const [cancelling, setCancelling] = useState<SeatRow | null>(null);
 
   const load = useCallback(async () => {
     try {
       setData(await api(`/api/scheduling/sessions/${sessionId}`));
+      // What covered each seat (membership, enrolment, member rate); a missing answer just shows no notes.
+      api<{ notes: typeof notes }>(`/api/scheduling/seat-notes?session_id=${encodeURIComponent(sessionId)}`).then((r) => setNotes(r.notes)).catch(() => undefined);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the roster");
     }
@@ -401,6 +408,9 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
                       <p className="truncate text-xs text-muted-foreground">
                         {seat.email ?? seat.phone ?? ""}
                         {seat.pack_id ? " · pack credit" : ""}
+                        {notes[seat.id]?.membership ? ` · member (${notes[seat.id].membership})` : ""}
+                        {notes[seat.id]?.discount_percent ? ` · member rate, ${notes[seat.id].discount_percent}% off` : ""}
+                        {notes[seat.id]?.enrolled ? " · enrolled for the term" : ""}
                         {seat.fee_invoice_id ? " · no-show fee invoiced" : ""}
                       </p>
                     </div>
@@ -411,7 +421,7 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
                     <Button size="icon-sm" variant="outline" touch aria-label={`Mark ${seat.name} as no-show`} disabled={busy !== null || seat.status === "no_show"} onClick={() => void act(seat.id, () => api(`/api/scheduling/seats/${seat.id}`, { method: "PATCH", body: JSON.stringify({ action: "no_show" }) }))}>
                       <UserX className="h-4 w-4" aria-hidden />
                     </Button>
-                    <Button size="icon-sm" variant="ghost" touch aria-label={`Cancel ${seat.name}'s seat`} disabled={busy !== null} onClick={() => void act(seat.id, () => api(`/api/scheduling/seats/${seat.id}`, { method: "PATCH", body: JSON.stringify({ action: "cancel" }) }))}>
+                    <Button size="icon-sm" variant="ghost" touch aria-label={`Cancel ${seat.name}'s seat`} disabled={busy !== null || seat.status !== "booked"} onClick={() => setCancelling(seat)}>
                       <X className="h-4 w-4" aria-hidden />
                     </Button>
                   </li>
@@ -466,6 +476,20 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
             )}
           </section>
         </div>
+      )}
+      {cancelling && s && (
+        <CancelSeatDialog
+          name={cancelling.name}
+          started={new Date(s.starts_at).getTime() <= Date.now()}
+          hasCredit={Boolean(cancelling.pack_id)}
+          onClose={() => setCancelling(null)}
+          onConfirm={async (reason) => {
+            await api(`/api/scheduling/seats/${cancelling.id}`, { method: "PATCH", body: JSON.stringify({ action: "cancel", reason }) });
+            setCancelling(null);
+            await load();
+            onChanged();
+          }}
+        />
       )}
     </Drawer>
   );
@@ -654,107 +678,8 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
           <Button size="sm" touch onClick={() => void save()} disabled={busy}>
             {busy ? "Saving…" : "Save rules"}
           </Button>
+          <AccessPanel typeId={typeId} onNotice={onNotice} />
         </>
-      )}
-    </div>
-  );
-}
-
-/* ---------- packs ---------- */
-
-function PacksTab({ types, onNotice }: { types: BookingType[]; onNotice: (n: Notice) => void }) {
-  const [packs, setPacks] = useState<SessionPackRow[] | null>(null);
-  const [contactId, setContactId] = useState("");
-  const [sessions, setSessions] = useState("10");
-  const [typeId, setTypeId] = useState("");
-  const [price, setPrice] = useState("");
-  const org = useFormat().currency;
-  const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    setPacks((await api<{ packs: SessionPackRow[] }>("/api/scheduling/packs").catch(() => ({ packs: [] as SessionPackRow[] }))).packs);
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function add(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      const priceMinor = price ? inputMinor(price, org) : 0;
-      const r = await api<{ pack: SessionPackRow }>("/api/scheduling/packs", { method: "POST", body: JSON.stringify({ contact_id: contactId.trim(), sessions: Math.max(1, Number(sessions) || 1), booking_type_id: typeId || null, ...(priceMinor > 0 ? { price_minor: priceMinor, currency: org } : {}) }) });
-      onNotice({ tone: "success", text: r.pack.invoice_id ? "Pack created with a draft invoice." : "Pack granted." });
-      setContactId("");
-      await load();
-    } catch (err) {
-      onNotice({ tone: "error", text: err instanceof Error ? err.message : "Could not create the pack" });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <form onSubmit={(e) => void add(e)} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-4">
-        <Field label="Contact id" className="sm:col-span-2">
-          <Input value={contactId} onChange={(e) => setContactId(e.target.value)} required maxLength={100} />
-        </Field>
-        <Field label="Sessions">
-          <Input type="number" min={1} max={1000} value={sessions} onChange={(e) => setSessions(e.target.value)} />
-        </Field>
-        <Field label="Price (optional)" hint="Creates a draft invoice.">
-          <Input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
-        </Field>
-        <Field label="Valid for" className="sm:col-span-2">
-          <Select value={typeId} onChange={(e) => setTypeId(e.target.value)}>
-            <option value="">Any class</option>
-            {types.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className="flex items-end sm:col-span-2">
-          <Button type="submit" size="sm" touch disabled={busy || !contactId}>
-            Create pack
-          </Button>
-        </div>
-      </form>
-      {!packs ? (
-        <Loading label="Loading packs…" />
-      ) : packs.length === 0 ? (
-        <Empty title="No session packs" text="Sell or grant prepaid class credits; one is used per booking." />
-      ) : (
-        <TableScroller label="Session packs">
-          <table className="w-full text-sm">
-            <thead className={THEAD}>
-              <tr>
-                <th className={TH}>Pack</th>
-                <th className={TH}>Contact</th>
-                <th className={TH}>Remaining</th>
-                <th className={TH}>Expires</th>
-              </tr>
-            </thead>
-            <tbody>
-              {packs.map((p) => (
-                <tr key={p.id} className="border-t border-border">
-                  <td className="px-3 py-2">{p.name}</td>
-                  <td className="px-3 py-2">
-                    <a className="underline" href={`/crm?contact=${p.contact_id}`}>
-                      Open contact
-                    </a>
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">
-                    {p.remaining}/{p.total}
-                  </td>
-                  <td className="px-3 py-2">{p.expires_at ? new Date(p.expires_at).toLocaleDateString() : "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </TableScroller>
       )}
     </div>
   );

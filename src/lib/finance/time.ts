@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { CurrencySchema } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Time tracking. An entry with `ended_at = NULL` is a running timer; stopping
@@ -101,7 +102,7 @@ export const TimeEntryInputSchema = z
     /** Alternative to ended_at: a fixed duration. */
     minutes: z.number().int().min(1).max(100_000).optional(),
     rate_minor: z.number().int().min(0).max(1_000_000_000).default(0),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     billable: z.boolean().default(true),
   })
   .strict();
@@ -169,7 +170,8 @@ export async function createTimeEntry(dataId: string, input: TimeEntryInput, act
   if (ended_at && minutes !== null && minutes <= 0) throw new Error("ended_at must be after started_at");
 
   const id = randomUUID();
-  const values = [id, dataId, member, input.ref_kind ?? null, input.ref_id ?? null, input.description ?? null, started_at, ended_at, minutes, input.rate_minor, input.currency, input.billable];
+  const currency = await resolveCurrency(dataId, input.currency);
+  const values = [id, dataId, member, input.ref_kind ?? null, input.ref_id ?? null, input.description ?? null, started_at, ended_at, minutes, input.rate_minor, currency, input.billable];
   if (!ended_at && member) {
     // Starting a timer: one running timer per member. A SELECT-then-INSERT
     // lets two concurrent starts both pass, so the uniqueness check is part

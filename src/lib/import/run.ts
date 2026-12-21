@@ -4,6 +4,8 @@ import { tableExists } from "@/lib/table-exists";
 import type { Mapping } from "./mapping";
 import type { ImportField, ImportTarget, NormalisedRow } from "./targets";
 import { minorDigitsFor } from "@/lib/money/minor";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
+import { DEFAULT_CURRENCY } from "@/lib/i18n/format";
 
 /**
  * Coerce, validate, de-duplicate and insert CSV rows for a target.
@@ -16,6 +18,16 @@ export interface ImportError {
   message: string;
 }
 
+/** One row as it will be saved, with what is wrong with it. Only the first few rows of a dry run carry one. */
+export interface PreviewRow {
+  row: number;
+  /** ok: will be imported. skipped: left out (a problem listed beside it, or a duplicate). */
+  status: "ok" | "skipped";
+  /** Field label → value as it will be saved. */
+  values: Record<string, string>;
+  problems: string[];
+}
+
 export interface ImportResult {
   inserted: number;
   skipped: number;
@@ -23,6 +35,8 @@ export interface ImportResult {
   rowCount: number;
   dryRun: boolean;
   jobId: string | null;
+  /** A dry run shows the first rows exactly as they would be saved, so mistakes show before anything is written. */
+  preview?: PreviewRow[];
 }
 
 export const MAX_IMPORT_ROWS = 20_000;
@@ -197,7 +211,35 @@ export function dedupeKeyFor(row: NormalisedRow, target: ImportTarget): string |
   return parts.join("|").toLowerCase();
 }
 
+/** Keep only defaults that name a real enum field of the target and one of its allowed values. */
+export function cleanDefaults(target: ImportTarget, defaults: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(defaults ?? {})) {
+    const field = target.fields.find((f) => f.key === k);
+    const match = field?.type === "enum" ? field.values?.find((o) => o.toLowerCase() === String(v).trim().toLowerCase()) : undefined;
+    if (match) out[k] = match;
+  }
+  return out;
+}
+
+/** A value the way the owner will see it after the import. */
+function displayValue(v: NormalisedRow[string] | undefined, field: ImportField, currency: string): string {
+  if (v === null || v === undefined || v === "") return "";
+  if (field.type === "money" && typeof v === "number") return `${(v / 10 ** minorDigitsFor(currency)).toFixed(minorDigitsFor(currency))} ${currency}`;
+  if (Array.isArray(v)) return v.join(", ");
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  if (field.type === "datetime" && typeof v === "string") return v.slice(0, 16).replace("T", " ");
+  return String(v).slice(0, 80);
+}
+
 export interface RunImportOptions {
+  /**
+   * Values for fields a row leaves empty (field key → value), for example `{ lifecycle: "customer" }` when the file
+   * is a customer list. Only enum fields of the target, and only values that field allows; anything else is ignored.
+   */
+  defaults?: Record<string, string>;
+  /** How many leading rows a dry run reports in `preview` (default 8). */
+  previewRows?: number;
   dryRun?: boolean;
   actorId?: string | null;
   fileName?: string | null;
@@ -236,14 +278,17 @@ export async function runImport(
     fieldToIndex.push({ field, index });
   }
   const missingRequired = target.fields.filter((f) => f.required && !mapping[f.key]);
-  if (missingRequired.length) {
+  const oneOf = target.requireOneOf;
+  const oneOfMissing = Boolean(oneOf && !oneOf.fields.some((k) => mapping[k]));
+  if (missingRequired.length || oneOfMissing) {
+    const names = [...missingRequired.map((f) => f.label), ...(oneOfMissing && oneOf ? [`${oneOf.label} (map Full name, or First name and Last name)`] : [])];
     return {
       inserted: 0,
       skipped: 0,
       rowCount: rows.length,
       dryRun,
       jobId: null,
-      errors: [{ row: 0, message: `Required field(s) not mapped: ${missingRequired.map((f) => f.label).join(", ")}.` }, ...errors],
+      errors: [{ row: 0, message: `Required field(s) not mapped: ${names.join(", ")}.` }, ...errors],
     };
   }
 
@@ -265,6 +310,13 @@ export async function runImport(
     console.warn(`[import] could not load existing ${target.key} keys:`, err instanceof Error ? err.message : err);
   }
 
+  // Amounts typed without a currency column are in the workspace currency (looked up only when the target has money).
+  const hasCurrencyField = target.fields.some((f) => f.key === "currency");
+  const workspaceCurrency = hasCurrencyField || target.fields.some((f) => f.type === "money") ? await getWorkspaceCurrency(dataId) : DEFAULT_CURRENCY;
+
+  const defaults = cleanDefaults(target, opts.defaults);
+  const previewLimit = dryRun ? Math.max(0, Math.min(25, opts.previewRows ?? 8)) : 0;
+  const preview: PreviewRow[] = [];
   const seen = new Set<string>();
   // Keep the original 1-based CSV row number with each valid row: once skipped
   // rows are removed, an index into `valid` is no longer the file row.
@@ -274,44 +326,66 @@ export async function runImport(
   rows.forEach((raw, i) => {
     const rowNo = i + 1;
     const row: NormalisedRow = {};
+    const problems: string[] = [];
     let bad = false;
     const currencyAt = fieldToIndex.find((f) => f.field.key === "currency");
     const code = currencyAt ? (raw[currencyAt.index] ?? "").trim().toUpperCase() : "";
-    const currency = /^[A-Z]{3}$/.test(code) ? code : "USD";
+    const currency = /^[A-Z]{3}$/.test(code) ? code : workspaceCurrency;
+    const report = (e: ImportError) => {
+      pushError(e);
+      problems.push(e.message);
+    };
     for (const { field, index } of fieldToIndex) {
       const { value, error } = coerceValue(raw[index] ?? "", field, currency);
       if (error) {
-        pushError({ row: rowNo, field: field.key, message: error });
+        report({ row: rowNo, field: field.key, message: error });
         if (field.required) bad = true;
         continue;
       }
       row[field.key] = value;
     }
+    if (hasCurrencyField) row.currency = currency;
+    target.prepare?.(row);
+    // A file that says nothing about a field gets the owner's choice (e.g. "these are existing customers").
+    for (const [k, v] of Object.entries(defaults)) if (row[k] === null || row[k] === undefined) row[k] = v;
     for (const field of target.fields) {
       if (field.required && (row[field.key] === null || row[field.key] === undefined)) {
-        pushError({ row: rowNo, field: field.key, message: `${field.label} is required.` });
+        report({ row: rowNo, field: field.key, message: `${field.label} is required.` });
         bad = true;
       }
     }
+    if (oneOf && !oneOf.fields.some((k) => row[k] !== null && row[k] !== undefined && row[k] !== "")) {
+      report({ row: rowNo, field: oneOf.fields[0], message: `${oneOf.label} is required.` });
+      bad = true;
+    }
+    let status: PreviewRow["status"] = "ok";
     if (bad) {
       skipped++;
-      return;
-    }
-    const key = dedupeKeyFor(row, target);
-    if (key) {
-      if (existing.has(key)) {
+      status = "skipped";
+    } else {
+      const key = dedupeKeyFor(row, target);
+      if (key && existing.has(key)) {
         skipped++;
-        pushError({ row: rowNo, message: `Duplicate of an existing record (${target.dedupeKey.join("+")}).` });
-        return;
-      }
-      if (seen.has(key)) {
+        report({ row: rowNo, message: `Duplicate of an existing record (${target.dedupeKey.join("+")}).` });
+        status = "skipped";
+      } else if (key && seen.has(key)) {
         skipped++;
-        pushError({ row: rowNo, message: `Duplicate within the file (${target.dedupeKey.join("+")}).` });
-        return;
+        report({ row: rowNo, message: `Duplicate within the file (${target.dedupeKey.join("+")}).` });
+        status = "skipped";
+      } else {
+        if (key) seen.add(key);
+        valid.push({ row, rowNo });
       }
-      seen.add(key);
     }
-    valid.push({ row, rowNo });
+    if (preview.length < previewLimit) {
+      const values: Record<string, string> = {};
+      for (const f of target.fields) {
+        const shown = displayValue(row[f.key], f, currency);
+        // Joined or defaulted values show too; a column the file never had is left out to keep the table narrow.
+        if (shown && (mapping[f.key] || row[f.key] !== undefined)) values[f.label] = shown;
+      }
+      preview.push({ row: rowNo, status, values, problems });
+    }
   });
 
   let inserted = 0;
@@ -367,7 +441,7 @@ export async function runImport(
     });
   }
 
-  return { inserted, skipped, errors, rowCount: rows.length, dryRun, jobId };
+  return { inserted, skipped, errors, rowCount: rows.length, dryRun, jobId, ...(dryRun ? { preview } : {}) };
 }
 
 export interface ImportJobRow {
