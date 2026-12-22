@@ -7,6 +7,7 @@ import { LoadMore } from "@/components/ui/load-more";
 import { PageContainer } from "@/components/page-container";
 import { cn, timeAgo } from "@/lib/utils";
 import { AUDIT_CATEGORIES, AUDIT_CATEGORY_LABELS } from "@/lib/audit-categories";
+import { eventName } from "@/components/settings/event-name";
 
 interface AuditEntry {
   id: string;
@@ -96,16 +97,16 @@ export default function AuditSettingsPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Entity</span>
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Record type</span>
             <input list="audit-entities" value={entity} onChange={(e) => setEntity(e.target.value)}
-              placeholder="All entities"
+              placeholder="All records"
               className="w-44 rounded-md border border-border bg-background px-3 py-2 text-sm" />
             <datalist id="audit-entities">
               {entities.map((e) => <option key={e} value={e} />)}
             </datalist>
           </label>
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Entity id</span>
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Record ID</span>
             <input value={entityId} onChange={(e) => setEntityId(e.target.value)} placeholder="Any"
               className="w-56 rounded-md border border-border bg-background px-3 py-2 text-sm font-mono" />
           </label>
@@ -171,7 +172,7 @@ export default function AuditSettingsPage() {
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium",
                       ACTION_STYLES[e.action] ?? "bg-secondary text-secondary-foreground")}>
-                      {e.action}
+                      {e.action.includes(".") ? eventName(e.action) : e.action}
                     </span>
                     <span className="font-medium">{words(e.entity)}</span>
                     {e.entity_id && <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs" title={e.entity_id}>{e.entity_id.slice(0, 8)}</code>}
@@ -180,7 +181,7 @@ export default function AuditSettingsPage() {
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    by {e.actor_email ?? e.actor_id ?? "system"}{e.ip ? ` · ${e.ip}` : ""}
+                    by {e.actor_email ?? (e.actor_id ? `someone (${e.actor_id.slice(0, 8)})` : "the system")}{e.ip ? ` · ${e.ip}` : ""}
                   </p>
                   {diffKeys.length > 0 && (
                     <table className="mt-3 w-full text-xs">

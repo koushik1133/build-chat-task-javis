@@ -218,17 +218,26 @@ export async function sendPurchaseOrder(
   if (po.status === "cancelled") throw new Error("Purchase order is cancelled");
   if (po.items.length === 0) throw new Error("Add at least one line item before sending");
   const supplierEmail = (po.supplier_email ?? "").trim();
-  if (!supplierEmail) throw new Error("No recipient email: set an email on the supplier first");
   // The PO (lines, prices, totals) is only ever sent to the supplier on record; `to` may confirm it but not redirect it.
   const requested = opts.to?.trim();
+  if (requested && !supplierEmail) throw new Error("No recipient email: add this address to the supplier first");
   if (requested && requested.toLowerCase() !== supplierEmail.toLowerCase()) throw new Error("Purchase orders can only be sent to the supplier's email on record");
+  const markSent = () =>
+    query(
+      `UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = COALESCE(sent_at, NOW()), updated_at = NOW()
+        WHERE id = $1 AND user_id = $2`,
+      [id, dataId]
+    );
+  // No email on record: the order was placed by phone or in person. It is marked as sent (goods can then be received
+  // against it) and nothing is emailed; `to` is returned empty.
+  if (!supplierEmail) {
+    await markSent();
+    void emitEvent(dataId, { type: "purchase_order.sent", entity: "purchase_order", entityId: id, data: { number: po.number, to: "", total_minor: po.total_minor, currency: po.currency, supplier_id: po.supplier_id } });
+    return { purchaseOrder: (await getPurchaseOrder(dataId, id)) ?? po, to: "" };
+  }
   const to = supplierEmail;
   const from = await businessName(dataId);
-  await query(
-    `UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = COALESCE(sent_at, NOW()), updated_at = NOW()
-      WHERE id = $1 AND user_id = $2`,
-    [id, dataId]
-  );
+  await markSent();
   const lines = po.items.map((it) => `  • ${it.description} — ${Number(it.qty)} × ${formatMoney(it.unit_minor, po.currency)}`).join("\n");
   await enqueueNotification(dataId, {
     channel: "email",

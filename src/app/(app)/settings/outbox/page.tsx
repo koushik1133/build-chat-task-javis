@@ -188,7 +188,7 @@ export default function OutboxSettingsPage() {
                   <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", STATUS_STYLES[r.status])}>{r.status}</span>
                   <span className="min-w-0 flex-1 truncate">
                     <span className="font-medium">{r.subject ?? "(no subject)"}</span>
-                    <span className="text-muted-foreground"> → {r.recipient}</span>
+                    <span className="text-muted-foreground"> → {/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.recipient) ? "a teammate" : r.recipient}</span>
                   </span>
                   <span className="text-xs text-muted-foreground" title={new Date(r.created_at).toLocaleString()}>
                     {timeAgo(r.created_at)}

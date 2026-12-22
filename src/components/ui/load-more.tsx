@@ -71,6 +71,9 @@ export function LoadMore({
   // Nouns are passed as plurals; say "1 project", not "1 projects".
   const word = count === 1 ? noun.replace(/ies$/, "y").replace(/s$/, "") : noun;
 
+  // "Showing 0" under an empty state says nothing.
+  if (count === 0 && !hasMore) return null;
+
   return (
     <div className={cn("flex flex-col items-center gap-2 py-3", className)}>
       <p aria-live="polite" className="text-xs text-muted-foreground tabular-nums">

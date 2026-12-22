@@ -27,7 +27,7 @@ export function validateMove(
   if (from.hitl) {
     return {
       ok: false,
-      reason: `"${from.label}" is a HITL gate — use Approve or Reject.`,
+      reason: `"${from.label}" waits for a person to decide. Use Approve or Reject.`,
     };
   }
   return { ok: true };

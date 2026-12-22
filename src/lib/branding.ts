@@ -256,7 +256,7 @@ async function loadPublicDataId(pathname: string | null | undefined): Promise<st
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE slug = $1`, [parts[3]]);
       return org ? org.owner_user_id : null;
     }
-    if (parts[0] === "p" && parts[1] === "reviews" && parts[2]) {
+    if (parts[0] === "p" && (parts[1] === "reviews" || parts[1] === "privacy") && parts[2]) {
       const org = await queryOne<{ owner_user_id: string }>(`SELECT owner_user_id FROM organizations WHERE lower(slug) = lower($1)`, [parts[2]]);
       return org ? org.owner_user_id : null;
     }
@@ -277,10 +277,21 @@ async function loadPublicDataId(pathname: string | null | undefined): Promise<st
 /** Org data id that owns a public path, or null. Per-request memoised (layouts and pages both ask). */
 export const resolvePublicDataId: (pathname: string | null | undefined) => Promise<string | null> = requestMemo(loadPublicDataId);
 
+/**
+ * Branding as a customer should see it (public pages, emails, texts): until the business saves a brand name,
+ * the name is its organisation's, not ours. Settings screens and exports keep using `getBranding`.
+ */
+export async function getCustomerBranding(dataId: string): Promise<Branding> {
+  const branding = await getBranding(dataId);
+  if (branding.brand_name !== KERNELHUB_NAME) return branding;
+  const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1`, [dataId]).catch(() => null);
+  return org?.name ? { ...branding, brand_name: org.name } : branding;
+}
+
 /** Branding for a public path (see `loadPublicDataId` for the path → org rules). */
 export async function resolvePublicBranding(pathname: string | null | undefined): Promise<Branding> {
   const dataId = await resolvePublicDataId(pathname);
-  return dataId ? getBranding(dataId) : DEFAULT_BRANDING;
+  return dataId ? getCustomerBranding(dataId) : DEFAULT_BRANDING;
 }
 
 // ── Email ───────────────────────────────────────────────────────────────────
@@ -326,6 +337,6 @@ export function renderBrandedEmail(branding: Branding, html: string): string {
  */
 export async function wrapBrandedEmail(dataId: string, html: string): Promise<string> {
   if (/<html[\s>]/i.test(html)) return html;
-  const branding = await getBranding(dataId);
+  const branding = await getCustomerBranding(dataId);
   return renderBrandedEmail(branding, html);
 }

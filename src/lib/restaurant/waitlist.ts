@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { getBranding } from "@/lib/branding";
+import { getCustomerBranding } from "@/lib/branding";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { getContext, iso, RestaurantError } from "./db";
@@ -75,7 +75,7 @@ export async function notifyReady(dataId: string, id: string): Promise<{ entry: 
   const w = toDTO(rows[0]);
   let texted = false;
   if (w.phone) {
-    const [i18n, branding] = await Promise.all([getRecipientI18n(dataId), getBranding(dataId)]);
+    const [i18n, branding] = await Promise.all([getRecipientI18n(dataId), getCustomerBranding(dataId)]);
     texted = await enqueueNotification(dataId, { channel: "sms", recipient: w.phone, body: i18n.t("public.dine.mail.tableReady", { name: w.name, org: branding.brand_name }), data: { kind: "waitlist_ready", category: "bookings", waitlist_id: w.id, locale: i18n.locale } })
       .then(() => true)
       .catch((err) => {

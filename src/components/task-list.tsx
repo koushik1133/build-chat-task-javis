@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { LoadMore } from "@/components/ui/load-more";
 import { Pill, type Tone } from "@/components/ui/pill";
-import { ErrorState } from "@/components/ui/feedback";
+import { ErrorState, Loading } from "@/components/ui/feedback";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { cn, timeAgo } from "@/lib/utils";
 
@@ -52,6 +52,7 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const confirm = useConfirm();
 
   const listUrl = useCallback((c?: string | null) => `/api/tasks?limit=50${overdueOnly ? "&overdue=1" : ""}${c ? `&cursor=${encodeURIComponent(c)}` : ""}`, [overdueOnly]);
@@ -64,6 +65,8 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
       setCursor(typeof r.next_cursor === "string" ? r.next_cursor : null);
     } catch {
       setError("Could not load tasks.");
+    } finally {
+      setLoaded(true);
     }
   }, [listUrl]);
 
@@ -146,13 +149,13 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   return (
     <div className="space-y-6">
       <form
-        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto_auto_auto]"
+        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto_auto]"
         onSubmit={(e) => {
           e.preventDefault();
           void add();
         }}
       >
-        <Input id="kh-new-task" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a task…" aria-label="Task title" />
+        <Input id="kh-new-task" className="sm:col-span-full" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a task…" aria-label="Task title" />
         <label className="flex min-w-0 items-center gap-2">
           <span className="shrink-0 text-xs text-muted-foreground">Due</span>
           <Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" className="min-w-0" />
@@ -183,7 +186,11 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
 
       {error ? <ErrorState message={error} onRetry={() => void refresh()} /> : null}
 
-      <Section title={`Open (${open.length})`} tasks={open} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} />
+      {!loaded ? (
+        <Loading label="Loading tasks…" />
+      ) : (
+        <Section title={`Open (${open.length})`} tasks={open} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} />
+      )}
       {done.length > 0 && <Section title={`Done (${done.length})`} tasks={done} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} dim />}
       <LoadMore hasMore={Boolean(cursor)} loading={loadingMore} count={tasks.length} onMore={loadMore} noun="tasks" />
     </div>

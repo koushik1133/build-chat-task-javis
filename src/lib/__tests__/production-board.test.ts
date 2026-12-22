@@ -66,7 +66,7 @@ describe("validateMove", () => {
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.reason).toContain('"Review"');
-      expect(res.reason).toMatch(/HITL gate/);
+      expect(res.reason).toMatch(/Use Approve or Reject/);
     }
   });
 

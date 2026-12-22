@@ -294,7 +294,7 @@ export default function RecordTypePage() {
               ))}
             </Select>
           </div>
-          <div className="scrollbar-thin flex gap-3 sm:overflow-x-auto sm:pb-3" role="list" aria-label="Board" aria-busy={loading || undefined}>
+          <div className="scrollbar-thin relative flex gap-3 sm:overflow-x-auto sm:pb-3" role="list" aria-label="Board" aria-busy={loading || undefined}>
             {type.stages.map((s) => {
               const items = byStage.get(s.key) ?? [];
               return (

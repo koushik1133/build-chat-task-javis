@@ -107,7 +107,7 @@ export function ErrorState({ message, onRetry, className }: { message: string; o
   return (
     <div role="alert" className={cn("rounded-xl border border-red-500/30 bg-red-500/5 p-8 text-center", className)}>
       <p className="text-sm font-medium text-red-700 dark:text-red-300">{message}</p>
-      {onRetry && (
+      {onRetry && !/^Your role \(\w+\) cannot /.test(message) && (
         <Button size="sm" variant="outline" touch className="mt-3" onClick={onRetry}>
           {t("ui.tryAgain")}
         </Button>

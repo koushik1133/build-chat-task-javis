@@ -13,7 +13,7 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import { BandChart, CashflowChart, UtilisationChart, VIZ_STYLE } from "@/components/insights/charts";
-import { fmtMoney } from "@/lib/money/format";
+import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
 import type { CashflowForecast } from "@/lib/optimize/cashflow";
 import type { CapacityPlan } from "@/lib/optimize/capacity";
@@ -168,7 +168,7 @@ function CashflowTab() {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 items-end gap-3 sm:flex sm:flex-wrap">
-        <Field label="Horizon" className="col-span-2 sm:col-span-1">
+        <Field label="How far ahead" className="col-span-2 sm:col-span-1">
           <Select value={String(weeks)} onChange={(e) => setWeeks(Number(e.target.value))} className="w-full sm:w-36">
             {[4, 8, 12, 26, 52].map((w) => <option key={w} value={w}>{w} weeks</option>)}
           </Select>
@@ -204,7 +204,7 @@ function CashflowTab() {
               <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <Stat label="Customers owe you" value={fmtMoney(s.receivablesOpen, ccy)} />
                 <Stat label="Overdue" value={fmtMoney(s.receivablesOverdue, ccy)} tone={s.receivablesOverdue > 0 ? "bad" : undefined} />
-                <Stat label={`Lowest balance${s.lowestWeek ? ` · ${s.lowestWeek}` : ""}`} value={fmtMoney(s.lowestBalance, ccy)} tone={s.lowestBalance < 0 ? "bad" : "good"} />
+                <Stat label={`Lowest balance${s.lowestWeek ? ` · ${fmtDate(`${s.lowestWeek.slice(0, 10)}T00:00:00`)}` : ""}`} value={fmtMoney(s.lowestBalance, ccy)} tone={s.lowestBalance < 0 ? "bad" : "good"} />
                 <Stat label={`Ending balance (${weeks}w)`} value={fmtMoney(s.endingBalance, ccy)} tone={s.endingBalance < 0 ? "bad" : "good"} />
               </section>
               <section aria-label="Forecast chart" className="rounded-xl border border-border bg-card p-3 sm:p-4">

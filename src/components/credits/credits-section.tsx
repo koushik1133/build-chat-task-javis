@@ -168,8 +168,8 @@ export function CreditsSection() {
                   <Checkbox
                     label={
                       <span>
-                        <span className="font-medium">Enforce credits</span>
-                        <span className="block text-xs text-muted-foreground">Refuse model calls once the balance is exhausted.</span>
+                        <span className="font-medium">Stop when credits run out</span>
+                        <span className="block text-xs text-muted-foreground">AI requests are refused once the balance reaches zero.</span>
                       </span>
                     }
                     checked={view.creditsEnforced}

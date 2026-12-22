@@ -376,8 +376,8 @@ export async function mailGuest(dataId: string, r: ReservationDTO, kind: "confir
   if (!r.email && !r.phone) return;
   try {
     const i18n = await getRecipientI18n(dataId, { contactId: r.contact_id, email: r.email });
-    const { getBranding } = await import("@/lib/branding");
-    const vars = { name: r.name, when: i18n.fmt.dateTime(r.starts_at), party: r.party, org: (await getBranding(dataId)).brand_name, link: link ?? "" };
+    const { getCustomerBranding } = await import("@/lib/branding");
+    const vars = { name: r.name, when: i18n.fmt.dateTime(r.starts_at), party: r.party, org: (await getCustomerBranding(dataId)).brand_name, link: link ?? "" };
     const subject = i18n.t(kind === "confirm" ? "public.dine.mail.confirmSubject" : kind === "reminder" ? "public.dine.mail.reminderSubject" : "public.dine.mail.cancelledSubject", vars);
     const body = i18n.t(kind === "confirm" ? "public.dine.mail.confirmBody" : kind === "reminder" ? "public.dine.mail.reminderBody" : "public.dine.mail.cancelledBody", vars);
     if (r.email) await enqueueNotification(dataId, { channel: "email", recipient: r.email, subject, body, data: { kind: `reservation_${kind}`, category: "bookings", reservation_id: r.id, locale: i18n.locale } });

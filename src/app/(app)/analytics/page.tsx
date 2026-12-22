@@ -6,7 +6,6 @@ import {
   TrendingUp, Users, Eye, Bot, ListTodo, Clock, DollarSign,
   Briefcase, Zap, Loader2, ChevronRight, Sparkles, Send,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { ErrorState, Loading } from "@/components/ui/feedback";
 

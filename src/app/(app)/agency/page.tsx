@@ -5,10 +5,13 @@ import Link from "next/link";
 import {
   Building2, Briefcase, Users, Plus, AlertTriangle,
   DollarSign, Sparkles, Send, RefreshCw,
-  ShieldAlert, Cpu, X, Loader2,
+  ShieldAlert, Cpu, Loader2,
   TrendingUp, Layers, CheckSquare, Terminal
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogFooter } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -1041,265 +1044,120 @@ export default function AgencyPage() {
 
       {/* ── Modal: Add Client Project ── */}
       {showAddProject && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowAddProject(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-lg shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border/40 pb-3">
-              <h2 className="font-semibold text-base">Create New Client Project</h2>
-              <button aria-label="Close" onClick={() => setShowAddProject(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Project Title *</label>
-              <input
-                value={projectForm.title}
-                onChange={e => setProjectForm(f => ({ ...f, title: e.target.value }))}
-                placeholder="e.g. Healthcare Patient Portal Website"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Project Type</label>
-                <select
-                  value={projectForm.project_type}
-                  onChange={e => setProjectForm(f => ({ ...f, project_type: e.target.value as AgencyProject["project_type"] }))}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                >
+        <Dialog title="New client project" onClose={() => setShowAddProject(false)}>
+          <div className="space-y-4">
+            <Field label="Project title" required>
+              <Input value={projectForm.title} onChange={e => setProjectForm(f => ({ ...f, title: e.target.value }))} placeholder="e.g. New booking website" />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Project type">
+                <Select value={projectForm.project_type} onChange={e => setProjectForm(f => ({ ...f, project_type: e.target.value as AgencyProject["project_type"] }))}>
                   <option value="website">Website / Portal</option>
                   <option value="ai_agent">AI Agent Squad</option>
                   <option value="chatbot">Custom Chatbot</option>
                   <option value="automation">Workflow Automation</option>
                   <option value="mobile_app">Mobile App</option>
-                </select>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Assigned Developer</label>
-                <select
-                  value={projectForm.assigned_employee_id}
-                  onChange={e => setProjectForm(f => ({ ...f, assigned_employee_id: e.target.value }))}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                >
+                </Select>
+              </Field>
+              <Field label="Assigned developer">
+                <Select value={projectForm.assigned_employee_id} onChange={e => setProjectForm(f => ({ ...f, assigned_employee_id: e.target.value }))}>
                   <option value="">Unassigned</option>
                   {employees.map(emp => (
                     <option key={emp.id} value={emp.id}>{emp.name} ({emp.role})</option>
                   ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Budget ($)</label>
-                <input
-                  type="number"
-                  value={projectForm.budget}
-                  onChange={e => setProjectForm(f => ({ ...f, budget: Number(e.target.value) }))}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Deadline</label>
-                <input
-                  type="date"
-                  value={projectForm.deadline}
-                  onChange={e => setProjectForm(f => ({ ...f, deadline: e.target.value }))}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setShowAddProject(false)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={handleCreateProject} disabled={!projectForm.title.trim()}>
-                Create Project
-              </Button>
+                </Select>
+              </Field>
+              <Field label="Budget ($)">
+                <Input type="number" value={projectForm.budget} onChange={e => setProjectForm(f => ({ ...f, budget: Number(e.target.value) }))} />
+              </Field>
+              <Field label="Deadline">
+                <Input type="date" value={projectForm.deadline} onChange={e => setProjectForm(f => ({ ...f, deadline: e.target.value }))} />
+              </Field>
             </div>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowAddProject(false)}>Cancel</Button>
+            <Button onClick={handleCreateProject} disabled={!projectForm.title.trim()}>Create project</Button>
+          </DialogFooter>
+        </Dialog>
       )}
 
       {/* ── Modal: Add Employee ── */}
       {showAddEmployee && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowAddEmployee(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border/40 pb-3">
-              <h2 className="font-semibold text-base">Add Agency Developer / Employee</h2>
-              <button aria-label="Close" onClick={() => setShowAddEmployee(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
+        <Dialog title="Add a team member" onClose={() => setShowAddEmployee(false)}>
+          <div className="space-y-4">
+            <Field label="Name" required>
+              <Input value={employeeForm.name} onChange={e => setEmployeeForm(f => ({ ...f, name: e.target.value }))} placeholder="Alex Mercer" />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Role">
+                <Input value={employeeForm.role} onChange={e => setEmployeeForm(f => ({ ...f, role: e.target.value }))} placeholder="Designer" />
+              </Field>
+              <Field label="Slack handle">
+                <Input value={employeeForm.slack_handle} onChange={e => setEmployeeForm(f => ({ ...f, slack_handle: e.target.value }))} placeholder="@alex" />
+              </Field>
             </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Employee Name *</label>
-              <input
-                value={employeeForm.name}
-                onChange={e => setEmployeeForm(f => ({ ...f, name: e.target.value }))}
-                placeholder="Alex Mercer"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Role</label>
-                <input
-                  value={employeeForm.role}
-                  onChange={e => setEmployeeForm(f => ({ ...f, role: e.target.value }))}
-                  placeholder="AI Engineer"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Slack Handle</label>
-                <input
-                  value={employeeForm.slack_handle}
-                  onChange={e => setEmployeeForm(f => ({ ...f, slack_handle: e.target.value }))}
-                  placeholder="@alex"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Skills</label>
-              <input
-                value={employeeForm.skills}
-                onChange={e => setEmployeeForm(f => ({ ...f, skills: e.target.value }))}
-                placeholder="React, Python, LangChain, PostgreSQL"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setShowAddEmployee(false)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={handleCreateEmployee} disabled={!employeeForm.name.trim()}>
-                Add Member
-              </Button>
-            </div>
+            <Field label="Skills" hint="Separate with commas.">
+              <Input value={employeeForm.skills} onChange={e => setEmployeeForm(f => ({ ...f, skills: e.target.value }))} placeholder="Design, copywriting" />
+            </Field>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowAddEmployee(false)}>Cancel</Button>
+            <Button onClick={handleCreateEmployee} disabled={!employeeForm.name.trim()}>Add member</Button>
+          </DialogFooter>
+        </Dialog>
       )}
 
       {/* ── Modal: Add Client ── */}
       {showAddClient && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowAddClient(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-md shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border/40 pb-3">
-              <h2 className="font-semibold text-base">Add Client Company</h2>
-              <button aria-label="Close" onClick={() => setShowAddClient(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Company Name *</label>
-              <input
-                value={clientForm.company_name}
-                onChange={e => setClientForm(f => ({ ...f, company_name: e.target.value }))}
-                placeholder="Apex MedTech Inc."
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Contact Person</label>
-                <input
-                  value={clientForm.contact_person}
-                  onChange={e => setClientForm(f => ({ ...f, contact_person: e.target.value }))}
-                  placeholder="Sarah Connor"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Industry</label>
-                <input
-                  value={clientForm.industry}
-                  onChange={e => setClientForm(f => ({ ...f, industry: e.target.value }))}
-                  placeholder="Healthcare"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setShowAddClient(false)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={handleCreateClient} disabled={!clientForm.company_name.trim()}>
-                Save Client
-              </Button>
+        <Dialog title="Add a client" onClose={() => setShowAddClient(false)}>
+          <div className="space-y-4">
+            <Field label="Company name" required>
+              <Input value={clientForm.company_name} onChange={e => setClientForm(f => ({ ...f, company_name: e.target.value }))} placeholder="Apex Dental" />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Contact person">
+                <Input value={clientForm.contact_person} onChange={e => setClientForm(f => ({ ...f, contact_person: e.target.value }))} placeholder="Sam Lee" />
+              </Field>
+              <Field label="Industry">
+                <Input value={clientForm.industry} onChange={e => setClientForm(f => ({ ...f, industry: e.target.value }))} placeholder="Healthcare" />
+              </Field>
             </div>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowAddClient(false)}>Cancel</Button>
+            <Button onClick={handleCreateClient} disabled={!clientForm.company_name.trim()}>Save client</Button>
+          </DialogFooter>
+        </Dialog>
       )}
 
       {/* ── Modal: Submit Standup ── */}
       {showStandupForm && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowStandupForm(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-lg shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border/40 pb-3">
-              <h2 className="font-semibold text-base">Submit Daily Developer Standup</h2>
-              <button aria-label="Close" onClick={() => setShowStandupForm(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
+        <Dialog title="Daily standup" onClose={() => setShowStandupForm(false)}>
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Developer name" required>
+                <Input value={standupForm.employee_name} onChange={e => setStandupForm(f => ({ ...f, employee_name: e.target.value }))} placeholder="Alex Mercer" />
+              </Field>
+              <Field label="Project title">
+                <Input value={standupForm.project_title} onChange={e => setStandupForm(f => ({ ...f, project_title: e.target.value }))} placeholder="Booking website" />
+              </Field>
             </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Developer Name *</label>
-                <input
-                  value={standupForm.employee_name}
-                  onChange={e => setStandupForm(f => ({ ...f, employee_name: e.target.value }))}
-                  placeholder="Alex Mercer"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Project Title</label>
-                <input
-                  value={standupForm.project_title}
-                  onChange={e => setStandupForm(f => ({ ...f, project_title: e.target.value }))}
-                  placeholder="Healthcare Patient Portal"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Tasks Completed Today *</label>
-              <textarea
-                value={standupForm.tasks_today}
-                onChange={e => setStandupForm(f => ({ ...f, tasks_today: e.target.value }))}
-                rows={3}
-                placeholder="Implemented Supabase OAuth authentication and integrated Pinecone RAG vectors..."
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none resize-y"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Plan for Tomorrow</label>
-              <input
-                value={standupForm.plan_tomorrow}
-                onChange={e => setStandupForm(f => ({ ...f, plan_tomorrow: e.target.value }))}
-                placeholder="Connect Groq LLM API and test response streaming."
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block text-amber-600 dark:text-amber-400">
-                Blockers / Delay Risk (if any)
-              </label>
-              <input
-                value={standupForm.blockers}
-                onChange={e => setStandupForm(f => ({ ...f, blockers: e.target.value }))}
-                placeholder="Waiting on client API keys for EHR integration..."
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setShowStandupForm(false)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={handleSubmitStandup} disabled={!standupForm.employee_name.trim() || !standupForm.tasks_today.trim()}>
-                Submit & Analyze Risk
-              </Button>
-            </div>
+            <Field label="Done today" required>
+              <Textarea value={standupForm.tasks_today} onChange={e => setStandupForm(f => ({ ...f, tasks_today: e.target.value }))} rows={3} placeholder="Finished the sign-up page and fixed two bugs" />
+            </Field>
+            <Field label="Plan for tomorrow">
+              <Input value={standupForm.plan_tomorrow} onChange={e => setStandupForm(f => ({ ...f, plan_tomorrow: e.target.value }))} placeholder="Start the payments page" />
+            </Field>
+            <Field label="Anything in the way?">
+              <Input value={standupForm.blockers} onChange={e => setStandupForm(f => ({ ...f, blockers: e.target.value }))} placeholder="Waiting for the client's logo" />
+            </Field>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowStandupForm(false)}>Cancel</Button>
+            <Button onClick={handleSubmitStandup} disabled={!standupForm.employee_name.trim() || !standupForm.tasks_today.trim()}>Submit and check risk</Button>
+          </DialogFooter>
+        </Dialog>
       )}
 
     </div>

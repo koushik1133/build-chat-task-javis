@@ -254,7 +254,7 @@ export default function DocumentsPage() {
               <label className="sr-only" htmlFor="doc-status">
                 Filter by status
               </label>
-              <Select id="doc-status" value={status} onChange={(e) => setStatus(e.target.value as DocumentStatus | "")} className="capitalize sm:w-44">
+              <Select id="doc-status" value={status} onChange={(e) => setStatus(e.target.value as DocumentStatus | "")} className="sm:w-44">
                 <option value="">All statuses</option>
                 {DOCUMENT_STATUSES.map((s) => (
                   <option key={s} value={s} className="capitalize">

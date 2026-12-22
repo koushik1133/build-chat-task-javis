@@ -69,6 +69,9 @@ const RUN_STATUS_STYLES: Record<string, string> = {
   awaiting_approval: "bg-yellow-50 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400",
 };
 
+/** A playbook agent's instructions open with what the playbook does: show only that on its card. */
+const playbookSummary = (prompt?: string | null) => prompt?.match(/^You are the "[^"]+" playbook agent\. ([^\n]+)/)?.[1];
+
 const STATUS_STYLES: Record<string, string> = {
   active: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400",
   paused: "bg-yellow-50 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400",
@@ -668,7 +671,7 @@ export default function AgentsPage() {
                   </div>
                   {(tmpl?.desc || agent.system_prompt) && (
                     <p className="text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed">
-                      {tmpl?.desc || agent.system_prompt}
+                      {tmpl?.desc || playbookSummary(agent.system_prompt) || agent.system_prompt}
                     </p>
                   )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mb-2">

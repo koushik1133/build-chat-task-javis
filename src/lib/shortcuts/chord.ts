@@ -13,7 +13,8 @@ export const GO_MAP: Record<string, { href: string; label: string }> = {
   b: { href: "/billing", label: "Billing" },
   i: { href: "/inventory", label: "Inventory" },
   p: { href: "/projects", label: "Projects" },
-  s: { href: "/settings", label: "Settings" },
+  // There is no settings index page. Security is the one settings page every role may open.
+  s: { href: "/settings/security", label: "Settings" },
 };
 
 export const NEW_MAP: Record<string, { href: string; label: string }> = {

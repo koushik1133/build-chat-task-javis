@@ -211,7 +211,8 @@ function ProcurementInner() {
       setSendingPo(null);
       void act(po.id, async () => {
         await api(`/api/purchase-orders/${po.id}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(to ? { to } : {}) });
-        return `${po.number} sent to ${to ?? po.supplier_email}.`;
+        const dest = to ?? po.supplier_email;
+        return dest ? `${po.number} sent to ${dest}.` : `${po.number} marked as sent.`;
       });
     },
     [act]

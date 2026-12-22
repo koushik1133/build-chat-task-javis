@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { brandingToCssVars, DEFAULT_BRANDING, getBranding } from "@/lib/branding";
+import { brandingToCssVars, DEFAULT_BRANDING, getCustomerBranding } from "@/lib/branding";
 import { resolveShareToken } from "@/lib/share-tokens";
 import { PublicI18n } from "@/components/i18n/public-i18n";
 import { getLayoutI18n } from "@/lib/i18n/document";
@@ -14,7 +14,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function KitchenLayout({ children, params }: { children: React.ReactNode; params: Promise<{ token: string }> }) {
   const { token } = await params;
   const row = await resolveShareToken("kitchen", token).catch(() => null);
-  const branding = row ? await getBranding(row.user_id) : DEFAULT_BRANDING;
+  const branding = row ? await getCustomerBranding(row.user_id) : DEFAULT_BRANDING;
   const i18n = await getLayoutI18n(row?.user_id);
   return (
     <PublicI18n i18n={i18n} style={brandingToCssVars(branding) as React.CSSProperties} className="flex min-h-dvh flex-col bg-background text-foreground">

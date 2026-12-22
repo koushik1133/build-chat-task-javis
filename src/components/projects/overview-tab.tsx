@@ -180,7 +180,7 @@ export function OverviewTab({ detail, members, reload, notify }: { detail: Proje
           <ul className="divide-y divide-border rounded-lg border border-border">
             {detail.members.map((mem) => (
               <li key={mem.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1 truncate">{mem.member_user_id ? memberLabel(members, mem.member_user_id) : `Staff ${mem.staff_id?.slice(0, 8)}…`}</span>
+                <span className="min-w-0 flex-1 truncate">{mem.member_user_id ? memberLabel(members, mem.member_user_id) : "A staff member"}</span>
                 <Pill>{cap(mem.role)}</Pill>
                 {!readOnly && (
                   <Button size="icon-sm" variant="ghost" touch onClick={() => void removeMember(mem)} aria-label={`Remove ${mem.member_user_id ? memberLabel(members, mem.member_user_id) : "member"}`}>

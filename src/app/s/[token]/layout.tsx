@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { brandingToCssVars, DEFAULT_BRANDING, getBranding } from "@/lib/branding";
+import { brandingToCssVars, DEFAULT_BRANDING, getCustomerBranding } from "@/lib/branding";
 import { PublicBrandHeader } from "@/components/branding/public-brand-header";
 import { surveyOrgId } from "@/lib/engagement/surveys";
 import { PublicI18n } from "@/components/i18n/public-i18n";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function SurveyLayout({ children, params }: { children: React.ReactNode; params: Promise<{ token: string }> }) {
   const { token } = await params;
   const dataId = await surveyOrgId(token).catch(() => null);
-  const branding = dataId ? await getBranding(dataId).catch(() => DEFAULT_BRANDING) : DEFAULT_BRANDING;
+  const branding = dataId ? await getCustomerBranding(dataId).catch(() => DEFAULT_BRANDING) : DEFAULT_BRANDING;
   const vars = brandingToCssVars(branding) as React.CSSProperties;
   const i18n = await getLayoutI18n(dataId);
   return (

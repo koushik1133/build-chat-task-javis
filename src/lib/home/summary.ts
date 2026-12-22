@@ -167,7 +167,7 @@ async function buildKpis(scope: SummaryScope, ctx: KpiCtx): Promise<KpiTile[]> {
     const missing = totals.unconverted > 0 ? " · some currencies lack an FX rate" : "";
     return {
       key: "revenue", label: "Revenue this month", value: formatMinor(totals.thisMonth, reporting, ctx.locale),
-      hint: `${deltaLabel(delta)}${missing}`,
+      hint: `${delta === null ? "nothing last month to compare" : deltaLabel(delta)}${missing}`,
       deltaPct: delta, tone: delta === null || delta >= 0 ? "good" : "bad", href: scope.can("billing") ? "/billing" : "/pos",
     };
   });

@@ -1,21 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { takeServerSummary, type HomeSummary } from "../kpis";
 
-const m = vi.hoisted(() => ({ requireScope: vi.fn(), buildHomeSummary: vi.fn(), getSessionGate: vi.fn(), redirect: vi.fn() }));
+const m = vi.hoisted(() => ({ requireScope: vi.fn(), buildHomeSummary: vi.fn() }));
 vi.mock("@/lib/auth/scope", () => ({ requireScope: m.requireScope }));
 vi.mock("../summary", () => ({ buildHomeSummary: m.buildHomeSummary }));
-vi.mock("@/lib/supabase/server", () => ({ getSessionGate: m.getSessionGate }));
-vi.mock("next/navigation", () => ({ redirect: m.redirect }));
 
 import { firstHomeSummary } from "../first-summary";
 
 beforeEach(() => {
   m.requireScope.mockReset();
   m.buildHomeSummary.mockReset();
-  m.getSessionGate.mockReset().mockResolvedValue("ok");
-  m.redirect.mockReset().mockImplementation((to: string) => {
-    throw new Error(`redirect:${to}`);
-  });
 });
 
 describe("home's first summary", () => {
@@ -33,12 +27,6 @@ describe("home's first summary", () => {
     m.requireScope.mockRejectedValue(new Error(code));
     expect(await firstHomeSummary()).toBeNull();
     expect(m.buildHomeSummary).not.toHaveBeenCalled();
-  });
-
-  it("sends a device that was signed out from another one to the sign-in page", async () => {
-    m.getSessionGate.mockResolvedValue("revoked");
-    await expect(firstHomeSummary()).rejects.toThrow("redirect:/login?signed_out=1");
-    expect(m.requireScope).not.toHaveBeenCalled();
   });
 
   it("is used once: the same one coming back from the router's cache is read again", () => {

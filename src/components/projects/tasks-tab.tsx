@@ -300,7 +300,7 @@ function TaskDialog({ task, milestones, members, tasks, readOnly, onClose, onSav
                   {m.label}
                 </option>
               ))}
-              {assignee && !members.some((m) => m.id === assignee) && <option value={assignee}>{assignee.slice(0, 8)}…</option>}
+              {assignee && !members.some((m) => m.id === assignee) && <option value={assignee}>A teammate</option>}
             </Select>
           </Field>
           <Field label="Due">

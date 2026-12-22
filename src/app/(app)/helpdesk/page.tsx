@@ -438,7 +438,7 @@ function TicketPane({
     setDrafting(true);
     try {
       const res = await fetch("/api/kb/draft", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticketIds: [id] }) });
-      if (res.status === 503) throw new Error("AI drafting needs GROQ_API_KEY or GEMINI_API_KEY configured.");
+      if (res.status === 503) throw new Error("AI drafting is not switched on for this system yet. You can still write the article yourself in the knowledge base.");
       if (!res.ok) throw new Error(await readError(res, "Could not draft the article"));
       const { draft } = await res.json();
       const create = await fetch("/api/kb/articles", {

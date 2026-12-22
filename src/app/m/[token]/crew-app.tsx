@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertTriangle, CalendarClock, CalendarDays, CalendarOff, Check, CheckCircle2, Circle, Clock, LifeBuoy, ListTodo, Loader2, MessageSquarePlus, Phone, RefreshCw } from "lucide-react";
 import type { CrewDay } from "@/lib/crew";
 import type { MessageKey } from "@/lib/i18n";
-import { LanguageSwitcher } from "@/components/i18n/language-switcher";
 import { useFormat, useT, useTn } from "@/components/i18n/provider";
 import { CREW_CODES, ClockPanel, type PanelResult } from "@/components/timeclock/clock-panel";
 import { cn } from "@/lib/utils";
@@ -182,7 +181,6 @@ export function CrewApp({ token }: { token: string }) {
         <button type="button" onClick={() => void load()} className="mt-6 inline-flex h-12 items-center gap-2 rounded-xl border border-border px-5 text-sm font-medium hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           <RefreshCw className="h-4 w-4" aria-hidden /> {t("public.common.tryAgain")}
         </button>
-        <LanguageSwitcher className="mt-8" />
       </div>
     );
   }
@@ -196,7 +194,6 @@ export function CrewApp({ token }: { token: string }) {
       <header className="mb-5">
         <div className="flex items-start justify-between gap-3">
           <p className="min-w-0 truncate text-xs font-medium uppercase tracking-wide text-muted-foreground">{day?.workspace ?? t("public.crew.modeLabel")}</p>
-          <LanguageSwitcher className="shrink-0" />
         </div>
         <h1 className="mt-1 text-2xl font-semibold tracking-tight">{day ? longDate(day.date) : t("public.crew.today")}</h1>
         {day && (

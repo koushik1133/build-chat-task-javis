@@ -94,7 +94,7 @@ export function EditProjectDialog({ project, members, onClose, onSaved }: { proj
                   {m.label}
                 </option>
               ))}
-              {owner && !members.some((m) => m.id === owner) && <option value={owner}>{owner.slice(0, 8)}…</option>}
+              {owner && !members.some((m) => m.id === owner) && <option value={owner}>A teammate</option>}
             </Select>
           </Field>
         </div>

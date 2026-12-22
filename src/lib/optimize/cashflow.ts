@@ -1,4 +1,4 @@
-import { minorToMajor } from "@/lib/money/minor";
+import { fmtMinorMoney } from "@/lib/money/minor";
 import { outstandingOf } from "@/lib/money/credits";
 /**
  * Cash-flow forecast — pure math, client-safe (no DB imports).
@@ -354,12 +354,12 @@ export function cashflowForecast(inputs: CashflowInputs, opts: CashflowOptions =
     });
   }
   if (receivablesOverdue > 0) {
-    risks.push({ kind: "overdue_receivables", severity: receivablesOverdue > receivablesOpen * 0.5 ? "serious" : "warn", message: `Overdue invoices total ${Math.round(minorToMajor(receivablesOverdue, inputs.currency ?? "USD"))} (${Math.round((receivablesOverdue / Math.max(1, receivablesOpen)) * 100)}% of open receivables).`, amount_minor: receivablesOverdue });
+    risks.push({ kind: "overdue_receivables", severity: receivablesOverdue > receivablesOpen * 0.5 ? "serious" : "warn", message: `Overdue invoices total ${fmtMinorMoney(receivablesOverdue, inputs.currency ?? "USD")} (${Math.round((receivablesOverdue / Math.max(1, receivablesOpen)) * 100)}% of what customers owe you).`, amount_minor: receivablesOverdue });
   }
   if (receivablesOpen > 0) {
     for (const [c, amt] of byContactOpen) {
       if (c !== "__none__" && amt / receivablesOpen >= 0.4 && byContactOpen.size > 1) {
-        risks.push({ kind: "concentration", severity: "warn", message: `One client owes ${Math.round((amt / receivablesOpen) * 100)}% of open receivables — a late payment there moves the whole forecast.`, amount_minor: amt });
+        risks.push({ kind: "concentration", severity: "warn", message: `One client owes ${Math.round((amt / receivablesOpen) * 100)}% of everything you are owed, so a late payment there moves the whole forecast.`, amount_minor: amt });
         break;
       }
     }

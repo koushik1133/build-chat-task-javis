@@ -84,7 +84,9 @@ export function PayClient({ token, returned }: { token: string; returned: string
         ) : null}
 
         {info.simulated ? (
-          !paid && (
+          !paid && !info.can_pay ? (
+            <p className="mt-6 text-sm" role="status">{t("public.pay.unavailable")}</p>
+          ) : !paid && (
             <div className="mt-6 space-y-2">
               <p className="text-xs uppercase tracking-wide text-muted-foreground">{t("public.doc.simulatedNote")}</p>
               <div className="flex flex-wrap gap-2">

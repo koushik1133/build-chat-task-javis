@@ -3,7 +3,6 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
 import { describeProviders } from "@/lib/llm/providers";
 import { getBudget } from "@/lib/llm/budgets";
-import { getOrgSettings } from "@/lib/org-settings";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +41,7 @@ export async function GET() {
                COALESCE(SUM(cost_micros), 0) AS cost_micros`;
 
   try {
-    const [totals, byFeature, byProvider, days, budget, orgSettings, topRuns] = await Promise.all([
+    const [totals, byFeature, byProvider, days, budget, topRuns] = await Promise.all([
       queryOne<TotalsRow>(
         `SELECT ${AGG} FROM ai_usage WHERE user_id = $1 AND created_at >= $2`,
         [scope.dataId, since]
@@ -67,7 +66,6 @@ export async function GET() {
         [scope.dataId, since30]
       ),
       getBudget(scope.dataId),
-      getOrgSettings(scope.dataId),
       query<TopRunRow>(
         `SELECT u.run_id, MAX(u.feature) AS feature, COUNT(*) AS calls, COALESCE(SUM(u.cost_micros), 0) AS cost_micros,
                 COALESCE(SUM(u.prompt_tokens + u.completion_tokens), 0) AS tokens, MAX(u.created_at) AS last_at
@@ -88,7 +86,8 @@ export async function GET() {
 
     return NextResponse.json({
       since,
-      currency: orgSettings.currency,
+      // Model costs and the caps set against them are metered in US dollars, whatever currency the business sells in.
+      currency: "USD",
       totals: {
         calls: num(totals?.calls),
         promptTokens: num(totals?.prompt_tokens),

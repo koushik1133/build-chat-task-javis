@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import { PublicBrandHeader } from "@/components/branding/public-brand-header";
-import { DEFAULT_BRANDING, getBranding } from "@/lib/branding";
+import { DEFAULT_BRANDING, getCustomerBranding } from "@/lib/branding";
 import { publicForm } from "@/lib/forms/http";
 import { getLayoutI18n } from "@/lib/i18n/document";
 import { PublicFormClient } from "./form-client";
@@ -26,7 +26,7 @@ export default async function PublicFormPage({ params, searchParams }: Props) {
   const data = await load(org, slug);
   if (!data) notFound();
   const embedded = search.embed === "1";
-  const branding = embedded ? null : await getBranding(data.org.dataId).catch(() => DEFAULT_BRANDING);
+  const branding = embedded ? null : await getCustomerBranding(data.org.dataId).catch(() => DEFAULT_BRANDING);
   const { form } = data;
   return (
     <>

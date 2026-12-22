@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { nextDocNumber } from "@/lib/docs/numbering";
-import { getBranding } from "@/lib/branding";
+import { getCustomerBranding } from "@/lib/branding";
 import { PdfDocument, type Rgb } from "@/lib/pdf/writer";
 import { appOrigin } from "@/lib/share-tokens";
 
@@ -125,7 +125,7 @@ function pdfSafe(s: string): string {
 }
 
 export async function renderCertificatePdf(dataId: string, cert: CertificateRow, timezone = "UTC"): Promise<{ bytes: Uint8Array; filename: string; hash: string }> {
-  const branding = await getBranding(dataId);
+  const branding = await getCustomerBranding(dataId);
   const color = hexToRgb(branding.primary_color);
   const doc = new PdfDocument({ width: 792, height: 612, title: `Certificate ${cert.number}`, author: branding.brand_name, subject: cert.course_title });
   const p = doc.addPage();
