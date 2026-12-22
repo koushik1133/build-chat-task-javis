@@ -20,6 +20,7 @@ import { property_id } from "./tr/property.id";
 import { scheduling_id } from "./tr/scheduling.id";
 import { shop_id } from "./tr/shop.id";
 import { widget_id } from "./tr/widget.id";
+import { visit_id } from "./tr/visit.id";
 
 export const id: Partial<PublicMessages> = {
   ...dine_id,
@@ -43,4 +44,5 @@ export const id: Partial<PublicMessages> = {
   ...scheduling_id,
   ...shop_id,
   ...widget_id,
+  ...visit_id,
 };

@@ -19,8 +19,28 @@ export function registerTool<T>(spec: ToolSpec<T>): ToolSpec<T> {
     // Hot reload in dev re-imports modules; the latest definition wins.
     tools.delete(spec.name);
   }
-  tools.set(spec.name, spec as ToolSpec);
+  tools.set(spec.name, guardBooks(spec as ToolSpec));
   return spec;
+}
+
+/**
+ * Books and bank is the most sensitive area. Whoever starts a run (copilot, agent run, approval) carries a `can`
+ * check; a books tool refuses when that person could not open the Books screens themselves. A call with no `can`
+ * (cron, webhook, playbook) uses the owner matrix, which is allowed. The MCP route filters by key scope separately.
+ */
+function guardBooks(spec: ToolSpec): ToolSpec {
+  if (spec.module !== "books") return spec;
+  const run = spec.run;
+  return {
+    ...spec,
+    async run(ctx, input) {
+      if (ctx.can && !ctx.can("books", spec.scope === "write")) {
+        const error = "Your role does not have access to Books and bank.";
+        return { ok: false, summary: error, error };
+      }
+      return run(ctx, input);
+    },
+  };
 }
 
 export function getTool(name: string): ToolSpec | undefined {

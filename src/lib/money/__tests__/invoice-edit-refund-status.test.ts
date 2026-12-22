@@ -79,6 +79,16 @@ describe("reminders and the overdue run leave refunded invoices alone", () => {
     const select = query.mock.calls.map((c) => c[0]).find((sql) => /last_reminder_at IS NULL/.test(sql));
     expect(select).toMatch(/AND NOT EXISTS \(SELECT 1 FROM invoice_payments rq WHERE rq\.invoice_id = i\.id/);
   });
+
+  it("neither run touches an invoice behind an online order that is still waiting for payment", async () => {
+    await markOverdue(10);
+    await sendReminders(10);
+    const marks = query.mock.calls.map((c) => c[0]).filter((sql) => /i\.status IN \('sent', 'partially_paid'\) AND i\.due_at IS NOT NULL|last_reminder_at IS NULL/.test(sql));
+    expect(marks).toHaveLength(2);
+    for (const sql of marks) {
+      expect(sql).toMatch(/AND NOT EXISTS \(SELECT 1 FROM orders uo WHERE uo\.user_id = i\.user_id AND uo\.invoice_id = i\.id AND uo\.status = 'pending_payment' AND uo\.channel IS NULL\)/);
+    }
+  });
 });
 
 describe("editing an invoice", () => {

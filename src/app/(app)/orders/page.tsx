@@ -54,6 +54,9 @@ function OrdersInner() {
   const search = useSearchParams();
   const tab: Tab = search.get("tab") === "storefront" ? "storefront" : "orders";
   const selectedId = search.get("order");
+  // Home links here with ?status=pending_payment to start on the orders still waiting for payment.
+  const wanted = search.get("status");
+  const initialFilter: Filter = (ORDER_STATUSES as readonly string[]).includes(wanted ?? "") ? (wanted as OrderStatus) : "all";
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const setTab = (t: Tab) => {
@@ -75,7 +78,7 @@ function OrdersInner() {
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <Tabs id="orders-tabs" label="Orders and storefront" value={tab} onChange={setTab} className="mb-4 w-fit" tabs={[{ id: "orders", label: "Orders" }, { id: "storefront", label: "Storefront" }]} />
       <TabPanel id="orders-tabs" value="orders" className={cn(tab !== "orders" && "hidden")}>
-        {tab === "orders" && <OrdersTab selectedId={selectedId} onSelect={select} notify={setNotice} />}
+        {tab === "orders" && <OrdersTab selectedId={selectedId} initialFilter={initialFilter} onSelect={select} notify={setNotice} />}
       </TabPanel>
       <TabPanel id="orders-tabs" value="storefront" className={cn(tab !== "storefront" && "hidden")}>
         {tab === "storefront" && <StorefrontTab notify={setNotice} />}
@@ -86,8 +89,8 @@ function OrdersInner() {
 
 /* ───────────────────────────── Orders tab ───────────────────────────── */
 
-function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string | null; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
-  const [filter, setFilter] = useState<Filter>("all");
+function OrdersTab({ selectedId, initialFilter = "all", onSelect, notify }: { selectedId: string | null; initialFilter?: Filter; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
+  const [filter, setFilter] = useState<Filter>(initialFilter);
   const [q, setQ] = useState("");
   const query = useDebouncedValue(q.trim(), 250);
   const [counts, setCounts] = useState<Record<OrderStatus, number> | null>(null);

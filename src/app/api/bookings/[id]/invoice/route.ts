@@ -13,6 +13,8 @@ type Ctx = { params: Promise<{ id: string }> };
 export async function GET(_req: NextRequest, ctx: Ctx) {
   try {
     const scope = await requireScope({ area: "billing" });
+    // Appointments are the calendar's: the person also needs to see them.
+    if (!scope.can("calendar")) return NextResponse.json({ error: "forbidden" }, { status: 403 });
     const { id } = await ctx.params;
     return NextResponse.json({ billing: await getBookingBilling(scope.dataId, id) });
   } catch (err) {

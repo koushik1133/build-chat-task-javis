@@ -14,6 +14,7 @@ import { runReputationTick } from "@/lib/reputation/cron";
 import { restaurantTick } from "@/lib/restaurant/cron";
 import { runSalesPrune, runSalesScoring, runSalesTick } from "@/lib/sales/cron";
 import { expireWaitlistOffers, remindUpcomingClasses } from "@/lib/scheduling/classes";
+import { seatAllEnrolments } from "@/lib/scheduling/enrolments";
 import { remindUpcomingJobs } from "@/lib/scheduling/jobs";
 import { runSpendCron } from "@/lib/spend/cron";
 import { getSystemState, setSystemState } from "@/lib/system/state";
@@ -50,6 +51,8 @@ export function businessSteps(): SweepStep[] {
     { name: "ledger", run: () => processLedgerEvents(200) },
     { name: "learning_drip", run: () => sendDripNotifications(200), everyMs: HOUR_MS },
     { name: "class_reminders", run: () => remindUpcomingClasses(), everyMs: HOUR_MS },
+    // Seats enrolled students in sessions added since, and retries sessions that were full. Bounded, and each seat is claimed once.
+    { name: "class_enrolments", run: () => seatAllEnrolments(), everyMs: 24 * HOUR_MS },
     { name: "job_reminders", run: () => remindUpcomingJobs(), everyMs: HOUR_MS },
     { name: "booking_reminders", run: () => remindUpcomingBookings(), everyMs: 15 * MINUTE_MS },
     { name: "contracts", run: () => runContractSweep(200), everyMs: HOUR_MS },

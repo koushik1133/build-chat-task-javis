@@ -36,6 +36,7 @@ export const booking_de: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "Wir haben das Team informiert. Sie können jederzeit erneut buchen.",
   "public.booking.cancel.invalidLink": "Dieser Stornierungslink ist ungültig.",
   "public.booking.cancel.failed": "Die Buchung konnte nicht storniert werden.",
+  "public.booking.cancel.started": "Dieser Kurs hat bereits begonnen und kann online nicht mehr storniert werden. Bitte wenden Sie sich an den Veranstalter.",
   "public.join.metaTitle": "Beitreten",
   "public.join.loading": "Tarif wird geladen…",
   "public.join.notAvailable": "Dieser Tarif ist nicht verfügbar.",

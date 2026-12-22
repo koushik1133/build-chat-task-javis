@@ -20,6 +20,7 @@ import { property_ar } from "./tr/property.ar";
 import { scheduling_ar } from "./tr/scheduling.ar";
 import { shop_ar } from "./tr/shop.ar";
 import { widget_ar } from "./tr/widget.ar";
+import { visit_ar } from "./tr/visit.ar";
 
 export const ar: Partial<PublicMessages> = {
   ...dine_ar,
@@ -43,4 +44,5 @@ export const ar: Partial<PublicMessages> = {
   ...scheduling_ar,
   ...shop_ar,
   ...widget_ar,
+  ...visit_ar,
 };

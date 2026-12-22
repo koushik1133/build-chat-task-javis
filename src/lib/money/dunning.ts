@@ -20,12 +20,25 @@ import { creditedSql, hasRefundSql, outstandingSql } from "./credits";
  *
  * Both are bounded sweeps, idempotent and safe to call from every cron tick.
  *
+ * An invoice behind an online shop order still waiting for payment is skipped by both (the shop's own hold window
+ * decides when that order is given up on).
+ *
  * An invoice that had money handed back (a refund on any of its payments) is never marked late and never reminded:
  * the customer was just paid back, so a reminder would ask for the money again. A business that still wants it
  * sends a reminder or a pay link by hand; a credit note settles the invoice and ends the question.
  */
 
 export const DAY_MS = 86_400_000;
+
+/**
+ * SQL: true when the invoice behind `alias` belongs to an online shop order that is still waiting for payment.
+ * The shopper is inside the shop's hold window (see storefront/abandoned-orders), so a "payment overdue" mark or
+ * reminder would chase someone who is just about to pay; if they never do, the order is cancelled and the invoice
+ * voided, so they are never owed one. Event and till orders carry a sales channel and are not matched.
+ */
+export function unpaidOnlineOrderSql(alias = "invoices"): string {
+  return `EXISTS (SELECT 1 FROM orders uo WHERE uo.user_id = ${alias}.user_id AND uo.invoice_id = ${alias}.id AND uo.status = 'pending_payment' AND uo.channel IS NULL)`;
+}
 
 /**
  * Pure: which reminder step (1-based) is due right now. Returns 0 when none,
@@ -60,7 +73,7 @@ export async function markOverdue(limit = 200): Promise<OverdueResult> {
   const due = await query<{ id: string; user_id: string; number: string; due_at: string; outstanding: string; currency: string }>(
     `SELECT i.id, i.user_id, i.number, i.due_at, ${outstandingSql("i")} AS outstanding, i.currency FROM invoices i
       WHERE i.status IN ('sent', 'partially_paid') AND i.due_at IS NOT NULL AND i.due_at < NOW() AND ${outstandingSql("i")} > 0
-        AND NOT ${hasRefundSql("i")}
+        AND NOT ${hasRefundSql("i")} AND NOT ${unpaidOnlineOrderSql("i")}
       ORDER BY i.due_at ASC LIMIT $1`,
     [cap]
   );
@@ -128,7 +141,7 @@ export async function sendReminders(limit = 100, now = new Date()): Promise<Remi
        FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id
       WHERE i.status IN ('sent', 'partially_paid', 'overdue') AND i.due_at IS NOT NULL
         AND ${outstandingSql("i")} > 0 AND i.due_at < $2 AND (i.last_reminder_at IS NULL OR i.last_reminder_at < $3)
-        AND NOT ${hasRefundSql("i")}
+        AND NOT ${hasRefundSql("i")} AND NOT ${unpaidOnlineOrderSql("i")}
       ORDER BY i.due_at ASC LIMIT $1`,
     // Widest pre-due window the schedule allows is 60 days; never remind twice within 20h.
     [cap, new Date(now.getTime() + 60 * DAY_MS).toISOString(), new Date(now.getTime() - 20 * 3_600_000).toISOString()]

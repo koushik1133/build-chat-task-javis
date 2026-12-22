@@ -34,6 +34,11 @@ describe("runBusinessSweeps", () => {
     expect(new Set(steps.map((s) => s.name)).size).toBe(steps.length);
   });
 
+  it("seats class enrolments once a day", () => {
+    const step = businessSteps().find((s) => s.name === "class_enrolments");
+    expect(step?.everyMs).toBe(24 * 60 * 60 * 1000);
+  });
+
   function memoryStore(initial: SweepState = {}) {
     let state = initial;
     return { store: { load: async () => state, save: async (s: SweepState) => { state = JSON.parse(JSON.stringify(s)) as SweepState; } }, get: () => state };

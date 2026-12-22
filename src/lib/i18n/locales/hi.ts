@@ -93,6 +93,7 @@ export const hi: Messages = {
   "nav.group.automate": "स्वचालन",
   "nav.group.settings": "सेटिंग्स",
   "nav.group.domains": "डोमेन हब",
+  "nav.group.yourTools": "आपके टूल",
   "nav.recentChats": "हाल की चैट",
   "nav.connectChannel": "चैनल कनेक्ट करें",
   "nav.signOut": "साइन आउट",

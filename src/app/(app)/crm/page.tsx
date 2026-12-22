@@ -4,13 +4,14 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Globe, Plus, Search, Filter, Users, DollarSign,
+  Globe, Plus, Search, Filter, Users, Coins,
   Mail, Phone, Building2, Tag, X, Loader2, Pencil, Trash2, Check, FileText, Paperclip
 } from "lucide-react";
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
 import { Button } from "@/components/ui/button";
 import { ContactTaxFields } from "@/components/tax/contact-tax-fields";
-import { useT } from "@/components/i18n/provider";
+import { useFormat, useT } from "@/components/i18n/provider";
+import { majorToMinor } from "@/lib/i18n/format";
 import { LOCALES, LOCALE_LABELS } from "@/lib/i18n/core";
 import { LoadMore } from "@/components/ui/load-more";
 
@@ -26,6 +27,8 @@ type Contact = {
   lifecycle: string;
   notes: string | null;
   language?: string | null;
+  /** true = never email this customer a payment receipt. */
+  receipt_emails_opt_out?: boolean | null;
   deal_value: number;
   last_contact: string | null;
   created_at: string;
@@ -87,13 +90,16 @@ export default function CrmPage() {
   const [filterLifecycle, setFilterLifecycle] = useState("");
 
   const t = useT();
+  // Deal values are in the workspace's own currency, never a hard-coded "$".
+  const fmt = useFormat();
+  const dealMoney = (value: number) => fmt.money(majorToMinor(Number(value) || 0, fmt.currency), fmt.currency, { compactWhole: true });
   const [showAdd, setShowAdd] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
     full_name: "", email: "", phone: "", company: "", role: "",
-    tags: "", lifecycle: "lead" as Lifecycle, notes: "", deal_value: 0, domain: "general", language: ""
+    tags: "", lifecycle: "lead" as Lifecycle, notes: "", deal_value: 0, domain: "general", language: "", receipt_emails_opt_out: false
   });
   const [saving, setSaving] = useState(false);
 
@@ -143,14 +149,14 @@ export default function CrmPage() {
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("new") !== "contact") return;
     setEditingId(null);
-    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "" });
+    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "", receipt_emails_opt_out: false });
     setShowAdd(true);
     router.replace("/crm", { scroll: false });
   }, [router]);
 
   function openAdd() {
     setEditingId(null);
-    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "" });
+    setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "", receipt_emails_opt_out: false });
     setShowAdd(true);
   }
 
@@ -161,7 +167,7 @@ export default function CrmPage() {
       full_name: contact.full_name, email: contact.email ?? "", phone: contact.phone ?? "",
       company: contact.company ?? "", role: contact.role ?? "",
       tags: tags.join(", "), lifecycle: contact.lifecycle as Lifecycle,
-      notes: contact.notes ?? "", deal_value: contact.deal_value, domain: contact.domain, language: contact.language ?? ""
+      notes: contact.notes ?? "", deal_value: contact.deal_value, domain: contact.domain, language: contact.language ?? "", receipt_emails_opt_out: contact.receipt_emails_opt_out === true
     });
     setShowAdd(true);
   }
@@ -246,10 +252,10 @@ export default function CrmPage() {
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-muted-foreground mb-2">
               <span className="text-xs">Pipeline Value</span>
-              <DollarSign className="h-4 w-4 text-emerald-500" />
+              <Coins className="h-4 w-4 text-emerald-500" />
             </div>
             <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-              ${totalDealValue.toLocaleString()}
+              {dealMoney(totalDealValue)}
             </div>
             <div className="text-[11px] text-muted-foreground mt-1">Total deal value</div>
           </div>
@@ -367,7 +373,7 @@ export default function CrmPage() {
                         <td className="px-4 py-3 hidden lg:table-cell">
                           {Number(contact.deal_value) > 0 ? (
                             <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                              ${Number(contact.deal_value).toLocaleString()}
+                              {dealMoney(Number(contact.deal_value))}
                             </span>
                           ) : <span className="text-muted-foreground text-xs">—</span>}
                         </td>
@@ -466,7 +472,7 @@ export default function CrmPage() {
                 </select>
               </div>
               <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Deal Value ($)</label>
+                <label className="text-xs font-medium text-muted-foreground mb-1 block">Deal Value ({fmt.currency})</label>
                 <input type="number" value={form.deal_value} onChange={e => setForm(f => ({ ...f, deal_value: Number(e.target.value) }))}
                   placeholder="0" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
               </div>
@@ -494,6 +500,15 @@ export default function CrmPage() {
                 rows={2} placeholder="Key notes about this contact..."
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none resize-none" />
             </div>
+
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" role="switch" checked={form.receipt_emails_opt_out} onChange={e => setForm(f => ({ ...f, receipt_emails_opt_out: e.target.checked }))} aria-describedby="contact-receipts-hint"
+                className="mt-0.5 h-4 w-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+              <span>
+                Do not email payment receipts
+                <span id="contact-receipts-hint" className="block text-xs text-muted-foreground">Payments from this customer are still recorded; only the receipt email is skipped. You can still send one by hand.</span>
+              </span>
+            </label>
 
             {editingId && <ContactTaxFields contactId={editingId} />}
 

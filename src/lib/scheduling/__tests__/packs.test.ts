@@ -64,7 +64,18 @@ describe("createPack", () => {
     await createPack("org", { contact_id: "c1", sessions: 5, price_minor: 5000, tax_rate_id: "vat" });
     const item = (calls.insertedInvoice?.items as Array<Record<string, unknown>>)[0];
     expect(item).toMatchObject({ unit_minor: 5000, tax_rate_id: "vat" });
-    expect(calls.sql.some((c) => c.sql.includes("SET hold_until_paid = TRUE"))).toBe(true);
+    // The hold is part of the insert itself, so no moment exists in which the credits are spendable unpaid.
+    const insert = calls.sql.find((c) => c.sql.startsWith("INSERT INTO session_packs"));
+    expect(insert?.sql).toContain("hold_until_paid");
+    expect(calls.sql.some((c) => c.sql.includes("SET hold_until_paid = TRUE"))).toBe(false);
+  });
+
+  it("still sells the pack on a database without the hold column", async () => {
+    calls.failGated = true;
+    await createPack("org", { contact_id: "c1", sessions: 5, price_minor: 5000 });
+    const inserts = calls.sql.filter((c) => c.sql.startsWith("INSERT INTO session_packs"));
+    expect(inserts).toHaveLength(2);
+    expect(inserts[1].sql).not.toContain("hold_until_paid");
   });
 
   it("uses the workspace default rate when none is chosen, and none when told so", async () => {
@@ -80,7 +91,7 @@ describe("createPack", () => {
 
   it("lets the owner release the credits at once", async () => {
     await createPack("org", { contact_id: "c1", sessions: 5, price_minor: 5000, release_before_paid: true });
-    expect(calls.sql.some((c) => c.sql.includes("SET hold_until_paid = TRUE"))).toBe(false);
+    expect(calls.sql.find((c) => c.sql.startsWith("INSERT INTO session_packs"))?.sql).not.toContain("hold_until_paid");
   });
 
   it("a free grant makes no invoice and waits for nothing", async () => {

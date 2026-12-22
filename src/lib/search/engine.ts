@@ -1,5 +1,6 @@
 import { query } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
+import { phoneDigitsOf } from "@/lib/crm/phone-search";
 import { formatMoney } from "@/lib/i18n/format";
 import type { Area } from "@/lib/auth/roles";
 import { PER_KIND, capResults, likePatterns, parseSearchQuery, rankItems, type Rankable } from "./rank";
@@ -59,6 +60,8 @@ interface Spec<R> {
   cols: string[];
   order: string;
   userCol?: string;
+  /** A phone column: a search made only of digits and number punctuation also matches it by digits, however the number was saved. */
+  phoneCol?: string;
   map(r: R, ctx: KindCtx): Omit<SearchItem, "kind" | "icon">;
 }
 
@@ -69,12 +72,19 @@ function make<R extends Record<string, unknown>>(spec: Spec<R>): KindDef {
     table: spec.table,
     icon: spec.icon,
     async run(ctx) {
-      const match = spec.cols.map((c) => `${c} ILIKE ANY($2)`).join(" OR ");
+      let match = spec.cols.map((c) => `${c} ILIKE ANY($2)`).join(" OR ");
+      const params: unknown[] = [ctx.dataId, ctx.pats];
+      // "+1 (555) 010-2030" and "5550102030" are one phone.
+      const digits = spec.phoneCol ? phoneDigitsOf(ctx.q) : null;
+      if (spec.phoneCol && digits) {
+        params.push(`%${digits}%`);
+        match += ` OR regexp_replace(COALESCE(${spec.phoneCol}, ''), '[^0-9]', '', 'g') LIKE $3`;
+      }
       const rows = await query<R>(
         `SELECT ${spec.select} FROM ${spec.from ?? spec.table}
           WHERE ${spec.userCol ?? "user_id"} = $1${spec.where ? ` AND ${spec.where}` : ""} AND (${match})
           ORDER BY ${spec.order} LIMIT ${FETCH}`,
-        [ctx.dataId, ctx.pats]
+        params
       );
       return rows.map((r) => ({ kind: spec.kind, icon: spec.icon, ...spec.map(r, ctx) }));
     },
@@ -121,7 +131,7 @@ export const KIND_DEFS: KindDef[] = [
   }),
   make<{ id: string; full_name: string; email: string | null; company: string | null; updated_at: string }>({
     kind: "contact", area: "crm", table: "crm_contacts", icon: "users", where: "deleted_at IS NULL",
-    select: "id, full_name, email, company, updated_at", cols: ["full_name", "email", "company"], order: "updated_at DESC",
+    select: "id, full_name, email, company, updated_at", cols: ["full_name", "email", "company"], phoneCol: "phone", order: "updated_at DESC",
     map: (r) => ({ id: r.id, title: r.full_name, subtitle: join(r.company, r.email), href: `/crm?contact=${enc(r.id)}`, at: r.updated_at }),
   }),
   make<{ id: string; data: string | null; status: string | null; created_at: string }>({

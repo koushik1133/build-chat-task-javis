@@ -87,6 +87,7 @@ export const ar: Partial<Messages> = {
   "nav.group.automate": "الأتمتة",
   "nav.group.settings": "الإعدادات",
   "nav.group.domains": "مراكز المجالات",
+  "nav.group.yourTools": "أدواتك",
   "nav.recentChats": "المحادثات الأخيرة",
   "nav.connectChannel": "ربط قناة",
   "nav.signOut": "تسجيل الخروج",

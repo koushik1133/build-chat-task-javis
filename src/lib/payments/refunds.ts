@@ -49,6 +49,13 @@ export interface RefundOnceInput {
   amountMinor: number;
   currency: string;
   reason?: string | null;
+  /**
+   * Runs right after the refund's open row is written (or an earlier one is taken over) and before the provider is
+   * asked, so the caller can record the amount as refunded exactly in that window: never before the row exists (the
+   * books read it to know a refund is in flight), never only after the money has gone. If it throws, nothing is
+   * sent: a new or previously refused row is marked failed, a row an earlier try may have sent is left for the sweep.
+   */
+  afterOpen?: () => Promise<void>;
 }
 
 /** `unknown`: keep the claim. The sweep or the webhook finishes it. */
@@ -92,6 +99,20 @@ export async function refundOnce(input: RefundOnceInput): Promise<RefundOnceResu
     row = mine;
     // A definite earlier refusal gets a key of its own; otherwise ask for the earlier one first.
     resume = prior.status !== "failed";
+  }
+  if (input.afterOpen) {
+    try {
+      await input.afterOpen();
+    } catch (err) {
+      if (resume) {
+        // An earlier try may already have gone out: only the provider can say. Release the row for the sweep to settle.
+        await query(`UPDATE payment_refunds SET claimed_at = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('open', 'unknown')`, [row.id]).catch(() => undefined);
+      } else {
+        // Nothing was sent and nothing will be: end the row so no sweep ever sends it.
+        await query(`UPDATE payment_refunds SET status = 'failed', error = $2, claimed_at = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('open', 'unknown')`, [row.id, `refused:${refusals(row) + 1} claim`]).catch(() => undefined);
+      }
+      throw err;
+    }
   }
   return send(row, resume);
 }

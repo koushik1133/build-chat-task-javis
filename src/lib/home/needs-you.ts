@@ -93,9 +93,9 @@ export async function billsDueItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
   if (!(await tableExists("supplier_bills"))) return [];
   const weekEnd = new Date(Date.parse(ctx.nowIso) + 7 * 86_400_000).toISOString();
   const rows = await query<{ id: string; number: string; owing: string | number; due_at: string | Date; currency: string | null; supplier_name: string | null }>(
-    `SELECT b.id, b.number, (b.total_minor - COALESCE(b.paid_minor, 0)) AS owing, b.due_at, b.currency, s.name AS supplier_name
+    `SELECT b.id, b.number, (b.total_minor - COALESCE(b.paid_minor, 0) - COALESCE(b.credited_minor, 0)) AS owing, b.due_at, b.currency, s.name AS supplier_name
        FROM supplier_bills b LEFT JOIN suppliers s ON s.id = b.supplier_id AND s.user_id = b.user_id
-      WHERE b.user_id = $1 AND b.status IN ('open', 'partially_paid') AND b.due_at IS NOT NULL AND b.due_at <= $2 AND (b.total_minor - COALESCE(b.paid_minor, 0)) > 0
+      WHERE b.user_id = $1 AND b.status IN ('open', 'partially_paid') AND b.due_at IS NOT NULL AND b.due_at <= $2 AND (b.total_minor - COALESCE(b.paid_minor, 0) - COALESCE(b.credited_minor, 0)) > 0
       ORDER BY b.due_at ASC LIMIT 3`,
     [ctx.dataId, weekEnd]
   ).catch(() => []);

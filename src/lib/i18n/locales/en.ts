@@ -98,6 +98,7 @@ export const en = {
   "nav.group.automate": "Automate",
   "nav.group.settings": "Settings",
   "nav.group.domains": "Domain Hubs",
+  "nav.group.yourTools": "Your tools",
   "nav.recentChats": "Recent chats",
   "nav.connectChannel": "Connect a channel",
   "nav.signOut": "Sign out",

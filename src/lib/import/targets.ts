@@ -272,7 +272,16 @@ const products: ImportTarget = {
     );
     // The opening quantity is a real stock movement, so the books carry it as the owner's stock (never as income).
     const opening = plans.flatMap((p, i) => (p.track && p.qty > 0 ? [[randomUUID(), dataId, ids[i], "receive", p.qty, "manual", null, OPENING_STOCK_NOTE]] : []));
-    if (opening.length) await insertRows("stock_movements", ["id", "user_id", "product_id", "kind", "qty", "ref_kind", "ref_id", "note"], opening);
+    if (opening.length) {
+      try {
+        await insertRows("stock_movements", ["id", "user_id", "product_id", "kind", "qty", "ref_kind", "ref_id", "note"], opening);
+      } catch (err) {
+        // The caller retries a failed batch row by row. Without this the products above would stay and be inserted a
+        // second time, leaving duplicate products (and stock) behind.
+        await query(`DELETE FROM products WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, ids]).catch(() => undefined);
+        throw err;
+      }
+    }
   },
 };
 

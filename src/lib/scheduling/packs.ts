@@ -94,13 +94,25 @@ export async function createPack(dataId: string, input: PackInput, now: Date = n
     invoiceId = inv.id;
   }
   const id = randomUUID();
-  await query(
-    `INSERT INTO session_packs (id, user_id, contact_id, booking_type_id, name, total, remaining, expires_at, invoice_id, product_id, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, NOW(), NOW())`,
-    [id, dataId, input.contact_id, input.booking_type_id ?? null, name, input.sessions, expiresAt, invoiceId, input.product_id ?? null]
-  );
-  // Credits of a sold pack wait for the payment. Written on its own so a database without the column still sells packs.
-  if (sold && !input.release_before_paid) await query(`UPDATE session_packs SET hold_until_paid = TRUE WHERE id = $1 AND user_id = $2`, [id, dataId]);
+  const args = [id, dataId, input.contact_id, input.booking_type_id ?? null, name, input.sessions, expiresAt, invoiceId, input.product_id ?? null];
+  const insert = (held: boolean) =>
+    query(
+      `INSERT INTO session_packs (id, user_id, contact_id, booking_type_id, name, total, remaining, expires_at, invoice_id, product_id${held ? ", hold_until_paid" : ""}, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9${held ? ", TRUE" : ""}, NOW(), NOW())`,
+      args
+    );
+  if (sold && !input.release_before_paid) {
+    // Credits of a sold pack wait for the payment. The hold is written with the row itself: a separate update
+    // afterwards would leave the credits spendable if it never ran. A database without the column still sells packs.
+    try {
+      await insert(true);
+    } catch (err) {
+      if (!isUndefinedColumn(err)) throw err;
+      await insert(false);
+    }
+  } else {
+    await insert(false);
+  }
   const row = await queryOne<SessionPackRow>(`SELECT ${COLS} FROM session_packs WHERE id = $1`, [id]);
   if (!row) throw new Error("pack insert failed");
   return row;
@@ -215,6 +227,11 @@ function toView(r: ViewRow): PackView {
     invoice_paid_minor: r.invoice_paid_minor == null ? null : Number(r.invoice_paid_minor),
     usable: !held || !r.invoice_id || paid,
   };
+}
+
+/** For someone who may see the calendar but not billing: whether a pack is paid, but not what it cost or the invoice number. */
+export function withoutMoney(v: PackView): PackView {
+  return { ...v, invoice_number: null, invoice_total_minor: null, invoice_paid_minor: null, invoice_currency: null };
 }
 
 async function viewRows(where: string, params: unknown[], tail: string): Promise<PackView[]> {

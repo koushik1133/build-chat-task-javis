@@ -68,7 +68,7 @@ describe("sweepAbandonedOrders", () => {
     expect(r).toEqual({ cancelled: 1, skipped: 0 });
     expect(orders.finishUnpaidCancel).toHaveBeenCalledTimes(1);
     const claim = db.query.mock.calls.find((c) => /UPDATE orders SET status = 'cancelled'/.test(String(c[0])));
-    expect(String(claim?.[0])).toMatch(/status = 'pending_payment' AND channel IS NULL AND created_at < \$3 RETURNING id/);
+    expect(String(claim?.[0])).toMatch(/status = 'pending_payment' AND channel IS NULL AND created_at < \$3 AND NOT EXISTS/);
     // The shop's own 30 minute hold is the cut-off used in the claim.
     expect(claim?.[1]?.[2]).toBe("2026-12-21T11:30:00.000Z");
   });
@@ -93,6 +93,28 @@ describe("sweepAbandonedOrders", () => {
     const r = await sweepAbandonedOrders({ now: NOW });
     expect(r).toEqual({ cancelled: 0, skipped: 1 });
     expect(orders.finishUnpaidCancel).not.toHaveBeenCalled();
+  });
+
+  it("the claim itself refuses an order whose invoice got a settled payment after the check (webhook race)", async () => {
+    wire();
+    await sweepAbandonedOrders({ now: NOW });
+    const claim = String(db.query.mock.calls.find((c) => /UPDATE orders SET status = 'cancelled'/.test(String(c[0])))?.[0]);
+    // Same statement: no succeeded, non-gift-card payment on the order's invoice.
+    expect(claim).toMatch(/NOT EXISTS \(SELECT 1 FROM invoice_payments pay WHERE pay\.invoice_id = orders\.invoice_id AND pay\.status = 'succeeded' AND COALESCE\(pay\.provider, ''\) <> 'gift_card'\)/);
+  });
+
+  it("fails closed: if the payments cannot be read the order is left for the next tick, not cancelled", async () => {
+    wire();
+    db.queryOne.mockImplementation(async (sql: string) => {
+      if (/FROM storefronts/.test(sql)) return { settings: JSON.stringify({ order_hold_minutes: 30 }) };
+      if (/FROM invoice_payments/.test(sql)) throw new Error("connection reset");
+      return null;
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const r = await sweepAbandonedOrders({ now: NOW });
+    expect(r).toEqual({ cancelled: 0, skipped: 1 });
+    expect(orders.finishUnpaidCancel).not.toHaveBeenCalled();
+    expect(db.query.mock.calls.some((c) => /UPDATE orders SET status = 'cancelled'/.test(String(c[0])))).toBe(false);
   });
 
   it("only looks at shop orders: no sales channel (tickets and till sales are excluded)", async () => {

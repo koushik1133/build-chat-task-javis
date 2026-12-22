@@ -68,7 +68,17 @@ export const StorefrontSectionSchema = z
     shipping_flat_minor: z.number().int().min(0).max(1_000_000_000).optional(),
     pickup_enabled: z.boolean().optional(),
     terms_md: opt(40_000),
-    settings: z.object({ max_qty_per_line: z.number().int().min(1).max(1000).optional(), cart_ttl_hours: z.number().int().min(1).max(720).optional() }).strict().optional(),
+    settings: z
+      .object({
+        max_qty_per_line: z.number().int().min(1).max(1000).optional(),
+        cart_ttl_hours: z.number().int().min(1).max(720).optional(),
+        /** Tax on shipping, in basis points. */
+        shipping_tax_bp: z.number().int().min(0).max(10_000).optional(),
+        /** Minutes an unpaid online order is held before it is cancelled (15 minutes to 7 days). */
+        order_hold_minutes: z.number().int().min(15).max(10_080).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 

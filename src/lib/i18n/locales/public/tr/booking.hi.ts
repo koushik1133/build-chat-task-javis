@@ -36,6 +36,7 @@ export const booking_hi: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "हमने टीम को सूचित कर दिया है। आप कभी भी फिर से बुक कर सकते हैं।",
   "public.booking.cancel.invalidLink": "यह रद्दीकरण लिंक मान्य नहीं है।",
   "public.booking.cancel.failed": "बुकिंग रद्द नहीं हो सकी।",
+  "public.booking.cancel.started": "यह कक्षा शुरू हो चुकी है, इसलिए इसे अब ऑनलाइन रद्द नहीं किया जा सकता। कृपया आयोजक से संपर्क करें।",
   "public.join.metaTitle": "जुड़ें",
   "public.join.loading": "प्लान लोड हो रहा है…",
   "public.join.notAvailable": "यह प्लान उपलब्ध नहीं है।",

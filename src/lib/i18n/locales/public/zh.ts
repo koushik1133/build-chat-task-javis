@@ -20,6 +20,7 @@ import { property_zh } from "./tr/property.zh";
 import { scheduling_zh } from "./tr/scheduling.zh";
 import { shop_zh } from "./tr/shop.zh";
 import { widget_zh } from "./tr/widget.zh";
+import { visit_zh } from "./tr/visit.zh";
 
 export const zh: Partial<PublicMessages> = {
   ...dine_zh,
@@ -43,4 +44,5 @@ export const zh: Partial<PublicMessages> = {
   ...scheduling_zh,
   ...shop_zh,
   ...widget_zh,
+  ...visit_zh,
 };

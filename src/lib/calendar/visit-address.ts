@@ -12,7 +12,9 @@ const LIMITS = { line1: 200, line2: 200, city: 120, state: 120, postal_code: 20,
 
 function clean(v: unknown, max: number): string | null {
   if (typeof v !== "string") return null;
-  const t = v.replace(/[\u0000-\u001f\u007f<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  // Control characters, markup brackets and the invisible direction controls that can make an address read differently
+  // from what was typed (they would reach the technician's phone).
+  const t = v.replace(/[\u0000-\u001f\u007f-\u009f<>\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
   return t || null;
 }
 

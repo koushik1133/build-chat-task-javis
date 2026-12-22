@@ -31,7 +31,7 @@ export type EntryStatus = "draft" | "posted" | "reversed";
 export const SOURCE_KINDS = [
   "manual", "invoice", "payment", "refund", "credit_note", "expense", "bill", "bill_payment", "stock", "gift_card", "payroll",
   "pos_sale", "pos_refund", "pos_cash", "pos_session", "expense_reclass", "claim_payment", "donation", "donation_refund", "depreciation", "commission", "commission_payment", "deposit",
-  "property_deposit", "owner_statement", "owner_payout",
+  "property_deposit", "owner_statement", "owner_payout", "debit_note",
   "bank_line", "bank_transfer", "reversal",
 ] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];

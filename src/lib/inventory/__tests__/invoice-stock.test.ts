@@ -85,6 +85,14 @@ describe("sweepInvoiceStock", () => {
     expect(sql).toMatch(/NOT EXISTS \(SELECT 1 FROM stock_movements m WHERE m\.user_id = i\.user_id AND m\.ref_kind = 'invoice'/);
     expect(sql).toMatch(/i\.sent_at > \$1/);
   });
+  it("leaves the last two minutes alone: a shop checkout marks its invoice sent just before it links the order", async () => {
+    db.query.mockResolvedValue([]);
+    await sweepInvoiceStock({ everyMs: 0 });
+    const [sql, params] = db.query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toMatch(/i\.sent_at < \$3/);
+    const settled = Date.parse(String(params[2]));
+    expect(Date.now() - settled).toBeGreaterThanOrEqual(2 * 60_000 - 1000);
+  });
   it("runs at most every few minutes", async () => {
     state.getSystemState.mockResolvedValue({ value: { at: new Date().toISOString() }, updatedAt: "" } as never);
     await sweepInvoiceStock();

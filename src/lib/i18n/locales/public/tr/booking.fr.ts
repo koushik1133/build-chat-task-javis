@@ -36,6 +36,7 @@ export const booking_fr: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "Nous en avons informé l’équipe. Vous pouvez réserver à nouveau à tout moment.",
   "public.booking.cancel.invalidLink": "Ce lien d’annulation n’est pas valide.",
   "public.booking.cancel.failed": "Impossible d’annuler la réservation.",
+  "public.booking.cancel.started": "Ce cours a déjà commencé, il ne peut donc plus être annulé en ligne. Veuillez contacter l’organisateur.",
   "public.join.metaTitle": "Adhérer",
   "public.join.loading": "Chargement de la formule…",
   "public.join.notAvailable": "Cette formule n’est pas disponible.",

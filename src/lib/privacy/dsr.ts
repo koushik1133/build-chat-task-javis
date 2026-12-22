@@ -1,5 +1,5 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "crypto";
-import { query, queryOne } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
 import { recordAudit } from "@/lib/audit";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
@@ -371,6 +371,12 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
   const ticketMessages = tickets.length
     ? await safeRows<Record<string, unknown> & { ticket_id: string }>("ticket_messages", `SELECT ticket_id, ${W.ticketMsg} FROM ticket_messages WHERE user_id = $1 AND ticket_id = ANY($2) AND is_internal = FALSE ORDER BY created_at ASC LIMIT 5000`, [dataId, tickets.map((t) => t.id)])
     : [];
+  // Where a home visit was booked: its own query, so a database without that column still exports the bookings.
+  const visitAddresses = bookings.length
+    ? await safeRows<{ id: string; site_address: string | null }>("bookings", `SELECT id, site_address FROM bookings WHERE ${byContactOrEmail()} AND site_address IS NOT NULL LIMIT 500`, [dataId, contactId, email])
+    : [];
+  const addressOf = new Map(visitAddresses.map((a) => [a.id, safeParse(a.site_address ?? "")] as const));
+  const bookingRows = bookings.map((b) => (addressOf.has(String(b.id)) ? { ...b, site_address: addressOf.get(String(b.id)) } : b));
   const payments = invoices.length
     ? await safeRows<Record<string, unknown> & { invoice_id: string }>("invoice_payments", `SELECT invoice_id, ${W.payment} FROM invoice_payments WHERE invoice_id = ANY($1) ORDER BY created_at ASC LIMIT 5000`, [invoices.map((i) => i.id)])
     : [];
@@ -379,7 +385,7 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     generated_at: new Date().toISOString(),
     subject: { kind: subject.kind, id: subject.id, name: identity.name, email: identity.email, phone: identity.phone },
     profile,
-    bookings: expandJson([...bookings, ...(await safeRows("rest_reservations", `SELECT id, name, email, phone, starts_at, ends_at, status, source, note AS notes, created_at FROM rest_reservations WHERE ${byContactOrEmail()} ORDER BY starts_at DESC LIMIT 500`, [dataId, contactId, email]))], []),
+    bookings: expandJson([...bookingRows, ...(await safeRows("rest_reservations", `SELECT id, name, email, phone, starts_at, ends_at, status, source, note AS notes, created_at FROM rest_reservations WHERE ${byContactOrEmail()} ORDER BY starts_at DESC LIMIT 500`, [dataId, contactId, email]))], []),
     tickets: expandJson(tickets, []).map((t) => ({ ...t, messages: expandJson(ticketMessages.filter((m) => m.ticket_id === t.id).map((m) => omit(m, "ticket_id")), []) })),
     quotes: expandJson(quotes, []),
     invoices: expandJson(invoices, ["items"]).map((i) => ({ ...i, payments: expandJson(payments.filter((p) => p.invoice_id === i.id).map((p) => omit(p, "invoice_id")), []) })),
@@ -454,6 +460,9 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
 
   const match = (col = "contact_id", emailCol = "email") => `user_id = $1 AND (($2::text IS NOT NULL AND ${col} = $2) OR ($3::text IS NOT NULL AND lower(${emailCol}) = $3))`;
 
+  // The address given for a home visit is the customer's home: it goes before the email/contact link that finds the row.
+  // Its own statement, so a database without the column still erases the rest.
+  if (!del) await run("bookings", `UPDATE bookings SET site_address = NULL WHERE ${match()} AND site_address IS NOT NULL`, [dataId, contactId, email]).catch((err) => { if (!isUndefinedColumn(err)) throw err; return 0; });
   affected.bookings = del
     ? await run("bookings", `DELETE FROM bookings WHERE ${match()}`, [dataId, contactId, email])
     : await run("bookings", `UPDATE bookings SET name = $4, email = NULL, phone = NULL, notes = NULL, updated_at = NOW() WHERE ${match()}`, [dataId, contactId, email, ERASED_CUSTOMER_LABEL]);

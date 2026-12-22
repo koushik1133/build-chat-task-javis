@@ -106,13 +106,17 @@ export async function sweepInvoiceStock(opts: { windowHours?: number; limit?: nu
     }
   }
   const since = new Date(Date.now() - Math.min(Math.max(opts.windowHours ?? 6, 1), 72) * 3_600_000).toISOString();
+  // Not the last two minutes: an online shop or ticket checkout marks its invoice sent a moment BEFORE it links the
+  // order to it, and the sweep must not take that order's goods off the shelf as a credit sale (its reservation
+  // would then never be released).
+  const settled = new Date(Date.now() - 2 * 60_000).toISOString();
   const rows = await query<{ id: string; user_id: string }>(
     `SELECT i.id, i.user_id FROM invoices i
-      WHERE i.status IN ('sent', 'partially_paid', 'overdue') AND i.sent_at IS NOT NULL AND i.sent_at > $1 AND i.items LIKE '%"product_id"%'
+      WHERE i.status IN ('sent', 'partially_paid', 'overdue') AND i.sent_at IS NOT NULL AND i.sent_at > $1 AND i.sent_at < $3 AND i.items LIKE '%"product_id"%'
         AND NOT EXISTS (SELECT 1 FROM stock_movements m WHERE m.user_id = i.user_id AND m.ref_kind = 'invoice' AND m.ref_id = i.id AND m.kind = 'consume')
         AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.user_id = i.user_id AND o.invoice_id = i.id)
       ORDER BY i.sent_at DESC LIMIT $2`,
-    [since, Math.min(Math.max(opts.limit ?? 200, 1), 500)]
+    [since, Math.min(Math.max(opts.limit ?? 200, 1), 500), settled]
   );
   for (const r of rows) {
     out.scanned += 1;

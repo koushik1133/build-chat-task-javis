@@ -7,7 +7,7 @@ import { parseBody } from "@/lib/money/http";
 import { PaymentsNotSetUpError } from "@/lib/payments/errors";
 import { emailInvoicePayLink } from "@/lib/memberships/pay-link-email";
 import { schedulingError } from "@/lib/scheduling/http";
-import { PackInputSchema, PAYMENT_METHODS, PackError, createPack, getPackView, listPackViews, recordPackPayment } from "@/lib/scheduling/packs";
+import { PackInputSchema, PAYMENT_METHODS, PackError, createPack, getPackView, listPackViews, recordPackPayment, withoutMoney } from "@/lib/scheduling/packs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +16,9 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   try {
     const scope = await requireScope({ area: "calendar", edit: false });
-    return NextResponse.json({ packs: await listPackViews(scope.dataId, { contactId: req.nextUrl.searchParams.get("contact_id") }) });
+    const packs = await listPackViews(scope.dataId, { contactId: req.nextUrl.searchParams.get("contact_id") });
+    // Prices and invoice numbers are billing's: a calendar-only role sees whether a pack is paid, not what it cost.
+    return NextResponse.json({ packs: scope.can("billing", false) ? packs : packs.map(withoutMoney) });
   } catch (err) {
     return schedulingError(err, "packs.GET");
   }

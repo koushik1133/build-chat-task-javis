@@ -145,6 +145,13 @@ describe("sendPaymentReceipt", () => {
     expect(await sendPaymentReceipt("pay1", { force: true })).toMatchObject({ sent: false, reason: "opted_out" });
   });
 
+  it("typing the address of the customer who opted out is not a way round it; another address still works", async () => {
+    setup({ contact: { full_name: "Ada", email: "ada@example.com", receipt_emails_opt_out: true } });
+    expect(await sendPaymentReceipt("pay1", { force: true, to: "  Ada@Example.com " })).toMatchObject({ sent: false, reason: "opted_out" });
+    expect(outbox.enqueueNotification).not.toHaveBeenCalled();
+    expect(await sendPaymentReceipt("pay1", { force: true, to: "books@example.com" })).toMatchObject({ sent: true, to: "books@example.com" });
+  });
+
   it("only a payment that went through has a receipt", async () => {
     setup({ pay: payment({ status: "pending" }) });
     expect(await sendPaymentReceipt("pay1")).toMatchObject({ sent: false, reason: "not_succeeded" });

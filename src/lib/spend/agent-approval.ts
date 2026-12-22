@@ -1,5 +1,5 @@
 import { query, queryOne } from "@/lib/dsql";
-import { DEFAULT_MATRIX, isRole } from "@/lib/auth/roles";
+import { DEFAULT_MATRIX, applyOverrides, isRole } from "@/lib/auth/roles";
 import { SpendError } from "./errors";
 import { staffForUser } from "./people";
 import { isOwnClaim, getClaim, type Viewer } from "./store";
@@ -21,8 +21,9 @@ export async function approverAsViewer(dataId: string, approverId: string | null
   const role = isRole(m.role) ? m.role : "viewer";
   let canEditBilling = Boolean(DEFAULT_MATRIX[role].billing.view && DEFAULT_MATRIX[role].billing.edit);
   if (role !== "owner") {
-    const o = (await query<{ can_view: boolean | null; can_edit: boolean | null }>(`SELECT can_view, can_edit FROM role_area_overrides WHERE org_id = $1 AND role = $2 AND area = 'billing'`, [m.org_id, role]).catch(() => []))[0];
-    if (o) canEditBilling = o.can_view !== false && o.can_edit === true;
+    const rows = await query<{ area: string; can_view: boolean | null; can_edit: boolean | null }>(`SELECT area, can_view, can_edit FROM role_area_overrides WHERE org_id = $1 AND role = $2 AND area = 'billing'`, [m.org_id, role]).catch(() => []);
+    // Same clamping as requireScope: a viewer is never given edit.
+    canEditBilling = applyOverrides(role, rows).billing.edit;
   }
   const staff = await staffForUser(dataId, m.org_id, id).catch(() => null);
   return { userId: id, role, canEditBilling, staffId: staff?.id ?? null };

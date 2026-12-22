@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { sendEmailUnified } from "@/lib/email-sender";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { optedOutOf } from "@/lib/notifications/optouts";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { parseLeadData } from "@/lib/leads/parse";
 
@@ -42,16 +43,15 @@ export async function POST(req: Request) {
 
   if (channel === "email") {
     if (!f.email) return NextResponse.json({ error: "no_email", detail: "This enquiry has no email address." }, { status: 400 });
+    // Someone who asked for no email (or asked to be erased) gets none, even as a reply to their own enquiry.
+    if (await optedOutOf(scope.dataId, "email", { email: f.email })) return NextResponse.json({ error: "opted_out", detail: "This person asked not to be emailed." }, { status: 409 });
     const result = await sendEmailUnified({ to: f.email, subject: subject || "Thanks for getting in touch", html: `<div style="font-family:sans-serif;line-height:1.6">${esc(body).replace(/\r?\n/g, "<br>")}</div>` });
     if (!result.success) return NextResponse.json({ error: "send_failed", detail: result.message }, { status: 502 });
   } else {
     if (!f.phone) return NextResponse.json({ error: "no_phone", detail: "This enquiry has no phone number." }, { status: 400 });
     const digits = f.phone.replace(/\D/g, "");
-    const out = await queryOne<{ id: string }>(
-      `SELECT id FROM contact_optouts WHERE user_id = $1 AND channel IN ('sms', 'all') AND regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = $2 LIMIT 1`,
-      [scope.dataId, digits]
-    ).catch(() => null);
-    if (out) return NextResponse.json({ error: "opted_out", detail: "This person asked not to be texted." }, { status: 409 });
+    // The opt-out list, erasure, a withdrawn choice and a STOP reply all count; any doubt counts as opted out.
+    if (await optedOutOf(scope.dataId, "sms", { phone: f.phone })) return NextResponse.json({ error: "opted_out", detail: "This person asked not to be texted." }, { status: 409 });
     await enqueueNotification(scope.dataId, { channel: "sms", recipient: f.phone.startsWith("+") ? `+${digits}` : digits, body, data: { kind: "lead.reply", lead_id: lead.id } });
   }
 

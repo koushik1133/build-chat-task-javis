@@ -244,10 +244,18 @@ export async function getTieOut(dataId: string, range: { from: string; to: strin
   const apSub = new Map<string, number>();
   if (await tableExists("supplier_bills")) {
     const bills = await query<{ currency: string; open: string }>(
-      `SELECT currency, SUM(total_minor - COALESCE(paid_minor, 0)) AS open FROM supplier_bills WHERE user_id = $1 AND status NOT IN ('draft', 'void') GROUP BY currency`,
+      `SELECT currency, SUM(total_minor - COALESCE(paid_minor, 0) - COALESCE(credited_minor, 0)) AS open FROM supplier_bills WHERE user_id = $1 AND status NOT IN ('draft', 'void') GROUP BY currency`,
       [dataId]
     );
     for (const r of bills) addTo(apSub, r.currency, Number(r.open));
+  }
+  if (await tableExists("supplier_debit_notes")) {
+    // Credit from goods sent back that no bill has absorbed yet (the bill is paid, or not raised): the ledger holds it as a debit on payables.
+    const held = await query<{ currency: string; held: string }>(
+      `SELECT currency, SUM(total_minor - COALESCE(applied_minor, 0)) AS held FROM supplier_debit_notes WHERE user_id = $1 AND status <> 'void' GROUP BY currency`,
+      [dataId]
+    );
+    for (const r of held) addTo(apSub, r.currency, -Number(r.held));
   }
 
   const rows = [...tieOutRows("receivables", arLedger, arSub), ...tieOutRows("payables", apLedger, apSub), ...tieOutRows("tax", taxLedger, taxSub)];

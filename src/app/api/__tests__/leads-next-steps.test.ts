@@ -11,6 +11,7 @@ const m = vi.hoisted(() => ({
   sendEmail: vi.fn(),
   enqueue: vi.fn(),
   audit: vi.fn(),
+  optedOut: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/scope", async () => {
@@ -22,6 +23,7 @@ vi.mock("@/lib/audit", () => ({ recordAudit: m.audit }));
 vi.mock("@/lib/request-limits", () => ({ rateLimitAsync: async () => ({ allowed: true }) }));
 vi.mock("@/lib/email-sender", () => ({ sendEmailUnified: m.sendEmail }));
 vi.mock("@/lib/notifications/outbox", () => ({ enqueueNotification: m.enqueue }));
+vi.mock("@/lib/notifications/optouts", () => ({ optedOutOf: m.optedOut }));
 vi.mock("@/lib/crm/convert", async () => {
   const actual = await vi.importActual<typeof import("@/lib/crm/convert")>("@/lib/crm/convert");
   return { ...actual, loadLead: m.loadLead, contactForLead: m.contactForLead, draftQuoteForContact: m.draftQuoteForContact, bookContact: m.bookContact };
@@ -38,6 +40,7 @@ const LEAD = { id: "l1", data: JSON.stringify({ name: "Ana Diaz", email: "ana@x.
 
 beforeEach(() => {
   for (const f of Object.values(m)) f.mockReset();
+  m.optedOut.mockResolvedValue(false);
   m.loadLead.mockResolvedValue(LEAD);
   m.contactForLead.mockResolvedValue({ contact: { id: "c1", full_name: "Ana Diaz", lifecycle: "customer" }, created: true });
 });
@@ -132,7 +135,6 @@ describe("POST /api/leads/reply", () => {
   it("queues a text to the number on the enquiry", async () => {
     m.requireScope.mockResolvedValueOnce(scopeWith(["leads"]));
     m.queryOne.mockResolvedValueOnce(LEAD); // the enquiry
-    m.queryOne.mockResolvedValueOnce(null); // not opted out
     m.query.mockResolvedValueOnce([]);
     const res = await reply(post({ leadId: "l1", channel: "sms", body: "Hi Ana, can we call you at 3?" }));
     expect(res.status).toBe(200);
@@ -142,10 +144,22 @@ describe("POST /api/leads/reply", () => {
   it("never texts someone who opted out", async () => {
     m.requireScope.mockResolvedValueOnce(scopeWith(["leads"]));
     m.queryOne.mockResolvedValueOnce(LEAD);
-    m.queryOne.mockResolvedValueOnce({ id: "optout1" });
+    m.optedOut.mockResolvedValueOnce(true);
     const res = await reply(post({ leadId: "l1", channel: "sms", body: "Hello" }));
     expect(res.status).toBe(409);
     expect(m.enqueue).not.toHaveBeenCalled();
+    expect(m.optedOut).toHaveBeenCalledWith("org-data", "sms", { phone: "+44 7700 900123" });
+  });
+
+  it("never emails someone who opted out of email or was erased", async () => {
+    m.requireScope.mockResolvedValueOnce(scopeWith(["leads"]));
+    m.queryOne.mockResolvedValueOnce(LEAD);
+    m.optedOut.mockResolvedValueOnce(true);
+    const res = await reply(post({ leadId: "l1", channel: "email", subject: "Hi", body: "Hello" }));
+    expect(res.status).toBe(409);
+    expect(m.sendEmail).not.toHaveBeenCalled();
+    expect(m.query).not.toHaveBeenCalled(); // the enquiry is not marked answered
+    expect(m.optedOut).toHaveBeenCalledWith("org-data", "email", { email: "ana@x.io" });
   });
 
   it("says so when the enquiry has no email or phone, and when it is not theirs", async () => {

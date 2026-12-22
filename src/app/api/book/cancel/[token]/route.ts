@@ -2,7 +2,7 @@ import { clientIp as trustedClientIp } from "@/lib/request-limits";
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { cancelBookingByToken } from "@/lib/calendar/booking";
-import { cancelSeatByToken } from "@/lib/scheduling/classes";
+import { ClassError, cancelSeatByToken } from "@/lib/scheduling/classes";
 
 export const runtime = "nodejs";
 
@@ -24,6 +24,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
     return NextResponse.json({ ok: true, booking: { id: booking.id, startsAt: booking.starts_at, status: booking.status } });
   } catch (err) {
+    // A class that has started (class_started) or a seat that is no longer booked (seat_closed): a plain refusal, not a crash.
+    if (err instanceof ClassError) return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status });
     console.error("[book/cancel] failed:", err);
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

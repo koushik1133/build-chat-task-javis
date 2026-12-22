@@ -84,8 +84,11 @@ export default function InventoryPage() {
     void load();
   }, [load]);
   useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get("tab");
+    const sp = new URLSearchParams(window.location.search);
+    const t = sp.get("tab");
     if (t && (TABS as readonly string[]).includes(t)) setTab(t as Tab);
+    // Home links here with ?low=1 to start on the products that are at or below their reorder point.
+    if (sp.get("low") === "1") setLowOnly(true);
   }, []);
 
   const loadMore = useCallback(async () => {
@@ -589,7 +592,6 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
                 onChange={(e) => set("barcode", e.target.value)}
                 // A scanner ends with Enter: keep it from saving the form half-filled.
                 onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
-                inputMode="numeric"
                 spellCheck={false}
                 autoComplete="off"
               />

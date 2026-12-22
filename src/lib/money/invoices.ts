@@ -466,6 +466,14 @@ export async function sendInvoice(
   );
   await applyDeposits(dataId, id);
   await recomputeInvoiceStatus(id);
+  // Goods sold on credit leave stock when the invoice is issued. Idempotent, and never blocks sending: a missed
+  // call is picked up by the five-minute invoice stock sweep.
+  try {
+    const { issueStockForInvoice } = await import("@/lib/inventory/invoice-stock");
+    await issueStockForInvoice(dataId, id);
+  } catch (err) {
+    console.error(`[invoices] stock issue failed for ${id}:`, err);
+  }
   // Re-read after the UPDATE: on the first send `due_at` was just derived from the terms.
   const out = await getInvoice(dataId, id);
   const dueAt = out?.due_at ?? inv.due_at;
@@ -514,6 +522,13 @@ export async function voidInvoice(dataId: string, id: string): Promise<InvoiceDT
     await reconcilePlan(dataId, id);
   } catch (err) {
     console.error(`[invoices] void hooks failed for ${id}:`, err);
+  }
+  try {
+    // Goods the invoice had taken off the shelf go back. Idempotent.
+    const { returnStockForVoidedInvoice } = await import("@/lib/inventory/invoice-stock");
+    await returnStockForVoidedInvoice(dataId, id);
+  } catch (err) {
+    console.error(`[invoices] stock return failed for ${id}:`, err);
   }
   const out = await getInvoice(dataId, id);
   return out ?? inv;

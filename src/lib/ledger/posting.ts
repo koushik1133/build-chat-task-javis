@@ -1,6 +1,8 @@
 import { query, queryOne } from "@/lib/dsql";
 import { parseItems } from "@/lib/money/items";
 import { parseBreakdown } from "@/lib/money/tax";
+import { debitNoteRuleForId } from "@/lib/procurement/debit-note-ledger";
+import { receiptUnitForLedger } from "@/lib/procurement/ledger-cost";
 import { parsePoLines } from "@/lib/procurement/purchase-orders";
 import { tableExists } from "@/lib/table-exists";
 import { accountKeyMap, getLedgerSettings } from "./accounts";
@@ -323,12 +325,22 @@ export async function syncStockMovement(dataId: string, id: string, ctx: SyncCon
     const po = await queryOne<{ items: string | null; currency: string | null }>(`SELECT items, currency FROM purchase_orders WHERE user_id = $1 AND id = $2`, [dataId, m.ref_id]).catch(() => null);
     const line = parsePoLines(po?.items).find((l) => l.product_id === m.product_id);
     if (line) {
-      // Same currency as the bill that clears goods-received-not-invoiced.
-      unit = line.unit_minor;
+      // Same currency and same value as the bill that clears goods-received-not-invoiced: the bill clears it at the
+      // price without tax, so a tax-inclusive price is taken to its net unit here too.
+      unit = await receiptUnitForLedger(dataId, line);
       currency = po?.currency ?? currency;
     }
   }
   return post(dataId, stockEntry({ id: m.id, kind: m.kind, qty: Number(m.qty), unit_cost_minor: unit, currency, date: toYmd(m.created_at), ref_kind: m.kind === "receive" && m.ref_kind === "manual" && m.note === OPENING_STOCK_NOTE ? "opening" : m.ref_kind, product_name: m.name }), ctx);
+}
+
+/* ─── supplier returns ─────────────────────────────────────────────────── */
+
+/** A debit note (goods returned to a supplier): normally posted when it is made; this posts one made while bookkeeping was off, or whose posting failed. */
+export async function syncDebitNote(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
+  if (!(await tableExists("supplier_debit_notes"))) return zero();
+  if (await findBySource(dataId, "debit_note", id, "issue")) return { posted: 0, skipped: 1, errors: 0 };
+  return post(dataId, await debitNoteRuleForId(dataId, id), ctx);
 }
 
 /* ─── gift cards ───────────────────────────────────────────────────────── */
@@ -386,9 +398,12 @@ export async function syncPosSale(dataId: string, id: string, ctx: SyncContext):
   }
   if (entry) return { posted: 0, skipped: 1, errors: 0 };
   const tenders = await query<TenderRow>(`SELECT method, amount_minor FROM pos_payments WHERE user_id = $1 AND sale_id = $2`, [dataId, s.id]);
+  // Gift cards sold at the till are owed to whoever holds them, not revenue.
+  const { giftCardMinorForPosSale } = await import("@/lib/pos/giftcards");
+  const giftCards = await giftCardMinorForPosSale(dataId, s.id);
   return post(dataId, posSaleEntry({
     id: s.id, number: s.number, date: toYmd(s.completed_at ?? s.created_at), currency: s.currency, contact_id: s.contact_id,
-    tax_minor: Number(s.tax_minor), tip_minor: Number(s.tip_minor), rounding_minor: Number(s.rounding_minor), total_minor: Number(s.total_minor),
+    tax_minor: Number(s.tax_minor), tip_minor: Number(s.tip_minor), rounding_minor: Number(s.rounding_minor), total_minor: Number(s.total_minor), gift_card_minor: giftCards,
     breakdown: parseBreakdown(s.tax_breakdown).map((b) => ({ rate_id: b.rate_id, name: b.name, tax_minor: b.tax_minor })),
     tenders: tenders.map((t) => ({ method: t.method, amount_minor: Number(t.amount_minor) })),
   }), ctx);
@@ -763,6 +778,7 @@ export async function sweepOrg(dataId: string): Promise<SyncResult> {
     { table: "expenses", sql: `SELECT id, created_at::text AS ts FROM expenses WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncExpense(dataId, id, ctx) },
     { table: "supplier_bills", sql: `SELECT id, updated_at::text AS ts FROM supplier_bills WHERE user_id = $1 AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncBill(dataId, id, ctx) },
     { table: "stock_movements", sql: `SELECT id, created_at::text AS ts FROM stock_movements WHERE user_id = $1 AND created_at >= $2::timestamptz AND kind IN ('receive', 'consume', 'adjust') ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncStockMovement(dataId, id, ctx) },
+    { table: "supplier_debit_notes", sql: `SELECT id, created_at::text AS ts FROM supplier_debit_notes WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncDebitNote(dataId, id, ctx) },
     { table: "gift_card_ledger", sql: `SELECT id, created_at::text AS ts FROM gift_card_ledger WHERE user_id = $1 AND created_at >= $2::timestamptz ORDER BY created_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncGiftCardLedger(dataId, id, ctx) },
     { table: "gift_cards", sql: `SELECT id, updated_at::text AS ts FROM gift_cards WHERE user_id = $1 AND status IN ('expired', 'void') AND balance_minor > 0 AND updated_at >= $2::timestamptz ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncGiftCardClosed(dataId, id, ctx) },
     { table: "pos_sales", sql: `SELECT id, updated_at::text AS ts FROM pos_sales WHERE user_id = $1 AND updated_at >= $2::timestamptz AND status IN ('completed', 'refunded', 'partially_refunded', 'voided') ORDER BY updated_at ASC, id ASC LIMIT ${SWEEP_LIMIT}`, run: (id) => syncPosSale(dataId, id, ctx) },
@@ -804,7 +820,7 @@ export async function sweepOrg(dataId: string): Promise<SyncResult> {
 
 /* ─── backfill ─────────────────────────────────────────────────────────── */
 
-const PHASES = ["invoices", "credit_notes", "expenses", "supplier_bills", "stock_movements", "gift_card_ledger", "gift_cards", "pos_sales", "pos_refunds", "pos_cash_movements", "pos_sessions", "expense_claims", "fund_donations", "deposit_movements", "asset_depreciation", "prop_deposit_entries", "prop_owner_statements", "prop_payouts", "pay_runs", "sales_commission_statements"] as const;
+const PHASES = ["invoices", "credit_notes", "expenses", "supplier_bills", "stock_movements", "supplier_debit_notes", "gift_card_ledger", "gift_cards", "pos_sales", "pos_refunds", "pos_cash_movements", "pos_sessions", "expense_claims", "fund_donations", "deposit_movements", "asset_depreciation", "prop_deposit_entries", "prop_owner_statements", "prop_payouts", "pay_runs", "sales_commission_statements"] as const;
 type Phase = (typeof PHASES)[number];
 
 export interface BackfillResult extends SyncResult {
@@ -822,6 +838,7 @@ function phaseSql(phase: Phase): { sql: string; run: (dataId: string, id: string
     case "expenses": return { sql: `SELECT id FROM expenses WHERE user_id = $1 AND spent_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncExpense };
     case "supplier_bills": return { sql: `SELECT id FROM supplier_bills WHERE user_id = $1 AND status <> 'draft' AND id > $3 AND (COALESCE(issued_at, created_at) >= $2::date OR EXISTS (SELECT 1 FROM bill_payments p WHERE p.bill_id = supplier_bills.id AND p.paid_at >= $2::date)) ORDER BY id ASC LIMIT $4`, run: syncBill };
     case "stock_movements": return { sql: `SELECT id FROM stock_movements WHERE user_id = $1 AND kind IN ('receive', 'consume', 'adjust') AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncStockMovement };
+    case "supplier_debit_notes": return { sql: `SELECT id FROM supplier_debit_notes WHERE user_id = $1 AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncDebitNote };
     case "gift_card_ledger": return { sql: `SELECT id FROM gift_card_ledger WHERE user_id = $1 AND created_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncGiftCardLedger };
     case "gift_cards": return { sql: `SELECT id FROM gift_cards WHERE user_id = $1 AND status IN ('expired', 'void') AND balance_minor > 0 AND updated_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncGiftCardClosed };
     case "pos_sales": return { sql: `SELECT id FROM pos_sales WHERE user_id = $1 AND status IN ('completed', 'refunded', 'partially_refunded', 'voided') AND completed_at >= $2::date AND id > $3 ORDER BY id ASC LIMIT $4`, run: syncPosSale };

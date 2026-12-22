@@ -116,7 +116,10 @@ export async function sendPaymentReceipt(paymentId: string, opts: { force?: bool
   if (!explicit && !contact) return { sent: false, reason: "no_contact" };
   const to = (explicit ?? contact?.email ?? "").trim();
   if (!to) return { sent: false, reason: "no_email" };
-  if (!explicit && contact?.receipt_emails_opt_out === true) return { sent: false, reason: "opted_out" };
+  // Typing a different address is the person's own choice (a bookkeeper, a relative). Typing the address of the customer
+  // who asked for no receipts is not a way round that.
+  const typedTheirAddress = Boolean(explicit) && explicit?.toLowerCase() === (contact?.email ?? "").trim().toLowerCase();
+  if ((!explicit || typedTheirAddress) && contact?.receipt_emails_opt_out === true) return { sent: false, reason: "opted_out" };
   // Someone who asked to be erased is not written to, whoever presses the button.
   if (await isTombstoned(p.owner, to, "marketing_email")) return { sent: false, reason: "erased" };
 

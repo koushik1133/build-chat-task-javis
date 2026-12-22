@@ -39,6 +39,7 @@ export const booking_ar: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "لقد أبلغنا الفريق. يمكنك الحجز مجددًا في أي وقت.",
   "public.booking.cancel.invalidLink": "رابط الإلغاء هذا غير صالح.",
   "public.booking.cancel.failed": "تعذّر إلغاء الحجز.",
+  "public.booking.cancel.started": "لقد بدأ هذا الصف بالفعل، لذا لا يمكن إلغاؤه عبر الإنترنت بعد الآن. يُرجى التواصل مع المنظّم.",
   "public.join.metaTitle": "انضمام",
   "public.join.loading": "جارٍ تحميل الخطة…",
   "public.join.notAvailable": "هذه الخطة غير متاحة.",

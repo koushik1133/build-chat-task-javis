@@ -55,7 +55,7 @@ const classes = vi.hoisted(() => {
 });
 vi.mock("../classes", () => classes);
 
-import { enrol, seatEnrolmentsInSession, unenrol } from "../enrolments";
+import { claimId, enrol, seatEnrolmentsInSession, unenrol } from "../enrolments";
 
 const ROW = () => ({ id: "e1", user_id: "org", recurrence_id: "r1", contact_id: "c1", name: "Ann", email: "ann@x.test", phone: null, from_at: null, to_at: null, status: "active", note: null, created_at: new Date().toISOString() });
 
@@ -99,6 +99,37 @@ describe("enrol", () => {
     const again = await enrol("org", { recurrence_id: "r1", contact_id: "c1" }, "staff1");
     expect(again.seated).toBe(0);
     expect(classes.bookSeat).not.toHaveBeenCalled();
+  });
+
+  it("two enrolments of the same customer fight for one claim per session, so a double press cannot seat them twice", async () => {
+    await enrol("org", { recurrence_id: "r1", contact_id: "c1" }, "staff1");
+    const first = st.sql.filter((c) => c.sql.startsWith("INSERT INTO class_enrolment_seats")).map((c) => c.params[0]);
+    st.sql = [];
+    st.enrolment = { ...ROW(), id: "e2" };
+    st.claimed = new Set();
+    await enrol("org", { recurrence_id: "r1", contact_id: "c1" }, "staff1");
+    const second = st.sql.filter((c) => c.sql.startsWith("INSERT INTO class_enrolment_seats")).map((c) => c.params[0]);
+    expect(first).toHaveLength(3);
+    expect(second).toEqual(first);
+    // A different customer in the same session has a claim of their own.
+    expect(claimId("s1", "c1")).not.toBe(claimId("s1", "c2"));
+    expect(claimId("s1", "c1")).not.toBe(claimId("s2", "c1"));
+  });
+
+  it("when two requests enrol the same customer at once, the later row is ended and the earlier one is used", async () => {
+    const older = { ...ROW(), id: "older" };
+    db.queryOne
+      .mockResolvedValueOnce({ id: "r1", timezone: "UTC", booking_type_id: "t1" } as never) // the series
+      .mockResolvedValueOnce({ id: "c1", full_name: "Ann", email: "ann@x.test", phone: null } as never) // the customer
+      .mockResolvedValueOnce(null as never) // nobody enrolled yet when this request looked
+      .mockResolvedValueOnce(older as never); // but the other request's row is there when it looks again
+    st.sql = [];
+    const r = await enrol("org", { recurrence_id: "r1", contact_id: "c1" }, "staff1");
+    const inserted = st.sql.find((c) => c.sql.startsWith("INSERT INTO class_enrolments"));
+    const ended = st.sql.find((c) => c.sql.startsWith("UPDATE class_enrolments SET status = 'ended'"));
+    expect(ended?.params).toEqual(["org", inserted?.params[0]]);
+    expect(r.enrolment.id).toBe("older");
+    expect(classes.bookSeat).toHaveBeenCalledWith("org", "s1", expect.objectContaining({ enrolmentId: "older" }));
   });
 
   it("a session where they already hold a seat (booked by hand) is left alone", async () => {
@@ -147,6 +178,13 @@ describe("unenrol", () => {
     expect(r.removed).toBe(2);
     expect(r.kept).toBe(2);
     expect(classes.cancelSeat.mock.calls.map((c) => c[1])).toEqual(["future-1", "future-2"]);
+  });
+
+  it("lets go of the claim with the seat, so enrolling the same customer again seats them again", async () => {
+    st.enrolSeats = [{ seat_id: "future-1", starts_at: hour(24) }];
+    await unenrol("org", "e1", "staff1");
+    const del = st.sql.find((c) => c.sql.startsWith("DELETE FROM class_enrolment_seats"));
+    expect(del?.params).toEqual(["org", "e1", "future-1"]);
   });
 
   it("ends the enrolment first, so nothing new is seated while seats are removed", async () => {

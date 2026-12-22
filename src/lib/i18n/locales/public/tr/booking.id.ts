@@ -35,6 +35,7 @@ export const booking_id: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "Kami telah memberi tahu tim. Anda dapat memesan lagi kapan saja.",
   "public.booking.cancel.invalidLink": "Tautan pembatalan ini tidak valid.",
   "public.booking.cancel.failed": "Tidak dapat membatalkan pemesanan.",
+  "public.booking.cancel.started": "Kelas ini sudah dimulai, sehingga tidak dapat lagi dibatalkan secara online. Silakan hubungi penyelenggara.",
   "public.join.metaTitle": "Bergabung",
   "public.join.loading": "Memuat paket…",
   "public.join.notAvailable": "Paket ini tidak tersedia.",

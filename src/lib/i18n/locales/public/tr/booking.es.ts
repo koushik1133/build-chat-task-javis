@@ -36,6 +36,7 @@ export const booking_es: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "Hemos avisado al equipo. Puede volver a reservar cuando quiera.",
   "public.booking.cancel.invalidLink": "Este enlace de cancelación no es válido.",
   "public.booking.cancel.failed": "No se pudo cancelar la reserva.",
+  "public.booking.cancel.started": "Esta clase ya ha empezado, por lo que ya no se puede cancelar en línea. Póngase en contacto con el organizador.",
   "public.join.metaTitle": "Unirse",
   "public.join.loading": "Cargando el plan…",
   "public.join.notAvailable": "Este plan no está disponible.",

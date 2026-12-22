@@ -26,6 +26,8 @@ vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/docs/numbering", () => ({ nextDocNumber: vi.fn(async () => "INV-7") }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
 vi.mock("@/lib/inventory/stock", () => ({ consumeForInvoice: vi.fn(async () => undefined) }));
+// Sending issues the goods through its own module (covered in invoice-stock-hooks.test.ts); here it must not read the stubbed rows.
+vi.mock("@/lib/inventory/invoice-stock", () => ({ issueStockForInvoice: vi.fn(async () => []), returnStockForVoidedInvoice: vi.fn(async () => 0) }));
 vi.mock("@/lib/payments", () => ({ getProvider: () => ({}) }));
 const outbox = vi.hoisted(() => ({ enqueueNotification: vi.fn(async () => undefined) }));
 vi.mock("@/lib/notifications/outbox", () => outbox);

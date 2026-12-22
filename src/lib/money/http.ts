@@ -63,7 +63,10 @@ export function errorResponse(err: unknown, log: string): NextResponse {
   if (scoped) return scoped;
   const msg = err instanceof Error ? err.message : "error";
   if (/not found/i.test(msg)) return NextResponse.json({ error: "not_found", detail: msg }, { status: 404 });
-  if (err instanceof Error && !/DSQL|relation|syntax|connect/i.test(msg) && err.name !== "DbError") {
+  // A database error (it carries a five-character SQLSTATE code) is never shown to the caller: its text names tables and columns.
+  const sqlState = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+  const fromDatabase = /^[0-9A-Z]{5}$/.test(sqlState);
+  if (err instanceof Error && !fromDatabase && !/DSQL|relation|syntax|connect/i.test(msg) && err.name !== "DbError") {
     return NextResponse.json({ error: "bad_request", detail: msg }, { status: 400 });
   }
   console.error(`[${log}]`, err);

@@ -17,6 +17,7 @@ import { createTimeEntry } from "@/lib/finance/time";
 import { entityExists, uploadAttachment, listAttachments } from "@/lib/attachments/store";
 import { getBranding } from "@/lib/branding";
 import { getBookingExtras, orgTimezone, upsertBookingContact } from "@/lib/calendar/booking";
+import { linkBookingDeposits } from "@/lib/calendar/booking-invoice";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { localMidnightUtc, addDays } from "@/lib/workforce/pure";
 import { releaseAllocations, resourceConflicts, setAllocations, staffConflicts, type StaffConflict } from "./availability";
@@ -45,6 +46,7 @@ import {
   type SiteAddress,
 } from "./pure";
 import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
+import { fmtMinorMoney } from "@/lib/money/minor";
 
 /**
  * Field service jobs: create (manually or from a booking / quote / ticket), schedule and assign
@@ -724,9 +726,19 @@ export async function billJob(dataId: string, id: string, actor: string | null =
   }
   if (job.status !== "completed" && !(job.status === "invoiced" && replacing)) throw new JobError("invalid_state", "Only completed jobs can be invoiced.", 409);
 
+  // The visit may already be invoiced as an appointment: billing the job as well would charge the customer twice.
+  if (job.booking_id) {
+    const own = (await getBookingExtras(dataId, [job.booking_id])).get(job.booking_id)?.invoice_id ?? null;
+    if (own && own !== replacing) {
+      const apt = await getInvoice(dataId, own);
+      if (apt && apt.status !== "void") throw new JobError("conflict", `The appointment for this job is already invoiced as ${apt.number}. Add the job's labour and parts to that invoice in Billing instead of raising a second one.`, 409);
+    }
+  }
+
   const notes: string[] = [];
   let invoice: InvoiceDTO | null = null;
   let created = false;
+  let labourBilled = false;
   let source: JobBillingSource = "labour_parts";
 
   const fromQuote = await quoteInvoiceForJob(dataId, job.quote_id);
@@ -762,6 +774,7 @@ export async function billJob(dataId: string, id: string, actor: string | null =
     if (bill.lines.length === 0) return { invoice: null, source: null, notes, reason: bill.emptyReason };
     invoice = await createInvoice(dataId, { contact_id: job.contact_id, currency: bill.currency, items: bill.lines, notes: `Job ${job.number}: ${job.title}` });
     created = true;
+    labourBilled = bill.labourBilled;
     if (!job.contact_id) notes.push("This job has no customer, so the invoice has none either. Add the customer to the invoice in Billing before sending it.");
   }
 
@@ -777,7 +790,14 @@ export async function billJob(dataId: string, id: string, actor: string | null =
     if (won && won.status !== "void") return { invoice: won, source: "existing", notes: [], reason: null };
     throw new JobError("conflict", "The job changed while the invoice was being raised. Refresh and try again.", 409);
   }
-  await query(`UPDATE time_entries SET invoice_id = $3 WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND (invoice_id IS NULL OR invoice_id = $4::text)`, [dataId, id, invoice.id, replacing]).catch(() => undefined);
+  // Time is marked billed only when this invoice really charges for it (not when labour was left off or a quote's invoice was used).
+  if (labourBilled) await query(`UPDATE time_entries SET invoice_id = $3 WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND (invoice_id IS NULL OR invoice_id = $4::text)`, [dataId, id, invoice.id, replacing]).catch(() => undefined);
+  else if (replacing) await query(`UPDATE time_entries SET invoice_id = NULL WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND invoice_id = $3`, [dataId, id, replacing]).catch(() => undefined);
+  // A deposit the customer paid when booking this visit comes off the invoice that bills it.
+  if (created && job.booking_id) {
+    const held = await linkBookingDeposits(dataId, job.booking_id, invoice.id, invoice.currency);
+    if (held > 0) notes.push(`A deposit of ${fmtMinorMoney(held, invoice.currency)} was paid for this visit. It is credited when you send the invoice or record a payment.`);
+  }
   await logJobEvent(dataId, id, "invoiced", invoice.number, actor, { invoiceId: invoice.id, source, replaced: replacing });
   await emitEvent(dataId, { type: "job.invoiced", entity: "service_job", entityId: id, data: { number: job.number, invoiceId: invoice.id, totalMinor: invoice.total_minor } });
   return { invoice, source, notes, reason: null };

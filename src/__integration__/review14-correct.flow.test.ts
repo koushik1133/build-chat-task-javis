@@ -324,9 +324,10 @@ describeDb("phase 14 correctness", () => {
     const p = await sqlOne<{ id: string }>(`SELECT id FROM invoice_payments WHERE invoice_id = $1`, [i]);
     await booksAgree();
     const before = await bal("clearing");
-    await sql(`UPDATE invoice_payments SET refunded_minor = 4000, refunded_at = NOW() WHERE id = $1`, [p!.id]);
     const rid = randomUUID();
     await sql(`INSERT INTO payment_refunds (id, user_id, refund_key, provider, source_kind, source_id, invoice_id, provider_ref, amount_minor, currency, origin, status, attempts, claimed_at) VALUES ($1,$2,$1,'simulated','invoice',$3,$4,'x',4000,'USD','app','open',1,NOW())`, [rid, D(), p!.id, i]);
+    // The open row first, then the amount on the payment: the order the sender uses, and the one the books read.
+    await sql(`UPDATE invoice_payments SET refunded_minor = 4000, refunded_at = NOW() WHERE id = $1`, [p!.id]);
     await sweep();
     expect(await bal("clearing")).toBe(before);
     await sql(`UPDATE payment_refunds SET status = 'succeeded', claimed_at = NULL WHERE id = $1`, [rid]);

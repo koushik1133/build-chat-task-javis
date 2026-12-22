@@ -2,8 +2,9 @@ import { queryOne } from "@/lib/dsql";
 import { enqueueJob } from "@/lib/agents/queue";
 import { getTool } from "@/lib/agents/registry";
 import { rememberCorrection } from "@/lib/agents/memory";
-import { keyMayUseTool, scopeForTool } from "@/lib/agents/tool-scopes";
+import { areaForTool, keyMayUseTool, scopeForTool } from "@/lib/agents/tool-scopes";
 import type { ToolContext } from "@/lib/agents/types";
+import type { Area } from "@/lib/auth/roles";
 import { APPROVAL_RUN_PREFIX } from "@/lib/automations/types";
 
 /**
@@ -57,6 +58,11 @@ export interface DecideOptions {
    * Omit for in-app operators, whose role check happens at the route.
    */
   allowedScopes?: readonly string[];
+  /**
+   * The signed-in approver's `can` check. Approving runs the queued tool with the workspace's authority, so a person
+   * who cannot open Books and bank must not be able to approve a books tool (journal posting, bank categorising).
+   */
+  can?: (area: Area, edit?: boolean) => boolean;
 }
 
 /** Throws ApprovalError 403 when `scopes` cannot execute `toolName`. Unknown tools are left to the executor. */
@@ -67,6 +73,14 @@ export function assertScopesMayExecute(toolName: string, scopes: readonly string
   if (!keyMayUseTool(scopes, spec)) {
     throw new ApprovalError(`This API key lacks the "${scopeForTool(spec)}" scope needed to approve ${toolName}`, 403);
   }
+}
+
+/** Throws ApprovalError 403 when a books tool is approved by someone who cannot use Books and bank. */
+export function assertApproverMayExecute(toolName: string, can: DecideOptions["can"]): void {
+  if (!can) return;
+  const spec = getTool(toolName);
+  if (!spec || areaForTool(spec) !== "books") return;
+  if (!can("books", spec.scope === "write")) throw new ApprovalError("Approving this needs access to Books and bank.", 403);
 }
 
 export interface DecideResult {
@@ -172,13 +186,14 @@ export async function decideApproval(dataId: string, id: string, input: DecideIn
 
   let editedJson: string | null = null;
   let original: ApprovalRow | null = null;
-  if (decision === "approved" && (edited_input || opts.allowedScopes)) {
+  if (decision === "approved" && (edited_input || opts.allowedScopes || opts.can)) {
     original = await getApproval(dataId, id);
     if (!original) throw new ApprovalError("not found", 404);
     if (original.status !== "pending") throw new ApprovalError(`already ${original.status}`, 409);
     const { ensureToolsLoaded } = await import("@/lib/agents/tools/index");
     ensureToolsLoaded();
     assertScopesMayExecute(original.tool_name, opts.allowedScopes);
+    assertApproverMayExecute(original.tool_name, opts.can);
   }
   if (edited_input && decision === "approved" && original) {
     const v = validateEditedInput(original.tool_name, edited_input);

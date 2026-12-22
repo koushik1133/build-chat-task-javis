@@ -35,6 +35,7 @@ export const booking_zh: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "我们已通知团队。您可以随时重新预约。",
   "public.booking.cancel.invalidLink": "此取消链接无效。",
   "public.booking.cancel.failed": "无法取消预约。",
+  "public.booking.cancel.started": "该课程已经开始，无法再在线取消。请联系主办方。",
   "public.join.metaTitle": "加入",
   "public.join.loading": "正在加载套餐…",
   "public.join.notAvailable": "此套餐不可用。",

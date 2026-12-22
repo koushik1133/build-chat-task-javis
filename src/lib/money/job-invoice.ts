@@ -96,6 +96,8 @@ export interface JobBill {
   notes: string[];
   /** Set when `lines` is empty: why there is nothing to bill. */
   emptyReason: string | null;
+  /** The labour line is on the invoice (false when it was left off: no rate, or another currency). */
+  labourBilled: boolean;
 }
 
 export function describeMinutes(min: number): string {
@@ -121,6 +123,7 @@ export function buildJobBill(i: JobBillInput): JobBill {
   const currency = partCurrency ?? (rateSet ? i.rate.currency : i.fallbackCurrency);
 
   let labourNote: string | null = null;
+  let labourBilled = false;
   if (i.minutes > 0) {
     if (!rateSet) {
       labourNote = `Labour (${describeMinutes(i.minutes)}) was not billed because no customer labour rate is set. Set one in Dispatch > Billing settings, then generate the invoice again.`;
@@ -135,6 +138,7 @@ export function buildJobBill(i: JobBillInput): JobBill {
         tax_rate_bp: i.labourTax.tax_rate_bp,
         ...(i.labourTax.tax_rate_id ? { tax_rate_id: i.labourTax.tax_rate_id } : {}),
       });
+      labourBilled = true;
     }
   }
   if (labourNote) notes.push(labourNote);
@@ -143,7 +147,7 @@ export function buildJobBill(i: JobBillInput): JobBill {
   if (lines.length === 0) {
     emptyReason = labourNote ?? (i.parts.length > 0 ? "Nothing to bill: the parts on this job no longer exist in your products." : "Nothing to bill: no labour time was recorded and no parts were added. Add parts or labour time, or invoice from Billing.");
   }
-  return { lines, currency, notes, emptyReason };
+  return { lines, currency, notes, emptyReason, labourBilled };
 }
 
 export type QuoteBilling =

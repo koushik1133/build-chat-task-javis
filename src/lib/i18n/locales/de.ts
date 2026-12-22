@@ -87,6 +87,7 @@ export const de: Partial<Messages> = {
   "nav.group.automate": "Automatisieren",
   "nav.group.settings": "Einstellungen",
   "nav.group.domains": "Branchen-Hubs",
+  "nav.group.yourTools": "Ihre Werkzeuge",
   "nav.recentChats": "Letzte Chats",
   "nav.connectChannel": "Kanal verbinden",
   "nav.signOut": "Abmelden",

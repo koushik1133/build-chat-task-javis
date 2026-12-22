@@ -424,7 +424,7 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
       result = { refundRef: await returnDepositPayment(dataId, p.provider_ref ?? "", body.amount_minor, already + body.amount_minor) };
     } else {
       // Back through the account that took it. A lost answer keeps the claim: the sweep finds out what happened.
-      const input: RefundOnceInput & { afterOpen?: () => Promise<void> } = {
+      const input: RefundOnceInput = {
         dataId, key: `payment:${p.id}:${already}`, source: { kind: "invoice", id: p.id }, invoiceId, accountId: p.payment_account_id ?? null, providerId: p.provider,
         providerRef: p.provider_ref ?? p.id, amountMinor: body.amount_minor, currency: p.currency, reason: body.reason ?? null,
         afterOpen: claim,

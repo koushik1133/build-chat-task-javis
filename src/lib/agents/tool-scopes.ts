@@ -37,7 +37,7 @@ export const TOOL_MODULE_AREA: Record<string, Area> = {
   finance: "billing",
   inventory: "billing",
   procurement: "billing",
-  books: "billing",
+  books: "books",
   projects: "tasks",
   orders: "billing",
   shipping: "billing",

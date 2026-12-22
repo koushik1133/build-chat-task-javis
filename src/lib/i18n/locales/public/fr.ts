@@ -20,6 +20,7 @@ import { property_fr } from "./tr/property.fr";
 import { scheduling_fr } from "./tr/scheduling.fr";
 import { shop_fr } from "./tr/shop.fr";
 import { widget_fr } from "./tr/widget.fr";
+import { visit_fr } from "./tr/visit.fr";
 
 export const fr: Partial<PublicMessages> = {
   ...dine_fr,
@@ -43,4 +44,5 @@ export const fr: Partial<PublicMessages> = {
   ...scheduling_fr,
   ...shop_fr,
   ...widget_fr,
+  ...visit_fr,
 };

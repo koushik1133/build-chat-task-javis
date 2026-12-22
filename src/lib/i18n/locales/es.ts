@@ -93,6 +93,7 @@ export const es: Messages = {
   "nav.group.automate": "Automatizar",
   "nav.group.settings": "Ajustes",
   "nav.group.domains": "Hubs por sector",
+  "nav.group.yourTools": "Tus herramientas",
   "nav.recentChats": "Chats recientes",
   "nav.connectChannel": "Conectar un canal",
   "nav.signOut": "Cerrar sesión",

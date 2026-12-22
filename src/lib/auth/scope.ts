@@ -6,7 +6,7 @@ import { requestMemo } from "@/lib/request-cache";
 import { requireUser } from "@/lib/supabase/server";
 import { loadOrgPolicy } from "@/lib/security/session-state";
 import { policyOutcome, TwoStepError, type TwoStepCode } from "@/lib/security/two-step-policy";
-import { AREAS, DEFAULT_MATRIX, isRole, type Area, type AreaPermission, type Role } from "@/lib/auth/roles";
+import { DEFAULT_MATRIX, applyOverrides, isRole, type Area, type AreaPermission, type Role } from "@/lib/auth/roles";
 
 /**
  * Org-aware authorization for API routes and server components.
@@ -104,18 +104,23 @@ export async function ensurePersonalOrg(userId: string, email: string | null): P
 }
 
 async function effectivePermissions(orgId: string, role: Role): Promise<Record<Area, AreaPermission>> {
-  const base: Record<Area, AreaPermission> = { ...DEFAULT_MATRIX[role] };
-  if (role === "owner") return base;
-  const overrides = await query<{ area: string; can_view: boolean | null; can_edit: boolean | null }>(
-    `SELECT area, can_view, can_edit FROM role_area_overrides WHERE org_id = $1 AND role = $2`,
-    [orgId, role]
-  ).catch(() => []);
-  for (const o of overrides) {
-    if ((AREAS as readonly string[]).includes(o.area)) {
-      base[o.area as Area] = { view: o.can_view !== false, edit: o.can_edit === true };
-    }
+  if (role === "owner") return { ...DEFAULT_MATRIX.owner };
+  let overrides: Array<{ area: string; can_view: boolean | null; can_edit: boolean | null }>;
+  try {
+    overrides = await query<{ area: string; can_view: boolean | null; can_edit: boolean | null }>(
+      `SELECT area, can_view, can_edit FROM role_area_overrides WHERE org_id = $1 AND role = $2`,
+      [orgId, role]
+    );
+  } catch (err) {
+    // The owner's changes could not be read. Fall back to the standard access, but never let that hand out Books and
+    // bank to a role the owner may have taken it away from (an admin always has it).
+    console.error("[scope] role overrides unreadable:", err instanceof Error ? err.message.slice(0, 200) : "error");
+    const safe = applyOverrides(role, []);
+    if (role !== "admin") safe.books = { view: false, edit: false };
+    return safe;
   }
-  return base;
+  // Clamped on read as well as on write: a viewer never edits, and team and settings are never delegated.
+  return applyOverrides(role, overrides);
 }
 
 /**

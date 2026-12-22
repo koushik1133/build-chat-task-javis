@@ -17,6 +17,8 @@ export function CancelBookingCard({ token }: { token: string }) {
       const res = await fetch(`/api/book/cancel/${encodeURIComponent(token)}`, { method: "POST" });
       if (res.status === 404) setMessage(t("public.booking.cancel.invalidLink"));
       else if (res.status === 429) setMessage(t("public.common.tooManyRequests"));
+      // 409: the class has started (or the seat is already closed), so only the organiser can change it now.
+      else if (res.status === 409) setMessage(t("public.booking.cancel.started"));
       else if (!res.ok) setMessage(t("public.booking.cancel.failed"));
       else {
         setState("done");

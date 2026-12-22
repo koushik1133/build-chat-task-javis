@@ -20,6 +20,7 @@ import { property_hi } from "./tr/property.hi";
 import { scheduling_hi } from "./tr/scheduling.hi";
 import { shop_hi } from "./tr/shop.hi";
 import { widget_hi } from "./tr/widget.hi";
+import { visit_hi } from "./tr/visit.hi";
 
 export const hi: Partial<PublicMessages> = {
   ...dine_hi,
@@ -43,4 +44,5 @@ export const hi: Partial<PublicMessages> = {
   ...scheduling_hi,
   ...shop_hi,
   ...widget_hi,
+  ...visit_hi,
 };

@@ -745,6 +745,9 @@ const PORTAL_CANCEL_REASON = "Cancelled via client portal";
 export async function setBookingStatus(dataId: string, id: string, status: "completed" | "no_show"): Promise<BookingRow | null> {
   const existing = await getBooking(dataId, id);
   if (!existing) return null;
+  // Only an appointment that is still on can be ended: a cancelled one is not "done", and a finished one does not flip
+  // to no-show (that would forfeit a deposit already applied to its invoice). Repeating the same outcome is harmless.
+  if (existing.status !== "confirmed" && existing.status !== status) throw new BookingValidationError(`This appointment is ${existing.status.replace("_", " ")}, so it cannot be marked ${status.replace("_", " ")}.`);
   await query(`UPDATE bookings SET status = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id, status]);
   const deposits = await import("@/lib/payment-plans/deposits");
   if (status === "no_show") await deposits.onBookingEnded(dataId, existing, "no_show");

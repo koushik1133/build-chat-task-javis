@@ -130,7 +130,10 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
     setMoving(false);
     await load();
     onChanged(email ? "Booking moved. The customer was emailed the new time." : "Booking moved.");
-    setNotice({ tone: "success", text: email ? "Moved. The customer was emailed the new time." : "Moved. This customer has no email, so nobody was told: let them know." });
+    const told = email ? "Moved. The customer was emailed the new time." : "Moved. This customer has no email, so nobody was told: let them know.";
+    // The field job made from this visit keeps its own time (and sends its own reminders): staff move it separately.
+    if (x?.job && x.job.status !== "completed" && x.job.status !== "invoiced") setNotice({ tone: "warn", text: `${told} Job ${x.job.number} was not moved: change its time in Dispatch too.` });
+    else setNotice({ tone: "success", text: told });
   }
 
   async function createJob() {
@@ -277,7 +280,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
                 <Field label="New time">
                   <Input type="time" value={moveTime} onChange={(e) => setMoveTime(e.target.value)} required />
                 </Field>
-                <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time that clashes with another booking, a blocked time or the schedule of the team member is refused.</p>
+                <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time that clashes with another booking, a blocked time or a visit the team member already has is refused.</p>
                 <div className="flex gap-2 sm:col-span-2">
                   <Button type="submit" size="sm" touch disabled={busy !== null}>
                     {busy === "move" ? "Moving…" : "Move booking"}

@@ -156,11 +156,28 @@ describe("addMember", () => {
     await expect(addMember("org", { ...base, plan_id: "someone-elses", payment: "cash" }, now)).rejects.toMatchObject({ status: 404 });
   });
 
-  it("a back-dated start begins the first period on that day", async () => {
+  it("a back-dated start keeps the start date but bills the period that contains today", async () => {
     await addMember("org", { ...base, payment: "cash", start_date: "2026-05-01" }, now);
     const insert = st.sql.find((c) => c.sql.startsWith("INSERT INTO customer_subscriptions"));
+    // Started 1 May, today is 10 June: the period in force is 1 June to 1 July, so no renewal run owes May's invoice again.
     expect(insert?.params[6]).toBe("2026-05-01T00:00:00.000Z");
-    expect(insert?.params[8]).toBe("2026-06-01T00:00:00.000Z");
+    expect(insert?.params[12]).toBe("2026-06-01T00:00:00.000Z");
+    expect(insert?.params[8]).toBe("2026-07-01T00:00:00.000Z");
+    expect(billing.claimCharge).toHaveBeenCalledWith("org", expect.anything(), new Date("2026-06-01T00:00:00.000Z"), new Date("2026-07-01T00:00:00.000Z"), "USD");
+  });
+
+  it("a start a year back does not leave the first period in the past", async () => {
+    await addMember("org", { ...base, payment: "invoice", start_date: "2025-06-20" }, now);
+    const insert = st.sql.find((c) => c.sql.startsWith("INSERT INTO customer_subscriptions"));
+    expect(new Date(String(insert?.params[8])).getTime()).toBeGreaterThan(now.getTime());
+    expect(new Date(String(insert?.params[12])).getTime()).toBeLessThanOrEqual(now.getTime());
+  });
+
+  it("a start today bills the first period from today, as the public page does", async () => {
+    await addMember("org", { ...base, payment: "cash", start_date: "2026-06-10" }, now);
+    const insert = st.sql.find((c) => c.sql.startsWith("INSERT INTO customer_subscriptions"));
+    expect(insert?.params[12]).toBe("2026-06-10T00:00:00.000Z");
+    expect(insert?.params[8]).toBe("2026-07-10T00:00:00.000Z");
   });
 
   it("a free plan needs no payment and starts active", async () => {

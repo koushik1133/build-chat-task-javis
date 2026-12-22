@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       full_name, email = null, phone = null, company = null, role = null,
-      tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general", language = null
+      tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general", language = null, receipt_emails_opt_out = false
     } = body;
     if (language && !parseContactLanguage(language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
 
@@ -115,6 +115,11 @@ export async function POST(req: NextRequest) {
        RETURNING *`,
       [scope.dataId, domain, full_name.trim(), email, phone, company, role, JSON.stringify(normaliseTags(tags)), lifecycle, notes, deal_value, parseContactLanguage(language)]
     );
+    // Only written when switched on, so a database that has not got the column yet still takes every other new contact.
+    if (receipt_emails_opt_out === true && rows[0]) {
+      const withFlag = await query(`UPDATE crm_contacts SET receipt_emails_opt_out = TRUE WHERE id = $1 AND user_id = $2 RETURNING *`, [(rows[0] as { id: string }).id, scope.dataId]);
+      if (withFlag[0]) rows[0] = withFlag[0];
+    }
     if (rows[0]) void emitEvent(scope.dataId, { type: "crm.contact.created", entity: "crm_contact", entityId: String((rows[0] as { id: string }).id), data: { lifecycle } });
     return NextResponse.json({ contact: rows[0] }, { status: 201 });
   } catch (err: unknown) {

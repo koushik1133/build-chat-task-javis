@@ -35,6 +35,7 @@ export const booking_ja: Partial<PublicMessages> = {
   "public.booking.cancel.doneText": "担当者にお知らせしました。いつでもまたご予約いただけます。",
   "public.booking.cancel.invalidLink": "このキャンセルリンクは無効です。",
   "public.booking.cancel.failed": "予約をキャンセルできませんでした。",
+  "public.booking.cancel.started": "このクラスはすでに始まっているため、オンラインではキャンセルできません。主催者にお問い合わせください。",
   "public.join.metaTitle": "参加登録",
   "public.join.loading": "プランを読み込み中…",
   "public.join.notAvailable": "このプランはご利用いただけません。",

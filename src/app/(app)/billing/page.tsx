@@ -22,6 +22,7 @@ import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
 import { SettingsTab } from "@/components/billing/settings-tab";
 import { PaymentsDialog, RecordPaymentDialog } from "@/components/billing/record-payment";
 import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
+import { CreateJobFromQuoteButton } from "@/components/jobs/create-job-from-quote-button";
 import { CreditNoteDialog, CreditNoteList, RefundDialog, type CreditNote } from "@/components/billing/credit-notes";
 import { InvoiceDiscountDialog } from "@/components/engagement/invoice-discount";
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
@@ -541,6 +542,7 @@ const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, 
             <FileCheck2 className="h-3.5 w-3.5" aria-hidden /> Invoice
           </Button>
         )}
+        {q.status === "accepted" && <CreateJobFromQuoteButton quoteId={q.id} quoteNumber={q.number} />}
         <Button size="sm" variant="outline" touch onClick={() => onFiles(q)} title="Files attached to this quote" aria-label={`Files for ${q.number}`}>
           <Paperclip className="h-3.5 w-3.5" aria-hidden /> Files
         </Button>

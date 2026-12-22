@@ -33,15 +33,22 @@ export function holdCutoff(now: number, holdMinutes: number): Date {
   return new Date(now - mins * 60_000);
 }
 
-/** True when real money (not a gift card applied at checkout) has been taken or is being checked for the invoice. */
+/** SQL: the invoice behind this order has real money on it (a gift card applied at checkout does not count). */
+const MONEY_TAKEN_SQL = `EXISTS (SELECT 1 FROM invoice_payments pay WHERE pay.invoice_id = orders.invoice_id AND pay.status = 'succeeded' AND COALESCE(pay.provider, '') <> 'gift_card')`;
+
+/**
+ * True when real money (not a gift card applied at checkout) has been taken or is being checked for the invoice.
+ * Fails closed: if either question cannot be answered, the order is left for the next tick rather than cancelled.
+ */
 async function paymentMayBeOnItsWay(dataId: string, invoiceId: string): Promise<boolean> {
-  const paid = await queryOne<{ n: string | number }>(`SELECT COUNT(*) AS n FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' AND provider <> 'gift_card'`, [invoiceId]).catch(() => null);
-  if (Number(paid?.n ?? 0) > 0) return true;
   try {
+    const paid = await queryOne<{ n: string | number }>(`SELECT COUNT(*) AS n FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' AND COALESCE(provider, '') <> 'gift_card'`, [invoiceId]);
+    if (Number(paid?.n ?? 0) > 0) return true;
     const { unsettledCharge } = await import("@/lib/payments/charges");
     return Boolean(await unsettledCharge(dataId, invoiceId));
-  } catch {
-    return false;
+  } catch (err) {
+    console.error(`[abandoned-orders] could not check payments for invoice ${invoiceId}; leaving the order alone:`, err);
+    return true;
   }
 }
 
@@ -60,10 +67,12 @@ async function sweepOwner(dataId: string, limit: number, now: number): Promise<A
       out.skipped += 1;
       continue;
     }
-    // The claim: only one runner gets the row back, and a paid order no longer matches.
+    // The claim: only one runner gets the row back, and a paid order no longer matches. The payment check is repeated
+    // inside the same statement, so money that landed after the check above (a webhook that has written the payment
+    // but not yet flipped the order to paid) still stops the cancellation.
     const claimed = await withRetry(() =>
       query<{ id: string }>(
-        `UPDATE orders SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending_payment' AND channel IS NULL AND created_at < $3 RETURNING id`,
+        `UPDATE orders SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending_payment' AND channel IS NULL AND created_at < $3 AND NOT ${MONEY_TAKEN_SQL} RETURNING id`,
         [row.id, dataId, cutoff]
       )
     );

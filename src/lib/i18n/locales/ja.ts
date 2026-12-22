@@ -87,6 +87,7 @@ export const ja: Partial<Messages> = {
   "nav.group.automate": "自動化",
   "nav.group.settings": "設定",
   "nav.group.domains": "業種別ハブ",
+  "nav.group.yourTools": "あなたのツール",
   "nav.recentChats": "最近のチャット",
   "nav.connectChannel": "チャネルを接続",
   "nav.signOut": "ログアウト",

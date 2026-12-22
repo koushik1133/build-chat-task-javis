@@ -30,6 +30,21 @@ describe("module posting rules", () => {
     expect(net(e, "rounding")).toBe(2);
   });
 
+  it("POS sale with gift cards sold: their value is owed to the holder, not earned", () => {
+    const base = { id: "s", number: "POS-2", date: "2026-03-01", currency: "USD", tax_minor: 100, tip_minor: 0, rounding_minor: 0, total_minor: 3100, breakdown: [{ rate_id: "r", name: "VAT", tax_minor: 100 }], tenders: [{ method: "card", amount_minor: 3100 }] };
+    const e = posSaleEntry({ ...base, gift_card_minor: 2000 });
+    expect(net(e, "clearing")).toBe(3100);
+    expect(net(e, "gift_card_liability")).toBe(-2000);
+    expect(net(e, "revenue")).toBe(-1000);
+    expect(net(e, "tax_payable")).toBe(-100);
+    // A card value larger than the sale's own net can never turn revenue negative.
+    const clamped = posSaleEntry({ ...base, gift_card_minor: 9999 });
+    expect(net(clamped, "gift_card_liability")).toBe(-3000);
+    expect(net(clamped, "revenue")).toBe(0);
+    // Nothing sold: exactly as before.
+    expect(net(posSaleEntry(base), "revenue")).toBe(-3000);
+  });
+
   it("POS sale paid with nothing posts nothing; a refund mirrors its tenders", () => {
     expect(posSaleEntry({ id: "s", number: null, date: "2026-03-01", currency: "USD", tax_minor: 0, tip_minor: 0, rounding_minor: 0, total_minor: 0, breakdown: [], tenders: [] })).toBeNull();
     const r = posRefundEntry({ id: "r", sale_number: "POS-1", date: "2026-03-02", currency: "USD", amount_minor: 990, tax_minor: 90, tenders: [{ method: "cash", amount_minor: 490 }, { method: "store_credit", amount_minor: 500 }] });

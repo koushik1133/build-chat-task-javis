@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
 import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
@@ -129,6 +129,9 @@ async function entitledSessions(dataId: string, e: Pick<EnrolRow, "recurrence_id
   return query<SessionRow>(`${sql} ORDER BY starts_at ASC LIMIT 400`, params);
 }
 
+/** One claim per (session, customer), whichever enrolment asks. */
+export const claimId = (sessionId: string, contactId: string): string => `ecs_${createHash("sha256").update(`${sessionId}\n${contactId}`).digest("hex").slice(0, 40)}`;
+
 /** Seat one enrolled person in the sessions they are entitled to and not yet seated in. */
 async function seatOne(dataId: string, e: EnrolRow, now: Date, sessionId?: string): Promise<SeatingResult> {
   const out: SeatingResult = { seated: 0, skipped: [] };
@@ -136,8 +139,10 @@ async function seatOne(dataId: string, e: EnrolRow, now: Date, sessionId?: strin
     // Already holding a seat (booked by hand or by an earlier pass): nothing to do.
     const held = await queryOne<{ id: string }>(`SELECT id FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND contact_id = $3 AND status IN ('booked', 'attended') LIMIT 1`, [dataId, s.id, e.contact_id]);
     if (held) continue;
+    // The claim's id comes from the person and the session, not from the enrolment: if two enrolments of the same
+    // customer exist (two requests at once), only one of them can win the seat.
     const claim = await withRetry(() =>
-      query<{ id: string }>(`INSERT INTO class_enrolment_seats (id, user_id, enrolment_id, session_id, created_at) VALUES ($1, $2, $3, $4, NOW()) ON CONFLICT (enrolment_id, session_id) DO NOTHING RETURNING id`, [randomUUID(), dataId, e.id, s.id])
+      query<{ id: string }>(`INSERT INTO class_enrolment_seats (id, user_id, enrolment_id, session_id, created_at) VALUES ($1, $2, $3, $4, NOW()) ON CONFLICT DO NOTHING RETURNING id`, [claimId(s.id, e.contact_id), dataId, e.id, s.id])
     );
     if (!claim[0]) continue;
     try {
@@ -175,11 +180,13 @@ export async function enrol(dataId: string, input: EnrolInput, actor: string, no
   const toAt = input.to_date ? dayAfter(input.to_date, rec.timezone) : null;
   if (fromAt && toAt && toAt.getTime() <= fromAt.getTime()) throw new EnrolmentError("invalid_dates", "The end date is before the start date", 422);
 
+  let insertedId: string | null = null;
   let row = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' LIMIT 1`, [dataId, rec.id, who.id]);
   if (row) {
     await query(`UPDATE class_enrolments SET from_at = $3, to_at = $4, note = COALESCE($5, note), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, row.id, fromAt?.toISOString() ?? null, toAt?.toISOString() ?? null, input.note ?? null]);
   } else {
-    const id = randomUUID();
+    insertedId = randomUUID();
+    const id = insertedId;
     await query(
       `INSERT INTO class_enrolments (id, user_id, recurrence_id, contact_id, name, email, phone, from_at, to_at, status, note, created_by, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10, $11, NOW(), NOW())`,
@@ -187,8 +194,10 @@ export async function enrol(dataId: string, input: EnrolInput, actor: string, no
     );
     void emitEvent(dataId, { type: "class.enrolled", entity: "class_enrolment", entityId: id, data: { recurrenceId: rec.id, contactId: who.id, name: who.name } }).catch(() => undefined);
   }
-  row = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' ORDER BY created_at DESC LIMIT 1`, [dataId, rec.id, who.id]);
+  // The oldest active enrolment of this customer is the one that counts. A second request that raced this one is ended here.
+  row = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' ORDER BY created_at ASC, id ASC LIMIT 1`, [dataId, rec.id, who.id]);
   if (!row) throw new EnrolmentError("not_found", "The enrolment could not be saved", 500);
+  if (insertedId && row.id !== insertedId) await query(`UPDATE class_enrolments SET status = 'ended', ended_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, insertedId]).catch(() => undefined);
   const seating = await seatOne(dataId, row, now);
   return { enrolment: toDto(row, await upcomingSeats(dataId, row.id, now)), ...seating };
 }
@@ -251,7 +260,11 @@ export async function unenrol(dataId: string, id: string, actor: string, now: Da
     }
     try {
       const seat = await cancelSeat(dataId, s.seat_id, "Unenrolled", { actor: "staff", now });
-      if (seat?.status === "cancelled") removed += 1;
+      if (seat?.status === "cancelled") {
+        removed += 1;
+        // The claim goes with the seat, so enrolling the same customer again seats them again.
+        await query(`DELETE FROM class_enrolment_seats WHERE user_id = $1 AND enrolment_id = $2 AND seat_id = $3`, [dataId, id, s.seat_id]).catch(() => undefined);
+      }
     } catch (err) {
       console.error("[enrolments] could not remove a seat:", err);
     }

@@ -38,7 +38,8 @@ export async function POST(req: NextRequest) {
     const body = await parseBody(req, CompleteSaleSchema, 128_000);
     if (!body.ok) return body.res;
     const result = await completeSale(scope.dataId, actorOf(scope, req), body.data);
-    return NextResponse.json(result, { status: result.duplicate ? 200 : 201 });
+    // A gift card's code is in this response and is shown once: never stored by a cache.
+    return NextResponse.json(result, { status: result.duplicate ? 200 : 201, headers: NO_STORE });
   } catch (err) {
     return posError(err, "pos.sales.POST");
   }

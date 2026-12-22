@@ -16,7 +16,7 @@ import { parseBreakdown, type TaxBreakdownRow, type TaxRateLike } from "@/lib/mo
 import { getProvider } from "@/lib/payments";
 import { capabilities } from "@/lib/payments/resolve";
 import { insertOrder } from "@/lib/storefront/orders";
-import { issueTillGiftCards, planGiftCards, type TillGiftCard } from "./giftcards";
+import { issueTillGiftCards, mailTillGiftCards, planGiftCards, type TillGiftCard } from "./giftcards";
 import { tableExists } from "@/lib/table-exists";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import {
@@ -659,6 +659,8 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
   // Gift card lines are checked before anything moves: no discount, no tax, whole units, a price.
   const giftPlan = planGiftCards(totals.lines, (pid) => Boolean(pid && products.get(pid)?.is_gift_card));
   if (!giftPlan.ok) throw new PosError(400, giftPlan.code, giftPlan.message);
+  // The code is returned once, in this response. A sale replayed from an offline queue has nobody to show it to.
+  if (offline_at && giftPlan.units.length > 0) throw new PosError(400, "gift_card_offline", "A gift card can only be sold while online, so its code can be shown");
   let approvedBy: string | null = null;
   const approvals = trusted.menuPriced ? priced.approvals.filter((a) => a !== "price_override") : priced.approvals;
   if (approvals.length > 0) {
@@ -848,6 +850,8 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
       )
     );
     if (done.length === 0) throw new Error("Sale was changed while completing");
+    // The sale stands: now the codes may be emailed (never fails the sale).
+    if (issuedCards.length > 0) await mailTillGiftCards(dataId, order.id, issuedCards);
 
     // 10. After the fact (never fails the sale): lot picks (FEFO), loyalty earn, events, audit.
     for (const l of lotPicks) await consumeLots(dataId, l.product_id, loc, l.qty, { kind: "pos_sale", id: saleId }).catch((err) => console.error(`[pos] lot pick failed for ${l.product_id}:`, err));

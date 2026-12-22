@@ -31,6 +31,23 @@ export function advancePeriod(from: Date, interval: PlanInterval, count: number,
   return advanceNextRun(from, SCHEDULE[interval], count, anchorDay);
 }
 
+/**
+ * The billing period of a membership that began on `start` and is being set up on `now`: the first period when it
+ * starts today or later, otherwise the period that contains `now`. Moving a member across with a back-dated start
+ * must bill the period they are in, not every period since the start date one invoice at a time.
+ */
+export function periodContaining(start: Date, now: Date, interval: PlanInterval, count: number): { start: Date; end: Date } {
+  const anchor = start.getUTCDate();
+  let from = start;
+  let end = advancePeriod(from, interval, count, anchor);
+  // A year back at most (callers cap the start date), so a weekly plan takes about 53 steps.
+  for (let i = 0; i < 600 && end.getTime() <= now.getTime(); i++) {
+    from = end;
+    end = advancePeriod(from, interval, count, anchor);
+  }
+  return { start: from, end };
+}
+
 export function periodLabel(interval: PlanInterval, count: number): string {
   const n = Math.max(1, Math.floor(count));
   return n === 1 ? INTERVAL_LABEL[interval] : `${n} ${INTERVAL_LABEL[interval]}s`;

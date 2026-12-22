@@ -6,7 +6,7 @@ import { paramId, parseBody } from "@/lib/money/http";
 import { PaymentsNotSetUpError } from "@/lib/payments/errors";
 import { emailInvoicePayLink } from "@/lib/memberships/pay-link-email";
 import { schedulingError } from "@/lib/scheduling/http";
-import { PAYMENT_METHODS, getPackView, packInvoiceToPay, recordPackPayment, releasePack } from "@/lib/scheduling/packs";
+import { PAYMENT_METHODS, getPackView, packInvoiceToPay, recordPackPayment, releasePack, withoutMoney } from "@/lib/scheduling/packs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const scope = await requireScope({ area: "calendar", edit: false });
     const pack = await getPackView(scope.dataId, await paramId(ctx));
     if (!pack) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    return NextResponse.json({ pack });
+    return NextResponse.json({ pack: scope.can("billing", false) ? pack : withoutMoney(pack) });
   } catch (err) {
     return schedulingError(err, "packs.id.GET");
   }

@@ -14,7 +14,7 @@ import { notifyMember, payUrlFor } from "./notify";
 import { emailDate, emailMoney } from "@/lib/money/email-locale";
 import { emailText } from "@/lib/i18n/email";
 import { MembershipError, getPlanBySlug, getPlanRowById, seatsUsed, type PlanDTO, type PlanRow } from "./plans";
-import { ACCESS_STATUSES, RETRY_DAYS, advancePeriod, membershipMetrics, prorate, type MembershipMetrics, type MetricRow, type PlanInterval, type SubStatus } from "./pure";
+import { ACCESS_STATUSES, RETRY_DAYS, advancePeriod, isPlanInterval, membershipMetrics, periodContaining, prorate, type MembershipMetrics, type MetricRow, type PlanInterval, type SubStatus } from "./pure";
 import { SUB_COLS, getSubRow, getSubscription, type SubRow, type SubscriptionDTO } from "./store";
 
 const DAY_MS = 86_400_000;
@@ -181,12 +181,17 @@ async function startSubscription(dataId: string, plan: PlanDTO, contactId: strin
   const priorTrial = plan.trial_days > 0 && !staff ? await queryOne(`SELECT id FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND trial_ends_at IS NOT NULL LIMIT 1`, [dataId, plan.id, contactId]) : null;
   const trial = plan.trial_days > 0 && !priorTrial && !staff;
   const trialEnd = trial ? new Date(begin.getTime() + plan.trial_days * DAY_MS) : null;
-  const periodEnd = trialEnd ?? advancePeriod(begin, plan.interval, plan.interval_count, begin.getUTCDate());
+  // A back-dated start (staff moving a member across) bills the period that contains today. Starting the first period
+  // on the old date would leave its end in the past, and the renewal run would then invoice every period since, one after another.
+  const interval = isPlanInterval(plan.interval) ? plan.interval : "month";
+  const first = trialEnd ? { start: begin, end: trialEnd } : periodContaining(begin, now, interval, Number(plan.interval_count));
+  const periodStart = first.start;
+  const periodEnd = first.end;
   await query(
     `INSERT INTO customer_subscriptions (id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at,
        cancel_at_period_end, payment_ref, provider, failed_attempts, pending_adjustment_minor, join_token_hash)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$7,$9,$10,FALSE,NULL,$11,0,0,$12)`,
-    [id, dataId, plan.id, contactId, trial ? "trialing" : "incomplete", quantity, iso(begin), trialEnd ? iso(trialEnd) : null, iso(periodEnd), trialEnd ? iso(trialEnd) : null, provider, hashToken(token)]
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$13,$9,$10,FALSE,NULL,$11,0,0,$12)`,
+    [id, dataId, plan.id, contactId, trial ? "trialing" : "incomplete", quantity, iso(begin), trialEnd ? iso(trialEnd) : null, iso(periodEnd), trialEnd ? iso(trialEnd) : null, provider, hashToken(token), iso(periodStart)]
   );
   const sub = await getSubRow(dataId, id);
   if (!sub) throw new Error("Subscription vanished after insert");
@@ -197,9 +202,9 @@ async function startSubscription(dataId: string, plan: PlanDTO, contactId: strin
   const setupFee = plan.setup_fee_minor;
   // Trial: only a setup fee is billed now. No trial: setup fee + first period.
   if (!trial || setupFee > 0) {
-    const { charge } = await claimCharge(dataId, sub, begin, periodEnd, plan.currency);
+    const { charge } = await claimCharge(dataId, sub, periodStart, periodEnd, plan.currency);
     const due = staff && begin.getTime() > now.getTime() ? begin : now;
-    const made = await issueChargeInvoice(dataId, sub, planRow, charge, { includePeriod: !trial, setupFeeMinor: setupFee, adjustmentMinor: 0, periodStart: begin, periodEnd, now: due });
+    const made = await issueChargeInvoice(dataId, sub, planRow, charge, { includePeriod: !trial, setupFeeMinor: setupFee, adjustmentMinor: 0, periodStart, periodEnd, now: due });
     if (made && made.invoice.total_minor > 0) {
       invoiceId = made.invoice.id;
       await query(`UPDATE customer_subscriptions SET last_invoice_id = $2 WHERE id = $1`, [id, made.invoice.id]);

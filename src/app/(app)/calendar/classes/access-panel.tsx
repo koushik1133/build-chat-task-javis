@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Banner } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { api } from "@/components/finance/shared";
@@ -40,19 +41,32 @@ export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n
   const [planIds, setPlanIds] = useState<string[]>([]);
   const [percent, setPercent] = useState("10");
   const [busy, setBusy] = useState(false);
+  // Until the saved rule has been read the panel shows "anyone can book"; saving then would open a members-only class.
+  const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     api<{ plans: Plan[] }>("/api/memberships/plans").then((r) => setPlans(r.plans.filter((p) => p.active))).catch(() => setPlans([]));
   }, []);
   useEffect(() => {
+    let live = true;
+    setLoaded(false);
+    setLoadFailed(false);
     api<{ rules: Rule[] }>("/api/memberships/class-access")
       .then((r) => {
+        if (!live) return;
         const hit = r.rules.find((x) => x.booking_type_id === typeId) ?? null;
         setMode(hit?.mode ?? "open");
         setPlanIds(hit?.planIds ?? []);
         setPercent(hit && hit.discountBp > 0 ? String(hit.discountBp / 100) : "10");
+        setLoaded(true);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setLoadFailed(true);
+      });
+    return () => {
+      live = false;
+    };
   }, [typeId]);
 
   async function save() {
@@ -73,8 +87,9 @@ export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n
         <h2 id="access-h" className="text-sm font-semibold">Memberships and this class</h2>
         <p className="text-xs text-muted-foreground">Order at booking: the membership first, then a session credit, then payment. The booking pages tell visitors which applies.</p>
       </div>
+      {loadFailed && <Banner tone="error">Could not read who can book this class, so it cannot be changed right now. Reload the page to try again.</Banner>}
       <Field label="Who can book" hint={MODE_HINT[mode]}>
-        <Select value={mode} onChange={(e) => setMode(e.target.value as AccessMode)}>
+        <Select value={mode} disabled={!loaded} onChange={(e) => setMode(e.target.value as AccessMode)}>
           {ACCESS_MODES.map((m) => <option key={m} value={m}>{MODE_LABEL[m]}</option>)}
         </Select>
       </Field>
@@ -91,7 +106,7 @@ export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n
       {mode === "members_discount" && (
         <Field label="Members save (%)" className="max-w-40"><Input type="number" min={1} max={100} step="any" value={percent} onChange={(e) => setPercent(e.target.value)} /></Field>
       )}
-      <Button size="sm" touch onClick={() => void save()} disabled={busy}>{busy ? "Saving…" : "Save"}</Button>
+      <Button size="sm" touch onClick={() => void save()} disabled={busy || !loaded}>{busy ? "Saving…" : "Save"}</Button>
     </section>
   );
 }

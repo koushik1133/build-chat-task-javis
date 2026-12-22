@@ -47,6 +47,15 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
   const [failed, setFailed] = useState(false);
   const dq = useDebouncedValue(q, 250);
   const box = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  // The control swaps between a search box and the chosen customer: keyboard focus follows it instead of falling to the page.
+  const moveFocus = useRef<"input" | "change" | null>(null);
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    (value ? changeRef : inputRef).current?.focus();
+    moveFocus.current = null;
+  }, [value]);
 
   useEffect(() => {
     const text = dq.trim();
@@ -86,6 +95,7 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
   }, [open]);
 
   function pick(c: PickedCustomer) {
+    moveFocus.current = "change";
     onChange(c);
     setQ("");
     setOpen(false);
@@ -100,7 +110,7 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
           {value.phone && <span className="text-muted-foreground"> · {value.phone}</span>}
         </span>
         {!disabled && (
-          <Button type="button" variant="ghost" size="icon-sm" touch aria-label={`Change customer (now ${value.full_name})`} onClick={() => onChange(null)}>
+          <Button ref={changeRef} type="button" variant="ghost" size="icon-sm" touch aria-label={`Change customer (now ${value.full_name})`} onClick={() => { moveFocus.current = "input"; onChange(null); }}>
             <X className="h-4 w-4" aria-hidden />
           </Button>
         )}
@@ -112,6 +122,7 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
   return (
     <div ref={box} className="relative">
       <Input
+        ref={inputRef}
         id={inputId}
         role="combobox"
         aria-expanded={showList}

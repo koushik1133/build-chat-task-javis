@@ -978,6 +978,11 @@ function SuccessDialog({ done, currency, onClose }: { done: Done; currency: stri
               <Button type="submit" variant="secondary" className="h-12">Send</Button>
             </form>
             {sent && <p className="text-sm" role="status">{sent}</p>}
+            {cards.length === 0 && sale.items.some((l) => l.gift_card) && (
+              <p className="rounded-lg border border-border p-3 text-left text-sm" role="alert">
+                This sale included a gift card, but its code did not reach this screen (the sale had already been saved). A code cannot be looked up again. Void that card under Engagement, gift cards, and sell a new one.
+              </p>
+            )}
             {cards.length > 0 && (
               <section className="rounded-lg border border-border p-3 text-left" aria-label="Gift cards sold">
                 <h3 className="text-sm font-semibold">Gift card{cards.length === 1 ? "" : "s"} sold</h3>

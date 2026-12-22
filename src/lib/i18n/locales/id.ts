@@ -87,6 +87,7 @@ export const id: Partial<Messages> = {
   "nav.group.automate": "Otomatiskan",
   "nav.group.settings": "Pengaturan",
   "nav.group.domains": "Hub per Bidang",
+  "nav.group.yourTools": "Alat Anda",
   "nav.recentChats": "Chat terbaru",
   "nav.connectChannel": "Hubungkan kanal",
   "nav.signOut": "Keluar",

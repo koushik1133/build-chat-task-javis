@@ -8,6 +8,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
+import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/capability";
@@ -26,7 +27,6 @@ const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-n
 
 type Notice = { tone: "success" | "info" | "error"; text: string };
 type Ask = { title: string; submit: string; amount?: { label: string; value: number; max: number; currency: string }; kinds?: boolean; danger?: boolean; run: (v: { reason: string; amount: number; kind: string }) => Promise<string> };
-interface Contact { id: string; full_name: string }
 interface Product { id: string; name: string; kind: string; currency?: string | null }
 
 /** Payment plans, deposits and saved cards. */
@@ -278,24 +278,21 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; on
 
 function RequestDialog({ kind, onClose, onDone }: { kind: "deposit" | "card"; onClose: () => void; onDone: (msg: string) => void }) {
   const workspaceCurrency = useWorkspaceCurrency();
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [contactId, setContactId] = useState("");
+  const [customer, setCustomer] = useState<PickedCustomer | null>(null);
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState(workspaceCurrency);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    api<{ contacts: Contact[] }>("/api/crm/contacts?limit=200").then((r) => setContacts(r.contacts ?? [])).catch(() => setContacts([]));
-  }, []);
   async function go() {
+    if (!customer) return;
     setBusy(true);
     setError(null);
     try {
       const r =
         kind === "deposit"
-          ? await api<{ url: string }>("/api/payment-plans/deposits", { method: "POST", body: JSON.stringify({ contact_id: contactId, label: name.trim(), amount_minor: toMinor(amount, currency), currency }) })
-          : await api<{ url: string }>("/api/payment-plans/cards", { method: "POST", body: JSON.stringify({ contact_id: contactId, max_charge_minor: toMinor(amount, currency), currency }) });
+          ? await api<{ url: string }>("/api/payment-plans/deposits", { method: "POST", body: JSON.stringify({ contact_id: customer.id, label: name.trim(), amount_minor: toMinor(amount, currency), currency }) })
+          : await api<{ url: string }>("/api/payment-plans/cards", { method: "POST", body: JSON.stringify({ contact_id: customer.id, max_charge_minor: toMinor(amount, currency), currency }) });
       onDone(`Sent to the customer. Link: ${r.url}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send.");
@@ -307,10 +304,7 @@ function RequestDialog({ kind, onClose, onDone }: { kind: "deposit" | "card"; on
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       <div className="space-y-3">
         <Field label="Customer" required>
-          <Select value={contactId} onChange={(e) => setContactId(e.target.value)}>
-            <option value="">Choose a customer</option>
-            {contacts.map((c) => <option key={c.id} value={c.id}>{c.full_name}</option>)}
-          </Select>
+          <CustomerPicker value={customer} onChange={setCustomer} />
         </Field>
         {kind === "deposit" && <Field label="What for" required><Input value={name} maxLength={200} onChange={(e) => setName(e.target.value)} placeholder="Kitchen refit" /></Field>}
         <div className="grid grid-cols-[1fr_6rem] gap-3">
@@ -319,7 +313,7 @@ function RequestDialog({ kind, onClose, onDone }: { kind: "deposit" | "card"; on
         </div>
         <DialogFooter>
           <Button variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button touch disabled={busy || !contactId || toMinor(amount, currency) <= 0 || (kind === "deposit" && !name.trim())} onClick={() => void go()}>{busy && spinner} Send</Button>
+          <Button touch disabled={busy || !customer || toMinor(amount, currency) <= 0 || (kind === "deposit" && !name.trim())} onClick={() => void go()}>{busy && spinner} Send</Button>
         </DialogFooter>
       </div>
     </Dialog>

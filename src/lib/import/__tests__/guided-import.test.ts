@@ -151,4 +151,35 @@ describe("products: cost, price and stock", () => {
     await IMPORT_TARGETS.products.insert("org", [{ name: "Mug", unit_price_minor: 100 }]);
     expect(query).toHaveBeenCalledTimes(1);
   });
+
+  it("if the opening stock cannot be written, the products just written are removed so a retry cannot duplicate them", async () => {
+    query.mockImplementation(async (sql: string) => {
+      if (/INSERT INTO stock_movements/.test(sql)) throw new Error("stock table unavailable");
+      return [];
+    });
+    await expect(IMPORT_TARGETS.products.insert("org", [{ name: "Mug", sku: "MUG-1", stock_on_hand: 12 }, { name: "Cup", sku: "CUP-1", stock_on_hand: 3 }])).rejects.toThrow(/stock table/);
+    const del = query.mock.calls.find((c) => /DELETE FROM products/.test(String(c[0])));
+    expect(del).toBeDefined();
+    const productInsert = query.mock.calls[0] as [string, unknown[]];
+    const insertedIds = [productInsert[1][0], productInsert[1][11]];
+    expect((del as [string, unknown[]])[1]).toEqual(["org", insertedIds]);
+  });
+
+  it("a whole import survives that failure with each product saved once, not twice", async () => {
+    const products: string[] = [];
+    let movementFailures = 1;
+    query.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (/INSERT INTO products/.test(sql)) for (let i = 0; i < params.length; i += 11) products.push(String(params[i]));
+      if (/DELETE FROM products/.test(sql)) {
+        const gone = new Set(params[1] as string[]);
+        for (let i = products.length - 1; i >= 0; i--) if (gone.has(products[i])) products.splice(i, 1);
+      }
+      if (/INSERT INTO stock_movements/.test(sql) && movementFailures-- > 0) throw new Error("blip");
+      return [];
+    });
+    const target = { ...IMPORT_TARGETS.products, existingKeys: async () => new Set<string>() };
+    const res = await runImport("org", target, ["Name", "SKU", "Stock"], [["Mug", "M1", "5"], ["Cup", "C1", "2"]], { name: "Name", sku: "SKU", stock_on_hand: "Stock" }, { recordJob: false });
+    expect(res.inserted).toBe(2);
+    expect(products).toHaveLength(2);
+  });
 });

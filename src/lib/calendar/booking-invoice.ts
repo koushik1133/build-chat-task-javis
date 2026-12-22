@@ -1,7 +1,8 @@
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
-import { createInvoice, getInvoice, recordPayment, voidInvoice, type InvoiceDTO } from "@/lib/money/invoices";
+import { PaymentTooLargeError, createInvoice, getInvoice, voidInvoice, type InvoiceDTO } from "@/lib/money/invoices";
 import { defaultLabourTax } from "@/lib/money/job-invoice";
+import { recordManualPayment, type ManualMethod } from "@/lib/money/manual-payments";
 import { fmtMinorMoney } from "@/lib/money/minor";
 import { getBooking, getBookingExtras, getBookingType, orgTimezone, upsertBookingContact, type BookingRow } from "./booking";
 
@@ -78,6 +79,24 @@ async function bookingDeposits(dataId: string, bookingId: string): Promise<Depos
   }));
 }
 
+interface BookingJob {
+  id: string;
+  number: string;
+  status: string;
+  invoice_id: string | null;
+}
+
+/** The live field job made from this appointment (a cancelled one does not count). */
+async function bookingJob(dataId: string, bookingId: string): Promise<BookingJob | null> {
+  const rows = await query<BookingJob>(`SELECT id, number, status, invoice_id FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1`, [dataId, bookingId]).catch(() => [] as BookingJob[]);
+  return rows[0] ?? null;
+}
+
+/** Why an appointment with a field job that has no invoice yet is not invoiced here: the job bills the visit. */
+export function jobBlock(jobNumber: string): string {
+  return `This appointment has field job ${jobNumber}. Bill the visit from the job in Dispatch, or cancel the job first, so the customer is not charged twice.`;
+}
+
 /** Pure: can this appointment be invoiced now, and if not, why. */
 export function invoiceBlock(status: string, price: number | null, hasLiveInvoice: boolean): string | null {
   if (hasLiveInvoice) return null;
@@ -113,10 +132,13 @@ export async function getBookingBilling(dataId: string, bookingId: string): Prom
       }
     }
   }
+  // The field job made from this visit bills it: its invoice is this appointment's invoice, never a second one.
+  const job = await bookingJob(dataId, b.id);
+  if (!live && job?.invoice_id) live = (await liveInvoice(dataId, job.invoice_id)).live;
   const price = type?.price_minor == null ? null : Number(type.price_minor);
   const held = deposits.filter((d) => d.status === "held").reduce((n, d) => n + d.remaining_minor, 0);
   const applied = deposits.reduce((n, d) => n + d.applied_minor, 0);
-  const block = invoiceBlock(b.status, price, Boolean(live));
+  const block = !live && job ? jobBlock(job.number) : invoiceBlock(b.status, price, Boolean(live));
   return {
     booking_id: b.id,
     service: type?.name ?? "Appointment",
@@ -183,6 +205,14 @@ export async function invoiceBooking(dataId: string, bookingId: string): Promise
     }
   }
 
+  // The field job made from this visit bills it: use its invoice, or leave the billing to the job.
+  const job = await bookingJob(dataId, b.id);
+  if (job?.invoice_id) {
+    const found = await liveInvoice(dataId, job.invoice_id);
+    if (found.live) return { invoice: found.live, created: false, note: `This appointment is billed on job ${job.number}, so that invoice is used.` };
+  }
+  if (job) throw new BookingInvoiceError("job_exists", jobBlock(job.number), 409);
+
   const type = b.booking_type_id ? await getBookingType(dataId, b.booking_type_id) : null;
   const price = type?.price_minor == null ? null : Number(type.price_minor);
   const block = invoiceBlock(b.status, price, false);
@@ -229,11 +259,13 @@ export async function invoiceBooking(dataId: string, bookingId: string): Promise
 
 export const PAYMENT_METHODS = ["cash", "card", "bank_transfer", "other"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
-const PROVIDER: Record<PaymentMethod, string> = { cash: "cash", card: "card_terminal", bank_transfer: "bank_transfer", other: "manual" };
+/** The shared manual-payment methods: they decide which books account the money lands in (cash and bank, never the card gateway's clearing account). */
+const MANUAL: Record<PaymentMethod, ManualMethod> = { cash: "cash", card: "card_machine", bank_transfer: "bank_transfer", other: "other" };
 
 /**
  * Payment taken at the appointment (cash, card machine, bank transfer). Marks a draft invoice as sent, credits any held
- * deposit first, then records the payment for the amount still owed (or a smaller amount for a part payment).
+ * deposit first, then records the payment for the amount still owed (or a smaller amount for a part payment). It goes
+ * through the same manual-payment path as Billing, so the books, the balance check and the customer's receipt follow.
  */
 export async function recordBookingPayment(dataId: string, bookingId: string, input: { method: PaymentMethod; amount_minor?: number | null }): Promise<{ invoice: InvoiceDTO; paid_minor: number; deposit_credited_minor: number }> {
   const billing = await getBookingBilling(dataId, bookingId);
@@ -263,10 +295,34 @@ export async function recordBookingPayment(dataId: string, bookingId: string, in
   const amount = input.amount_minor ?? owed;
   if (!Number.isInteger(amount) || amount < 1) throw new BookingInvoiceError("invalid_amount", "Enter an amount greater than zero.");
   if (amount > owed) throw new BookingInvoiceError("invalid_amount", `That is more than the ${fmtMinorMoney(owed, fresh.currency)} still owed.`);
-  // The reference carries what was owed, so a double click records once and a second part payment is its own row.
-  await recordPayment({ invoiceId, provider: PROVIDER[input.method], providerRef: `appt:${bookingId}:${owed}:${amount}`, amountMinor: amount, currency: fresh.currency });
+  try {
+    // The key carries what was owed, so a double click records once and a second part payment is its own row.
+    await recordManualPayment(dataId, invoiceId, { amount_minor: amount, method: MANUAL[input.method], idempotency_key: `appt-${bookingId}-${owed}-${amount}`.slice(0, 100) });
+  } catch (err) {
+    // Two people taking the last balance at once: the balance check inside the payment refuses the second.
+    if (err instanceof PaymentTooLargeError) throw new BookingInvoiceError("invalid_amount", `That is more than the ${fmtMinorMoney(err.outstanding_minor, fresh.currency)} still owed.`);
+    if (err instanceof Error && /^That is more than the balance/.test(err.message)) throw new BookingInvoiceError("invalid_amount", err.message);
+    throw err;
+  }
   const after = (await getInvoice(dataId, invoiceId)) ?? fresh;
   return { invoice: after, paid_minor: amount, deposit_credited_minor: credited };
+}
+
+/**
+ * A deposit held for the appointment follows the invoice that bills the visit (here, the field job's invoice), so it is
+ * credited when that invoice is sent or paid. Only deposits in the invoice's currency with no invoice yet; never throws.
+ * Returns the amount still held for it.
+ */
+export async function linkBookingDeposits(dataId: string, bookingId: string, invoiceId: string, currency: string): Promise<number> {
+  try {
+    const held = (await bookingDeposits(dataId, bookingId)).filter((d) => d.status === "held" && !d.invoice_id && d.currency.toUpperCase() === currency.toUpperCase());
+    if (held.length === 0) return 0;
+    await query(`UPDATE deposits SET invoice_id = $3, updated_at = NOW() WHERE user_id = $1 AND source_kind = 'booking' AND source_id = $2 AND status = 'held' AND invoice_id IS NULL AND currency = $4`, [dataId, bookingId, invoiceId, currency.toUpperCase()]);
+    return held.reduce((n, d) => n + d.remaining_minor, 0);
+  } catch (err) {
+    console.error("[booking-invoice] deposit link failed:", err);
+    return 0;
+  }
 }
 
 /** After a deposit invoice is drafted when the appointment is marked done, tie it to the appointment. */

@@ -65,4 +65,40 @@ describe("books and bank for staff", () => {
     asStaff("member", [{ area: "pos", can_view: false, can_edit: false }]);
     await expect(requireScope({ area: "pos" })).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+
+  it("a stored viewer edit or a stored team grant is ignored when read", async () => {
+    asStaff("viewer", [{ area: "billing", can_view: true, can_edit: true }, { area: "books", can_view: true, can_edit: true }]);
+    const s = await requireScope({ area: "billing" });
+    expect(s.can("billing", true)).toBe(false);
+    expect(s.can("books")).toBe(false);
+    asStaff("member", [{ area: "team", can_view: true, can_edit: true }, { area: "settings", can_view: true, can_edit: true }]);
+    const m = await requireScope({ area: "pos" });
+    expect(m.can("team")).toBe(false);
+    expect(m.can("settings")).toBe(false);
+  });
+
+  it("owners and admins keep everything whatever is stored", async () => {
+    asStaff("admin" as never, AREAS_OFF());
+    const a = await requireScope({ area: "books", edit: true });
+    expect(a.can("team", true)).toBe(true);
+  });
+
+  it("when the owner's changes cannot be read, Books and bank stays closed to staff and managers", async () => {
+    for (const role of ["member", "manager", "viewer"] as const) {
+      mocks.requireUser.mockResolvedValue({ user: USER });
+      mocks.cookieGet.mockReturnValue({ value: "org-shop" });
+      mocks.queryOne.mockReset().mockResolvedValueOnce(PERSONAL).mockResolvedValueOnce({ ...SHOP, role });
+      mocks.query.mockImplementation(async (sql: string) => {
+        if (String(sql).includes("role_area_overrides")) throw new Error("connection reset");
+        return [];
+      });
+      const s = await requireScope({ area: "pos" });
+      expect(s.can("books"), role).toBe(false);
+      expect(s.can("crm"), role).toBe(true); // everyday access falls back to the standard rows
+    }
+  });
 });
+
+function AREAS_OFF() {
+  return ["books", "team", "settings", "billing"].map((area) => ({ area, can_view: false, can_edit: false }));
+}

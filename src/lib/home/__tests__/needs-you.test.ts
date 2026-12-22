@@ -81,6 +81,15 @@ describe("needs you: bills due", () => {
     expect(items[1].href).toBe("/procurement?tab=bills");
     expect(items[0].detail).toContain("120.00");
   });
+
+  it("counts what a debit note has already taken off the bill as paid", async () => {
+    q.query.mockResolvedValueOnce([]);
+    await billsDueItems(ctx);
+    const sql = String(q.query.mock.calls[0][0]);
+    expect(sql).toContain("b.total_minor - COALESCE(b.paid_minor, 0) - COALESCE(b.credited_minor, 0)");
+    // The filter uses the same figure, so a bill the credit has fully covered is not listed as owing.
+    expect(sql).toMatch(/\(b\.total_minor - COALESCE\(b\.paid_minor, 0\) - COALESCE\(b\.credited_minor, 0\)\) > 0/);
+  });
 });
 
 describe("needs you: bookings today", () => {

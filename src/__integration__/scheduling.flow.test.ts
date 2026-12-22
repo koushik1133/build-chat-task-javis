@@ -162,6 +162,9 @@ describeDb("scheduling 2.0 + field service flow", () => {
     const p = await api<{ pack: { id: string; remaining: number } }>(packs.POST, "/api/scheduling/packs", { json: { contact_id: contact?.id, sessions: 1, booking_type_id: typeId, price_minor: 5000, currency: "USD" }, expect: 201 });
     const inv = await sqlOne<{ id: string }>(`SELECT invoice_id AS id FROM session_packs WHERE id = $1`, [p.body.pack.id]);
     expect(inv?.id).toBeTruthy();
+    // A priced pack waits for its invoice to be paid before its credits work; the owner takes the cash.
+    const packAction = await import("@/app/api/packs/[id]/route");
+    await api(packAction.POST, `/api/packs/${p.body.pack.id}`, { json: { action: "record_payment", method: "cash" }, params: { id: p.body.pack.id }, expect: 200 });
 
     const pub = await import("@/app/api/book/[org]/classes/route");
     const ask = (name: string, email: string) => api<{ confirm: { sent: boolean } }>(pub.POST, `/api/book/${org.slug}/classes`, { json: { session_id: s2.body.session.id, name, email }, params: { org: org.slug }, expect: 202 });
@@ -297,6 +300,9 @@ describeDb("scheduling 2.0 + field service flow", () => {
 
   it("office raises the labour + parts invoice once and downloads the report PDF", async () => {
     await sql(`UPDATE service_jobs SET labour_minutes = 90 WHERE id = $1`, [job.id]);
+    // Labour is billed at the workspace labour rate, never at what the crew is paid.
+    const jobSettings = await import("@/app/api/jobs/settings/route");
+    await api(jobSettings.PUT, "/api/jobs/settings", { method: "PUT", json: { labour_rate_minor: 6000 }, expect: 200 });
     const status = await import("@/app/api/jobs/[id]/status/route");
     const r = await api<{ job: Job }>(status.POST, `/api/jobs/${job.id}/status`, { json: { status: "invoiced" }, params: { id: job.id }, expect: 200 });
     expect(r.body.job.status).toBe("invoiced");

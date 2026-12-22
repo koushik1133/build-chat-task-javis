@@ -87,6 +87,7 @@ export const zh: Partial<Messages> = {
   "nav.group.automate": "自动化",
   "nav.group.settings": "设置",
   "nav.group.domains": "行业中心",
+  "nav.group.yourTools": "你的工具",
   "nav.recentChats": "最近聊天",
   "nav.connectChannel": "连接渠道",
   "nav.signOut": "退出登录",

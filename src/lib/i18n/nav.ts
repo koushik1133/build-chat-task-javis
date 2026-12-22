@@ -114,6 +114,8 @@ const GROUP_KEYS: Record<string, MessageKey> = {
   Money: "nav.group.money",
   Settings: "nav.group.settings",
   "Domain Hubs": "nav.group.domains",
+  // YOUR_TOOLS_TITLE in lib/nav/menu.ts: the tools the chosen kind of business uses, shown first.
+  "Your tools": "nav.group.yourTools",
 };
 
 export type Translator = (key: MessageKey, vars?: TVars) => string;

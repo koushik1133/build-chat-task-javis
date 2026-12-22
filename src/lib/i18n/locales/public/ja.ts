@@ -20,6 +20,7 @@ import { property_ja } from "./tr/property.ja";
 import { scheduling_ja } from "./tr/scheduling.ja";
 import { shop_ja } from "./tr/shop.ja";
 import { widget_ja } from "./tr/widget.ja";
+import { visit_ja } from "./tr/visit.ja";
 
 export const ja: Partial<PublicMessages> = {
   ...dine_ja,
@@ -43,4 +44,5 @@ export const ja: Partial<PublicMessages> = {
   ...scheduling_ja,
   ...shop_ja,
   ...widget_ja,
+  ...visit_ja,
 };

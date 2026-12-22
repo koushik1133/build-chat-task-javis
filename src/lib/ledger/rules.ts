@@ -485,15 +485,21 @@ export interface PosSaleForPosting {
   tip_minor: number;
   rounding_minor: number;
   total_minor: number;
+  /** Face value of gift cards sold on the sale: owed to the card holder, not earned, so it is credited to the gift card liability. */
+  gift_card_minor?: number;
   breakdown: TaxPart[];
   tenders: ReadonlyArray<{ method: string; amount_minor: number }>;
 }
 
 export function posSaleEntry(s: PosSaleForPosting): RuleEntry | null {
   const memo = `POS sale ${s.number ?? s.id.slice(0, 8)}`;
+  const net = s.total_minor - s.tax_minor - s.tip_minor - s.rounding_minor;
+  // Never more than the sale's own net: a bad figure must not turn revenue negative.
+  const giftCards = Math.min(Math.max(Math.round(s.gift_card_minor ?? 0), 0), Math.max(net, 0));
   const lines = compact([
     ...tenderLines("debit", s.tenders, memo),
-    line("revenue", "credit", s.total_minor - s.tax_minor - s.tip_minor - s.rounding_minor, { memo, contact_id: s.contact_id ?? null }),
+    line("revenue", "credit", net - giftCards, { memo, contact_id: s.contact_id ?? null }),
+    line("gift_card_liability", "credit", giftCards, { memo: `${memo}: gift cards sold`, contact_id: s.contact_id ?? null }),
     ...taxLines("tax_payable", "credit", s.tax_minor, s.breakdown),
     line("other_income", "credit", s.tip_minor, { memo: `${memo}: tips` }),
     line("rounding", "credit", s.rounding_minor, { memo: `${memo}: cash rounding` }),

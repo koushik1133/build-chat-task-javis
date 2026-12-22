@@ -38,6 +38,7 @@ export const booking = {
   "public.booking.cancel.doneText": "We have let the team know. You can book again any time.",
   "public.booking.cancel.invalidLink": "This cancellation link is not valid.",
   "public.booking.cancel.failed": "Could not cancel the booking.",
+  "public.booking.cancel.started": "This class has already started, so it can no longer be cancelled online. Please contact the organiser.",
 
   /* ---------- membership sign-up (/join/[org]/[plan]) ---------- */
   "public.join.metaTitle": "Join",

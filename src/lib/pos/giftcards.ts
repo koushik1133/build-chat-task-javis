@@ -87,13 +87,27 @@ export async function issueTillGiftCards(dataId: string, input: IssueTillInput):
         issuedVia: "storefront",
         orderId: input.orderId,
         refId: `pos:${input.saleId}:${input.attempt}:${u.line}:${n}`,
-        sendEmail: Boolean(to),
+        // The email goes out only after the sale is complete (see mailTillGiftCards): a sale that fails after its cards
+        // were issued deletes them again, and nobody must be sent a code for a card that no longer exists.
+        sendEmail: false,
       });
       input.undo.push(() => deleteIssuedCard(dataId, res.card.id));
       out.push({ card_id: res.card.id, code: res.code, last4: res.card.code_last4, amount_minor: res.card.initial_minor, currency: res.card.currency, emailed_to: to, line: u.line });
     }
   }
   return out;
+}
+
+/** Email the codes of a completed sale to where the cashier or the customer's address says. Never fails the sale. */
+export async function mailTillGiftCards(dataId: string, orderId: string, cards: readonly TillGiftCard[]): Promise<void> {
+  for (const c of cards) {
+    if (!c.emailed_to || !c.code) continue;
+    try {
+      await emailTillGiftCard(dataId, orderId, c.code, c.emailed_to);
+    } catch (err) {
+      console.error("[pos] gift card email failed:", err);
+    }
+  }
 }
 
 /**

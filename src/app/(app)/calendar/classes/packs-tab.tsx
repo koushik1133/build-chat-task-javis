@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
-import { Banner, Empty, Loading } from "@/components/ui/feedback";
+import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { ContactPicker, type PickedContact } from "@/components/sales/contact-picker";
@@ -41,9 +41,16 @@ export function PacksTab({ types, onNotice }: { types: BookingType[]; onNotice: 
   const [paying, setPaying] = useState<PackView | null>(null);
   const [link, setLink] = useState<{ url: string; name: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    setPacks((await api<{ packs: PackView[] }>("/api/packs").catch(() => ({ packs: [] as PackView[] }))).packs);
+    // A failed load is said so: an empty list would read as "no packs sold" and invite selling the same pack twice.
+    try {
+      setPacks((await api<{ packs: PackView[] }>("/api/packs")).packs);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Could not load the packs");
+    }
   }, []);
   useEffect(() => {
     void load();
@@ -73,7 +80,9 @@ export function PacksTab({ types, onNotice }: { types: BookingType[]; onNotice: 
           <LinkRow url={link.url} label={`Pay link for ${link.name}`} />
         </Banner>
       )}
-      {!packs ? (
+      {loadError && !packs ? (
+        <ErrorState message={loadError} onRetry={() => void load()} />
+      ) : !packs ? (
         <Loading label="Loading packs…" />
       ) : packs.length === 0 ? (
         <Empty title="No session packs" text="Sell or grant prepaid class credits; one is used per booking." />
