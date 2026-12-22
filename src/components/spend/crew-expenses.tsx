@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, Loader2, Plus, Receipt, Send, Trash2 } from "lucide-react";
 import { useFormat, useLocale, useT, useTn } from "@/components/i18n/provider";
 import { LocalizedError, localizedMessage, publicErrorText } from "@/components/i18n/public-error";
-import { RECEIPT_ACCEPT, type ClaimDTO, type ClaimDetail, type ItemInput, type ReceiptSuggestion } from "@/lib/spend/types";
+import { RECEIPT_ACCEPT } from "@/lib/spend/types.shared";
+import type { ClaimDTO, ClaimDetail, ItemInput, ReceiptSuggestion } from "@/lib/spend/types";
 import { ItemForm, type ItemFormConfig } from "./item-form";
 import { ViolationPills } from "./shared";
 

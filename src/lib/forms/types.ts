@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { FIELD_TYPES, SUBMISSION_STATUSES, CONDITION_OPS, MAX_STEPS, MAX_FIELDS, definitionIssues, wantedParams } from "./types.shared";
+export * from "./types.shared";
 
 /**
  * Forms: definition schema, conditional visibility and answer validation.
@@ -6,29 +8,19 @@ import { z } from "zod";
  * route all use the same functions, so what the visitor sees is what the
  * server enforces.
  */
-
-export const FIELD_TYPES = ["text", "textarea", "email", "phone", "number", "choice", "multi", "date", "file", "consent", "hidden"] as const;
 export type FieldType = (typeof FIELD_TYPES)[number];
 
 export const FORM_STATUSES = ["draft", "published", "archived"] as const;
 export type FormStatus = (typeof FORM_STATUSES)[number];
-
-export const SUBMISSION_STATUSES = ["new", "reviewed", "spam"] as const;
 export type SubmissionStatus = (typeof SUBMISSION_STATUSES)[number];
 
 /** What a text field fills in on a new contact. */
 export const CONTACT_ROLES = ["full_name", "company", "role"] as const;
 export type ContactRole = (typeof CONTACT_ROLES)[number];
-
-export const CONDITION_OPS = ["is", "is_not", "contains", "answered", "not_answered"] as const;
 export type ConditionOp = (typeof CONDITION_OPS)[number];
 
 export const CONSENT_FIELD_PURPOSES = ["marketing_email", "marketing_sms", "marketing_voice", "terms"] as const;
 export type ConsentFieldPurpose = (typeof CONSENT_FIELD_PURPOSES)[number];
-
-export const MAX_STEPS = 10;
-export const MAX_FIELDS = 50;
-export const MAX_FILES = 5;
 
 const Key = z.string().trim().regex(/^[a-z][a-z0-9_]{0,39}$/, "Use lower case letters, numbers and underscores").refine((k) => k !== "constructor", "Choose another key");
 
@@ -71,37 +63,6 @@ export const DefinitionSchema = z
     for (const issue of definitionIssues(d.steps)) ctx.addIssue({ code: z.ZodIssueCode.custom, message: issue, path: ["steps"] });
   });
 export type FormDefinition = z.infer<typeof DefinitionSchema>;
-
-/** Structural problems a plain schema cannot express: duplicate keys, options, backward-only conditions. */
-export function definitionIssues(steps: ReadonlyArray<FormStep>): string[] {
-  const issues: string[] = [];
-  const seen = new Map<string, FormField>();
-  let total = 0;
-  let files = 0;
-  for (const step of steps) {
-    for (const f of step.fields) {
-      total++;
-      if (f.type === "file") files++;
-      if (seen.has(f.key)) issues.push(`Two fields use the key "${f.key}"`);
-      if ((f.type === "choice" || f.type === "multi") && f.options.length === 0) issues.push(`"${f.label}" needs at least one option`);
-      if (new Set(f.options).size !== f.options.length) issues.push(`"${f.label}" has the same option twice`);
-      if (f.type === "consent" && !f.purpose) issues.push(`"${f.label}" needs a consent purpose`);
-      if (f.type === "hidden" && !f.param) issues.push(`"${f.label}" needs a link parameter`);
-      if (f.min !== null && f.max !== null && f.min > f.max) issues.push(`"${f.label}" has a minimum above its maximum`);
-      if (f.show_if) {
-        // Only earlier questions, so conditions can never form a loop.
-        const target = seen.get(f.show_if.field);
-        if (!target) issues.push(`"${f.label}" can only depend on an earlier question`);
-        else if (target.type === "file" || target.type === "hidden") issues.push(`"${f.label}" cannot depend on "${target.label}"`);
-      }
-      seen.set(f.key, f);
-    }
-  }
-  if (total === 0) issues.push("Add at least one question");
-  if (total > MAX_FIELDS) issues.push(`A form can have ${MAX_FIELDS} fields at most`);
-  if (files > MAX_FILES) issues.push(`A form can have ${MAX_FILES} file questions at most`);
-  return issues;
-}
 
 /* ---------- settings ---------- */
 
@@ -227,54 +188,6 @@ export interface SubmissionDTO {
   created_at: string;
 }
 
-/* ---------- visibility ---------- */
-
-function answered(v: AnswerValue | undefined): boolean {
-  if (v === undefined || v === null) return false;
-  if (typeof v === "boolean") return v;
-  if (Array.isArray(v)) return v.length > 0;
-  return String(v).trim() !== "";
-}
-
-const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
-
-export function conditionMet(c: Condition, answers: Answers): boolean {
-  const v = answers[c.field];
-  const want = norm(c.value);
-  switch (c.op) {
-    case "answered":
-      return answered(v);
-    case "not_answered":
-      return !answered(v);
-    case "is":
-      return Array.isArray(v) ? v.some((x) => norm(x) === want) : answered(v) && norm(typeof v === "boolean" ? (v ? "yes" : "no") : v) === want;
-    case "is_not":
-      return Array.isArray(v) ? !v.some((x) => norm(x) === want) : norm(typeof v === "boolean" ? (v ? "yes" : "no") : v) !== want;
-    case "contains":
-      return want !== "" && (Array.isArray(v) ? v.some((x) => norm(x).includes(want)) : norm(v).includes(want));
-  }
-}
-
-/** Keys of the fields shown for these answers. A hidden question counts as unanswered for later conditions. */
-export function visibleKeys(def: FormDefinition, answers: Answers): Set<string> {
-  const shown = new Set<string>();
-  const effective: Answers = {};
-  for (const step of def.steps) {
-    for (const f of step.fields) {
-      if (f.show_if && !conditionMet(f.show_if, effective)) continue;
-      shown.add(f.key);
-      if (answers[f.key] !== undefined) effective[f.key] = answers[f.key];
-    }
-  }
-  return shown;
-}
-
-/** Indexes of steps with something to show. */
-export function visibleSteps(def: FormDefinition, answers: Answers): number[] {
-  const shown = visibleKeys(def, answers);
-  return def.steps.flatMap((s, i) => (s.fields.some((f) => f.type !== "hidden" && shown.has(f.key)) ? [i] : []));
-}
-
 /* ---------- validation ---------- */
 
 export const FIELD_ERRORS = ["required", "email", "phone", "number", "range", "choice", "date", "too_long", "file"] as const;
@@ -284,94 +197,6 @@ export interface Validated {
   ok: boolean;
   answers: Answers;
   errors: Record<string, FieldErrorCode>;
-}
-
-const EMAIL_RE = /^[^\s@<>",;:()[\]\\]+@[^\s@<>",;:()[\]\\]+\.[^\s@<>",;:()[\]\\]{2,}$/;
-
-export function normalisePhone(raw: string): string {
-  const t = raw.trim();
-  const digits = t.replace(/\D/g, "");
-  return t.startsWith("+") ? `+${digits}` : t.startsWith("00") ? `+${digits.slice(2)}` : digits;
-}
-
-function isRealDate(v: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
-  if (!m) return false;
-  const d = new Date(`${v}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
-}
-
-/**
- * Check raw answers against the definition. Unknown keys, hidden fields and
- * answers to questions the visitor could not see are dropped. `fileKeys` are
- * the file questions that arrived with an upload.
- */
-export function validateAnswers(def: FormDefinition, raw: Record<string, unknown>, fileKeys: ReadonlySet<string> = new Set(), only?: ReadonlySet<string>): Validated {
-  const errors: Record<string, FieldErrorCode> = {};
-  const out: Answers = {};
-  const shown: Answers = {};
-  for (const step of def.steps) {
-    for (const f of step.fields) {
-      if (f.type === "hidden") continue;
-      if (f.show_if && !conditionMet(f.show_if, shown)) continue;
-      const check = !only || only.has(f.key);
-      const r = checkField(f, raw[f.key], fileKeys.has(f.key));
-      if (r.error && check) errors[f.key] = r.error;
-      if (r.value !== undefined) {
-        out[f.key] = r.value;
-        shown[f.key] = r.value;
-      }
-    }
-  }
-  return { ok: Object.keys(errors).length === 0, answers: out, errors };
-}
-
-function checkField(f: FormField, raw: unknown, hasFile: boolean): { value?: AnswerValue; error?: FieldErrorCode } {
-  const need = (empty: boolean) => (empty && f.required ? ("required" as const) : undefined);
-  if (f.type === "file") return { error: need(!hasFile) };
-  if (f.type === "consent") {
-    const yes = raw === true || raw === "true" || raw === "on" || raw === "1";
-    return yes ? { value: true } : { value: false, error: need(true) };
-  }
-  if (f.type === "multi") {
-    const arr = (Array.isArray(raw) ? raw : typeof raw === "string" && raw ? [raw] : []).filter((x): x is string => typeof x === "string" && x.trim() !== "");
-    const picked = [...new Set(arr.map((x) => x.trim()))];
-    if (picked.length === 0) return { error: need(true) };
-    return picked.every((p) => f.options.includes(p)) ? { value: picked } : { error: "choice" };
-  }
-  if (raw !== undefined && raw !== null && typeof raw !== "string" && typeof raw !== "number") return { error: "required" };
-  const text = String(raw ?? "").replace(/\u0000/g, "").trim();
-  if (!text) return { error: need(true) };
-  if (text.length > (f.type === "textarea" ? 5000 : 500)) return { error: "too_long" };
-  switch (f.type) {
-    case "email":
-      return text.length <= 254 && EMAIL_RE.test(text) ? { value: text.toLowerCase() } : { error: "email" };
-    case "phone": {
-      const p = normalisePhone(text);
-      const digits = p.replace(/\D/g, "").length;
-      return digits >= 6 && digits <= 15 && /^[+\d\s().-]+$/.test(text) ? { value: p } : { error: "phone" };
-    }
-    case "number": {
-      const n = Number(text);
-      if (!Number.isFinite(n)) return { error: "number" };
-      if ((f.min !== null && n < f.min) || (f.max !== null && n > f.max)) return { error: "range" };
-      return { value: n };
-    }
-    case "choice":
-      return f.options.includes(text) ? { value: text } : { error: "choice" };
-    case "date":
-      return isRealDate(text) ? { value: text } : { error: "date" };
-    default:
-      return { value: text };
-  }
-}
-
-/** Captured link parameters: only the ones the form asks for plus the usual campaign set, trimmed. */
-export const DEFAULT_PARAMS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
-
-export function wantedParams(def: FormDefinition): string[] {
-  const own = def.steps.flatMap((s) => s.fields).filter((f) => f.type === "hidden" && f.param).map((f) => f.param as string);
-  return [...new Set([...DEFAULT_PARAMS, ...own])];
 }
 
 export function cleanParams(def: FormDefinition, raw: unknown): Record<string, string> {
@@ -405,38 +230,4 @@ export function contactFacts(def: FormDefinition, answers: Answers): ContactFact
     else if (f.contact_role && !out[f.contact_role]) out[f.contact_role] = v.slice(0, 200);
   }
   return out;
-}
-
-export function answerText(v: AnswerValue | undefined): string {
-  if (v === undefined) return "";
-  if (Array.isArray(v)) return v.join(", ");
-  if (typeof v === "boolean") return v ? "Yes" : "No";
-  return String(v);
-}
-
-export function embedSnippet(origin: string, org: string, slug: string, title: string): string {
-  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  return `<iframe src="${esc(`${origin}/f/${encodeURIComponent(org)}/${encodeURIComponent(slug)}?embed=1`)}" title="${esc(title)}" style="width:100%;min-height:640px;border:0" loading="lazy"></iframe>`;
-}
-
-/** Starter definition for a new form. */
-export function starterDefinition(title = "Contact us"): FormDefinition {
-  const base = { help: "", options: [], min: null, max: null, purpose: null, param: null, contact_role: null, show_if: null };
-  return {
-    title,
-    intro: "",
-    submit_label: "",
-    steps: [
-      {
-        title: "",
-        fields: [
-          { ...base, key: "full_name", type: "text", label: "Your name", required: true, contact_role: "full_name" },
-          { ...base, key: "email", type: "email", label: "Email", required: true },
-          { ...base, key: "phone", type: "phone", label: "Phone", required: false },
-          { ...base, key: "message", type: "textarea", label: "How can we help?", required: false },
-          { ...base, key: "marketing", type: "consent", label: "Send me news and offers by email", required: false, purpose: "marketing_email" },
-        ],
-      },
-    ],
-  };
 }

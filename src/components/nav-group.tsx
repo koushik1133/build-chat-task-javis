@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import Link from "next/link";
 import { ChevronDown } from "lucide-react";
 import { NavLabel } from "@/components/i18n/nav-label";
+import { NavLink } from "@/components/nav-link";
 import { useT } from "@/components/i18n/provider";
 import { navGroupLabel } from "@/lib/i18n/nav";
 import type { AppNavItem } from "@/lib/app-nav";
@@ -15,7 +15,7 @@ export function NavLinks({ items, activeHref, onNavigate, label }: { items: AppN
       {items.map(({ href, label: text, icon: Icon }) => {
         const active = href === activeHref;
         return (
-          <Link
+          <NavLink
             key={href}
             href={href}
             onClick={onNavigate}
@@ -32,7 +32,7 @@ export function NavLinks({ items, activeHref, onNavigate, label }: { items: AppN
             />
             <Icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
             <span className="truncate"><NavLabel href={href} fallback={text} /></span>
-          </Link>
+          </NavLink>
         );
       })}
     </nav>

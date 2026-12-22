@@ -19,7 +19,8 @@ import { CLAIM_LABEL, CLAIM_TONE, STAGE_LABEL, postForm } from "@/components/spe
 import { fmtDate } from "@/lib/money/format";
 import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
-import { MILEAGE_CATEGORY, PER_DIEM_CATEGORY, RECEIPT_ACCEPT, type ClaimDTO, type ItemInput, type PolicyDTO, type ReceiptSuggestion } from "@/lib/spend/types";
+import { MILEAGE_CATEGORY, PER_DIEM_CATEGORY, RECEIPT_ACCEPT } from "@/lib/spend/types.shared";
+import type { ClaimDTO, ItemInput, PolicyDTO, ReceiptSuggestion } from "@/lib/spend/types";
 
 type Tab = "mine" | "approvals" | "finance";
 type Me = { user_id: string; staff_id: string | null; staff_name: string | null; finance: boolean };

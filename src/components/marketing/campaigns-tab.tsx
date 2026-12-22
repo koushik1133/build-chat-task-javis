@@ -15,7 +15,8 @@ import { cn, timeAgo } from "@/lib/utils";
 import type { CampaignRow, RecipientWithContact } from "@/lib/marketing/campaigns";
 import type { AudienceRow } from "@/lib/marketing/audiences";
 import type { TemplateRow } from "@/lib/marketing/templates";
-import { CAMPAIGN_STATUSES, RECIPIENT_STATUSES, type AudienceDefinition, type CampaignStats, type MarketingSendChannel, type RecipientStatus, parseAudienceDefinition, describeAudience } from "@/lib/marketing/types";
+import { CAMPAIGN_STATUSES, RECIPIENT_STATUSES, describeAudience, readAudienceDefinition } from "@/lib/marketing/types.shared";
+import type { AudienceDefinition, CampaignStats, MarketingSendChannel, RecipientStatus } from "@/lib/marketing/types";
 import { AudienceBuilder, CAMPAIGN_TONE, CHANNEL_LABEL, ContentEditor, ContentPreview, EligibilitySummary, Funnel, RECIPIENT_TONE, jsonFetch, useAudiencePreview, type ContentValue, type FunnelStage, type Notice } from "./shared";
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
@@ -234,7 +235,7 @@ function CampaignWizard({ onClose, onDone }: { onClose: () => void; onDone: (c: 
   }, []);
 
   const pickedAudience = audiences.find((a) => a.id === audienceId) ?? null;
-  const previewDef: AudienceDefinition | null = newAudience ? newAudience.definition : pickedAudience ? parseAudienceDefinition(pickedAudience.definition) : null;
+  const previewDef: AudienceDefinition | null = newAudience ? newAudience.definition : pickedAudience ? readAudienceDefinition(pickedAudience.definition) : null;
   const preview = useAudiencePreview(previewDef, channel);
   const eligible = preview.data?.eligible ?? 0;
 

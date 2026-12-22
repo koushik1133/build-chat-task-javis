@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
+import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import { Sidebar } from "@/components/sidebar";
 import type { ChannelNavItem } from "@/lib/nav/channel-nav";
@@ -12,6 +13,7 @@ import { CopilotDrawer } from "@/components/copilot-drawer";
 import { HelpMenu } from "@/components/help-menu";
 import { SearchButton } from "@/components/search-button";
 import { GlobalShortcuts } from "@/components/global-shortcuts";
+import { BUSINESS_TYPE_EVENT, CHATS_CHANGED_EVENT, FAVORITES_CHANGED_EVENT, refreshChats, refreshFavorites, refreshMenu, startShell } from "@/lib/nav/shell-store";
 
 // Product tour only renders for first-time visitors; keep it out of the shell chunk.
 const ProductTour = dynamic(() => import("@/components/product-tour").then((m) => m.ProductTour), { ssr: false });
@@ -20,13 +22,35 @@ export function AppShell({
   userEmail,
   children,
   channels = [],
+  viewerId,
+  workspaceId,
 }: {
   userEmail: string;
+  /** Who is signed in and whose data is showing: the shell reloads when either changes, and only then. */
+  viewerId: string;
+  workspaceId: string;
   children: React.ReactNode;
   /** Connected channels, resolved on the server for the first paint. */
   channels?: ChannelNavItem[];
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const pathname = usePathname();
+
+  // One request for the menu, workspaces, pins, chats and bell. The pathname is only here so a failed load is
+  // tried again on the next page; once loaded this does nothing.
+  useEffect(() => {
+    void startShell(viewerId, workspaceId);
+  }, [viewerId, workspaceId, pathname]);
+
+  useEffect(() => {
+    const events: Array<[string, () => void]> = [
+      [BUSINESS_TYPE_EVENT, () => void refreshMenu()],
+      [FAVORITES_CHANGED_EVENT, () => void refreshFavorites()],
+      [CHATS_CHANGED_EVENT, () => void refreshChats()],
+    ];
+    events.forEach(([name, handler]) => window.addEventListener(name, handler));
+    return () => events.forEach(([name, handler]) => window.removeEventListener(name, handler));
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");

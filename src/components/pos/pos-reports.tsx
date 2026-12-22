@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { StatusPill } from "@/components/ui/pill";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import type { RegisterDTO } from "@/lib/pos/registers";
 import type { SalesSummary, SessionReport } from "@/lib/pos/reports";
 import type { SessionDTO } from "@/lib/pos/sessions";

@@ -10,7 +10,8 @@ import { Banner } from "@/components/ui/feedback";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { minorStep, minorToText } from "@/lib/money/minor";
 import { checkPaymentAmount, paymentNotice, type PayableInvoice } from "./payment-form";
-import { MANUAL_METHODS, MANUAL_METHOD_LABELS, type ManualMethod } from "@/lib/money/manual-methods";
+import { MANUAL_METHODS, MANUAL_METHOD_LABELS } from "@/lib/money/manual-methods.shared";
+import type { ManualMethod } from "@/lib/money/manual-methods";
 
 export type { PayableInvoice };
 

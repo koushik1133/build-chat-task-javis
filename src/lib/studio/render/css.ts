@@ -33,8 +33,8 @@ export function themeCss(spec: SiteSpec): string {
 const BASE = `
 *,*::before,*::after{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--text);font:400 1.0625rem/1.65 var(--fb);overflow-x:clip;-webkit-font-smoothing:antialiased}
-h1,h2,h3,h4{font-family:var(--fd);font-weight:var(--dw);line-height:1.1;margin:0;text-wrap:balance;overflow-wrap:break-word}
+body{margin:0;background:var(--bg);color:var(--text);font:400 1.0625rem/1.65 var(--fb);overflow-x:clip;overflow-wrap:anywhere;-webkit-font-smoothing:antialiased}
+h1,h2,h3,h4{font-family:var(--fd);font-weight:var(--dw);line-height:1.1;margin:0;text-wrap:balance}
 h1{font-size:calc(clamp(2.3rem,1.45rem + 4.2vw,4.75rem)*var(--fs));letter-spacing:-.018em;line-height:1.02}
 h1.short{font-size:calc(clamp(2.8rem,1.4rem + 6.4vw,6.5rem)*var(--fs))}
 h1.long{font-size:calc(clamp(2rem,1.5rem + 2.4vw,3.3rem)*var(--fs));line-height:1.12}
@@ -103,7 +103,7 @@ a{color:var(--link);text-underline-offset:.2em}
 .mono{font:var(--dw) 82px var(--fd);fill:var(--on-primary);text-anchor:middle;letter-spacing:.02em}.mono-s{font-size:66px}
 .orn-frame .mono{fill:var(--on-accent)}
 .leader{flex:1;min-width:1.25rem;border-bottom:2px dotted var(--line);transform:translateY(-.3em)}
-.scroll-x{overflow-x:auto}
+.scroll-x{position:relative;overflow-x:auto}
 
 .top{position:sticky;top:0;z-index:20;background:var(--bg);background:color-mix(in srgb,var(--bg) 90%,transparent);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-bottom:1px solid var(--border)}
 .top .wrap{display:flex;flex-wrap:wrap;align-items:center;column-gap:1.75rem;padding-block:.65rem}
@@ -149,7 +149,7 @@ html{scroll-behavior:smooth}
 }
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important}}
-@media print{.top,.skip,.form{display:none}}
+@media print{.top,.skip,.form{display:none}*{animation:none!important}}
 `;
 
 const PAGES = `
@@ -479,7 +479,7 @@ const REVIEWS = `
 .quote figcaption{margin-top:auto;font-weight:700;font-size:.95rem}
 .wall{columns:3 17rem;column-gap:1.25rem}
 .wall.few{columns:2 17rem}
-.wall .quote{display:inline-flex;width:100%;break-inside:avoid;margin-bottom:1.25rem}
+.wall .quote{display:flex;break-inside:avoid;margin-bottom:1.25rem}
 .average{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;margin:0 0 2rem;color:var(--muted)}
 .average strong{font:var(--dw) calc(3rem*var(--fs))/1 var(--fd);color:var(--text)}
 .spot-quote .quote{padding:0;background:none;border:0;align-items:center}

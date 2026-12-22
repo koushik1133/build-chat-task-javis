@@ -13,7 +13,8 @@ import { api } from "@/components/finance/shared";
 import { fmtDate } from "@/lib/money/format";
 import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
-import { RECEIPT_ACCEPT, type ClaimDetail, type ItemDTO, type ItemInput, type ReceiptSuggestion } from "@/lib/spend/types";
+import { RECEIPT_ACCEPT } from "@/lib/spend/types.shared";
+import type { ClaimDetail, ItemDTO, ItemInput, ReceiptSuggestion } from "@/lib/spend/types";
 import { ItemForm, type ItemFormConfig } from "./item-form";
 import { CLAIM_LABEL, CLAIM_TONE, STAGE_LABEL, ViolationPills, postForm } from "./shared";
 

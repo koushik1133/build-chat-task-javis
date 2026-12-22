@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { CloseButton, Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Input, Select } from "@/components/ui/input";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import { priceCart, type DiscountSpec, type RoundingRule, type TenderInput } from "@/lib/pos/cart";
 import { enqueueSale, newClientUuid, offlineAllowed, pendingCount, syncQueued } from "@/lib/pos/offline";
 import type { PosProduct } from "@/lib/pos/catalog";

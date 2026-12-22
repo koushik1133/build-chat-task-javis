@@ -41,6 +41,25 @@ export async function tableExistsVia(q: CatalogQuery, name: string): Promise<boo
 }
 
 /**
+ * Every table name in `public`, in one query: information_schema plus the system catalog, so a role or an engine
+ * that restricts one of them still sees the other. Null when neither can be listed (or both come back empty), in
+ * which case the caller has to ask about one name at a time with `tableExistsVia`. Never throws.
+ */
+export async function listPublicTablesVia(q: CatalogQuery): Promise<Set<string> | null> {
+  const fromSchema = `SELECT table_name::text AS n FROM information_schema.tables WHERE table_schema = 'public'`;
+  const fromCatalog = `SELECT tablename::text AS n FROM pg_catalog.pg_tables WHERE schemaname = 'public'`;
+  for (const sql of [`${fromSchema} UNION ${fromCatalog}`, fromSchema, fromCatalog]) {
+    try {
+      const rows = await q(sql);
+      if (rows.length > 0) return new Set(rows.map((r) => String(r.n)));
+    } catch {
+      /* this source is unavailable or restricted: try the next */
+    }
+  }
+  return null;
+}
+
+/**
  * Column names (in ordinal order) for each of `tables` that exists in `public`.
  * Tables with no visible columns are omitted. Throws only if every source fails.
  */

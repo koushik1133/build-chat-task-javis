@@ -4,19 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, X } from "lucide-react";
 import { cn, timeAgo } from "@/lib/utils";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { CategoryIcon } from "@/components/category-icon";
+import { NavLink } from "@/components/nav-link";
+import { useShellFeed } from "@/lib/nav/use-shell";
+import { getShell, mutateFeed, refreshFeed } from "@/lib/nav/shell-store";
+import type { FeedItem } from "@/lib/nav/shell-types";
 
-type Notification = {
-  id: string;
-  title: string;
-  body: string | null;
-  read: boolean;
-  created_at: string;
-  /** "outbox" rows come from notification_outbox (in_app channel). */
-  source?: "outbox";
-  data?: Record<string, unknown> | null;
-};
+type Notification = FeedItem;
 
 export const NOTIFICATIONS_REFRESH = "javis:notifications-refresh";
 
@@ -49,15 +43,17 @@ function inferNotificationPath(title: string, body: string | null): string {
   return "/agents"; // default destination
 }
 
+const NONE: Notification[] = [];
+
 export function NotificationBell({ variant = "inline" }: NotificationBellProps) {
   const router = useRouter();
-  const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [unread, setUnread] = useState(0);
+  // One shared feed, refreshed once a minute and when the tab comes back, however many bells are mounted.
+  const feed = useShellFeed();
+  const notifications = feed?.notifications ?? NONE;
+  const unread = feed?.unread ?? 0;
   const [showNotifs, setShowNotifs] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState<Notification | null>(null);
-  const seenIdsRef = useRef<Set<string>>(new Set());
-  const initialLoadRef = useRef(true);
+  const seenIdsRef = useRef<Set<string> | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   const showToast = useCallback((n: Notification) => {
@@ -66,70 +62,30 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
     window.setTimeout(() => setToast(null), 6000);
   }, []);
 
-  const refresh = useCallback(async (openPanel = false) => {
-    setLoading(true);
-    try {
-      const [res, outboxRes] = await Promise.all([
-        fetch("/api/notifications", { cache: "no-store" }),
-        fetch("/api/notifications/outbox?unread=1", { cache: "no-store" }).catch(() => null),
-      ]);
-      const d = await res.json();
-      const o = outboxRes && outboxRes.ok ? await outboxRes.json().catch(() => null) : null;
-      const outboxList: Notification[] = (o?.notifications ?? []).map((n: Notification) => ({ ...n, source: "outbox" as const }));
-      const list: Notification[] = [...outboxList, ...(d.notifications ?? [])]
-        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-      setNotifications(list);
-      setUnread((d.unread ?? 0) + (o?.unread ?? 0));
-
-      if (!initialLoadRef.current) {
-        const fresh = list.filter(n => !seenIdsRef.current.has(n.id));
-        if (fresh.length > 0) {
-          showToast(fresh[0]);
-        }
-      } else {
-        initialLoadRef.current = false;
-      }
-      seenIdsRef.current = new Set(list.map(n => n.id));
-
-      if (openPanel) setShowNotifs(true);
-    } catch {
-      /* ignore */
-    } finally {
-      setLoading(false);
-    }
-  }, [showToast]);
+  // Announce what was not there last time; the first feed seen is not news.
+  useEffect(() => {
+    if (!feed) return;
+    const fresh = seenIdsRef.current ? feed.notifications.filter((n) => !seenIdsRef.current?.has(n.id)) : [];
+    seenIdsRef.current = new Set(feed.notifications.map((n) => n.id));
+    if (fresh.length > 0) showToast(fresh[0]);
+  }, [feed, showToast]);
 
   useEffect(() => {
-    refresh();
-
     const onRefresh = (e: Event) => {
       const detail = (e as CustomEvent<Notification | undefined>).detail;
-      if (detail?.id) {
-        setNotifications(prev => {
-          if (prev.some(n => n.id === detail.id)) return prev;
-          return [detail, ...prev];
-        });
-        seenIdsRef.current.add(detail.id);
-        setUnread(u => u + 1);
-        showToast(detail);
-      } else {
-        refresh(true);
+      if (!detail?.id) {
+        void refreshFeed(true).then(() => setShowNotifs(true));
+        return;
       }
+      if (getShell().feed?.notifications.some((n) => n.id === detail.id)) return;
+      seenIdsRef.current?.add(detail.id);
+      mutateFeed((f) => ({ ...f, notifications: [detail, ...f.notifications], unread: f.unread + 1 }));
+      showToast(detail);
+      void refreshFeed(true);
     };
-
     window.addEventListener(NOTIFICATIONS_REFRESH, onRefresh);
-
-    const interval = setInterval(() => {
-      if (document.visibilityState === "visible") {
-        refresh();
-      }
-    }, 3000);
-
-    return () => {
-      window.removeEventListener(NOTIFICATIONS_REFRESH, onRefresh);
-      clearInterval(interval);
-    };
-  }, [refresh, showToast]);
+    return () => window.removeEventListener(NOTIFICATIONS_REFRESH, onRefresh);
+  }, [showToast]);
 
   useEffect(() => {
     if (!showNotifs) return;
@@ -140,29 +96,31 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
     return () => document.removeEventListener("keydown", onKey);
   }, [showNotifs]);
 
+  const patch = (url: string, body: object) =>
+    fetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined);
+
+  /** Show rows as read at once, then read the server's answer back. */
+  function markLocallyRead(isRead: (n: Notification) => boolean, unreadAfter: (unread: number) => number) {
+    mutateFeed((f) => ({ ...f, notifications: f.notifications.map((n) => (isRead(n) ? { ...n, read: true } : n)), unread: Math.max(0, unreadAfter(f.unread)) }));
+  }
+
   function markAllRead() {
-    fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ all: true }),
-    });
-    fetch("/api/notifications/outbox", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ all: true, read: true }),
-    }).catch(() => {});
-    setNotifications(n => n.map(x => ({ ...x, read: true })));
-    setUnread(0);
+    markLocallyRead(() => true, () => 0);
+    void Promise.all([patch("/api/notifications", { all: true }), patch("/api/notifications/outbox", { all: true, read: true })]).then(() => refreshFeed(true));
   }
 
   function markRead(id: string, source?: "outbox") {
-    fetch(source === "outbox" ? "/api/notifications/outbox" : "/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ids: [id], read: true }),
-    }).catch(() => {});
-    setNotifications(n => n.map(x => x.id === id ? { ...x, read: true } : x));
-    setUnread(u => Math.max(0, u - 1));
+    markLocallyRead((n) => n.id === id, (u) => u - 1);
+    void patch(source === "outbox" ? "/api/notifications/outbox" : "/api/notifications", { ids: [id], read: true }).then(() => refreshFeed(true));
+  }
+
+  /** Opening the panel reads the feed afresh. In-app (outbox) rows count as read once it is open. */
+  function openPanel() {
+    const outboxUnread = notifications.filter((n) => n.source === "outbox" && !n.read);
+    if (outboxUnread.length === 0) return void refreshFeed();
+    const ids = new Set(outboxUnread.map((n) => n.id));
+    markLocallyRead((n) => ids.has(n.id), (u) => u - ids.size);
+    void patch("/api/notifications/outbox", { ids: [...ids], read: true }).then(() => refreshFeed(true));
   }
 
   const handleNotifClick = (n: Notification) => {
@@ -223,20 +181,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
         <button
           onClick={() => {
             setShowNotifs(v => !v);
-            if (!showNotifs) {
-              refresh();
-              // Outbox (in-app) rows count as read once the panel is opened.
-              const outboxUnread = notifications.filter(n => n.source === "outbox" && !n.read);
-              if (outboxUnread.length > 0) {
-                fetch("/api/notifications/outbox", {
-                  method: "PATCH",
-                  headers: { "Content-Type": "application/json" },
-                  body: JSON.stringify({ ids: outboxUnread.map(n => n.id), read: true }),
-                }).catch(() => {});
-                setNotifications(prev => prev.map(n => n.source === "outbox" ? { ...n, read: true } : n));
-                setUnread(u => Math.max(0, u - outboxUnread.length));
-              }
-            }
+            if (!showNotifs) openPanel();
           }}
           className={cn(
             "flex items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors relative",
@@ -251,7 +196,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
               <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
             </span>
           )}
-          <Bell className={cn(inHeader ? "h-4 w-4" : "h-4 w-4", loading && "opacity-70")} />
+          <Bell className="h-4 w-4" />
         </button>
 
         {showNotifs && (
@@ -292,13 +237,13 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
                 ))
               )}
             </div>
-            <Link
+            <NavLink
               href="/inbox"
               onClick={() => setShowNotifs(false)}
               className="shrink-0 border-t border-border px-3 py-2 text-center text-xs font-medium text-primary hover:bg-secondary/40"
             >
               View all
-            </Link>
+            </NavLink>
           </div>
         )}
       </div>

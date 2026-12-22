@@ -14,6 +14,7 @@ import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/capability";
 import { HoldsSection } from "@/components/payments/holds-section";
 import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
+import { cardChargeRequest } from "@/components/payment-plans/card-charge";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import type { CardChargeDTO, SavedMethodDTO } from "@/lib/payment-plans/cards";
 import type { DepositDTO } from "@/lib/payment-plans/deposits";
@@ -210,7 +211,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {m.status === "active" && m.purpose === "card_on_file" && m.available_minor > 0 && (
-                    <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => setAsk({ title: `Charge ${m.contact_name ?? "customer"}`, submit: "Charge card", kinds: true, amount: { label: "Amount", value: m.available_minor, max: m.available_minor, currency: m.currency }, run: async (v) => { await api(`/api/payment-plans/cards/${m.id}`, { method: "POST", body: JSON.stringify({ action: "charge", kind: v.kind, amount_minor: v.amount, reason: v.reason, request_key: crypto.randomUUID() }) }); return "Card charged."; } })}>Charge</Button>
+                    <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => setAsk({ title: `Charge ${m.contact_name ?? "customer"}`, submit: "Charge card", kinds: true, amount: { label: "Amount", value: m.available_minor, max: m.available_minor, currency: m.currency }, run: cardChargeRequest((body) => api(`/api/payment-plans/cards/${m.id}`, { method: "POST", body: JSON.stringify(body) })) })}>Charge</Button>
                   )}
                   {m.status !== "removed" && (
                     <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => void (async () => {
@@ -231,23 +232,25 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
         )}
       </section>
 
-      {ask && <AskDialog ask={ask} onClose={() => setAsk(null)} onDone={(msg) => { setAsk(null); onNotice({ tone: "success", text: msg }); onChanged(); void load(); }} />}
+      {ask && <AskDialog ask={ask} onClose={(tried) => { setAsk(null); if (tried) void load(); }} onDone={(msg) => { setAsk(null); onNotice({ tone: "success", text: msg }); onChanged(); void load(); }} />}
       {create && <RequestDialog kind={create} onClose={() => setCreate(null)} onDone={(msg) => { setCreate(null); onNotice({ tone: "success", text: msg }); void load(); }} />}
       {service && <ServiceRules onClose={() => setService(false)} onNotice={onNotice} />}
     </div>
   );
 }
 
-function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; onDone: (msg: string) => void }) {
+function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: (tried: boolean) => void; onDone: (msg: string) => void }) {
   const [reason, setReason] = useState("");
   const [kind, setKind] = useState("no_show");
   const [amount, setAmount] = useState(ask.amount ? fromMinor(ask.amount.value, ask.amount.currency) : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tried, setTried] = useState(false);
   const minor = ask.amount ? toMinor(amount, ask.amount.currency) : 0;
   const bad = ask.amount ? minor <= 0 || minor > ask.amount.max : false;
   async function go() {
     setBusy(true);
+    setTried(true);
     setError(null);
     try {
       onDone(await ask.run({ reason: reason.trim(), amount: minor, kind }));
@@ -257,7 +260,7 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; on
     }
   }
   return (
-    <Dialog title={ask.title} onClose={onClose}>
+    <Dialog title={ask.title} onClose={() => onClose(tried)}>
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       <div className="space-y-3">
         {ask.kinds && (
@@ -272,7 +275,7 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: () => void; on
         {ask.amount && <Field label={`${ask.amount.label} (${ask.amount.currency})`} hint={`Up to ${fmtMoney(ask.amount.max, ask.amount.currency)}`} error={bad ? "Outside the allowed amount" : null}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>}
         <Field label="Reason" required hint="Kept in the audit log."><Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
         <DialogFooter>
-          <Button variant="outline" touch onClick={onClose}>Cancel</Button>
+          <Button variant="outline" touch onClick={() => onClose(tried)}>Cancel</Button>
           <Button touch variant={ask.danger ? "destructive" : "default"} disabled={busy || bad || reason.trim().length < 3} onClick={() => void go()}>{busy && spinner} {ask.submit}</Button>
         </DialogFooter>
       </div>

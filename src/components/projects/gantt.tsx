@@ -5,7 +5,8 @@ import { AlertCircle, CheckCircle2, Diamond } from "lucide-react";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { Empty } from "@/components/ui/feedback";
 import { Pill, type Tone } from "@/components/ui/pill";
-import { daysBetween, weekBuckets, type TimelineData, type TimelineItem } from "@/lib/projects/pure";
+import { daysBetween, weekBuckets } from "@/lib/projects/pure.shared";
+import type { TimelineData, TimelineItem } from "@/lib/projects/pure";
 import { fmtDay } from "./shared";
 import { cn } from "@/lib/utils";
 

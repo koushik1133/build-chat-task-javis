@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, FileDiff, Loader2, Pencil, Play, Plus, Receipt, RefreshCw, Square, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,8 @@ export default function FinancePage() {
   const [loadingMore, setLoadingMore] = useState<"expenses" | "time" | null>(null);
   const [cos, setCos] = useState<ChangeOrder[]>([]);
   const [docs, setDocs] = useState<Docs>({ quotes: [], invoices: [] });
+  const [docsReady, setDocsReady] = useState(false);
+  const docsRun = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -61,29 +63,39 @@ export default function FinancePage() {
     router.replace("/finance", { scroll: false });
   }, [router]);
 
+  // Quotes and invoices only name the job a row belongs to and fill two drop-downs, so the lists never wait for them.
+  const loadDocs = useCallback(async () => {
+    const run = ++docsRun.current;
+    const [q, i] = await Promise.all([
+      api<{ quotes: Doc[] }>("/api/quotes?view=picker").catch(() => ({ quotes: [] as Doc[] })),
+      api<{ invoices: Doc[] }>("/api/invoices?view=picker").catch(() => ({ invoices: [] as Doc[] })),
+    ]);
+    if (run !== docsRun.current) return;
+    setDocs({ quotes: q.quotes, invoices: i.invoices });
+    setDocsReady(true);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    void loadDocs();
     try {
-      const [e, t, c, q, i] = await Promise.all([
+      const [e, t, c] = await Promise.all([
         api<{ expenses: Expense[]; next_cursor: string | null }>("/api/expenses?order=created&limit=50"),
         api<{ entries: TimeEntry[]; next_cursor: string | null }>("/api/time?order=created&limit=50"),
         api<{ change_orders: ChangeOrder[] }>("/api/change-orders"),
-        api<{ quotes: Doc[] }>("/api/quotes").catch(() => ({ quotes: [] as Doc[] })),
-        api<{ invoices: Doc[] }>("/api/invoices").catch(() => ({ invoices: [] as Doc[] })),
       ]);
       setExpenses(e.expenses);
       setExpenseCursor(e.next_cursor ?? null);
       setTime(t.entries);
       setTimeCursor(t.next_cursor ?? null);
       setCos(c.change_orders);
-      setDocs({ quotes: q.quotes, invoices: i.invoices });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load finance data.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadDocs]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -145,9 +157,10 @@ export default function FinancePage() {
     (kind, id) => {
       if (!kind || !id) return null;
       const d = kind === "invoice" ? docs.invoices.find((x) => x.id === id) : kind === "quote" ? docs.quotes.find((x) => x.id === id) : null;
-      return d ? `${d.number}${d.contact_name ? ` · ${d.contact_name}` : ""}` : `${kind} ${id.slice(0, 8)}`;
+      if (d) return `${d.number}${d.contact_name ? ` · ${d.contact_name}` : ""}`;
+      return docsReady || (kind !== "invoice" && kind !== "quote") ? `${kind} ${id.slice(0, 8)}` : `${kind}…`;
     },
-    [docs]
+    [docs, docsReady]
   );
 
   const stopTimer = useCallback(

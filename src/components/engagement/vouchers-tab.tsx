@@ -9,7 +9,7 @@ import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import type { VoucherDTO } from "@/lib/engagement/vouchers";
 import { useFormat } from "@/components/i18n/provider";
 import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";

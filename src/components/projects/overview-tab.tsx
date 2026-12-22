@@ -11,7 +11,8 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { fmtMoney } from "@/lib/money/format";
-import { PROJECT_MEMBER_ROLES, type MilestoneDTO, type ProjectMemberDTO, type ProjectMemberRole } from "@/lib/projects/pure";
+import { PROJECT_MEMBER_ROLES } from "@/lib/projects/pure.shared";
+import type { MilestoneDTO, ProjectMemberDTO, ProjectMemberRole } from "@/lib/projects/pure";
 import { cn } from "@/lib/utils";
 import { cap, fmtDay, hours, jsonFetch, memberLabel, type MemberOption } from "./shared";
 

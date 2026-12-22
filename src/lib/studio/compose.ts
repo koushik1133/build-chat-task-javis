@@ -243,7 +243,7 @@ function draftPages(rawPages: unknown[], base: SiteSpec, direction: ArtDirection
         if (!next) continue;
       }
       const s: Section = { ...next };
-      const variant = typeof r.variant === "string" && r.variant in SECTION_CATALOG[type].variants ? r.variant : undefined;
+      const variant = typeof r.variant === "string" && Object.hasOwn(SECTION_CATALOG[type].variants, r.variant) ? r.variant : undefined;
       if (variant) s.variant = variant;
       s.tone = oneOf(r.tone, TONES) ?? s.tone;
       s.eyebrow = clip(r.eyebrow, 60) ?? s.eyebrow;

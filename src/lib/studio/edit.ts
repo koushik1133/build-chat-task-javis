@@ -74,7 +74,7 @@ const REMOVE = /\b(?:remove|delete|hide|drop|take out|take off|get rid of)\b/i;
 const MOVE = /\bmove\b/i;
 
 type Found = { type: SectionType; name: string };
-const nounsIn = (text: string): Found[] => {
+export const nounsIn = (text: string): Found[] => {
   let rest = text;
   return NOUNS.flatMap(([type, re, name]) => {
     if (!re.test(rest)) return [];
@@ -82,6 +82,24 @@ const nounsIn = (text: string): Found[] => {
     return [{ type, name }];
   });
 };
+
+/** Words that carry no meaning of their own in a request about a whole section. */
+const FILLER = /\b(?:please|can|could|would|you|i|we|want|like|to|the|a|an|our|my|its|it|this|that|them|new|some|back|again|also|section|sections|block|area|part|panel|page|site|website|list|entire|whole|all|altogether|completely|from|on|off|of|out|too|now|just|thanks|thank)\b/gi;
+
+/**
+ * What is left of a clause once the section names, the filler and `understood` are taken away. When something is left
+ * ("remove the word cheap from the hero"), the request is about something a rule cannot do, so no rule acts on it.
+ */
+function leftOver(clause: string, ...understood: RegExp[]): string {
+  let rest = clause;
+  for (const re of [...NOUNS.map((n) => n[1]), ...understood]) rest = rest.replace(new RegExp(re.source, "gi"), " ");
+  return rest.replace(FILLER, " ").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+const PLACES = /\b(?:above|below|after|under|before|up|down|higher|lower|top|bottom|start|end|first|last|put|and)\b/i;
+const COLOUR_TALK = /#[0-9a-f]{6}\b|\b(?:colou?rs?|theme|brand|accent|buttons?|make|use|go|change|set|switch|everything|main|primary|scheme|palette|more|with|in|as|shade|look|version|dark|light|deep|bright|pale)\b/i;
+/** Parts of a page that no rule can shade or shorten on its own. */
+const SINGLE_WORDS = /\b(?:headline|heading|title|tagline|button|label|logo|photos?|images?|pictures?|text(?! section))\b/i;
 
 const unquote = (s: string) => s.trim().replace(/^["'“‘]+|["'”’.]+$/g, "").trim();
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trim()}…`);
@@ -116,6 +134,14 @@ function factsFaq(spec: SiteSpec, data: BusinessData): Section["items"] {
 
 function addSection(spec: SiteSpec, data: BusinessData, { type, name }: Found, notes: string[]) {
   const existing = sectionsOf(spec).find((s) => s.type === type);
+  // "Add a contact form" also means the form itself, which can be switched off while its section stays.
+  if (type === "contact" && !spec.form.enabled) {
+    spec.form.enabled = true;
+    if (existing) {
+      existing.hidden = false;
+      return;
+    }
+  }
   if (existing) {
     if (existing.hidden) {
       existing.hidden = false;
@@ -250,9 +276,12 @@ function setWords(spec: SiteSpec, instruction: string, notes: string[]): boolean
 function applyClause(spec: SiteSpec, data: BusinessData, clause: string, verb: "add" | "remove" | null, notes: string[]): boolean {
   const found = nounsIn(clause);
 
-  if (MOVE.test(clause)) return moveSection(spec, clause, found, notes);
-  if (/\bdarker\b|\bdark (?:mode|theme|look|background)\b/i.test(clause)) return shade(spec, found, true, notes), true;
-  if (/\blighter\b|\bbrighter\b|\blight (?:mode|theme|look|background)\b/i.test(clause)) return shade(spec, found, false, notes), true;
+  if (MOVE.test(clause)) return !leftOver(clause, MOVE, PLACES) && moveSection(spec, clause, found, notes);
+  const darker = /\bdarker\b|\bdark (?:mode|theme|look|background)\b/i.test(clause);
+  if (darker || /\blighter\b|\bbrighter\b|\blight (?:mode|theme|look|background)\b/i.test(clause)) {
+    if (!found.length && SINGLE_WORDS.test(clause)) return false;
+    return shade(spec, found, darker, notes), true;
+  }
 
   if (/\b(?:less (?:space|spacing|white ?space|padding)|more compact|compact|tighter|denser)\b/i.test(clause)) {
     const next = step(SPACINGS, spec.brand.spacing, -1);
@@ -274,7 +303,8 @@ function applyClause(spec: SiteSpec, data: BusinessData, clause: string, verb: "
     spec.brand.shape = step(SHAPES, spec.brand.shape, -1);
     return true;
   }
-  if (/\b(?:fonts?|typeface|typography|lettering)\b/i.test(clause)) {
+  // A rule can swap the typefaces, not change their size or weight.
+  if (/\b(?:fonts?|typeface|typography|lettering)\b/i.test(clause) && !/\b(?:bigger|larger|smaller|size|bold(?:er)?|italic|colou?r)\b/i.test(clause)) {
     const want = /\bsans\b/i.test(clause) ? "sans-serif" : /\b(?:serif|elegant|classic|traditional)\b/i.test(clause) ? "serif" : /\b(?:modern|clean|simple)\b/i.test(clause) ? "sans-serif" : null;
     const pool = FONT_PAIRING_IDS.filter((id) => !want || FONT_PAIRINGS[id].displayFallback === want);
     spec.brand.fonts = pool[(pool.indexOf(spec.brand.fonts) + 1) % pool.length];
@@ -283,7 +313,8 @@ function applyClause(spec: SiteSpec, data: BusinessData, clause: string, verb: "
 
   const hex = /#[0-9a-f]{6}\b/i.exec(clause)?.[0].toLowerCase();
   const colour = hex ?? Object.entries(COLOURS).find(([name]) => new RegExp(`\\b${name}\\b`, "i").test(clause))?.[1];
-  if (colour && /\b(?:colou?rs?|theme|brand|accent|buttons?|make (?:it|the site|everything)|use|go)\b/i.test(clause)) {
+  const colourWords = new RegExp(`\\b(?:${Object.keys(COLOURS).join("|")})\\b`, "i");
+  if (colour && /\b(?:colou?rs?|theme|brand|accent|buttons?|make (?:it|the site|everything)|use|go)\b/i.test(clause) && !leftOver(clause, colourWords, COLOUR_TALK)) {
     const accent = /\baccent\b/i.test(clause);
     spec.brand.palette = derivePalette({
       primary: accent ? spec.brand.palette.primary : colour,
@@ -296,6 +327,11 @@ function applyClause(spec: SiteSpec, data: BusinessData, clause: string, verb: "
 
   const acting = REMOVE.test(clause) ? "remove" : ADD.test(clause) ? "add" : verb;
   if (acting && found.length) {
+    // Hiding is only done when the whole request is about the section itself.
+    if (acting === "remove" && (leftOver(clause, REMOVE) || (found.length > 1 && /\b(?:from|in|inside|within)\b/i.test(clause)))) return false;
+    // "Add more detail to the about section" is a change inside a section that is already there.
+    const there = found.every((f) => sectionsOf(spec).some((s) => s.type === f.type && !s.hidden));
+    if (acting === "add" && there && leftOver(clause, ADD)) return false;
     for (const f of found) {
       if (acting === "add") addSection(spec, data, f, notes);
       else hideSection(spec, f, notes);
@@ -303,7 +339,7 @@ function applyClause(spec: SiteSpec, data: BusinessData, clause: string, verb: "
     return true;
   }
 
-  if (/\b(?:shorten|shorter|less text|more concise|trim)\b/i.test(clause)) {
+  if (/\b(?:shorten|shorter|less text|more concise|trim)\b/i.test(clause) && !/\b(?:headline|heading|title|tagline|button|label|name)\b/i.test(clause)) {
     let cut = false;
     for (const s of sectionsOf(spec)) {
       if (!s.body || (found.length && !found.some((f) => f.type === s.type))) continue;

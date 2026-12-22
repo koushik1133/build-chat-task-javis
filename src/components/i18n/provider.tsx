@@ -5,7 +5,6 @@ import { DEFAULT_LOCALE, interpolate, intlTag, localeDir, pluralCategory, type D
 import type { MessageKey, Messages, PluralKey } from "@/lib/i18n";
 import { en as enCore } from "@/lib/i18n/locales/en";
 import { en as enApp } from "@/lib/i18n/locales/app/en";
-import { en as enPublic } from "@/lib/i18n/locales/public/en";
 import {
   formatDate,
   formatMoney,
@@ -20,8 +19,13 @@ import {
 /**
  * English fallback for client components. Only English ships in the client
  * bundle; the active locale's strings arrive as the provider's `messages` prop.
+ *
+ * The customer-facing `public.*` catalog is deliberately not part of it (it is
+ * several times the size of the rest and most screens never show it). Public
+ * pages get it from `<PublicI18n>`; the app layout adds the few keys signed-in
+ * screens use (`signed-in-public.ts`).
  */
-const EN_CLIENT: Messages = { ...enCore, ...enApp, ...enPublic };
+const EN_CLIENT: Messages = { ...enCore, ...enApp };
 
 interface I18nContextValue {
   locale: Locale;

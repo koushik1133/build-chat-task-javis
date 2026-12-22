@@ -10,7 +10,7 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import type { GiftCardDTO } from "@/lib/engagement/giftcards";
 import { inputMinor, minorStep } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";

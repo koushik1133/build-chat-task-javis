@@ -1,30 +1,18 @@
 import { z } from "zod";
 import { CurrencySchema } from "@/lib/money/items";
 import { RefundRequestKey } from "@/lib/money/refund-key";
+import { PROPERTY_KINDS, UNIT_KINDS, FREQUENCIES, LATE_FEE_KINDS, INSPECTION_KINDS, CONDITIONS, MAINTENANCE_CATEGORIES, PRIORITIES, BILL_TO, CANCELLATION_POLICIES, HOUSEKEEPING_STATUSES, HIRE_KINDS, USAGE_UNITS, isYmd, ymd, addDays, daysBetween, addMonths, nightsOf } from "./pure.shared";
+export * from "./pure.shared";
 
 /** Property, rentals and stays: constants, request schemas and money/date rules. Pure and client-safe. */
-
-export const PROPERTY_KINDS = ["residential", "commercial", "holiday", "mixed"] as const;
-export const UNIT_KINDS = ["apartment", "house", "room", "studio", "cottage", "office", "shop", "storage", "parking", "other"] as const;
 export const APPLICATION_KINDS = ["enquiry", "application"] as const;
 export const APPLICATION_STATUSES = ["new", "reviewing", "viewing", "offered", "approved", "declined", "withdrawn", "converted"] as const;
 export const LEASE_STATUSES = ["draft", "out_for_signature", "signed", "active", "notice", "ended", "cancelled"] as const;
 export const LEASE_OCCUPYING: readonly LeaseStatus[] = ["signed", "active", "notice", "out_for_signature"];
-export const FREQUENCIES = ["weekly", "monthly"] as const;
-export const LATE_FEE_KINDS = ["none", "fixed", "percent"] as const;
 export const CHARGE_KINDS = ["rent", "late_fee", "utility", "maintenance", "damage", "other"] as const;
-export const INSPECTION_KINDS = ["move_in", "move_out", "routine"] as const;
-export const CONDITIONS = ["good", "fair", "poor", "damaged", "missing"] as const;
 export const MAINTENANCE_STATUSES = ["new", "awaiting_approval", "approved", "scheduled", "done", "declined", "cancelled"] as const;
-export const MAINTENANCE_CATEGORIES = ["general", "plumbing", "electrical", "heating", "appliance", "structural", "pest", "safety"] as const;
-export const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
-export const BILL_TO = ["owner", "tenant", "business"] as const;
 export const STAY_STATUSES = ["held", "confirmed", "checked_in", "checked_out", "cancelled", "expired", "no_show"] as const;
-export const CANCELLATION_POLICIES = ["flexible", "moderate", "strict", "non_refundable"] as const;
-export const HOUSEKEEPING_STATUSES = ["todo", "in_progress", "done", "inspected"] as const;
-export const HIRE_KINDS = ["vehicle", "equipment"] as const;
 export const HIRE_STATUSES = ["reserved", "out", "returned", "cancelled"] as const;
-export const USAGE_UNITS = ["km", "mi", "hours"] as const;
 export const RELEASE_METHODS = ["bank", "cash", "provider"] as const;
 
 export type LeaseStatus = (typeof LEASE_STATUSES)[number];
@@ -35,31 +23,6 @@ export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number];
 export type MaintenanceStatus = (typeof MAINTENANCE_STATUSES)[number];
 export type HireStatus = (typeof HIRE_STATUSES)[number];
 export type LateFeeKind = (typeof LATE_FEE_KINDS)[number];
-
-/* ─── dates (calendar days as YYYY-MM-DD, UTC arithmetic) ───────────────── */
-
-const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
-export function isYmd(v: unknown): v is string {
-  if (typeof v !== "string" || !YMD_RE.test(v)) return false;
-  const d = new Date(`${v}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
-}
-export const ymd = (d: Date): string => d.toISOString().slice(0, 10);
-export function addDays(day: string, n: number): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + n);
-  return ymd(d);
-}
-export function daysBetween(a: string, b: string): number {
-  return Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
-}
-/** Same day next month(s), clamped to the month's length. */
-export function addMonths(day: string, n: number): string {
-  const [y, m, d] = day.split("-").map(Number);
-  const first = new Date(Date.UTC(y, m - 1 + n, 1));
-  const len = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
-  return ymd(new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d, len))));
-}
 /** Today in a timezone; falls back to UTC for an unknown zone. */
 export function todayIn(tz: string | null | undefined, now: Date = new Date()): string {
   try {
@@ -75,10 +38,6 @@ export function isTimezone(tz: string): boolean {
   } catch {
     return false;
   }
-}
-export function nightsOf(checkIn: string, checkOut: string): string[] {
-  const n = daysBetween(checkIn, checkOut);
-  return n > 0 ? Array.from({ length: n }, (_, i) => addDays(checkIn, i)) : [];
 }
 /** Friday and Saturday nights. */
 export function isWeekendNight(day: string): boolean {

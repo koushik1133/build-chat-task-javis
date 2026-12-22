@@ -8,7 +8,7 @@ vi.mock("@/lib/dsql", () => ({
   withRetry: async <T,>(fn: () => Promise<T>) => fn(),
 }));
 
-import { chargeForUsage, chargeOutcome, getBalance, postLedger } from "@/lib/credits/ledger";
+import { chargeForUsage, chargeOutcome, getBalance, peekBalance, postLedger } from "@/lib/credits/ledger";
 import { costMicrosToCredits, creditMarkup, creditsToUnits, DEFAULT_MARKUP } from "@/lib/credits/pricing";
 import { FREE_GRANT_CREDITS } from "@/lib/credits/packs";
 
@@ -96,6 +96,23 @@ describe("ledger", () => {
     // Second call: no second grant.
     expect(await getBalance("u1")).toBe(FREE_GRANT_CREDITS);
     expect(db.ledger).toHaveLength(1);
+  });
+
+  it("shows a balance without writing, and the account still gets its grant on first real use", async () => {
+    const db = mockDb({ startBalance: null });
+    expect(await peekBalance("u1")).toBe(FREE_GRANT_CREDITS);
+    expect(query).not.toHaveBeenCalled();
+    expect(db.balance).toBeNull();
+    expect(db.ledger).toHaveLength(0);
+    expect(await getBalance("u1")).toBe(FREE_GRANT_CREDITS);
+    expect(db.ledger).toHaveLength(1);
+    expect(await peekBalance("u1")).toBe(FREE_GRANT_CREDITS);
+    expect(db.ledger).toHaveLength(1);
+  });
+
+  it("shows the stored balance of an open account, including zero", async () => {
+    mockDb({ startBalance: 0 });
+    expect(await peekBalance("u1")).toBe(0);
   });
 
   it("keeps balance_after consistent across signed entries", async () => {

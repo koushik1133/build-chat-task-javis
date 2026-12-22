@@ -8,7 +8,8 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
-import { CONDITION_OPS, definitionIssues, FIELD_TYPES, MAX_STEPS, SettingsSchema, starterDefinition, type ConditionOp, type ConsentFieldPurpose, type ContactRole, type FieldType, type FormDefinition, type FormDTO, type FormField, type FormSettings } from "@/lib/forms/types";
+import { blankFormSettings, CONDITION_OPS, definitionIssues, FIELD_TYPES, MAX_STEPS, starterDefinition } from "@/lib/forms/types.shared";
+import type { ConditionOp, ConsentFieldPurpose, ContactRole, FieldType, FormDefinition, FormDTO, FormField, FormSettings } from "@/lib/forms/types";
 import { errorText, type SalesMeta } from "./shared";
 
 const TYPE_LABEL: Record<FieldType, string> = { text: "Short text", textarea: "Long text", email: "Email", phone: "Phone", number: "Number", choice: "One choice", multi: "Several choices", date: "Date", file: "File", consent: "Consent", hidden: "Hidden link value" };
@@ -28,7 +29,7 @@ export function FormBuilder({ meta, form, onClose, onSaved }: { meta: SalesMeta;
   const [slug, setSlug] = useState("");
   const [status, setStatus] = useState(form?.status ?? "draft");
   const [def, setDef] = useState<FormDefinition>(form?.definition ?? starterDefinition());
-  const [settings, setSettings] = useState<FormSettings>(form?.settings ?? SettingsSchema.parse({}));
+  const [settings, setSettings] = useState<FormSettings>(form?.settings ?? blankFormSettings());
   const [optionText, setOptionText] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -20,7 +19,6 @@ import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { APP_NAV, APP_NAV_TOP, NAV_GROUPS } from "@/lib/app-nav";
 import { buildMenu, YOUR_TOOLS_TITLE } from "@/lib/nav/menu";
-import type { Area } from "@/lib/auth/roles";
 import { channelHref, iconFor } from "@/lib/channels/registry";
 import type { ChannelNavItem } from "@/lib/nav/channel-nav";
 import { PinnedNav } from "@/components/pinned-nav";
@@ -28,13 +26,13 @@ import { useNavRefreshSignal } from "@/lib/nav/nav-refresh";
 import { KERNELHUB_NAME, KERNELHUB_TAGLINE } from "@/lib/brand";
 import { NavGroup, NavLinks } from "@/components/nav-group";
 import { activeNavHref } from "@/lib/nav/active";
+import { NavLink } from "@/components/nav-link";
+import { useShell } from "@/lib/nav/use-shell";
+import { chatMissing, getShell, refreshChats } from "@/lib/nav/shell-store";
+import type { ShellOrg as OrgOption } from "@/lib/nav/shell-types";
 import { NavGroupLabel } from "@/components/i18n/nav-label";
 
-type Chat = { id: string; title: string; updated_at: string };
-/** What the menu needs to know about the caller: which areas they may open, and the workspace's business type. */
-type MenuInfo = { can: Partial<Record<Area, boolean>>; businessType: string | null };
 const SHOW_ALL_KEY = "kh_nav_all_v1";
-type OrgOption = { id: string; name: string; slug: string; role: string; isOwner?: boolean };
 
 type SidebarProps = {
   userEmail: string;
@@ -54,15 +52,15 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [chats, setChats] = useState<Chat[]>([]);
-  const [orgs, setOrgs] = useState<OrgOption[]>([]);
-  const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
+  // Menu, workspaces and chats arrive together from the shell's one request (see AppShell).
+  const { menu: menuInfo, orgs, activeOrgId: currentOrgId, chats, chatsLoaded } = useShell();
+  const [pickedOrgId, setPickedOrgId] = useState<string | null>(null);
+  const activeOrgId = pickedOrgId ?? currentOrgId;
   const [switchingOrg, setSwitchingOrg] = useState(false);
   const isClientWorkspace = (o: OrgOption) => o.role === "owner" && o.isOwner === false;
   const ownWorkspaces = orgs.filter((o) => !isClientWorkspace(o));
   const clientWorkspaces = orgs.filter(isClientWorkspace);
   const [channels, setChannels] = useState<ChannelNavItem[]>(initialChannels);
-  const [menuInfo, setMenuInfo] = useState<MenuInfo | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [dark, setDark] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -83,12 +81,15 @@ export function Sidebar({
     localStorage.setItem("theme", next ? "dark" : "light");
   }
 
+  // Only a chat the list has not heard of (one just started) is worth re-reading it for.
   useEffect(() => {
-    fetch("/api/chats")
-      .then((r) => r.json())
-      .then((d) => setChats(d.chats ?? []))
-      .catch(() => {});
-  }, [pathname]);
+    if (chatMissing(pathname, getShell())) void refreshChats();
+  }, [pathname, chatsLoaded]);
+
+  // Once the server says which workspace is current, its answer wins over the one picked here.
+  useEffect(() => {
+    if (currentOrgId) setPickedOrgId(null);
+  }, [currentOrgId]);
 
   // Regrow the Channels group when an account is connected or disconnected.
   // Signal 0 is the initial render, already covered by `initialChannels`.
@@ -106,29 +107,13 @@ export function Sidebar({
     };
   }, [navSignal]);
 
-  // Which links this role may open, and the business type that decides which tools lead the menu.
-  // Reloaded on a workspace switch and when the business type is changed from Home.
   useEffect(() => {
     try {
       setShowAll(localStorage.getItem(SHOW_ALL_KEY) === "1");
     } catch {
       /* storage blocked: the menu just starts short */
     }
-    let active = true;
-    const load = () =>
-      fetch("/api/nav/menu", { cache: "no-store" })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (active && d && typeof d.can === "object") setMenuInfo({ can: d.can ?? {}, businessType: typeof d.businessType === "string" ? d.businessType : null });
-        })
-        .catch(() => {});
-    void load();
-    window.addEventListener("kh:business-type", load);
-    return () => {
-      active = false;
-      window.removeEventListener("kh:business-type", load);
-    };
-  }, [activeOrgId]);
+  }, []);
 
   function toggleShowAll() {
     const next = !showAll;
@@ -140,22 +125,6 @@ export function Sidebar({
     }
   }
 
-  // Workspace switcher: only rendered when the user belongs to more than one org.
-  useEffect(() => {
-    let active = true;
-    fetch("/api/orgs")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!active || !d) return;
-        setOrgs(Array.isArray(d.orgs) ? d.orgs : []);
-        setActiveOrgId(typeof d.activeOrgId === "string" ? d.activeOrgId : null);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, []);
-
   async function switchOrg(orgId: string) {
     if (!orgId || orgId === activeOrgId || switchingOrg) return;
     setSwitchingOrg(true);
@@ -166,7 +135,8 @@ export function Sidebar({
         body: JSON.stringify({ orgId }),
       });
       if (res.ok) {
-        setActiveOrgId(orgId);
+        // The layout re-renders with the new workspace, and the shell reloads for it.
+        setPickedOrgId(orgId);
         router.refresh();
       }
     } catch {
@@ -231,7 +201,7 @@ export function Sidebar({
     >
       <div className="border-b border-border px-4 py-4">
         <div className="flex items-start justify-between gap-2">
-          <Link href="/home" onClick={onNavigate} className="flex min-w-0 flex-1 items-start gap-2.5">
+          <NavLink href="/home" onClick={onNavigate} className="flex min-w-0 flex-1 items-start gap-2.5">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 ring-1 ring-primary/25 transition-transform duration-150 hover:scale-105">
               <Sparkles className="h-4 w-4 text-primary" />
             </div>
@@ -241,7 +211,7 @@ export function Sidebar({
                 {KERNELHUB_TAGLINE}
               </p>
             </div>
-          </Link>
+          </NavLink>
           <button
             type="button"
             aria-label="Close sidebar"
@@ -310,7 +280,7 @@ export function Sidebar({
           />
         ) : (
           <nav className="space-y-0.5 px-2">
-            <Link
+            <NavLink
               href="/social?tab=accounts"
               onClick={onNavigate}
               title="Connect a channel"
@@ -318,7 +288,7 @@ export function Sidebar({
             >
               <Plug className="h-[18px] w-[18px] shrink-0" />
               <span className="truncate">Connect a channel</span>
-            </Link>
+            </NavLink>
           </nav>
         )}
 
@@ -345,14 +315,14 @@ export function Sidebar({
         <div className="mt-4 px-3">
           <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground">
             <span>Recent chats</span>
-            <Link
+            <NavLink
               href="/chat"
               onClick={onNavigate}
               className="inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-secondary hover:text-foreground"
               aria-label="New chat"
             >
               <Plus className="h-3.5 w-3.5" />
-            </Link>
+            </NavLink>
           </div>
         </div>
 
@@ -363,7 +333,7 @@ export function Sidebar({
             chats.map((c) => {
               const active = pathname === `/chat/${c.id}`;
               return (
-                <Link
+                <NavLink
                   key={c.id}
                   href={`/chat/${c.id}`}
                   onClick={onNavigate}
@@ -376,7 +346,7 @@ export function Sidebar({
                 >
                   <div className="truncate font-medium">{c.title}</div>
                   <div className="mt-0.5 text-[10px] opacity-60">{timeAgo(c.updated_at)}</div>
-                </Link>
+                </NavLink>
               );
             })
           )}
@@ -401,7 +371,7 @@ export function Sidebar({
         <div className="truncate text-xs text-muted-foreground" title={userEmail}>
           {userEmail}
         </div>
-        <Link href="/settings/integrations" onClick={onNavigate}>
+        <NavLink href="/settings/integrations" onClick={onNavigate}>
           <Button
             variant="ghost"
             size="sm"
@@ -409,7 +379,7 @@ export function Sidebar({
           >
             <Plug className="h-3.5 w-3.5" /> Connections
           </Button>
-        </Link>
+        </NavLink>
         <Button
           type="button"
           variant="ghost"

@@ -9,7 +9,8 @@ import { Banner, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import type { KitchenTicket, KitchenView } from "@/lib/restaurant/kitchen";
-import { ticketAge, type TicketAge } from "@/lib/restaurant/pure";
+import { ticketAge } from "@/lib/restaurant/pure.shared";
+import type { TicketAge } from "@/lib/restaurant/pure";
 import { cn } from "@/lib/utils";
 
 const POLL_MS = 4_000;

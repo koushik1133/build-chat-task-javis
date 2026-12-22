@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { AREAS, type Area } from "@/lib/auth/roles";
-import { getWorkspaceBusinessType } from "@/lib/business-type/store";
+import { loadShellMenu } from "@/lib/nav/shell-server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,8 +13,5 @@ export async function GET() {
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const can: Partial<Record<Area, boolean>> = {};
-  for (const a of AREAS) can[a] = scope.can(a);
-  const businessType = await getWorkspaceBusinessType(scope.dataId).catch(() => null);
-  return NextResponse.json({ role: scope.role, can, businessType }, { headers: { "Cache-Control": "private, no-store" } });
+  return NextResponse.json({ role: scope.role, ...(await loadShellMenu(scope)) }, { headers: { "Cache-Control": "private, no-store" } });
 }

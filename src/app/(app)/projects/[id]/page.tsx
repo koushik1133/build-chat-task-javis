@@ -17,7 +17,8 @@ import { TasksTab } from "@/components/projects/tasks-tab";
 import { CostsTab } from "@/components/projects/costs-tab";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
 import type { Notice, ProjectDetail } from "@/components/projects/types";
-import { PROJECT_STATUS_LABEL, type TimelineData } from "@/lib/projects/pure";
+import { PROJECT_STATUS_LABEL } from "@/lib/projects/pure.shared";
+import type { TimelineData } from "@/lib/projects/pure";
 import { PROJECT_TONE, fmtDay, jsonFetch, loadMemberOptions, type MemberOption } from "@/components/projects/shared";
 
 type Tab = "overview" | "tasks" | "timeline" | "costs" | "files";

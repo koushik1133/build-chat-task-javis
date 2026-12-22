@@ -99,3 +99,45 @@ describe("run-migrations.mjs", () => {
     expect(r.text).toContain("Database host: cluster.example.invalid");
   });
 });
+
+describe("plan-override.mjs", () => {
+  let dir: string;
+  // As above: no node_modules, so a run that gets past the host check stops at loading the driver.
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "override-guard-"));
+    mkdirSync(join(dir, "scripts"));
+    copyFileSync(join(process.cwd(), "scripts/plan-override.mjs"), join(dir, "scripts/plan-override.mjs"));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const run = (host: string | null, ...args: string[]) => {
+    const out = spawnSync(process.execPath, [join(dir, "scripts/plan-override.mjs"), ...args], { env: { PATH: shell.PATH, ...(host ? { DSQL_ENDPOINT: host } : {}) } as unknown as NodeJS.ProcessEnv, encoding: "utf8" });
+    return { code: out.status, text: `${out.stdout}${out.stderr}` };
+  };
+  const commands = [["show", "org1"], ["set", "org1", "--reason", "pilot", "--plan", "scale"], ["clear", "org1"]];
+
+  it("names the host and leaves a remote one alone without --remote, whatever the command", () => {
+    for (const args of commands) {
+      const r = run("cluster.example.invalid", ...args);
+      expect(r.code).toBe(1);
+      expect(r.text).toContain("Database host: cluster.example.invalid (NOT local, from the environment)");
+      expect(r.text).toContain("nothing was read or changed");
+      expect(r.text).not.toContain("Cannot find package");
+    }
+  });
+
+  it("does the same for a host that came from .env.local", () => {
+    writeFileSync(join(dir, ".env.local"), "DSQL_ENDPOINT=cluster.example.invalid\n");
+    const r = run(null, "clear", "org1");
+    rmSync(join(dir, ".env.local"));
+    expect(r.text).toContain("(NOT local, from .env.local)");
+    expect(r.text).toContain("nothing was read or changed");
+  });
+
+  it("goes on with --remote in any position, and on a local host without it", () => {
+    for (const r of [run("cluster.example.invalid", "clear", "org1", "--remote"), run("cluster.example.invalid", "--remote", ...commands[1]), run("127.0.0.1", "show", "org1"), run("localhost", ...commands[1])]) {
+      expect(r.text).not.toContain("nothing was read or changed");
+      expect(r.text).toContain("Cannot find package 'pg'");
+    }
+  });
+});

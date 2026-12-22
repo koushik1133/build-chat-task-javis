@@ -840,7 +840,7 @@ export async function rescheduleBooking(
   bookingId: string,
   startsAt: string | Date,
   by: RescheduleBy = "staff",
-  opts: { windowHours?: number; now?: Date; force?: boolean; moveJob?: boolean; actor?: string | null } = {}
+  opts: { windowHours?: number; now?: Date; force?: boolean; moveJob?: boolean; actor?: string | null; notify?: boolean } = {}
 ): Promise<BookingRow & { job_move?: JobMove | null }> {
   const existing = await getBooking(dataId, bookingId);
   if (!existing) throw new BookingValidationError("booking not found");
@@ -981,7 +981,7 @@ export async function rescheduleBooking(
   const when = fmtWhen(updated.starts_at, cal.timezone);
   const label = type?.name ?? "appointment";
   try {
-    if (existing.email) {
+    if (existing.email && opts.notify !== false) {
       const i18n = await getRecipientI18n(dataId, { contactId: existing.contact_id, email: existing.email });
       const msg = renderEmail("bookingRescheduled", i18n.locale, {
         label: type?.name ?? emailText("email.bookingRescheduled.defaultLabel", i18n.locale),

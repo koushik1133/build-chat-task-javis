@@ -70,6 +70,16 @@ export interface HomeSummary {
   businessType: string | null;
 }
 
+/**
+ * May the server's summary go on screen as it is? Only the first time: the router's cache can bring the same page
+ * back later (the back button), and those numbers are then old. `shown` remembers what has been used.
+ */
+export function takeServerSummary(initial: HomeSummary | null, shown: Set<string>): boolean {
+  if (!initial || shown.has(initial.generatedAt)) return false;
+  shown.add(initial.generatedAt);
+  return true;
+}
+
 /** Percent change from `previous` to `current`; null when there is no baseline. */
 export function pctDelta(current: number, previous: number): number | null {
   if (!Number.isFinite(current) || !Number.isFinite(previous)) return null;

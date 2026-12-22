@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fmtMinorMoney } from "./minor";
+export * from "./items.shared";
 
 /**
  * Line items and totals shared by quotes and invoices.
@@ -69,9 +69,4 @@ export function parseItems(raw: string | null | undefined): LineItem[] {
   } catch {
     return [];
   }
-}
-
-/** Format minor units for humans (e.g. 123456 USD → "$1,234.56"). */
-export function formatMoney(minor: number, currency: string): string {
-  return fmtMinorMoney(minor, currency);
 }

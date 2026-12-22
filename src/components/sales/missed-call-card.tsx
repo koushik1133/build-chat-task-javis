@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Textarea } from "@/components/ui/input";
-import { DEFAULT_CLOSED_MESSAGE, DEFAULT_OPEN_MESSAGE, type MissedCallSettings } from "@/lib/sales/types";
+import { DEFAULT_CLOSED_MESSAGE, DEFAULT_OPEN_MESSAGE } from "@/lib/sales/types.shared";
+import type { MissedCallSettings } from "@/lib/sales/types";
 import { errorText, type Notice } from "./shared";
 
 interface Data {

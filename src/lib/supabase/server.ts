@@ -5,6 +5,7 @@ import { cookies, headers } from "next/headers";
 import { decodeSessionClaims, verifiedFactorIds, type SessionClaims } from "@/lib/security/claims";
 import { DEVICE_COOKIE, noteSession } from "@/lib/security/devices";
 import { loadSessionState, setTwoStepMirror, type SessionState } from "@/lib/security/session-state";
+import { requestMemo } from "@/lib/request-cache";
 import { challengeNeeded, TwoStepError, type SessionFacts } from "@/lib/security/two-step-policy";
 
 type CookieToSet = { name: string; value: string; options?: CookieOptions };
@@ -141,17 +142,23 @@ async function readSession() {
 }
 
 /**
+ * A page render asks more than once (layout, then page, then "why not?"), and gets one answer. Per render only: route
+ * handlers do not use these two, and requireUser() below never goes through it.
+ */
+const pageSession = requestMemo(readSession);
+
+/**
  * Read the current session from the cookie store.
  * The token is checked with the auth server (briefly remembered) — safe for Server Components and layouts.
  * Returns null if not logged in, signed out remotely, or still owing the second step.
  */
 export async function getServerSession() {
-  return (await readSession()).session;
+  return (await pageSession()).session;
 }
 
 /** What to do with this visitor on a page: continue, sign in, sign in again, or finish two step sign in. */
 export async function getSessionGate(): Promise<SessionGate> {
-  return (await readSession()).gate;
+  return (await pageSession()).gate;
 }
 
 /** Second-factor facts of the current session; null when there is none. */

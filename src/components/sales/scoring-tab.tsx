@@ -10,7 +10,8 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
-import { ACTIVITY_SIGNALS, FIT_FIELDS, FIT_OPS, type ActivitySignal, type FitField, type FitOp, type LeadScoreDTO, type ScoreRule, type ScoreRuleInput, type ScoringSettings } from "@/lib/sales/types";
+import { ACTIVITY_SIGNALS, FIT_FIELDS, FIT_OPS } from "@/lib/sales/types.shared";
+import type { ActivitySignal, FitField, FitOp, LeadScoreDTO, ScoreRule, ScoreRuleInput, ScoringSettings } from "@/lib/sales/types";
 import { errorText, type Notice, type SalesMeta } from "./shared";
 
 interface Data {

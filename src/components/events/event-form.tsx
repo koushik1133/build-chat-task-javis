@@ -8,7 +8,8 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
 import { api } from "@/components/finance/shared";
-import { EVENT_KIND_LABEL, EVENT_KINDS, utcToZonedInput, zonedInputToUtc, type AgendaItem, type EventDTO, type Question } from "@/lib/ticketing/pure";
+import { EVENT_KIND_LABEL, EVENT_KINDS, utcToZonedInput, zonedInputToUtc } from "@/lib/ticketing/pure.shared";
+import type { AgendaItem, EventDTO, Question } from "@/lib/ticketing/pure";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /** Event builder: details, place/online, schedule, capacity, organiser, agenda, per-attendee questions. */

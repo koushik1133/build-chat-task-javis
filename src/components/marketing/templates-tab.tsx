@@ -11,7 +11,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { timeAgo } from "@/lib/utils";
 import type { TemplateRow } from "@/lib/marketing/templates";
-import { TEMPLATE_CATEGORIES } from "@/lib/marketing/types";
+import { TEMPLATE_CATEGORIES } from "@/lib/marketing/types.shared";
 import { ContentEditor, ContentPreview, jsonFetch, type ContentValue, type Notice } from "./shared";
 
 export function TemplatesTab({ notify }: { notify: (tone: Notice["tone"], text: string) => void }) {

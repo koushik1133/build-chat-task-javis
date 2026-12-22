@@ -1,4 +1,5 @@
 /** The contact form and the hours-and-location block. */
+import { safeUrl } from "../../safety";
 import type { Section } from "../../spec";
 import { icon } from "../art";
 import { actions, head, type Rendered } from "../blocks";
@@ -7,7 +8,8 @@ import { addressText, esc, hoursRows, linkAttrs, mapHref, telHref, type Ctx } fr
 const SOCIAL: Record<string, string> = { instagram: "Instagram", facebook: "Facebook", x: "X", linkedin: "LinkedIn", youtube: "YouTube", tiktok: "TikTok", whatsapp: "WhatsApp", google: "Google", website: "Website" };
 
 export function socialList(ctx: Ctx): string {
-  const links = ctx.spec.contact.social;
+  // The editor's preview and download draw drafts that have not been checked yet, so each address is checked again here.
+  const links = ctx.spec.contact.social.filter((l) => safeUrl(l.url));
   if (!links.length) return "";
   return `<ul class="social">${links.map((l) => `<li><a ${linkAttrs(ctx, l.url)}>${esc(SOCIAL[l.network])}</a></li>`).join("")}</ul>`;
 }

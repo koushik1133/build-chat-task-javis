@@ -9,8 +9,8 @@ import { isLlmConfigured } from "@/lib/llm";
 import { parseModelJson } from "@/lib/model-json";
 import { AI_DRAFT_SHAPE, applyAiDraft, briefForAi, composeSpec } from "./compose";
 import type { BusinessData } from "./data-types";
-import { applyInstruction } from "./edit";
-import { SECTION_CATALOG, SECTION_TYPES, type ArtDirectionId, type SiteSpec } from "./spec";
+import { applyInstruction, nounsIn } from "./edit";
+import { LIMITS, SECTION_CATALOG, SECTION_TYPES, SiteSpecSchema, type ArtDirectionId, type SiteSpec } from "./spec";
 
 const MAX_TOKENS = 4000;
 const TIMEOUT_MS = 40_000;
@@ -80,7 +80,7 @@ export async function generateSpec(
     JSON.stringify(outline(base)),
   ].join("\n");
   try {
-    const result = await draft(userId, RULES, user, (json) => applyAiDraft(base, keepDirection(json, base), data));
+    const result = await draft(userId, RULES, user, (json) => merge(base, keepDirection(json, base), data, ""));
     if (result) return { spec: result.spec, ai: true };
     return { spec: base, ai: false, notice: "The AI writer's reply could not be used, so your site was built from your saved details." };
   } catch (err) {
@@ -120,22 +120,38 @@ function outline(spec: SiteSpec) {
   };
 }
 
-const REMOVAL = /\b(?:remove|delete|drop|hide|merge|take (?:out|off)|get rid|fewer|simpler|shorter)\b/i;
+const REMOVAL = /\b(?:remove|delete|drop|hide|merge|take (?:out|off)|get rid)\b/i;
+/** Requests that may take away sections they do not name one by one. */
+const SEVERAL = /\b(?:sections|pages|merge)\b/i;
 
-/** A model often returns only what it changed. Unless removal was asked for, no section may go missing. */
+/**
+ * A model often returns only what it changed. A section it left out is put back, unless the owner asked for removal and
+ * named that kind of section (or sections in general).
+ */
 function keepSections(base: SiteSpec, next: SiteSpec, instruction: string): SiteSpec {
-  if (REMOVAL.test(instruction)) return next;
+  const removing = REMOVAL.test(instruction);
+  const named = new Set(removing ? nounsIn(instruction).map((f) => f.type) : []);
+  const several = removing && SEVERAL.test(instruction);
   const have = new Set(next.pages.flatMap((p) => p.sections.map((s) => s.id)));
-  if (base.pages.every((p) => p.sections.every((s) => have.has(s.id)))) return next;
+  const gone = new Set(base.pages.flatMap((p) => p.sections).filter((s) => !have.has(s.id) && (several || named.has(s.type))).map((s) => s.id));
+  if (base.pages.every((p) => p.sections.every((s) => have.has(s.id) || gone.has(s.id)))) return next;
+
   const changed = new Map(next.pages.flatMap((p) => p.sections.map((s) => [s.id, s] as const)));
   const known = new Set(base.pages.flatMap((p) => p.sections.map((s) => s.id)));
-  const pages = base.pages.map((p) => ({ ...p, sections: p.sections.map((s) => changed.get(s.id) ?? s) }));
+  const pages = base.pages.map((p) => ({ ...p, sections: p.sections.filter((s) => !gone.has(s.id)).map((s) => changed.get(s.id) ?? s) }));
   const added = [...changed.values()].filter((s) => !known.has(s.id));
   const last = pages[pages.length - 1];
   const at = last.sections.findIndex((s) => s.type === "contact");
-  last.sections.splice(at < 0 ? last.sections.length : at, 0, ...added);
-  last.sections = last.sections.slice(0, 20);
-  return { ...next, pages };
+  last.sections.splice(at < 0 ? last.sections.length : at, 0, ...added.slice(0, Math.max(0, LIMITS.sections - last.sections.length)));
+  const merged = SiteSpecSchema.safeParse({ ...next, pages });
+  return merged.success ? merged.data : base;
+}
+
+/** The model's reply laid over `base`, with nothing lost that was not asked to go. */
+function merge(base: SiteSpec, json: unknown, data: BusinessData, instruction: string): Draft {
+  const applied = applyAiDraft(base, json, data);
+  const spec = keepSections(base, applied.spec, instruction);
+  return { spec, changed: applied.changed && JSON.stringify(spec) !== JSON.stringify(SiteSpecSchema.parse(base)) };
 }
 
 export interface Refined {
@@ -165,11 +181,7 @@ export async function refineSpec(userId: string, spec: SiteSpec, instruction: st
 
 You are changing an existing page. Return every page with every section it has, in order, keeping their ids, unless the owner asks you to remove one. Change only what the request needs.`;
   const user = `Business facts:\n${briefForAi(data)}\n\nCurrent page:\n${JSON.stringify(outline(spec))}\n\nThe owner's request:\n${instruction}`;
-  const result = await draft(userId, system, user, (json) => {
-    const applied = applyAiDraft(spec, json, data);
-    const kept = keepSections(spec, applied.spec, instruction);
-    return { spec: kept, changed: applied.changed && JSON.stringify(kept) !== JSON.stringify(spec) };
-  });
+  const result = await draft(userId, system, user, (json) => merge(spec, json, data, instruction));
   if (!result) return { spec, changed: false, notice: "I could not make that change. Try saying it another way, or edit it under Sections." };
   return { spec: result.spec, changed: true };
 }

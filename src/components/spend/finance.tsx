@@ -13,7 +13,8 @@ import { api } from "@/components/finance/shared";
 import { fmtDate } from "@/lib/money/format";
 import { fmtMinorMoney as fmtMoney } from "@/lib/money/minor";
 import { cn } from "@/lib/utils";
-import { REIMBURSEMENT_METHODS, type CardTxnDTO, type ClaimDTO, type ReimbursementDTO, type ReimbursementMethod } from "@/lib/spend/types";
+import { REIMBURSEMENT_METHODS } from "@/lib/spend/types.shared";
+import type { CardTxnDTO, ClaimDTO, ReimbursementDTO, ReimbursementMethod } from "@/lib/spend/types";
 import { PolicyEditor } from "./policy-editor";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 

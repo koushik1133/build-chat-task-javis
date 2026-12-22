@@ -6,7 +6,7 @@ import { NO_POLICY, RECOVERY_GRANT_MS, STEP_UP_MS, type OrgTwoStepPolicy } from 
 
 const ms = (v: string | Date | null | undefined): number | null => (v ? new Date(v).getTime() : null);
 
-function isMissingTable(err: unknown): boolean {
+export function isMissingTable(err: unknown): boolean {
   const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
   return code === "42P01";
 }
@@ -174,15 +174,27 @@ export async function recoveryCodesLeft(userId: string): Promise<number> {
 
 /* ─── Org policy ──────────────────────────────────────────────────────────── */
 
+/** The policy columns of `org_security_policies`, also read by joins that fetch a workspace and its rule together. */
+export interface OrgPolicyRow {
+  require_two_step?: boolean | null;
+  grace_until?: string | null;
+  accept_sso?: boolean | null;
+}
+
+/** No row (or an outer join that found none) means the workspace asks for nothing. */
+export function policyFromRow(r: OrgPolicyRow | null | undefined): OrgTwoStepPolicy {
+  if (!r || r.require_two_step !== true) return NO_POLICY;
+  return { requireTwoStep: true, graceUntil: ms(r.grace_until), acceptSso: r.accept_sso === true };
+}
+
 /** Uncached. A missing table means no policy yet; any other fault throws so the rule is never skipped by accident. */
 export async function loadOrgPolicy(dataId: string): Promise<OrgTwoStepPolicy> {
   try {
-    const r = await queryOne<{ require_two_step: boolean; grace_until: string | null; accept_sso: boolean }>(
+    const r = await queryOne<OrgPolicyRow>(
       `SELECT require_two_step, grace_until, accept_sso FROM org_security_policies WHERE user_id = $1`,
       [dataId]
     );
-    if (!r || r.require_two_step !== true) return NO_POLICY;
-    return { requireTwoStep: true, graceUntil: ms(r.grace_until), acceptSso: r.accept_sso === true };
+    return policyFromRow(r);
   } catch (err) {
     if (isMissingTable(err)) return NO_POLICY;
     throw err;

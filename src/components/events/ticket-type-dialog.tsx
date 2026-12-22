@@ -8,7 +8,8 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
-import { utcToZonedInput, zonedInputToUtc, type TicketTypeDTO } from "@/lib/ticketing/pure";
+import { utcToZonedInput, zonedInputToUtc } from "@/lib/ticketing/pure.shared";
+import type { TicketTypeDTO } from "@/lib/ticketing/pure";
 
 /** Create / edit a ticket type: price (fixed or pay-what-you-want), quantity, sales window, per-order limits, hidden + access code, early-bird tier. */
 export function TicketTypeDialog({ eventId, currency, timezone, type, onClose, onSaved }: { eventId: string; currency: string; timezone: string; type: TicketTypeDTO | null; onClose: () => void; onSaved: () => void }) {

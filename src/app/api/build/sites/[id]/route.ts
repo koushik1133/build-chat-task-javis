@@ -47,6 +47,14 @@ export async function DELETE(
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { id } = await ctx.params;
-  await query("DELETE FROM sites WHERE id = $1 AND user_id = $2", [id, scope.dataId]);
+  try {
+    // Versions first: if this stops half way, the site is still listed and can be deleted again.
+    await query("DELETE FROM site_revisions WHERE site_id = $1 AND user_id = $2", [id, scope.dataId]);
+    await query("DELETE FROM sites WHERE id = $1 AND user_id = $2", [id, scope.dataId]);
+  } catch (err) {
+    console.error("[sites] delete failed:", err);
+    return NextResponse.json({ error: "The site could not be deleted. Try again." }, { status: 500 });
+  }
+  // Messages visitors sent stay: they are the business's enquiries.
   return NextResponse.json({ ok: true });
 }

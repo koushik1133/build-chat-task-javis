@@ -2,6 +2,8 @@ import { z } from "zod";
 import { RecordTypeInputSchema } from "@/lib/records/schema";
 import { ConditionNodeSchema, ScheduleConfigSchema, StepsSchema } from "@/lib/automations/schema";
 import type { AutomationDefinition as EngineAutomationDefinition, Step, TriggerConfig } from "@/lib/automations/types";
+import { LISTING_KINDS, VISIBILITIES, CATEGORIES, SORTS } from "./types.shared";
+export * from "./types.shared";
 
 /**
  * Marketplace contracts — client-safe (no DB imports).
@@ -10,21 +12,10 @@ import type { AutomationDefinition as EngineAutomationDefinition, Step, TriggerC
  * agent, playbook subscription, automation or record pack in another
  * workspace, with ids and secrets stripped out.
  */
-
-export const LISTING_KINDS = ["agent", "playbook", "automation", "pack"] as const;
 export type ListingKind = (typeof LISTING_KINDS)[number];
-
-export const VISIBILITIES = ["private", "org", "public"] as const;
 export type Visibility = (typeof VISIBILITIES)[number];
-
-export const CATEGORIES = ["sales", "marketing", "support", "operations", "finance", "content", "research", "industry", "other"] as const;
 export type Category = (typeof CATEGORIES)[number];
-
-export const SORTS = ["popular", "newest", "rating", "title"] as const;
 export type Sort = (typeof SORTS)[number];
-
-export const KIND_LABELS: Record<ListingKind, string> = { agent: "Agent", playbook: "Playbook", automation: "Automation", pack: "Record pack" };
-export const KIND_PLURALS: Record<ListingKind, string> = { agent: "Agents", playbook: "Playbooks", automation: "Automations", pack: "Record packs" };
 
 const toolName = z.string().regex(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/, "tool names look like module.action");
 
@@ -121,10 +112,6 @@ export type ListingDefinition =
 export function parseDefinition(kind: ListingKind, raw: unknown): ListingDefinition {
   const parsed = DEFINITION_SCHEMAS[kind].parse(raw);
   return { kind, definition: parsed } as ListingDefinition;
-}
-
-export function isListingKind(v: unknown): v is ListingKind {
-  return typeof v === "string" && (LISTING_KINDS as readonly string[]).includes(v);
 }
 export function isVisibility(v: unknown): v is Visibility {
   return typeof v === "string" && (VISIBILITIES as readonly string[]).includes(v);

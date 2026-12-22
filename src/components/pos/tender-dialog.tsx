@@ -6,7 +6,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import { isAmountDraft, minorToText, quickNotesFor } from "@/lib/money/minor";
 import { quickCashAmounts, roundCash, type RoundingRule, type TenderInput, type TenderMethod } from "@/lib/pos/cart";
 import { METHOD_LABEL, parseAmount } from "./api";

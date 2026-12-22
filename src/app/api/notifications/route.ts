@@ -1,26 +1,16 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/supabase/server";
 import { scopeErrorResponse } from "@/lib/auth/scope";
-import { query, queryOne } from "@/lib/dsql";
+import { query } from "@/lib/dsql";
 import { updateInBatches } from "@/lib/db/batch";
+import { loadPersonalNotifications } from "@/lib/nav/shell-server";
 
 export async function GET() {
   let user;
   try { ({ user } = await requireUser()); }
   catch (err) { return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 }); }
 
-  const notifications = await query(
-    `SELECT id, title, body, read, created_at FROM notifications
-     WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30`,
-    [user.id]
-  ).catch(() => []);
-
-  const unread = await queryOne<{ count: string }>(
-    `SELECT COUNT(*)::text AS count FROM notifications WHERE user_id = $1 AND read = false`,
-    [user.id]
-  ).catch(() => ({ count: "0" }));
-
-  return NextResponse.json({ notifications, unread: parseInt(unread?.count ?? "0", 10) });
+  return NextResponse.json(await loadPersonalNotifications(user.id));
 }
 
 export async function PATCH(req: Request) {

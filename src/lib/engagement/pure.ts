@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import type { LineItem } from "@/lib/money/items";
+export * from "./pure.shared";
 
 /* ── surveys ───────────────────────────────────────────────────────────── */
 
@@ -35,12 +36,6 @@ export function parseQuestions(raw: string | null | undefined): Question[] {
   } catch {
     return [];
   }
-}
-
-export function defaultQuestions(kind: SurveyKind): Question[] {
-  if (kind === "nps") return [{ id: "score", type: "nps", label: "How likely are you to recommend us to a friend or colleague?", required: true }, { id: "comment", type: "text", label: "What is the main reason for your score?" }];
-  if (kind === "csat") return [{ id: "score", type: "rating", label: "How satisfied were you with your experience?", required: true }, { id: "comment", type: "text", label: "Anything we could do better?" }];
-  return [{ id: "q1", type: "text", label: "Tell us how we did", required: true }];
 }
 
 /** Score range for the primary question of a survey kind. */

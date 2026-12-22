@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/lib/supabase/server";
+import { queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { getPageViews } from "@/lib/dynamodb";
 
@@ -15,17 +15,10 @@ export async function GET(
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const supabase = createAdminClient();
-
   const { id } = await params;
 
-  // Verify the user owns this site via Supabase (RLS metadata check)
-  const { data: site } = await supabase
-    .from("sites")
-    .select("id")
-    .eq("id", id)
-    .eq("user_id", scope.dataId)
-    .single();
+  // Sites live in the app database (no foreign keys or row rules there, so ownership is checked here).
+  const site = await queryOne("SELECT id FROM sites WHERE id = $1 AND user_id = $2", [id, scope.dataId]);
   if (!site) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   // Page-view events live in DynamoDB (high-throughput time-series store)

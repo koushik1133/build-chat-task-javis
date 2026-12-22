@@ -5,7 +5,7 @@ import { Drawer, CloseButton } from "@/components/ui/dialog";
 import { Banner, Loading } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import { denominationsFor, minorPlaceholder, minorToText } from "@/lib/money/minor";
 import { countDenominations } from "@/lib/pos/cart";
 import type { SessionReport } from "@/lib/pos/reports";

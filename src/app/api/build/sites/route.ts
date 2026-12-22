@@ -12,17 +12,19 @@ export async function GET() {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const sites = await query(
-    `SELECT id, title, persona, updated_at, published_slug
-     FROM sites
-     WHERE user_id = $1 AND deleted_at IS NULL
-     ORDER BY updated_at DESC
-     LIMIT 50`,
-    [scope.dataId]
-  ).catch((err) => {
+  try {
+    const sites = await query(
+      `SELECT id, title, persona, updated_at, published_slug
+       FROM sites
+       WHERE user_id = $1 AND deleted_at IS NULL
+       ORDER BY updated_at DESC
+       LIMIT 50`,
+      [scope.dataId]
+    );
+    return NextResponse.json({ sites });
+  } catch (err) {
+    // An empty list would tell the owner they have no sites.
     console.error("[sites] list failed:", err);
-    return [];
-  });
-
-  return NextResponse.json({ sites });
+    return NextResponse.json({ error: "Your sites could not be loaded. Try again." }, { status: 500 });
+  }
 }

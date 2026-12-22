@@ -97,24 +97,35 @@ async function updateSessionInner(request: NextRequest) {
 
   let user: { id: string; factors?: unknown } | null = null;
   let owesSecondStep = false;
+  let hasSession = false;
   try {
-    const { data } = await supabase.auth.getUser();
-    user = data.user;
-    if (user && verifiedFactorCount(user) > 0) {
-      const { data: s } = await supabase.auth.getSession();
-      const claims = decodeSessionClaims(s.session?.access_token);
-      // Convenience redirect only. requireUser() and getServerSession() make the real decision, including whether a
-      // recovery code let this session in, so a made-up cookie gains nothing but an error page.
-      owesSecondStep = !(claims && claims.userId === user.id && claims.aal === "aal2") && !request.cookies.get(RECOVERY_COOKIE)?.value;
+    if (path.startsWith("/api/")) {
+      // API routes are never refused here: each one checks sign in itself, and requireUser() asks the auth server on
+      // every call, so asking here too only doubled the round trip. getSession() reads the cookie and calls the auth
+      // server only to refresh a token that has expired or is about to. It proves nothing about who is calling.
+      const { data } = await supabase.auth.getSession();
+      hasSession = Boolean(data.session);
+    } else {
+      const { data } = await supabase.auth.getUser();
+      user = data.user;
+      hasSession = Boolean(user);
+      if (user && verifiedFactorCount(user) > 0) {
+        const { data: s } = await supabase.auth.getSession();
+        const claims = decodeSessionClaims(s.session?.access_token);
+        // Convenience redirect only. requireUser() and getServerSession() make the real decision, including whether a
+        // recovery code let this session in, so a made-up cookie gains nothing but an error page.
+        owesSecondStep = !(claims && claims.userId === user.id && claims.aal === "aal2") && !request.cookies.get(RECOVERY_COOKIE)?.value;
+      }
     }
   } catch (err) {
     // Treat an auth backend failure as signed-out rather than crashing the edge.
-    console.error("[middleware] supabase.auth.getUser threw:", err);
+    console.error("[middleware] supabase session check threw:", err);
     user = null;
+    hasSession = false;
   }
 
   // A long-lived, random device id, so a sign in from a new device can be told apart from a known one.
-  if (user && !DEVICE_RE.test(request.cookies.get("kh_device")?.value ?? "")) {
+  if (hasSession && !DEVICE_RE.test(request.cookies.get("kh_device")?.value ?? "")) {
     const id = crypto.randomUUID().replace(/-/g, "");
     request.cookies.set("kh_device", id);
     const refreshed = response.cookies.getAll();

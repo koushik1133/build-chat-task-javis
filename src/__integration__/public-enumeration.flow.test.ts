@@ -65,6 +65,32 @@ describeDb("public forms never tell what an address already has", () => {
     expect((await mails(stranger, "membership_invoice"))[0]?.body).toContain("/p/pay/");
   });
 
+  it("join: someone already a member gets no second membership, and only their inbox says so", async () => {
+    const p = await plan({});
+    const member = `active-${uniq()}@example.test`;
+    const { addMember } = await import("@/lib/memberships/subscriptions");
+    const added = await addMember(org.dataId, { plan_id: p.id, contact: { name: "Real Member", email: member }, quantity: 1, payment: "cash" });
+    expect(added.status).toBe("active");
+    // A later duplicate of the same person must not hide the membership held by the first one.
+    for (const status of ["active", "trialing", "past_due", "paused"]) {
+      await sql(`UPDATE customer_subscriptions SET status = $2 WHERE id = $1`, [added.subscription_id, status]);
+      const known = await join(p.slug, member.toUpperCase());
+      expect(known).toEqual({ status: 202, body: { status: "check_email" } });
+      expect(await sql(`SELECT id, status FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2`, [org.dataId, p.id])).toEqual([{ id: added.subscription_id, status }]);
+    }
+    expect(await join(p.slug, `other-${uniq()}@example.test`)).toEqual({ status: 202, body: { status: "check_email" } });
+    const sent = await mails(member, "membership_already");
+    expect(sent).toHaveLength(4);
+    expect(sent[0].body).toContain("already have a membership");
+    expect(sent[0].body).not.toContain("/p/pay/");
+    expect(await mails(member, "membership_invoice")).toHaveLength(0);
+
+    // Once it has ended they can join again.
+    await sql(`UPDATE customer_subscriptions SET status = 'cancelled' WHERE id = $1`, [added.subscription_id]);
+    await join(p.slug, member);
+    expect(await mails(member, "membership_invoice")).toHaveLength(1);
+  });
+
   it("join: an earlier free trial does not show in the answer", async () => {
     const p = await plan({ trial_days: 200 });
     const former = `former-${uniq()}@example.test`;

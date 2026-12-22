@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { REIMBURSEMENT_METHODS, VEHICLE_TYPES, DISTANCE_UNITS, MILEAGE_CATEGORY, PER_DIEM_CATEGORY } from "./types.shared";
+export * from "./types.shared";
 
 /**
  * Employee spend — client-safe constants, DTOs and input schemas (no DB).
@@ -19,14 +21,8 @@ export type ItemStatus = (typeof ITEM_STATUSES)[number];
 
 export const APPROVAL_STAGES = ["manager", "escalation", "finance"] as const;
 export type ApprovalStage = (typeof APPROVAL_STAGES)[number];
-
-export const REIMBURSEMENT_METHODS = ["bank_transfer", "payroll", "cash"] as const;
 export type ReimbursementMethod = (typeof REIMBURSEMENT_METHODS)[number];
-
-export const VEHICLE_TYPES = ["car", "motorcycle", "bicycle", "van", "electric_car"] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
-
-export const DISTANCE_UNITS = ["km", "mi"] as const;
 export type DistanceUnit = (typeof DISTANCE_UNITS)[number];
 
 export const VIOLATION_CODES = ["over_limit_claim", "over_limit_day", "over_limit_month", "missing_receipt", "weekend", "duplicate", "disallowed_category"] as const;
@@ -37,10 +33,6 @@ export interface Violation {
   severity: "block" | "warn";
   message: string;
 }
-
-/** Reserved categories for computed lines. */
-export const MILEAGE_CATEGORY = "mileage";
-export const PER_DIEM_CATEGORY = "per_diem";
 
 /* ─────────────────────────────── policy ─────────────────────────────── */
 
@@ -335,7 +327,6 @@ export interface CardTxnDTO {
 
 /** Receipt files accepted for claims (subset of attachment types). */
 export const RECEIPT_TYPES = ["application/pdf", "image/png", "image/jpeg", "image/webp"] as const;
-export const RECEIPT_ACCEPT = "application/pdf,image/png,image/jpeg,image/webp,.pdf,.png,.jpg,.jpeg,.webp";
 export const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
 
 export function isClaimStatus(v: unknown): v is ClaimStatus {

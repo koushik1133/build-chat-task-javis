@@ -6,6 +6,7 @@ import { toLocale } from "@/lib/i18n/core";
 import { logger } from "@/lib/log/logger";
 import { createInvoice, getInvoice, recordPayment, recomputeInvoiceStatus, voidInvoice } from "@/lib/money/invoices";
 import { emailMoney } from "@/lib/money/email-locale";
+import { fmtMoney } from "@/lib/money/format";
 import { businessName } from "@/lib/money/quotes";
 import { chargeSavedOnce } from "@/lib/payments/charges";
 import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
@@ -276,7 +277,13 @@ export async function chargeCard(dataId: string, input: ChargeInput): Promise<Ca
   } catch (err) {
     const dup = await existing();
     if (dup && (isUniqueViolation(err) || err instanceof PayFlexError)) {
-      if (input.kind === "other") return toCharge(dup);
+      if (input.kind === "other") {
+        // The same key with something changed is not a repeat: answering with the first charge would read as "charged".
+        if (dup.method_id !== m.id || Number(dup.amount_minor) !== input.amountMinor) {
+          throw new PayFlexError("request_reused", `A charge of ${fmtMoney(Number(dup.amount_minor), dup.currency)} was already sent from this window. Close it and check the list before charging again.`, 409);
+        }
+        return toCharge(dup);
+      }
       throw new PayFlexError("already_charged", "This appointment was already charged", 409);
     }
     throw err;

@@ -18,6 +18,29 @@ export interface NeedsCtx {
   day: { start: Date; end: Date };
   timezone: string;
   locale?: string;
+  /** Today's bookings when the caller has already asked for them; read here otherwise. */
+  todayBookings?: () => Promise<TodayBooking[]>;
+}
+
+export interface TodayBooking {
+  id: string;
+  name: string;
+  starts_at: string | Date;
+  ends_at: string | Date;
+  notes: string | null;
+  type_name: string | null;
+  /** Bookings on the whole day, which can be more than the rows returned. */
+  total: string | number;
+}
+
+/** Confirmed bookings on the local day, earliest first. One read serves Home's tile, its timeline and "Needs you". */
+export function loadTodayBookings(dataId: string, day: { start: Date; end: Date }): Promise<TodayBooking[]> {
+  return query<TodayBooking>(
+    `SELECT b.id, b.name, b.starts_at, b.ends_at, b.notes, t.name AS type_name, COUNT(*) OVER () AS total
+       FROM bookings b LEFT JOIN booking_types t ON t.id = b.booking_type_id
+      WHERE b.user_id = $1 AND b.status = 'confirmed' AND b.starts_at >= $2 AND b.starts_at < $3 ORDER BY b.starts_at ASC LIMIT 500`,
+    [dataId, day.start.toISOString(), day.end.toISOString()]
+  );
 }
 
 const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : String(v));
@@ -69,12 +92,12 @@ export async function newLeadItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
 export async function lowStockItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
   if (!(await tableExists("products"))) return [];
   const LOW = `user_id = $1 AND track_stock = TRUE AND active = TRUE AND deleted_at IS NULL AND kind = 'product' AND (stock_on_hand - stock_reserved) <= reorder_point`;
-  const [rows, count] = await Promise.all([
-    query<{ name: string; avail: string | number }>(`SELECT name, (stock_on_hand - stock_reserved) AS avail FROM products WHERE ${LOW} ORDER BY (stock_on_hand - stock_reserved) ASC, name ASC LIMIT 3`, [ctx.dataId]),
-    queryOne<{ n: string | number }>(`SELECT COUNT(*) AS n FROM products WHERE ${LOW}`, [ctx.dataId]),
-  ]);
+  const rows = await query<{ name: string; avail: string | number; total: string | number }>(
+    `SELECT name, (stock_on_hand - stock_reserved) AS avail, COUNT(*) OVER () AS total FROM products WHERE ${LOW} ORDER BY (stock_on_hand - stock_reserved) ASC, name ASC LIMIT 3`,
+    [ctx.dataId]
+  );
   if (rows.length === 0) return [];
-  const total = Math.max(rows.length, Number(count?.n ?? rows.length));
+  const total = Math.max(rows.length, Number(rows[0].total ?? rows.length));
   const names = rows.map((r) => `${r.name} (${Math.max(0, Number(r.avail))} left)`).join(", ");
   return [
     {
@@ -116,29 +139,21 @@ export async function billsDueItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
 
 /** Bookings on today's calendar, as one item that names the next one. */
 export async function bookingsTodayItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
-  const rows = await query<{ next_at: string | Date | null; next_name: string | null }>(
-    `SELECT starts_at AS next_at, name AS next_name FROM bookings
-      WHERE user_id = $1 AND status = 'confirmed' AND starts_at >= $2 AND starts_at < $3 AND ends_at >= $4
-      ORDER BY starts_at ASC LIMIT 1`,
-    [ctx.dataId, ctx.day.start.toISOString(), ctx.day.end.toISOString(), ctx.nowIso]
-  ).catch(() => []);
+  const rows = await (ctx.todayBookings ?? (() => loadTodayBookings(ctx.dataId, ctx.day)))().catch(() => []);
   // Counted over the whole day, shown for what is still ahead.
-  const all = await queryOne<{ n: string | number }>(
-    `SELECT COUNT(*) AS n FROM bookings WHERE user_id = $1 AND status = 'confirmed' AND starts_at >= $2 AND starts_at < $3`,
-    [ctx.dataId, ctx.day.start.toISOString(), ctx.day.end.toISOString()]
-  ).catch(() => null);
-  const n = Number(all?.n ?? 0);
+  const n = Number(rows[0]?.total ?? 0);
   if (n === 0) return [];
-  const next = rows[0];
-  let detail = "All done for today";
-  if (next?.next_at) {
+  const next = rows.find((r) => Date.parse(iso(r.ends_at)) >= Date.parse(ctx.nowIso));
+  // A day with more bookings than were read cannot be called finished.
+  let detail = rows.length < n ? "Open the calendar to see what is next" : "All done for today";
+  if (next) {
     let time: string;
     try {
-      time = new Intl.DateTimeFormat(ctx.locale ?? "en", { hour: "numeric", minute: "2-digit", timeZone: ctx.timezone }).format(new Date(iso(next.next_at)));
+      time = new Intl.DateTimeFormat(ctx.locale ?? "en", { hour: "numeric", minute: "2-digit", timeZone: ctx.timezone }).format(new Date(iso(next.starts_at)));
     } catch {
-      time = iso(next.next_at).slice(11, 16);
+      time = iso(next.starts_at).slice(11, 16);
     }
-    detail = `Next: ${time}${next.next_name ? ` · ${next.next_name}` : ""}`;
+    detail = `Next: ${time}${next.name ? ` · ${next.name}` : ""}`;
   }
   return [{ kind: "booking", id: "bookings-today", title: `${plural(n, "booking")} today`, detail, href: "/calendar", rank: 4 }];
 }

@@ -4,8 +4,8 @@
  * server libs, the public pages and the tests.
  */
 import { z } from "zod";
-
-export const ORDER_STATUSES = ["pending_payment", "paid", "fulfilled", "cancelled", "refunded"] as const;
+import { ORDER_STATUSES } from "./pure.shared";
+export * from "./pure.shared";
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
 /** Allowed transitions. `refunded` is reached from paid/fulfilled via cancel-with-refund. */
@@ -162,18 +162,3 @@ export function parseShippingAddress(raw: string | null | undefined): ShippingAd
     return null;
   }
 }
-
-export function formatAddress(a: ShippingAddress | null): string {
-  if (!a) return "";
-  return [a.line1, a.line2, [a.city, a.region, a.postal_code].filter(Boolean).join(" "), a.country].filter((s) => s && s.trim()).join(", ");
-}
-
-/* ── labels ─────────────────────────────────────────────────────────────── */
-
-export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
-  pending_payment: "Awaiting payment",
-  paid: "Paid",
-  fulfilled: "Fulfilled",
-  cancelled: "Cancelled",
-  refunded: "Refunded",
-};

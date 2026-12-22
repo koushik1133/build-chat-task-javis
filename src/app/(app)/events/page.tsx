@@ -14,7 +14,8 @@ import { api } from "@/components/finance/shared";
 import { EventDetail, EVENT_TONE } from "@/components/events/event-detail";
 import { EventFormDialog } from "@/components/events/event-form";
 import { cn } from "@/lib/utils";
-import { EVENT_KIND_LABEL, EVENT_STATUS_LABEL, eventLocationText, formatEventWhen, type EventDTO } from "@/lib/ticketing/pure";
+import { EVENT_KIND_LABEL, EVENT_STATUS_LABEL, eventLocationText, formatEventWhen } from "@/lib/ticketing/pure.shared";
+import type { EventDTO } from "@/lib/ticketing/pure";
 
 type Notice = { tone: "success" | "error"; text: string };
 type Row = EventDTO & { sold: number; checked_in: number };

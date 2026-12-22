@@ -11,7 +11,8 @@ import { isAbortError, useAbortable, useDebouncedValue } from "@/components/ui/h
 import { api } from "@/components/finance/shared";
 import { ReportChart } from "./report-chart";
 import { ReportTable } from "./report-table";
-import { CHART_TYPES, type ChartConfig, type ReportFilter, type ReportSpec } from "@/lib/reports/spec";
+import { CHART_TYPES } from "@/lib/reports/spec.shared";
+import type { ChartConfig, ReportFilter, ReportSpec } from "@/lib/reports/spec";
 import type { DatasetDescription } from "@/lib/reports/datasets";
 import { EMPTY_CHART, OP_LABELS, PRESET_LABELS, type Catalogue, type RunResult, type SavedReportDTO } from "./types";
 import { cn } from "@/lib/utils";

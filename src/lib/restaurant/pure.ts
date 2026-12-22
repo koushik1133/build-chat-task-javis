@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { zonedParts, zonedToUtc } from "@/lib/calendar/slots";
+import { TABLE_STATUSES, FULFIL_STATUSES, ALLERGENS, DIETARY } from "./pure.shared";
+export * from "./pure.shared";
 
 /** Hospitality rules (pure, client-safe: no DB, no clock). */
-
-export const TABLE_STATUSES = ["free", "reserved", "seated", "ordered", "bill", "cleaning"] as const;
 export type TableStatus = (typeof TABLE_STATUSES)[number];
 export const RESERVATION_STATUSES = ["pending_deposit", "booked", "confirmed", "seated", "completed", "cancelled", "no_show", "expired"] as const;
 export type ReservationStatus = (typeof RESERVATION_STATUSES)[number];
@@ -15,15 +15,11 @@ export const TAB_STATUSES = ["open", "closed", "merged", "void"] as const;
 export type TabStatus = (typeof TAB_STATUSES)[number];
 export const ITEM_STATUSES = ["held", "fired", "ready", "served", "void"] as const;
 export type TabItemStatus = (typeof ITEM_STATUSES)[number];
-export const FULFIL_STATUSES = ["new", "preparing", "ready", "out", "done"] as const;
 export type FulfilStatus = (typeof FULFIL_STATUSES)[number];
 export const WAITLIST_STATUSES = ["waiting", "ready", "seated", "left"] as const;
 export type WaitlistStatus = (typeof WAITLIST_STATUSES)[number];
-export const ALLERGENS = ["gluten", "crustaceans", "eggs", "fish", "peanuts", "soy", "milk", "nuts", "celery", "mustard", "sesame", "sulphites", "lupin", "molluscs"] as const;
 export type Allergen = (typeof ALLERGENS)[number];
-export const DIETARY = ["vegetarian", "vegan", "gluten_free", "halal", "kosher", "spicy"] as const;
 export type Dietary = (typeof DIETARY)[number];
-export const MAX_COURSE = 6;
 
 /* ── time windows ────────────────────────────────────────────────────────── */
 
@@ -258,31 +254,9 @@ export function quoteWait(freeNow: number, freeInMin: readonly number[], parties
   return slot <= 0 ? 0 : Math.ceil(slot / 5) * 5;
 }
 
-/* ── bills ───────────────────────────────────────────────────────────────── */
-
-/** Equal parts that add up exactly; the first parts carry the odd cents. */
-export function equalParts(totalMinor: number, parts: number): number[] {
-  const n = Math.max(1, Math.trunc(parts));
-  const base = Math.floor(totalMinor / n);
-  const extra = totalMinor - base * n;
-  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
-}
-
-/** The amount still owed after a list of payments, split over the payments still to come. */
-export function nextPart(totalMinor: number, parts: number, taken: readonly number[]): number {
-  const left = Math.max(0, totalMinor - taken.reduce((s, x) => s + x, 0));
-  const remaining = Math.max(1, parts - taken.length);
-  return equalParts(left, remaining)[0];
-}
-
 /* ── kitchen ─────────────────────────────────────────────────────────────── */
 
 export type TicketAge = "fresh" | "warn" | "late";
-
-export function ticketAge(firedAt: string | Date, now: Date, warnMin: number, lateMin: number): { minutes: number; age: TicketAge } {
-  const minutes = Math.max(0, Math.floor((now.getTime() - new Date(firedAt).getTime()) / 60_000));
-  return { minutes, age: minutes >= lateMin ? "late" : minutes >= warnMin ? "warn" : "fresh" };
-}
 
 /** Which courses go to the kitchen when an order is sent: the first one waiting, plus anything at or before a course already fired. */
 export function coursesToFire(held: readonly number[], fired: readonly number[]): number[] {

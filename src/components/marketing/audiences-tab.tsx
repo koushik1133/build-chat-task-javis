@@ -11,7 +11,8 @@ import { Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { timeAgo } from "@/lib/utils";
 import type { AudienceRow } from "@/lib/marketing/audiences";
-import { describeAudience, parseAudienceDefinition, type AudienceDefinition, type MarketingSendChannel } from "@/lib/marketing/types";
+import { describeAudience, readAudienceDefinition } from "@/lib/marketing/types.shared";
+import type { AudienceDefinition, MarketingSendChannel } from "@/lib/marketing/types";
 import { AudienceBuilder, EligibilitySummary, jsonFetch, useAudiencePreview, type Notice } from "./shared";
 
 export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: string) => void }) {
@@ -67,7 +68,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{a.name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{describeAudience(parseAudienceDefinition(a.definition))}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{describeAudience(readAudienceDefinition(a.definition))}</p>
                 </div>
                 <Pill tone="neutral" title="Cached size (refreshed on save and launch)">
                   {a.size_cache ?? "—"}
@@ -105,7 +106,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
 
 function AudienceDialog({ audience, onClose, onSaved }: { audience: AudienceRow | null; onClose: () => void; onSaved: (msg: string) => void }) {
   const [name, setName] = useState(audience?.name ?? "");
-  const [def, setDef] = useState<AudienceDefinition>(audience ? parseAudienceDefinition(audience.definition) : {});
+  const [def, setDef] = useState<AudienceDefinition>(audience ? readAudienceDefinition(audience.definition) : {});
   const [channel, setChannel] = useState<MarketingSendChannel>("email");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

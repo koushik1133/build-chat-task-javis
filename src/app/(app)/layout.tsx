@@ -11,6 +11,7 @@ import { I18nProvider } from "@/components/i18n/provider";
 import { DocumentLang } from "@/components/i18n/document-lang";
 import { htmlLangProps } from "@/lib/i18n/core";
 import { getMessages } from "@/lib/i18n";
+import { signedInPublicStrings } from "@/components/i18n/signed-in-public";
 import { getRequestLocale } from "@/lib/i18n/server";
 import { getOrgSettings } from "@/lib/org-settings";
 
@@ -38,10 +39,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const langProps = htmlLangProps(locale);
 
   return (
-    <I18nProvider locale={locale} messages={getMessages(locale)} currency={orgSettings.currency} timezone={orgSettings.timezone}>
+    <I18nProvider locale={locale} messages={{ ...signedInPublicStrings, ...getMessages(locale) }} currency={orgSettings.currency} timezone={orgSettings.timezone}>
       <DocumentLang {...langProps} />
       <div {...langProps} className="contents">
-        <AppShell userEmail={email} channels={channels}>
+        <AppShell userEmail={email} channels={channels} viewerId={session.user.id} workspaceId={dataId}>
           {children}
         </AppShell>
         <CommandPalette />

@@ -10,7 +10,7 @@ import { StatusPill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { api } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
-import { SHIPMENT_STATUSES } from "@/lib/shipping/types";
+import { SHIPMENT_STATUSES } from "@/lib/shipping/types.shared";
 import { OrderShipping } from "./order-shipping";
 import { SHIPMENT_TONE, fmtWhen, type ShipmentView } from "./shared";
 

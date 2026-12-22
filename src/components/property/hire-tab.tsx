@@ -12,7 +12,7 @@ import { useFormat } from "@/components/i18n/provider";
 import { SideDrawer } from "@/components/manufacturing/shared";
 import type { DepositDTO } from "@/lib/property/deposits";
 import type { HireBookingDTO, HireItemDTO } from "@/lib/property/hire";
-import { HIRE_KINDS, USAGE_UNITS } from "@/lib/property/pure";
+import { HIRE_KINDS, USAGE_UNITS } from "@/lib/property/pure.shared";
 import { ReleaseDialog } from "./leasing-tab";
 import { Facts, FormDialog, label, moneyText, opts, post, STATUS, useAction, useLoad, type FormField, type Notify } from "./shared";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";

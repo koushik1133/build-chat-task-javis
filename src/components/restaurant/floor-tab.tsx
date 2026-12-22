@@ -12,7 +12,7 @@ import { Pill } from "@/components/ui/pill";
 import { PosApiError } from "@/components/pos/api";
 import { fmtMinorMoney } from "@/lib/money/minor";
 import type { FloorTable, FloorView } from "@/lib/restaurant/floor";
-import { TABLE_STATUSES } from "@/lib/restaurant/pure";
+import { TABLE_STATUSES } from "@/lib/restaurant/pure.shared";
 import { cn } from "@/lib/utils";
 import { SetupList } from "./setup-list";
 import { errText, minutesSince, rfetch, TABLE_LABEL, TABLE_TONE, timeIn, type MenuPayload, type Notify, type SettingsPayload } from "./shared";

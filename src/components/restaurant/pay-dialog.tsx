@@ -11,7 +11,7 @@ import { METHOD_LABEL, PosApiError } from "@/components/pos/api";
 import { fmtMinorMoney, minorToText, parseMinor } from "@/lib/money/minor";
 import { roundCash, type TenderInput, type TenderMethod } from "@/lib/pos/cart";
 import type { BillQuote } from "@/lib/restaurant/bills";
-import { nextPart } from "@/lib/restaurant/pure";
+import { nextPart } from "@/lib/restaurant/pure.shared";
 import type { BillDTO, TabDTO } from "@/lib/restaurant/tabs";
 import { ApprovalFields } from "./tab-drawer";
 import { errText, rfetch, type SettingsPayload } from "./shared";

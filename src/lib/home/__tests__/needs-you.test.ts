@@ -50,8 +50,7 @@ describe("needs you: new leads", () => {
 
 describe("needs you: low stock", () => {
   it("is one item naming the lowest products", async () => {
-    q.query.mockResolvedValueOnce([{ name: "Oat milk", avail: 0 }, { name: "Flat white cups", avail: 4 }, { name: "Beans", avail: 6 }]);
-    q.queryOne.mockResolvedValueOnce({ n: 5 });
+    q.query.mockResolvedValueOnce([{ name: "Oat milk", avail: 0, total: 5 }, { name: "Flat white cups", avail: 4, total: 5 }, { name: "Beans", avail: 6, total: 5 }]);
     const items = await lowStockItems(ctx);
     typed(items, "low_stock");
     expect(items).toHaveLength(1);
@@ -62,7 +61,6 @@ describe("needs you: low stock", () => {
   });
   it("is empty when nothing is low", async () => {
     q.query.mockResolvedValueOnce([]);
-    q.queryOne.mockResolvedValueOnce({ n: 0 });
     expect(await lowStockItems(ctx)).toEqual([]);
   });
 });
@@ -93,18 +91,29 @@ describe("needs you: bills due", () => {
 });
 
 describe("needs you: bookings today", () => {
-  it("is one item with the next booking", async () => {
-    q.query.mockResolvedValueOnce([{ next_at: new Date("2026-12-21T14:30:00Z"), next_name: "Priya" }]);
-    q.queryOne.mockResolvedValueOnce({ n: 4 });
+  const booking = (name: string, start: string, end: string, total: number) => ({ id: name, name, starts_at: new Date(start), ends_at: new Date(end), notes: null, type_name: null, total });
+  it("is one item with the next booking still ahead", async () => {
+    q.query.mockResolvedValueOnce([
+      booking("Early", "2026-12-21T07:00:00Z", "2026-12-21T08:00:00Z", 4),
+      booking("Priya", "2026-12-21T14:30:00Z", "2026-12-21T15:00:00Z", 4),
+    ]);
     const items = await bookingsTodayItems(ctx);
     typed(items, "booking");
     expect(items[0].title).toBe("4 bookings today");
     expect(items[0].detail).toContain("Priya");
     expect(items[0].href).toBe("/calendar");
   });
+  it("says the day is done once the last booking has ended", async () => {
+    q.query.mockResolvedValueOnce([booking("Early", "2026-12-21T07:00:00Z", "2026-12-21T08:00:00Z", 1)]);
+    expect((await bookingsTodayItems(ctx))[0].detail).toBe("All done for today");
+  });
+  it("uses bookings the caller already read instead of asking again", async () => {
+    const items = await bookingsTodayItems({ ...ctx, todayBookings: async () => [booking("Sam", "2026-12-21T10:00:00Z", "2026-12-21T11:00:00Z", 1)] });
+    expect(items[0].detail).toContain("Sam");
+    expect(q.query).not.toHaveBeenCalled();
+  });
   it("says nothing on a day with no bookings", async () => {
     q.query.mockResolvedValueOnce([]);
-    q.queryOne.mockResolvedValueOnce({ n: 0 });
     expect(await bookingsTodayItems(ctx)).toEqual([]);
   });
 });

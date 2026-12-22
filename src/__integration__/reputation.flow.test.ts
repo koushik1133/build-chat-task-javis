@@ -431,6 +431,10 @@ describeDb("reputation and flexible payments", () => {
     const repeat = await charge({ action: "charge", kind: "other", amount_minor: 900, reason: "agreed fee", request_key: "race-key-1" }, [201, 409]);
     expect(repeat.status === 201 ? repeat.body.charge?.status : "succeeded").toBe("succeeded");
     expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2800);
+    // The same key with another amount is refused, not answered with the first charge as if it were this one.
+    const winner = more.findIndex((f) => f.status === 201) + 1;
+    expect((await charge({ action: "charge", kind: "other", amount_minor: 100, reason: "agreed fee", request_key: `race-key-${winner}` }, 409)).body.error).toBe("request_reused");
+    expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2800);
     expect((await sql(`SELECT id FROM audit_log WHERE user_id = $1 AND action = 'card.charge'`, [A.dataId])).length).toBeGreaterThanOrEqual(3);
 
     // A declined card gives the amount back and leaves no money record.

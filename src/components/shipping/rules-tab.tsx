@@ -9,7 +9,8 @@ import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
-import { RULE_KINDS, evaluateRules, type RuleKind, type ShippingRule } from "@/lib/shipping/rules";
+import { RULE_KINDS, evaluateRules } from "@/lib/shipping/rules.shared";
+import type { RuleKind, ShippingRule } from "@/lib/shipping/rules";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 type Notice = { tone: "success" | "error"; text: string };

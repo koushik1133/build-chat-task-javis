@@ -10,7 +10,6 @@ import { PAYMENT_ERROR_KEYS } from "@/lib/payments/reason-keys";
 import type { MessageKey } from "@/lib/i18n";
 import type { Dir, Locale, TVars } from "@/lib/i18n/core";
 import { formatDate, formatNumber, minorDigitsFor, minorToMajor, type DateStyle } from "@/lib/i18n/format";
-import { documents } from "@/lib/i18n/locales/public/source/documents";
 import type { TaxBreakdownRow } from "@/lib/money/tax";
 
 export interface DocI18n {
@@ -65,7 +64,9 @@ const humanize = (s: string) => {
 /** Localized label for a quote/invoice/document/checkout status; unknown statuses are humanized. */
 export function docStatusLabel(status: string, t: DocI18n["t"]): string {
   const key = `public.doc.status.${status}`;
-  return key in documents ? t(key as MessageKey) : humanize(status);
+  // A translator echoes a key it does not have. Asking it, rather than the catalog, keeps the catalog out of this module.
+  const label = t(key as MessageKey);
+  return label === key ? humanize(status) : label;
 }
 
 /* ─── Errors ─────────────────────────────────────────────────────────────── */

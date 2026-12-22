@@ -9,7 +9,7 @@ import { Banner } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Textarea } from "@/components/ui/input";
 import type { MessageKey } from "@/lib/i18n";
-import { addDays, addMonths, isYmd, nightsOf } from "@/lib/property/pure";
+import { addDays, addMonths, isYmd, nightsOf } from "@/lib/property/pure.shared";
 import { cn } from "@/lib/utils";
 
 interface Quote { nights: number; nights_minor: number; discount_minor: number; cleaning_minor: number; tax_minor: number; levy_minor: number; total_minor: number; currency: string }

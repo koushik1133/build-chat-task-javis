@@ -11,7 +11,7 @@ import { StatusPill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
-import { RETURN_STATUSES } from "@/lib/shipping/types";
+import { RETURN_STATUSES } from "@/lib/shipping/types.shared";
 import { RETURN_TONE, fmtWhen, type ReturnView, type ShipmentView } from "./shared";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 

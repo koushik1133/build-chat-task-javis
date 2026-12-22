@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { countUnreadInApp, listOutbox, markInAppRead, parseOutboxData, type OutboxStatus } from "@/lib/notifications/outbox";
+import { listOutbox, markInAppRead, parseOutboxData, type OutboxStatus } from "@/lib/notifications/outbox";
+import { loadInAppUnread } from "@/lib/nav/shell-server";
 import { channelStatus, isNotificationChannel } from "@/lib/notifications/status";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
@@ -20,19 +21,7 @@ export async function GET(req: Request) {
   try {
     const scope = unreadOnly ? await requireScope() : await requireScope({ area: "settings" });
     if (unreadOnly) {
-      const [rows, unread] = await Promise.all([
-        listOutbox(scope.dataId, { unreadInApp: true, limit: 30 }),
-        countUnreadInApp(scope.dataId),
-      ]);
-      const notifications = rows.map((r) => ({
-        id: r.id,
-        title: r.subject ?? "Notification",
-        body: r.body,
-        read: false,
-        created_at: r.created_at,
-        data: parseOutboxData(r),
-      }));
-      return NextResponse.json({ notifications, unread });
+      return NextResponse.json(await loadInAppUnread(scope.dataId));
     }
 
     const channelParam = url.searchParams.get("channel");

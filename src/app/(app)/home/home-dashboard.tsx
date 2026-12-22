@@ -14,7 +14,7 @@ import { Banner, Empty, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { Pill, StatusPill, type Tone } from "@/components/ui/pill";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { cn } from "@/lib/utils";
-import { sparklineScale, type AgentRunItem, type HomeSummary, type KpiTile, type NeedsYouItem, type NeedsYouKind, type TimelineItem } from "@/lib/home/kpis";
+import { sparklineScale, takeServerSummary, type AgentRunItem, type HomeSummary, type KpiTile, type NeedsYouItem, type NeedsYouKind, type TimelineItem } from "@/lib/home/kpis";
 import type { Checklist } from "@/lib/onboarding/checklist";
 import { minorToMajor } from "@/lib/money/minor";
 import { homeLayoutFor, orderKpis, type QuickIcon } from "@/lib/business-type";
@@ -67,16 +67,28 @@ const QUICK_ICONS: Record<QuickIcon, LucideIcon> = {
 
 const linkCls = "inline-flex min-h-11 items-center rounded text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0";
 
-function fmtTime(iso: string, tz: string): string {
+/**
+ * The summary is rendered on the server too, which knows neither the browser's language nor its clock. Until the
+ * page is live, dates and money are written one fixed way in the workspace's timezone so both sides agree; after
+ * that the browser's own settings apply.
+ */
+const FIRST_PAINT_LOCALE = "en-US";
+
+function fmtTime(iso: string, tz: string, locale: string | undefined): string {
   try {
-    return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone: tz }).format(new Date(iso));
+    return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit", timeZone: tz }).format(new Date(iso));
   } catch {
-    return new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return new Date(iso).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
   }
 }
 
-function fmtWhen(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+function fmtWhen(iso: string, locale: string | undefined, tz: string | undefined): string {
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" };
+  try {
+    return new Date(iso).toLocaleString(locale, { ...options, timeZone: tz });
+  } catch {
+    return new Date(iso).toLocaleString(locale, options);
+  }
 }
 
 function greeting(now: Date): string {
@@ -86,8 +98,11 @@ function greeting(now: Date): string {
 
 /* ── page ──────────────────────────────────────────────────────────────── */
 
-export function HomeDashboard({ firstName }: { firstName: string | null }) {
-  const [summary, setSummary] = useState<HomeSummary | null>(null);
+/** Server summaries already put on screen: one seen again came out of the router's cache and needs a fresh read. */
+const shownSummaries = new Set<string>();
+
+export function HomeDashboard({ firstName, initialSummary = null }: { firstName: string | null; initialSummary?: HomeSummary | null }) {
+  const [summary, setSummary] = useState<HomeSummary | null>(initialSummary);
   const [status, setStatus] = useState<OnboardingStatusDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -125,8 +140,18 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
   }, [nextSignal]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!takeServerSummary(initialSummary, shownSummaries)) {
+      void load();
+      return;
+    }
+    // Just rendered by the server: only the setup checklist is still to ask for.
+    setSummary(initialSummary);
+    const request = new AbortController();
+    fetch("/api/onboarding/status", { signal: request.signal, cache: "no-store" })
+      .then(async (res) => setStatus(res.ok ? ((await res.json()) as OnboardingStatusDTO) : null))
+      .catch(() => undefined);
+    return () => request.abort();
+  }, [initialSummary, load]);
 
   const seed = async () => {
     setBusy("seed");
@@ -167,6 +192,7 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
 
   const title = now ? (firstName ? `${greeting(now)}, ${firstName}` : greeting(now)) : firstName ? `Hello, ${firstName}` : "Home";
   const dateLine = now ? now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }) : "Your day at a glance";
+  const locale = now ? undefined : FIRST_PAINT_LOCALE;
   const attention = summary?.needsYou?.length ?? 0;
   const description = attention > 0 ? `${dateLine} · ${attention} item${attention === 1 ? "" : "s"} need${attention === 1 ? "s" : ""} you` : dateLine;
   const showChecklist = Boolean(status && !status.checklistDismissed && !status.checklist.complete);
@@ -266,8 +292,8 @@ export function HomeDashboard({ firstName }: { firstName: string | null }) {
               )}
 
               <div className={cn("min-w-0 space-y-6", !hasMain && "lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0")}>
-                {summary.cashflow && summary.cashflow.points.length > 1 && <CashflowCard data={summary.cashflow} />}
-                {summary.agents && <AgentsCard runs={summary.agents} />}
+                {summary.cashflow && summary.cashflow.points.length > 1 && <CashflowCard data={summary.cashflow} locale={locale} />}
+                {summary.agents && <AgentsCard runs={summary.agents} locale={locale} tz={now ? undefined : summary.timezone} />}
                 <QuickActionsCard actions={layout.quickActions} />
                 <BusinessTypeCard current={summary.businessType} onChanged={() => void load()} />
                 {!summary.empty && !summary.demo.active && (
@@ -387,7 +413,7 @@ const TodayCard = memo(function TodayCard({ items, tz, now }: { items: TimelineI
             return (
               <li key={`${t.kind}:${t.id}`}>
                 <Link href={t.href} className={cn("flex items-center gap-3 rounded-md px-2 py-2.5 hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-2", past && "opacity-60")}>
-                  <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:w-16">{t.at ? fmtTime(t.at, tz) : "Any time"}</span>
+                  <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:w-16">{t.at ? fmtTime(t.at, tz, now ? undefined : FIRST_PAINT_LOCALE) : "Any time"}</span>
                   <span className={cn("relative z-10 h-2.5 w-2.5 shrink-0 rounded-full ring-4 ring-card", t.kind === "booking" ? "bg-primary" : "bg-amber-500")} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{t.title}</span>
@@ -407,7 +433,7 @@ const TodayCard = memo(function TodayCard({ items, tz, now }: { items: TimelineI
   );
 });
 
-const AgentsCard = memo(function AgentsCard({ runs }: { runs: AgentRunItem[] }) {
+const AgentsCard = memo(function AgentsCard({ runs, locale, tz }: { runs: AgentRunItem[]; locale: string | undefined; tz: string | undefined }) {
   const active = runs.filter((r) => r.status === "running" || r.status === "queued").length;
   return (
     <Card title="Agents working" icon={<Bot className="h-4 w-4" />} count={active} action={<Link href="/agents" className={linkCls}>All agents</Link>}>
@@ -420,7 +446,7 @@ const AgentsCard = memo(function AgentsCard({ runs }: { runs: AgentRunItem[] }) 
               <Link href={a.href} className="flex min-h-11 items-center gap-3 rounded-md px-2 py-2 hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{a.agent}</span>
-                  <span className="block text-xs text-muted-foreground">{fmtWhen(a.createdAt)}</span>
+                  <span className="block text-xs text-muted-foreground">{fmtWhen(a.createdAt, locale, tz)}</span>
                 </span>
                 <StatusPill status={a.status} map={AGENT_TONES} />
               </Link>
@@ -463,18 +489,18 @@ function QuickActionsCard({ actions }: { actions: ReturnType<typeof homeLayoutFo
 
 /* ── cash-flow sparkline ───────────────────────────────────────────────── */
 
-function CashflowCard({ data }: { data: NonNullable<HomeSummary["cashflow"]> }) {
+function CashflowCard({ data, locale }: { data: NonNullable<HomeSummary["cashflow"]>; locale: string | undefined }) {
   const values = useMemo(() => data.points.map((p) => p.balance), [data.points]);
   const labels = useMemo(() => data.points.map((p) => p.weekStart), [data.points]);
   const fmt = useCallback(
     (n: number) => {
       try {
-        return new Intl.NumberFormat(undefined, { style: "currency", currency: data.currency, notation: "compact", maximumFractionDigits: 1 }).format(minorToMajor(n, data.currency));
+        return new Intl.NumberFormat(locale, { style: "currency", currency: data.currency, notation: "compact", maximumFractionDigits: 1 }).format(minorToMajor(n, data.currency));
       } catch {
         return String(Math.round(minorToMajor(n, data.currency)));
       }
     },
-    [data.currency]
+    [data.currency, locale]
   );
   const first = values[0] ?? 0;
   const last = values[values.length - 1] ?? 0;

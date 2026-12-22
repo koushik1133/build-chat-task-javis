@@ -139,6 +139,52 @@ describeDb("moving a booking", () => {
     expect(new Date((await jobRow(job.id)).scheduled_start).toISOString()).toBe(at(20, 10, 30).toISOString());
   });
 
+  it("the assistant moves a booking the same way: it asks first, and only an approved override goes ahead", async () => {
+    await import("@/lib/agents/tools/calendar");
+    const { getTool, needsApproval } = await import("@/lib/agents/registry");
+    const tool = getTool("calendar.reschedule")!;
+    const ctx = { userId: org.dataId, runId: "t", agentId: null, autonomy: "auto" as const };
+    const run = (input: Record<string, unknown>, approvedBy?: string) => tool.run(approvedBy ? { ...ctx, approvedBy } : ctx, tool.input.parse(input));
+    const emails = async (id: string) => (await sql(`SELECT id FROM notification_outbox WHERE user_id = $1 AND data LIKE $2 AND data LIKE '%booking.rescheduled%' AND recipient LIKE '%@%'`, [org.dataId, `%${id}%`])).length;
+
+    const id = await book(at(40, 10), "Assistant");
+    await sql(`UPDATE bookings SET email = 'assistant@example.test' WHERE id = $1`, [id]);
+    await leave(sam, day(41));
+    await sql(`INSERT INTO calendar_blocks (id, calendar_id, starts_at, ends_at, reason) VALUES ($1, $2, $3, $4, 'Stocktake')`, [randomUUID(), calendarId, at(41, 9).toISOString(), at(41, 12).toISOString()]);
+    const to = { booking_id: id, starts_at: at(41, 10).toISOString() };
+    const asked = await run(to);
+    expect(asked.ok).toBe(false);
+    expect(asked.error).toContain("blocked");
+    expect(asked.error).toContain("approved leave");
+    // Setting override alone is not a yes: it pauses for a person even on "auto", and moves nothing unapproved.
+    expect(needsApproval(tool, tool.input.parse(to), ctx)).toBe(false);
+    expect(needsApproval(tool, tool.input.parse({ ...to, override: true }), ctx)).toBe(true);
+    expect((await run({ ...to, override: true })).ok).toBe(false);
+    expect(await startOf(id)).toBe(at(40, 10).toISOString());
+    expect(await emails(id)).toBe(0);
+    expect((await run({ ...to, override: true }, "manager")).ok).toBe(true);
+    expect(await startOf(id)).toBe(at(41, 10).toISOString());
+    expect(await emails(id)).toBe(1);
+
+    // A double-booking stays refused, override or not.
+    await book(at(42, 10), "In the way");
+    const clash = await run({ booking_id: id, starts_at: at(42, 10).toISOString(), override: true }, "manager");
+    expect([clash.ok, clash.error?.includes("cannot be overridden")]).toEqual([false, true]);
+    expect(await startOf(id)).toBe(at(41, 10).toISOString());
+
+    // The field job comes along unless told not to; told not to, the reply says it stayed.
+    // (Off the leave day first: a job cannot be made while its person is away.)
+    expect((await run({ booking_id: id, starts_at: at(45, 10).toISOString(), notify: false })).ok).toBe(true);
+    const { job } = (await api<{ job: { id: string } }>(jobFrom.POST, "/api/jobs/from", { json: { kind: "booking", id }, expect: 201 })).body;
+    const moved = await run({ booking_id: id, starts_at: at(43, 10).toISOString(), notify: false });
+    expect([moved.ok, moved.summary.includes("moved with it")]).toEqual([true, true]);
+    expect(new Date((await jobRow(job.id)).scheduled_start).toISOString()).toBe(at(43, 10).toISOString());
+    const kept = await run({ booking_id: id, starts_at: at(44, 10).toISOString(), move_job: false, notify: false });
+    expect([kept.ok, kept.summary.includes("was not moved")]).toEqual([true, true]);
+    expect(new Date((await jobRow(job.id)).scheduled_start).toISOString()).toBe(at(43, 10).toISOString());
+    expect(await emails(id)).toBe(1);
+  });
+
   it("asks about the job's own people only when the job is to move", async () => {
     const id = await book(at(23, 10), "Two people");
     const { job } = (await api<{ job: { id: string } }>(jobFrom.POST, "/api/jobs/from", { json: { kind: "booking", id }, expect: 201 })).body;

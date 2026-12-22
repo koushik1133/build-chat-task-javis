@@ -144,7 +144,7 @@ export const SectionSchema = z
   .strict()
   .superRefine((s, ctx) => {
     const kind: SectionKind = SECTION_CATALOG[s.type];
-    if (!(s.variant in kind.variants)) ctx.addIssue({ code: "custom", path: ["variant"], message: `No "${s.variant}" layout for ${s.type}` });
+    if (!Object.hasOwn(kind.variants, s.variant)) ctx.addIssue({ code: "custom", path: ["variant"], message: `No "${s.variant}" layout for ${s.type}` });
     if (s.source === "business" && kind.data.length === 0) ctx.addIssue({ code: "custom", path: ["source"], message: `${s.type} has no business data` });
     if (s.data && !kind.data.includes(s.data)) ctx.addIssue({ code: "custom", path: ["data"], message: `${s.type} cannot show ${s.data}` });
   });

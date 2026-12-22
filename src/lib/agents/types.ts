@@ -95,6 +95,8 @@ export interface ToolSpec<TInput = unknown> {
    * validated input (e.g. only external sends need approval).
    */
   requiresApproval?: boolean | ((input: TInput, ctx: ToolContext) => boolean);
+  /** Calls a person must confirm at every autonomy level, "auto" included: going ahead over a warning. */
+  alwaysAsk?: (input: TInput) => boolean;
   /** One-line preview shown in the approvals inbox, built from validated input. */
   preview?: (input: TInput) => string;
   run: (ctx: ToolContext, input: TInput) => Promise<ToolResult>;

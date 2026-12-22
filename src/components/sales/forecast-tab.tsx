@@ -8,7 +8,8 @@ import { Field } from "@/components/ui/field";
 import { Select } from "@/components/ui/input";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import type { ForecastReport } from "@/lib/sales/forecast";
-import { LOST_REASON_LABELS, type LostReason } from "@/lib/sales/types";
+import { LOST_REASON_LABELS } from "@/lib/sales/types.shared";
+import type { LostReason } from "@/lib/sales/types";
 import { cn } from "@/lib/utils";
 import { errorText, memberName, money, monthLabel, totalsText, type SalesMeta } from "./shared";
 

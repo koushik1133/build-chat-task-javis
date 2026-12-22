@@ -1,30 +1,31 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const q = vi.hoisted(() => ({ queryOne: vi.fn() }));
+const q = vi.hoisted(() => ({ queryOne: vi.fn(), tableExists: vi.fn() }));
 vi.mock("@/lib/dsql", () => ({ query: vi.fn(), queryOne: q.queryOne }));
-vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn().mockResolvedValue(true) }));
-vi.mock("@/lib/org-settings", () => ({ getOrgSettings: vi.fn() }));
-vi.mock("@/lib/money/settings", () => ({ getBillingSettings: vi.fn() }));
+vi.mock("@/lib/table-exists", () => ({ tableExists: q.tableExists }));
 vi.mock("@/lib/money/fx", () => ({ listFxRates: vi.fn(), convertMinor: vi.fn() }));
 vi.mock("@/lib/notifications/outbox", () => ({ countUnreadInApp: vi.fn() }));
-vi.mock("@/lib/credits/ledger", () => ({ getBalance: vi.fn() }));
+vi.mock("@/lib/credits/ledger", () => ({ peekBalance: vi.fn() }));
 vi.mock("@/lib/optimize", () => ({ runCashflow: vi.fn() }));
 vi.mock("@/lib/demo/seed", () => ({ demoRowCount: vi.fn() }));
 
 import { isWorkspaceEmpty } from "../summary";
 
-/** Which table a COUNT query reads. */
-const tableOf = (sql: string) => /FROM (\w+)/.exec(sql)?.[1] ?? "";
-
-function withRows(rows: Record<string, number>, missing: string[] = []) {
+function withRows(rows: Record<string, number>, missing: string[] = [], unreadable: string[] = []) {
+  q.tableExists.mockImplementation(async (t: string) => !missing.includes(t));
   q.queryOne.mockImplementation(async (sql: string) => {
-    const t = tableOf(sql);
-    if (missing.includes(t)) throw new Error(`relation "${t}" does not exist`);
-    return { n: rows[t] ?? 0 };
+    const tables = [...sql.matchAll(/FROM (\w+)/g)].map((m) => m[1]);
+    const bad = tables.find((t) => missing.includes(t) || unreadable.includes(t));
+    if (bad) throw new Error(`relation "${bad}" does not exist`);
+    if (sql.includes("EXISTS")) return { used: tables.some((t) => (rows[t] ?? 0) > 0) };
+    return { n: rows[tables[0]] ?? 0 };
   });
 }
 
-beforeEach(() => q.queryOne.mockReset());
+beforeEach(() => {
+  q.queryOne.mockReset();
+  q.tableExists.mockReset();
+});
 
 describe("home empty check", () => {
   it("a brand new workspace is empty", async () => {
@@ -47,5 +48,16 @@ describe("home empty check", () => {
     expect(await isWorkspaceEmpty("org")).toBe(false);
     withRows({}, ["pos_sales", "fund_donations", "orders"]);
     expect(await isWorkspaceEmpty("org")).toBe(true);
+  });
+
+  it("asks once, whatever the number of modules", async () => {
+    withRows({ invoices: 2 });
+    expect(await isWorkspaceEmpty("org")).toBe(false);
+    expect(q.queryOne).toHaveBeenCalledTimes(1);
+  });
+
+  it("still finds the others when one table cannot be read", async () => {
+    withRows({ invoices: 2 }, [], ["quotes"]);
+    expect(await isWorkspaceEmpty("org")).toBe(false);
   });
 });

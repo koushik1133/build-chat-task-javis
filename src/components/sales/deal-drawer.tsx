@@ -10,7 +10,8 @@ import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { StatusPill } from "@/components/ui/pill";
-import { ACTIVITY_KINDS, LOST_REASON_LABELS, type ActivityKind, type DealDetail } from "@/lib/sales/types";
+import { ACTIVITY_KINDS, LOST_REASON_LABELS } from "@/lib/sales/types.shared";
+import type { ActivityKind, DealDetail } from "@/lib/sales/types";
 import { DealDialog } from "./deal-dialog";
 import { errorText, memberName, money, type Notice, type SalesMeta } from "./shared";
 

@@ -9,7 +9,8 @@ import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { defaultQuestions, type Question, type SurveyKind } from "@/lib/engagement/pure";
+import { defaultQuestions } from "@/lib/engagement/pure.shared";
+import type { Question, SurveyKind } from "@/lib/engagement/pure";
 import type { SurveyDTO, SurveyResults } from "@/lib/engagement/surveys";
 import { apiJson, errMsg } from "./shared";
 

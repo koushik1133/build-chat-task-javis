@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Ban, Banknote, CalendarClock, CheckCircle2, Copy, FileCheck2, FileDown, FileMinus, Link2, ListChecks, Loader2, MessageSquare, Paperclip, Pencil, PiggyBank, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
@@ -28,6 +28,7 @@ import { InvoiceDiscountDialog } from "@/components/engagement/invoice-discount"
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
 import { shownStatus } from "@/lib/money/credits";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { PAGE_SIZE, appendPage, reloadLimit } from "./list-paging";
 
 interface Quote {
   id: string; number: string; status: string; currency: string; total_minor: number; contact_id: string | null; contact_name: string | null;
@@ -82,6 +83,14 @@ export default function BillingPage() {
   const [syncState, setSyncState] = useState<Record<string, SyncState> | null>(null);
   const nextSignal = useAbortable();
   const router = useRouter();
+  // Where each list's next page starts; null when everything is on screen.
+  const [quoteCursor, setQuoteCursor] = useState<string | null>(null);
+  const [invoiceCursor, setInvoiceCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const shownRef = useRef({ quotes: 0, invoices: 0 });
+  shownRef.current = { quotes: quotes.length, invoices: invoices.length };
+  // Bumped by every reload, so a "load more" answered afterwards is dropped.
+  const generation = useRef(0);
 
   // Deep link from Home quick actions: /billing?new=quote|invoice opens the dialog once, then the URL is cleaned.
   useEffect(() => {
@@ -110,14 +119,23 @@ export default function BillingPage() {
 
   const load = useCallback(async () => {
     const signal = nextSignal();
+    generation.current++;
     setLoading(true);
     setError(null);
     try {
       const [q, i, cn] = await Promise.all([
-        api<{ quotes: Quote[] }>("/api/quotes", { signal }),
-        api<{ invoices: Invoice[]; providers: ProviderInfo[] }>("/api/invoices", { signal }),
+        api<{ quotes: Quote[]; next_cursor: string | null }>(`/api/quotes?limit=${reloadLimit(shownRef.current.quotes)}`, { signal }),
+        api<{ invoices: Invoice[]; next_cursor: string | null; providers: ProviderInfo[] }>(`/api/invoices?limit=${reloadLimit(shownRef.current.invoices)}`, { signal }),
         api<{ credit_notes: CreditNote[] }>("/api/credit-notes", { signal }).catch(() => ({ credit_notes: [] as CreditNote[] })),
       ]);
+      // A link to one invoice (from Home, or a search result) must find it however old it is.
+      const linked = new URLSearchParams(window.location.search).get("invoice");
+      if (linked && !i.invoices.some((x) => x.id === linked)) {
+        const one = await api<{ invoice: Invoice }>(`/api/invoices/${encodeURIComponent(linked)}`, { signal }).catch(() => null);
+        if (one) i.invoices = [...i.invoices, one.invoice];
+      }
+      setQuoteCursor(q.next_cursor ?? null);
+      setInvoiceCursor(i.next_cursor ?? null);
       setQuotes(q.quotes);
       setInvoices(i.invoices);
       setProviders(i.providers);
@@ -144,6 +162,31 @@ export default function BillingPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const loadMore = useCallback(
+    async (kind: "quotes" | "invoices") => {
+      const cursor = kind === "quotes" ? quoteCursor : invoiceCursor;
+      if (!cursor) return;
+      const started = generation.current;
+      setLoadingMore(true);
+      try {
+        const r = await api<{ quotes?: Quote[]; invoices?: Invoice[]; next_cursor: string | null }>(`/api/${kind}?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
+        if (started !== generation.current) return;
+        if (kind === "quotes") {
+          setQuotes((prev) => appendPage(prev, r.quotes ?? []));
+          setQuoteCursor(r.next_cursor ?? null);
+        } else {
+          setInvoices((prev) => appendPage(prev, r.invoices ?? []));
+          setInvoiceCursor(r.next_cursor ?? null);
+        }
+      } catch (e) {
+        setError(e instanceof Error ? e.message : `Could not load more ${kind}.`);
+      } finally {
+        setLoadingMore(false);
+      }
+    },
+    [quoteCursor, invoiceCursor]
+  );
 
   const act = useCallback(
     async (id: string, fn: () => Promise<string | void>) => {
@@ -173,13 +216,14 @@ export default function BillingPage() {
 
   const tabs = useMemo(
     () => [
-      { id: "quotes" as const, label: "Quotes", count: quotes.length },
-      { id: "invoices" as const, label: "Invoices", count: invoices.length },
+      // While there is another page the total is not known, so it is not shown as if it were.
+      { id: "quotes" as const, label: quoteCursor ? `Quotes (${quotes.length}+)` : "Quotes", count: quoteCursor ? undefined : quotes.length },
+      { id: "invoices" as const, label: invoiceCursor ? `Invoices (${invoices.length}+)` : "Invoices", count: invoiceCursor ? undefined : invoices.length },
       { id: "plans" as const, label: "Plans" },
       { id: "recurring" as const, label: "Recurring" },
       { id: "settings" as const, label: "Settings" },
     ],
-    [quotes.length, invoices.length]
+    [quotes.length, invoices.length, quoteCursor, invoiceCursor]
   );
   const active = providers.find((p) => p.active);
   const empty = quotes.length === 0 && invoices.length === 0;
@@ -349,6 +393,13 @@ export default function BillingPage() {
             />
               )}
             </>
+          )}
+          {((tab === "quotes" && quoteCursor) || (tab === "invoices" && invoiceView === "invoices" && invoiceCursor)) && (
+            <div className="mt-3 flex justify-center">
+              <Button variant="outline" touch disabled={loadingMore || loading} onClick={() => void loadMore(tab === "quotes" ? "quotes" : "invoices")}>
+                {loadingMore && spinner} Load more {tab === "quotes" ? "quotes" : "invoices"}
+              </Button>
+            </div>
           )}
         </div>
       </TabPanel>

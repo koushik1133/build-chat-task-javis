@@ -53,7 +53,7 @@ export function checkSpec(spec: SiteSpec, data: BusinessData): Finding[] {
   if (!spec.contact.phone && !spec.contact.email) {
     found.push({ severity: "medium", title: "No phone number or email", explain: "Some people will not use a form.", fix: "Add them under Details." });
   }
-  if (!spec.contact.address && data.contact.addresses.length === 0 && ["salon", "dining", "fitness", "retail"].includes(spec.brand.artDirection)) {
+  if (!spec.contact.address && data.contact.addresses.length === 0 && ["salon", "restaurant", "fitness", "retail"].includes(spec.brand.artDirection)) {
     found.push({ severity: "low", title: "No address", explain: "Customers may want to know where you are before they book.", fix: "Add it under Details." });
   }
   const empty = sections.filter((s) => s.source === "business" && s.data && !hasData(data, s.data));

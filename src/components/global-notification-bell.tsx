@@ -1,39 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { CheckSquare } from "lucide-react";
 import { NotificationBell } from "@/components/notification-bell";
+import { NavLink } from "@/components/nav-link";
+import { useShellFeed } from "@/lib/nav/use-shell";
 
-const APPROVALS_POLL_MS = 60_000;
-
-/** Small pending-approvals pill that lives next to the bell. */
+/** Small pending-approvals pill that lives next to the bell. Its count comes with the bell's feed. */
 function ApprovalsBadge() {
-  const [count, setCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        const res = await fetch("/api/approvals?status=pending&count=1", { cache: "no-store" });
-        if (!res.ok) return;
-        const d = await res.json();
-        if (!cancelled && typeof d.count === "number") setCount(d.count);
-      } catch {
-        /* ignore */
-      }
-    }
-    load();
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible") load();
-    }, APPROVALS_POLL_MS);
-    return () => { cancelled = true; clearInterval(t); };
-  }, []);
+  const count = useShellFeed()?.approvals;
 
   const n = count ?? 0;
   return (
-    <Link
+    <NavLink
       href="/approvals"
       aria-label={n > 0 ? `${n} pending approval${n === 1 ? "" : "s"}` : "Approvals inbox"}
       title="Approvals"
@@ -45,7 +24,7 @@ function ApprovalsBadge() {
           {n > 99 ? "99+" : n}
         </span>
       )}
-    </Link>
+    </NavLink>
   );
 }
 

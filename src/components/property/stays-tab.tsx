@@ -11,7 +11,7 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useFormat } from "@/components/i18n/provider";
 import { SideDrawer } from "@/components/manufacturing/shared";
 import type { FeedDTO } from "@/lib/property/ics";
-import { addDays, HOUSEKEEPING_STATUSES, nightsOf } from "@/lib/property/pure";
+import { addDays, HOUSEKEEPING_STATUSES, nightsOf } from "@/lib/property/pure.shared";
 import type { BlockDTO, HousekeepingDTO, RateRuleDTO, StayDTO, StayGuest } from "@/lib/property/stays";
 import type { UnitDTO } from "@/lib/property/store";
 import { cn } from "@/lib/utils";

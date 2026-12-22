@@ -14,7 +14,8 @@ import { timeAgo } from "@/lib/utils";
 import type { EnrollmentWithContact, SequenceRow } from "@/lib/marketing/sequences";
 import type { AudienceRow } from "@/lib/marketing/audiences";
 import type { TemplateRow } from "@/lib/marketing/templates";
-import { parseSteps, parseTriggerConfig, type SequenceStep, type SequenceTrigger } from "@/lib/marketing/types";
+import { readSteps, readTriggerConfig } from "@/lib/marketing/types.shared";
+import type { SequenceStep, SequenceTrigger } from "@/lib/marketing/types";
 import { ENROLLMENT_TONE, jsonFetch, type Notice } from "./shared";
 
 type SeqListRow = SequenceRow & { active: number; done: number; exited: number };
@@ -80,7 +81,7 @@ export function SequencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
       ) : (
         <ul className="space-y-2" aria-label="Sequences">
           {rows.map((s) => {
-            const steps = parseSteps(s.steps);
+            const steps = readSteps(s.steps);
             return (
               <li key={s.id} className="rounded-lg border border-border bg-card p-3 sm:p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -298,8 +299,8 @@ function SequenceDrawer({ sequence: s, onClose, notify, onChanged }: { sequence:
   const [enrollments, setEnrollments] = useState<EnrollmentWithContact[] | null>(null);
   const [ids, setIds] = useState("");
   const [busy, setBusy] = useState(false);
-  const steps = parseSteps(s.steps);
-  const cfg = parseTriggerConfig(s.trigger_config);
+  const steps = readSteps(s.steps);
+  const cfg = readTriggerConfig(s.trigger_config);
 
   const load = useCallback(async () => {
     try {

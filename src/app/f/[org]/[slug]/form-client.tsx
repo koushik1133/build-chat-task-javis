@@ -11,7 +11,8 @@ import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
 import type { MessageKey } from "@/lib/i18n";
 import { ATTACHMENT_ACCEPT, MAX_ATTACHMENT_BYTES, validateAttachmentMeta } from "@/lib/attachments/types";
-import { validateAnswers, visibleKeys, visibleSteps, wantedParams, type Answers, type AnswerValue, type FieldErrorCode, type FormDefinition, type FormField } from "@/lib/forms/types";
+import { validateAnswers, visibleKeys, visibleSteps, wantedParams } from "@/lib/forms/types.shared";
+import type { Answers, AnswerValue, FieldErrorCode, FormDefinition, FormField } from "@/lib/forms/types";
 
 const FIELD_TEXT: Record<FieldErrorCode, MessageKey> = {
   required: "public.forms.errRequired",

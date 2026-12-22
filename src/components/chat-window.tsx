@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/input";
 import { Markdown } from "@/components/markdown";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { KERNELHUB_TAGLINE } from "@/lib/brand";
+import { CHATS_CHANGED_EVENT } from "@/lib/nav/shell-store";
 import {
   buildChatSuggestions,
   chatEmptySubtitle,
@@ -97,6 +98,7 @@ export function ChatWindow({
       // First-message case: server created the chat — slot us into its URL
       // so reloads show history and the sidebar highlights correctly.
       if (!chatId && newId) router.replace(`/chat/${newId}`);
+      else window.dispatchEvent(new Event(CHATS_CHANGED_EVENT));
     } catch (e) {
       setMessages((m) => {
         const copy = [...m];

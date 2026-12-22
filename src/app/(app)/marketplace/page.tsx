@@ -15,7 +15,8 @@ import { SearchField } from "@/components/ui/search-field";
 import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { Markdown } from "@/components/markdown";
 import { api } from "@/components/records/shared";
-import { CATEGORIES, KIND_LABELS, KIND_PLURALS, LISTING_KINDS, SORTS, VISIBILITIES, isListingKind, type ListingDTO, type ListingKind, type ReviewDTO, type Sort, type Visibility } from "@/lib/marketplace/types";
+import { CATEGORIES, KIND_LABELS, KIND_PLURALS, LISTING_KINDS, SORTS, VISIBILITIES, isListingKind } from "@/lib/marketplace/types.shared";
+import type { ListingDTO, ListingKind, ReviewDTO, Sort, Visibility } from "@/lib/marketplace/types";
 
 /* Rendering mode: client page; all data via /api/marketplace/* (authenticated). */
 

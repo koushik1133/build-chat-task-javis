@@ -2,6 +2,8 @@
  * Shipping types (client-safe: no DB, no server imports).
  */
 import { z } from "zod";
+import { SHIPMENT_STATUSES, RETURN_STATUSES } from "./types.shared";
+export * from "./types.shared";
 
 export const AddressSchema = z
   .object({
@@ -28,8 +30,6 @@ export const PackageSchema = z
   })
   .strict();
 export type Parcel = z.infer<typeof PackageSchema>;
-
-export const SHIPMENT_STATUSES = ["draft", "label_purchased", "in_transit", "out_for_delivery", "delivered", "exception", "returned", "void"] as const;
 export type ShipmentStatus = (typeof SHIPMENT_STATUSES)[number];
 export const SHIPMENT_STATUS_LABEL: Record<ShipmentStatus, string> = {
   draft: "Draft",
@@ -43,8 +43,6 @@ export const SHIPMENT_STATUS_LABEL: Record<ShipmentStatus, string> = {
 };
 /** Statuses a carrier can report. */
 export type TrackStatus = Exclude<ShipmentStatus, "draft" | "void">;
-
-export const RETURN_STATUSES = ["requested", "approved", "rejected", "label_sent", "received", "refunded", "closed"] as const;
 export type ReturnStatus = (typeof RETURN_STATUSES)[number];
 export const RETURN_RESOLUTIONS = ["refund", "exchange", "store_credit"] as const;
 export type ReturnResolution = (typeof RETURN_RESOLUTIONS)[number];

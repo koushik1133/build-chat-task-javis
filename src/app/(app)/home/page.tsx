@@ -1,21 +1,23 @@
-import { requireUser } from "@/lib/supabase/server";
+import { getServerSession } from "@/lib/supabase/server";
+import { firstHomeSummary } from "@/lib/home/first-summary";
 import { HomeDashboard } from "./home-dashboard";
 import { YourDashboardLink } from "@/components/reports/your-dashboard-link";
 
 export const dynamic = "force-dynamic";
 
 /**
- * /home — the "today" view. The server shell authenticates; the client
- * widget fetches /api/home/summary (one round-trip) so the shell streams
- * immediately and the role-aware payload hides sections the viewer cannot see.
+ * /home — the "today" view. The first summary is built here and streamed into the page (loading.tsx shows until it
+ * arrives), so the numbers do not wait for scripts to load and then ask. `requireScope()` inside is what guards the
+ * data; the session read is only for the greeting and reuses the check the layout already made.
  */
 export default async function HomePage() {
-  const { user } = await requireUser();
-  const name = (user.user_metadata?.full_name as string | undefined)?.split(" ")[0] ?? user.email?.split("@")[0] ?? null;
+  const [session, initialSummary] = await Promise.all([getServerSession(), firstHomeSummary()]);
+  const user = session?.user;
+  const name = (user?.user_metadata?.full_name as string | undefined)?.split(" ")[0] ?? user?.email?.split("@")[0] ?? null;
   return (
     <>
       <YourDashboardLink />
-      <HomeDashboard firstName={name} />
+      <HomeDashboard firstName={name} initialSummary={initialSummary} />
     </>
   );
 }

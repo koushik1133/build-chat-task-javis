@@ -82,6 +82,17 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
   // Nothing is created for a plan that could never be paid.
   if (!pay.checkout.supported && (plan.amount_minor > 0 || plan.setup_fee_minor > 0)) throw new MembershipError("payments_unavailable", "Online payment is not available yet", 503);
 
+  // Already a member (under any contact with this address): nothing is created or changed, and only that inbox is told.
+  const member = await queryOne<{ id: string; status: SubStatus; contact_id: string }>(
+    `SELECT s.id, s.status, s.contact_id FROM customer_subscriptions s JOIN crm_contacts c ON c.id = s.contact_id AND c.user_id = s.user_id
+     WHERE s.user_id = $1 AND s.plan_id = $2 AND lower(c.email) = $3 AND s.status IN ('trialing', 'active', 'past_due', 'paused') ORDER BY s.created_at ASC LIMIT 1`,
+    [dataId, plan.id, input.contact.email.trim().toLowerCase()]
+  );
+  if (member) {
+    await notifyMember(dataId, member.contact_id, { kind: "membership_already", subscriptionId: member.id, template: "membershipAlready", vars: () => ({ plan: plan.name }) });
+    return { subscription_id: member.id, status: member.status, pay_url: null, trial_ends_at: null, join_token: "" };
+  }
+
   const contact = await matchOrCreateContact(dataId, input.contact);
   if (contact.created && input.consent.marketing !== undefined) {
     void recordConsent(dataId, { kind: "contact", id: contact.id }, "marketing_email", input.consent.marketing ? "granted" : "withdrawn", "form", { ...evidence, text: "Membership sign-up" }).catch(() => undefined);

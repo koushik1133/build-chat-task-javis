@@ -1,5 +1,6 @@
 import { putPageView } from "@/lib/dynamodb";
 import { queryOne } from "@/lib/dsql";
+import { clientIp, rateLimitAsync } from "@/lib/request-limits";
 import { publicSiteHeaders, withStorageShim } from "@/lib/studio/safety";
 import { SLUG_RE } from "@/lib/studio/spec";
 import { needsScripts, siteOrigin } from "@/lib/studio/store";
@@ -45,8 +46,9 @@ export async function GET(req: Request, { params }: { params: Promise<{ slug: st
   const scripts = needsScripts(html);
   // Older pages count their own visits; counting here too would double them.
   if (!html.includes("/api/analytics/")) {
-    void Promise.resolve()
-      .then(() => putPageView({ evtId: crypto.randomUUID(), siteId: site.id, path: `/w/${slug}`, userAgent: req.headers.get("user-agent") ?? "Unknown", createdAt: new Date().toISOString() }))
+    // The page is always served; only the counting is limited, so reloading in a loop cannot fill the view log.
+    void rateLimitAsync(`w:view:${clientIp(req)}:${site.id}`, 60, 60 * 60 * 1000)
+      .then(({ allowed }) => (allowed ? putPageView({ evtId: crypto.randomUUID(), siteId: site.id, path: `/w/${slug}`, userAgent: (req.headers.get("user-agent") ?? "Unknown").slice(0, 300), createdAt: new Date().toISOString() }) : undefined))
       .catch((err) => console.warn("[w] view not counted:", err instanceof Error ? err.message : err));
   }
   return new Response(scripts ? withStorageShim(html) : html, { headers: headers(origin, scripts) });

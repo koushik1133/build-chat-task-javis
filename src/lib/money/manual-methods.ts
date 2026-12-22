@@ -1,18 +1,9 @@
 import { z } from "zod";
+import { MANUAL_METHODS } from "./manual-methods.shared";
+export * from "./manual-methods.shared";
 
 /** The ways a payment taken outside the payment provider can be made, and the form of the request that records one. Client safe. */
-
-export const MANUAL_METHODS = ["cash", "bank_transfer", "cheque", "card_machine", "upi", "other"] as const;
 export type ManualMethod = (typeof MANUAL_METHODS)[number];
-
-export const MANUAL_METHOD_LABELS: Record<ManualMethod, string> = {
-  cash: "Cash",
-  bank_transfer: "Bank transfer",
-  cheque: "Cheque",
-  card_machine: "Card machine",
-  upi: "UPI",
-  other: "Other",
-};
 
 /**
  * What the books call the payment: money in hand or in the bank account, not a payment gateway's clearing account

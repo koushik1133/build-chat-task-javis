@@ -13,7 +13,7 @@ import { Pill, StatusPill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useFormat } from "@/components/i18n/provider";
 import { SideDrawer } from "@/components/manufacturing/shared";
-import { addDays, CANCELLATION_POLICIES, PROPERTY_KINDS, UNIT_KINDS, ymd } from "@/lib/property/pure";
+import { addDays, CANCELLATION_POLICIES, PROPERTY_KINDS, UNIT_KINDS, ymd } from "@/lib/property/pure.shared";
 import type { PropertyReport } from "@/lib/property/reports";
 import type { OwnerDTO, PropertyDTO, UnitDTO } from "@/lib/property/store";
 import { errText, Facts, FormDialog, label, moneyText, opts, post, STATUS, useAction, useDay, useLoad, type FormField, type Notify } from "./shared";

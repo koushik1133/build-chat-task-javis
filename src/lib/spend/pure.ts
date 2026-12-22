@@ -1,14 +1,6 @@
 import { minorDigitsFor, minorWithCode, rescaleMinor } from "@/lib/money/minor";
-import {
-  MILEAGE_CATEGORY,
-  PER_DIEM_CATEGORY,
-  type ApprovalStage,
-  type ItemKind,
-  type ItemStatus,
-  type PolicyConfig,
-  type ReceiptSuggestion,
-  type Violation,
-} from "./types";
+import { MILEAGE_CATEGORY, PER_DIEM_CATEGORY } from "./types.shared";
+import type { ApprovalStage, ItemKind, ItemStatus, PolicyConfig, ReceiptSuggestion, Violation } from "./types";
 
 /**
  * Employee spend — pure engine (client-safe, no DB): policy evaluation,

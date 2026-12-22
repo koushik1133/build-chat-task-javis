@@ -1,21 +1,19 @@
 import { z } from "zod";
 import { CurrencySchema } from "@/lib/money/items";
+import { PROJECT_STATUSES, PROJECT_MEMBER_ROLES, TASK_PRIORITIES, addDays, daysBetween } from "./pure.shared";
+export * from "./pure.shared";
 
 /**
  * Projects: client-safe types, zod schemas and pure math (progress, budget,
  * timeline bucketing, quote → project mapping). No DB imports — the pages and
  * the store both consume this file.
  */
-
-export const PROJECT_STATUSES = ["planning", "active", "on_hold", "done", "cancelled"] as const;
 export type ProjectStatus = (typeof PROJECT_STATUSES)[number];
 export const BILLING_MODES = ["fixed", "hourly", "none"] as const;
 export type BillingMode = (typeof BILLING_MODES)[number];
 export const MILESTONE_STATUSES = ["open", "done"] as const;
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
-export const PROJECT_MEMBER_ROLES = ["lead", "member", "viewer"] as const;
 export type ProjectMemberRole = (typeof PROJECT_MEMBER_ROLES)[number];
-export const TASK_PRIORITIES = ["low", "medium", "high", "urgent"] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
 /**
@@ -227,22 +225,9 @@ export const FromQuoteSchema = z
   .strict();
 export type FromQuoteInput = z.infer<typeof FromQuoteSchema>;
 
-/* ─── Pure math ──────────────────────────────────────────────────────────── */
-
-export const DAY_MS = 86_400_000;
-
 export function ymd(d: Date | string): string {
   const date = typeof d === "string" ? new Date(d.length === 10 ? `${d}T00:00:00Z` : d) : d;
   return date.toISOString().slice(0, 10);
-}
-
-export function addDays(ymdStr: string, n: number): string {
-  return new Date(Date.parse(`${ymdStr}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10);
-}
-
-/** Whole calendar days from `today` to `due` (negative when past). */
-export function daysBetween(today: string, due: string): number {
-  return Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY_MS);
 }
 
 export interface ProgressTaskLike {
@@ -375,23 +360,6 @@ export function buildTimeline(
   return { project, range: { start, end, days: daysBetween(start, end) + 1 }, today, items };
 }
 
-/** Pure: week buckets (Monday-start, UTC) covering a timeline range — the Gantt header. */
-export function weekBuckets(range: { start: string; end: string }): Array<{ start: string; end: string; label: string; days: number }> {
-  const first = new Date(`${range.start}T00:00:00Z`);
-  const dow = (first.getUTCDay() + 6) % 7;
-  let cursor = addDays(range.start, -dow);
-  const out: Array<{ start: string; end: string; label: string; days: number }> = [];
-  while (cursor <= range.end) {
-    const next = addDays(cursor, 7);
-    const s = cursor < range.start ? range.start : cursor;
-    const e = addDays(next, -1) > range.end ? range.end : addDays(next, -1);
-    const d = new Date(`${cursor}T00:00:00Z`);
-    out.push({ start: s, end: e, label: `${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${d.getUTCDate()}`, days: daysBetween(s, e) + 1 });
-    cursor = next;
-  }
-  return out;
-}
-
 export interface QuoteLike {
   id: string;
   number: string;
@@ -446,5 +414,3 @@ export function parseDependsOn(raw: string | null | undefined): string[] {
     return [];
   }
 }
-
-export const PROJECT_STATUS_LABEL: Record<ProjectStatus, string> = { planning: "Planning", active: "Active", on_hold: "On hold", done: "Done", cancelled: "Cancelled" };

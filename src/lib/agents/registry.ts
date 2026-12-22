@@ -145,6 +145,7 @@ export const TAINT_REASON = "Requires approval: run contains customer-supplied c
 export function needsApproval(spec: ToolSpec, input: unknown, ctx: ToolContext): boolean {
   if (taintForcesApproval(spec, ctx)) return true;
   if (spec.scope === "write" && outboundTextUnsafe(spec, input)) return true;
+  if (spec.alwaysAsk?.(input)) return true;
   if (ctx.autonomy === "draft") return spec.scope === "write";
   if (ctx.autonomy === "auto") return false;
   // "approve": defer to the tool's own rule; default write tools to gated.

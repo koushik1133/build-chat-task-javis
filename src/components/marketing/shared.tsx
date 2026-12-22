@@ -10,7 +10,8 @@ import { Pill, type Tone } from "@/components/ui/pill";
 import { useDebouncedValue } from "@/components/ui/hooks";
 import { cn } from "@/lib/utils";
 import { markdownToHtml, renderMerge, ensureUnsubscribe, SAMPLE_VARS, hasUnsubscribe } from "@/lib/marketing/render";
-import { LIFECYCLES, MERGE_FIELDS, type AudienceDefinition, type MarketingSendChannel } from "@/lib/marketing/types";
+import { LIFECYCLES, MERGE_FIELDS } from "@/lib/marketing/types.shared";
+import type { AudienceDefinition, MarketingSendChannel } from "@/lib/marketing/types";
 
 /* ---------- shared helpers ---------- */
 

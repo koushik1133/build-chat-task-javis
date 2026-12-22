@@ -8,7 +8,7 @@ import { Empty, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { fmtMinorMoney } from "@/lib/money/minor";
 import type { MenuItemDTO } from "@/lib/restaurant/menu";
-import { ALLERGENS, DIETARY, MAX_COURSE } from "@/lib/restaurant/pure";
+import { ALLERGENS, DIETARY, MAX_COURSE } from "@/lib/restaurant/pure.shared";
 import { clock, SetupForm, SetupList, type FieldDef, type Opt, type Rec } from "./setup-list";
 import { errText, label, rfetch, type MenuPayload, type Notify } from "./shared";
 

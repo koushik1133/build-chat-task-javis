@@ -7,7 +7,8 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
-import { amountText, parseAmount, type DealDTO } from "@/lib/sales/types";
+import { amountText, parseAmount } from "@/lib/sales/types.shared";
+import type { DealDTO } from "@/lib/sales/types";
 import { ContactPicker, type PickedContact } from "./contact-picker";
 import { errorText, type SalesMeta } from "./shared";
 

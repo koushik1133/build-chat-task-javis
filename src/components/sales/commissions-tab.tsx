@@ -10,7 +10,8 @@ import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Pill, StatusPill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { amountText, parseAmount, type CommissionPlanDTO, type StatementDTO, type Tier, type TierPeriod } from "@/lib/sales/types";
+import { amountText, parseAmount } from "@/lib/sales/types.shared";
+import type { CommissionPlanDTO, StatementDTO, Tier, TierPeriod } from "@/lib/sales/types";
 import { cn } from "@/lib/utils";
 import { errorText, memberName, money, monthLabel, type Notice, type SalesMeta } from "./shared";
 

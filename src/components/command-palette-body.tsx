@@ -51,6 +51,7 @@ import type { MessageKey } from "@/lib/i18n";
 import { buildGroups, quickActionsFor, type PaletteGroup, type PaletteItem, type Permissions } from "@/lib/search/palette";
 import { OPEN_SHORTCUTS_EVENT } from "@/components/global-shortcuts";
 import { createClient } from "@/lib/supabase/client";
+import { FAVORITES_CHANGED_EVENT } from "@/lib/nav/shell-store";
 
 type Item = PaletteItem;
 type Group = PaletteGroup;
@@ -257,6 +258,7 @@ export default function CommandPaletteBody() {
         /* pins are best-effort */
       }
       refreshPins();
+      window.dispatchEvent(new Event(FAVORITES_CHANGED_EVENT));
     },
     [refreshPins]
   );
