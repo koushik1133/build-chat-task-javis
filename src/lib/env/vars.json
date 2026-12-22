@@ -115,6 +115,7 @@
     { "name": "VIES_ENABLED", "group": "flag", "enum": ["0", "1"], "default": "0", "description": "Set to 1 to run live EU VIES VAT-ID lookups (fixed public EC endpoint); otherwise lookups are format-only/simulated." },
     { "name": "UPDATE_GOLDEN", "group": "dev", "description": "Tests only: set to 1 to rewrite the tax e-invoice golden fixtures." },
     { "name": "MIGRATE_FRESH", "group": "dev", "description": "Tests only: 1 runs the empty-database migration test (needs a throwaway DB_NAME)." },
+    { "name": "STUDIO_PG_PORT", "group": "dev", "description": "Tests only: port of the throwaway Postgres used by the AI Studio database tests." },
     { "name": "KH_BASE_URL", "group": "dev", "description": "Base URL for scripts/seed-demo.mjs and scripts/smoke.mjs." },
     { "name": "KH_API_KEY", "group": "dev", "secret": true, "description": "API key for scripts/seed-demo.mjs." }
   ],

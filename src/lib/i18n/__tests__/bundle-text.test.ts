@@ -13,12 +13,15 @@ import { browserModules, chain, layoutsOf, literals, moduleAt, routeFiles } from
 
 const signedIn = routeFiles().filter((f) => f.startsWith("app/(app)/"));
 const rest = routeFiles().filter((f) => !f.startsWith("app/(app)/"));
-const graphOf = (route: string) => browserModules([route, ...layoutsOf(route)]);
+// Parts loaded later (dialogs, the command palette) need their strings too, so `import()` is followed here.
+const graphOf = (route: string) => browserModules([route, ...layoutsOf(route)], { lazy: true });
 
 function shown(key: MessageKey, messages: Messages | null) {
   const Text = () => React.createElement(React.Fragment, null, useT()(key));
   const text = React.createElement(Text);
-  return renderToStaticMarkup(messages ? React.createElement(I18nProvider, { locale: "en", messages, children: text }) : text);
+  // The provider's props type asks for `children`; React takes it from the third argument.
+  const wrap = React.createElement as (type: typeof I18nProvider, props: object, child: React.ReactNode) => React.ReactElement;
+  return renderToStaticMarkup(messages ? wrap(I18nProvider, { locale: "en", messages }, text) : text);
 }
 
 describe("the browser's English fallback", () => {
@@ -28,7 +31,7 @@ describe("the browser's English fallback", () => {
   });
 
   it("is not reached by the assembled customer-facing catalog from any screen", () => {
-    const graph = browserModules(routeFiles());
+    const graph = browserModules(routeFiles(), { lazy: true });
     const bad = [...graph.keys()].filter((f) => /^lib\/i18n\/locales\/public\/(?!source\/)/.test(f) || f === "components/i18n/signed-in-public.ts");
     expect(bad.map((f) => chain(graph, f))).toEqual([]);
   });
@@ -60,13 +63,14 @@ describe("signed-in screens", () => {
   });
 
   it("call none of the customer-only helpers in those shared modules", () => {
-    const graph = browserModules(signedIn);
+    const graph = browserModules(signedIn, { lazy: true });
     const users = [...graph.keys()].filter((f) => !CUSTOMER_ONLY.includes(f) && /\b(docErrorMessage|cardReasonKey|PAYMENT_ERROR_KEYS)\b/.test(moduleAt(f)?.source.text ?? ""));
     // The lesson player is supplied with every public string by its layout.
     expect(users.filter((f) => !["components/i18n/public-error.ts"].includes(f))).toEqual([]);
   });
 
   it("get what the app layout sends", () => {
+    expect(moduleAt("app/(app)/layout.tsx")?.source.text).toContain("messages={{ ...signedInPublicStrings, ...getMessages(locale) }}");
     const messages = { ...signedInPublicStrings, ...getMessages("es") };
     for (const key of ["public.expenses.form.kind", "public.give.raised", "public.doc.status.sent", "public.doc.items.caption"] as const) {
       expect(shown(key, messages)).toBe(renderToStaticMarkup(React.createElement(React.Fragment, null, enPublic[key])));

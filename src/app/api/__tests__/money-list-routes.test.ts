@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { decodeCursor } from "@/lib/public-api/pagination";
-import { appendPage, reloadLimit } from "@/app/(app)/billing/list-paging";
+import { appendPage, linkedRow, reloadLimit, withLinked } from "@/app/(app)/billing/list-paging";
 
 /** What /billing and /finance ask of the quote and invoice lists: pages, and a light row for drop-downs. */
 
@@ -81,5 +81,21 @@ describe("billing list paging", () => {
   it("shows a row fetched for a link once, in its own place", () => {
     const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id);
     expect(ids(appendPage([{ id: "a" }, { id: "b" }, { id: "old" }], [{ id: "c" }, { id: "old" }, { id: "z" }]))).toEqual(["a", "b", "c", "old", "z"]);
+  });
+
+  it("knows which row a link points at", () => {
+    expect(linkedRow("?quote=q1")).toEqual({ kind: "quote", id: "q1" });
+    expect(linkedRow("?invoice=i1")).toEqual({ kind: "invoice", id: "i1" });
+    expect(linkedRow("?new=quote")).toBeNull();
+    expect(linkedRow("")).toBeNull();
+  });
+
+  it("asks for a linked row only when the first page does not have it", async () => {
+    const one = vi.fn(async (id: string) => ({ id }));
+    expect(await withLinked([{ id: "a" }], "a", one)).toEqual([{ id: "a" }]);
+    expect(await withLinked([{ id: "a" }], null, one)).toEqual([{ id: "a" }]);
+    expect(one).not.toHaveBeenCalled();
+    expect(await withLinked([{ id: "a" }], "old", one)).toEqual([{ id: "a" }, { id: "old" }]);
+    expect(await withLinked([{ id: "a" }], "gone", async () => Promise.reject(new Error("not_found")))).toEqual([{ id: "a" }]);
   });
 });

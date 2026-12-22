@@ -132,6 +132,46 @@ describe("notification polling", () => {
   });
 });
 
+describe("opening the bell", () => {
+  const withInApp = () => ({ notifications: [{ id: "a1", title: "In app", body: null, read: false, created_at: "2026-01-02", source: "outbox" }, ...feed(["n1"]).notifications], unread: 2, approvals: 2 });
+
+  it("reads the feed afresh, marks the in-app rows read and leaves them on screen", async () => {
+    await store.startShell("u1", "w1");
+    calls = [];
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: { method?: string; body?: string }) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (init?.body) sent.push(init.body);
+      return { ok: true, status: 200, json: async () => withInApp() };
+    });
+    await store.openFeedPanel();
+    // No second read after marking: the server would no longer list the row being looked at.
+    expect(calls).toEqual(["GET /api/notifications/feed", "PATCH /api/notifications/outbox"]);
+    expect(sent.map((b) => JSON.parse(b))).toEqual([{ ids: ["a1"], read: true }]);
+    const now = store.getShell().feed;
+    expect([now?.notifications.map((n) => [n.id, n.read]), now?.unread]).toEqual([[["a1", true], ["n1", false]], 1]);
+  });
+
+  it("changes nothing on the server when there is nothing in-app to mark", async () => {
+    await store.startShell("u1", "w1");
+    calls = [];
+    await store.openFeedPanel();
+    expect(calls).toEqual(["/api/notifications/feed"]);
+  });
+});
+
+describe("the pop-up for new notifications", () => {
+  it("announces only what arrived since the last look, and nothing after the feed was cleared", () => {
+    const first = store.arrivals(null, feed(["n1"]));
+    expect(first.fresh).toEqual([]);
+    const second = store.arrivals(first.seen, feed(["n2", "n1"]));
+    expect(second.fresh.map((n) => n.id)).toEqual(["n2"]);
+    // Another workspace: the store clears the feed, then loads that workspace's rows.
+    const cleared = store.arrivals(second.seen, null);
+    expect(store.arrivals(cleared.seen, feed(["other"])).fresh).toEqual([]);
+  });
+});
+
 describe("changing workspace or person", () => {
   it("reloads once, keeps the switcher for the same person and drops the old workspace's data", async () => {
     await store.startShell("u1", "w1");
@@ -177,5 +217,23 @@ describe("re-reading one list", () => {
     expect(["/crm", "/chat", "/chat/c1", "/chat-lab/x"].map((p) => store.chatMissing(p, s))).toEqual([false, false, false, false]);
     expect(store.chatMissing("/chat/new", s)).toBe(true);
     expect(store.chatMissing("/chat/new", { ...s, chatsLoaded: false })).toBe(false);
+  });
+});
+
+describe("leaving the signed-in screens", () => {
+  it("keeps nothing for whoever signs in next, and drops answers still on the way", async () => {
+    await store.startShell("u1", "w1");
+    let release: (v: unknown) => void = () => {};
+    answer = () => new Promise((done) => (release = done));
+    const late = store.refreshChats();
+    store.forgetShell();
+    expect(store.getShell()).toEqual(store.EMPTY_SHELL);
+    release({ chats: [{ id: "c9", title: "private", updated_at: "2026-01-01" }] });
+    await late;
+    expect(store.getShell()).toEqual(store.EMPTY_SHELL);
+
+    answer = () => boot(["c2"]);
+    await store.startShell("u2", "w2");
+    expect(store.getShell().chats.map((c) => c.id)).toEqual(["c2"]);
   });
 });

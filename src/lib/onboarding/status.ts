@@ -36,17 +36,21 @@ export async function mergeOrgSettings(dataId: string, patch: Record<string, unk
   return next;
 }
 
-export async function loadChecklistFacts(dataId: string, orgId: string | null): Promise<ChecklistFacts> {
-  const settings = await readOrgSettingsRaw(dataId);
-  const profileRow = await queryOne<{ completed: boolean | null }>(`SELECT completed FROM business_profile WHERE user_id = $1`, [dataId]).catch(() => null);
-  const [packs, contacts, quotes, bookingTypes, members, social, mail, integ, budget] = await Promise.all([
-    (await tableExists("record_types")) ? count(`SELECT COUNT(*) AS n FROM record_types WHERE user_id = $1`, [dataId]) : 0,
+/** `count`, for a table that a module may not have created yet. */
+const countIfExists = async (table: string, sql: string, params: unknown[]): Promise<number> => ((await tableExists(table)) ? count(sql, params) : 0);
+
+/** The reads behind the checklist. None depends on another, so they run at the same time. */
+export async function loadChecklistFacts(dataId: string, orgId: string | null, known?: Promise<Record<string, unknown>>): Promise<ChecklistFacts> {
+  const [settings, profileRow, packs, contacts, quotes, bookingTypes, members, social, mail, integ, budget] = await Promise.all([
+    known ?? readOrgSettingsRaw(dataId),
+    queryOne<{ completed: boolean | null }>(`SELECT completed FROM business_profile WHERE user_id = $1`, [dataId]).catch(() => null),
+    countIfExists("record_types", `SELECT COUNT(*) AS n FROM record_types WHERE user_id = $1`, [dataId]),
     count(`SELECT COUNT(*) AS n FROM crm_contacts WHERE user_id = $1`, [dataId]),
     count(`SELECT COUNT(*) AS n FROM quotes WHERE user_id = $1`, [dataId]),
     count(`SELECT COUNT(*) AS n FROM booking_types WHERE user_id = $1 AND active = TRUE`, [dataId]),
     orgId ? count(`SELECT COUNT(*) AS n FROM memberships WHERE org_id = $1 AND role <> 'owner' AND status IN ('active', 'invited')`, [orgId]) : 0,
     count(`SELECT COUNT(*) AS n FROM social_accounts WHERE user_id = $1`, [dataId]),
-    (await tableExists("mail_accounts")) ? count(`SELECT COUNT(*) AS n FROM mail_accounts WHERE user_id = $1`, [dataId]) : 0,
+    countIfExists("mail_accounts", `SELECT COUNT(*) AS n FROM mail_accounts WHERE user_id = $1`, [dataId]),
     count(`SELECT COUNT(*) AS n FROM user_integrations WHERE user_id = $1 AND (slack_connected_at IS NOT NULL OR email_connected_at IS NOT NULL)`, [dataId]),
     count(`SELECT COUNT(*) AS n FROM ai_budgets WHERE user_id = $1 AND monthly_cap_micros IS NOT NULL`, [dataId]),
   ]);
@@ -64,8 +68,8 @@ export async function loadChecklistFacts(dataId: string, orgId: string | null): 
 }
 
 export async function getOnboardingStatus(dataId: string, orgId: string | null): Promise<OnboardingStatus> {
-  const settings = await readOrgSettingsRaw(dataId);
-  const facts = await loadChecklistFacts(dataId, orgId);
+  const reading = readOrgSettingsRaw(dataId);
+  const [settings, facts] = await Promise.all([reading, loadChecklistFacts(dataId, orgId, reading)]);
   const mods = settings.modules;
   return {
     completedAt: typeof settings.onboarding_completed_at === "string" ? settings.onboarding_completed_at : null,

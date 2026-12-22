@@ -69,8 +69,9 @@ const linkCls = "inline-flex min-h-11 items-center rounded text-xs text-muted-fo
 
 /**
  * The summary is rendered on the server too, which knows neither the browser's language nor its clock. Until the
- * page is live, dates and money are written one fixed way in the workspace's timezone so both sides agree; after
- * that the browser's own settings apply.
+ * page is live, times are written one fixed way in the workspace's timezone; after that the browser's own settings
+ * apply. Server and browser can still spell the same time differently, so those elements accept the server's text.
+ * Money shortened in the browser ("$6K" or "$6.0K", by engine) is not drawn on the server at all.
  */
 const FIRST_PAINT_LOCALE = "en-US";
 
@@ -99,10 +100,11 @@ function greeting(now: Date): string {
 /* ── page ──────────────────────────────────────────────────────────────── */
 
 /** Server summaries already put on screen: one seen again came out of the router's cache and needs a fresh read. */
-const shownSummaries = new Set<string>();
+export const shownSummaries = new Set<string>();
 
 export function HomeDashboard({ firstName, initialSummary = null }: { firstName: string | null; initialSummary?: HomeSummary | null }) {
-  const [summary, setSummary] = useState<HomeSummary | null>(initialSummary);
+  // Not one already shown, even for a frame: it may be another workspace's or another sign-in's.
+  const [summary, setSummary] = useState<HomeSummary | null>(() => (initialSummary && shownSummaries.has(initialSummary.generatedAt) ? null : initialSummary));
   const [status, setStatus] = useState<OnboardingStatusDTO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -292,7 +294,7 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
               )}
 
               <div className={cn("min-w-0 space-y-6", !hasMain && "lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0")}>
-                {summary.cashflow && summary.cashflow.points.length > 1 && <CashflowCard data={summary.cashflow} locale={locale} />}
+                {summary.cashflow && summary.cashflow.points.length > 1 && <CashflowCard data={summary.cashflow} live={now !== null} />}
                 {summary.agents && <AgentsCard runs={summary.agents} locale={locale} tz={now ? undefined : summary.timezone} />}
                 <QuickActionsCard actions={layout.quickActions} />
                 <BusinessTypeCard current={summary.businessType} onChanged={() => void load()} />
@@ -413,7 +415,7 @@ const TodayCard = memo(function TodayCard({ items, tz, now }: { items: TimelineI
             return (
               <li key={`${t.kind}:${t.id}`}>
                 <Link href={t.href} className={cn("flex items-center gap-3 rounded-md px-2 py-2.5 hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:py-2", past && "opacity-60")}>
-                  <span className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:w-16">{t.at ? fmtTime(t.at, tz, now ? undefined : FIRST_PAINT_LOCALE) : "Any time"}</span>
+                  <span suppressHydrationWarning className="w-14 shrink-0 text-right text-xs tabular-nums text-muted-foreground sm:w-16">{t.at ? fmtTime(t.at, tz, now ? undefined : FIRST_PAINT_LOCALE) : "Any time"}</span>
                   <span className={cn("relative z-10 h-2.5 w-2.5 shrink-0 rounded-full ring-4 ring-card", t.kind === "booking" ? "bg-primary" : "bg-amber-500")} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm">{t.title}</span>
@@ -446,7 +448,7 @@ const AgentsCard = memo(function AgentsCard({ runs, locale, tz }: { runs: AgentR
               <Link href={a.href} className="flex min-h-11 items-center gap-3 rounded-md px-2 py-2 hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium">{a.agent}</span>
-                  <span className="block text-xs text-muted-foreground">{fmtWhen(a.createdAt, locale, tz)}</span>
+                  <span suppressHydrationWarning className="block text-xs text-muted-foreground">{fmtWhen(a.createdAt, locale, tz)}</span>
                 </span>
                 <StatusPill status={a.status} map={AGENT_TONES} />
               </Link>
@@ -489,18 +491,18 @@ function QuickActionsCard({ actions }: { actions: ReturnType<typeof homeLayoutFo
 
 /* ── cash-flow sparkline ───────────────────────────────────────────────── */
 
-function CashflowCard({ data, locale }: { data: NonNullable<HomeSummary["cashflow"]>; locale: string | undefined }) {
+function CashflowCard({ data, live }: { data: NonNullable<HomeSummary["cashflow"]>; live: boolean }) {
   const values = useMemo(() => data.points.map((p) => p.balance), [data.points]);
   const labels = useMemo(() => data.points.map((p) => p.weekStart), [data.points]);
   const fmt = useCallback(
     (n: number) => {
       try {
-        return new Intl.NumberFormat(locale, { style: "currency", currency: data.currency, notation: "compact", maximumFractionDigits: 1 }).format(minorToMajor(n, data.currency));
+        return new Intl.NumberFormat(undefined, { style: "currency", currency: data.currency, notation: "compact", maximumFractionDigits: 1 }).format(minorToMajor(n, data.currency));
       } catch {
         return String(Math.round(minorToMajor(n, data.currency)));
       }
     },
-    [data.currency, locale]
+    [data.currency]
   );
   const first = values[0] ?? 0;
   const last = values[values.length - 1] ?? 0;
@@ -510,6 +512,7 @@ function CashflowCard({ data, locale }: { data: NonNullable<HomeSummary["cashflo
 
   return (
     <Card title="Cash-flow forecast" icon={<TrendingUp className="h-4 w-4" />} action={<Link href="/insights" className={linkCls}>Open insights</Link>}>
+      {!live ? <Skeleton className="h-40 w-full" /> : <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <p className="text-2xl font-semibold tabular-nums tracking-tight">{fmt(last)}</p>
         <p className={cn("flex items-center gap-1 text-xs", trend === "up" ? TONE_TEXT.good : trend === "down" ? TONE_TEXT.bad : TONE_TEXT.neutral)}>
@@ -519,6 +522,7 @@ function CashflowCard({ data, locale }: { data: NonNullable<HomeSummary["cashflo
       </div>
       <p className="mt-0.5 text-xs text-muted-foreground">Projected balance, relative to today. Moves as invoices are sent and paid.</p>
       <Sparkline values={values} labels={labels} fmt={fmt} />
+      </>}
     </Card>
   );
 }

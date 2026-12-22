@@ -271,7 +271,7 @@ function ResumeImport({ onText }: { onText: (t: string) => void }) {
 
   return (
     <div>
-      <input ref={input} type="file" accept="application/pdf,.pdf" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => e.target.files?.[0] && void read(e.target.files[0])} />
+      <input ref={input} type="file" accept="application/pdf,.pdf" className="sr-only" tabIndex={-1} aria-hidden aria-label="Résumé or profile PDF" onChange={(e) => e.target.files?.[0] && void read(e.target.files[0])} />
       <Button type="button" size="sm" variant="outline" touch disabled={busy} onClick={() => input.current?.click()}>
         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <FileUp className="h-3.5 w-3.5" aria-hidden />}
         {busy ? "Reading…" : "Add from a résumé or profile (PDF)"}

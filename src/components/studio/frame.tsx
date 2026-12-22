@@ -122,7 +122,7 @@ export function StudioFrame<T extends string>({
           {preview}
         </section>
         <aside aria-label="Editor" className={cn("w-full min-w-0 flex-col border-border bg-card lg:flex lg:w-[26rem] lg:shrink-0 lg:border-s", view === "edit" ? "flex" : "hidden")}>
-          <Tabs id="studio" label="Editor panels" tabs={tabs} value={tab} onChange={onTab} className="m-2 shrink-0 [&>button]:px-2.5" />
+          <Tabs id="studio" label="Editor panels" tabs={tabs} value={tab} onChange={onTab} className="m-2 shrink-0 gap-0.5 [&>button]:flex-auto [&>button]:justify-center [&>button]:px-2" />
           <TabPanel id="studio" value={tab} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-1">
             {children}
           </TabPanel>

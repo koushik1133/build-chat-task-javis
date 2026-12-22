@@ -14,6 +14,7 @@ import { wrapUntrusted } from "@/lib/ai/untrusted";
 
 import { COPILOT_MODULES, type CopilotModule } from "./modules";
 import { outstandingSql } from "@/lib/money/credits";
+import { peekBalance } from "@/lib/credits/ledger";
 export { COPILOT_MODULES, type CopilotModule };
 
 const MAX_CHARS = 2500;
@@ -364,9 +365,10 @@ async function settingsContext(userId: string): Promise<string> {
     count(`SELECT COUNT(*)::int AS n FROM memberships m JOIN organizations o ON o.id = m.org_id WHERE o.owner_user_id = $1 AND m.status = 'active'`, [userId]),
     count(`SELECT COUNT(*)::int AS n FROM api_keys WHERE user_id = $1 AND revoked_at IS NULL`, [userId]),
     count(`SELECT COUNT(*)::int AS n FROM webhook_subscriptions WHERE user_id = $1 AND active`, [userId]),
-    queryOne<{ balance: string }>(`SELECT balance FROM ai_credit_accounts WHERE user_id = $1`, [userId]).catch(() => null),
+    // The shown balance, so a workspace that has not used AI yet reads its welcome credits, not "n/a".
+    peekBalance(userId).catch(() => null),
   ]);
-  return [`## Settings snapshot`, `- ${members} active member(s), ${keys} API key(s), ${webhooks} active webhook(s), credit balance ${credits?.balance ?? "n/a"}`].join("\n");
+  return [`## Settings snapshot`, `- ${members} active member(s), ${keys} API key(s), ${webhooks} active webhook(s), credit balance ${credits ?? "n/a"}`].join("\n");
 }
 
 async function homeContext(userId: string): Promise<string> {

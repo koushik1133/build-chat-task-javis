@@ -8,10 +8,11 @@
 import { ART_DIRECTIONS, detectArtDirection, type ArtDirection } from "./art-direction";
 import { featureHref, type BusinessData } from "./data-types";
 import {
-  ART_DIRECTION_IDS, FEATURE_IDS, ICONS, LIMITS, PHONE_RE, SECTION_CATALOG, SECTION_TYPES, SPEC_VERSION, SiteSpecSchema, SLUG_RE, TONES,
+  ART_DIRECTION_IDS, ContactSchema, FEATURE_IDS, ICONS, LIMITS, PHONE_RE, SECTION_CATALOG, SECTION_TYPES, SPEC_VERSION, SiteSpecSchema, SLUG_RE, TONES,
   type ArtDirectionId, type DataKey, type FeatureId, type Item, type Link, type Page, type Section, type SectionType, type SiteSpec,
 } from "./spec";
 import { safeImageSrc } from "./safety";
+import { splitSentences } from "./text";
 import { derivePalette, FONT_PAIRING_IDS, normaliseHex, ORNAMENTS, SHAPES, SPACINGS } from "./theme";
 
 const clip = (value: unknown, max: number): string | undefined => {
@@ -33,16 +34,15 @@ function dataFor(type: SectionType, data: BusinessData): DataKey | undefined {
 }
 
 function firstSentence(text: string | null, max: number): string | undefined {
-  if (!text) return undefined;
-  const flat = text.replace(/\s+/g, " ").trim();
-  const end = flat.search(/[.!?](\s|$)/);
-  return clip(end > 0 ? flat.slice(0, end + 1) : flat, max);
+  return text ? clip(splitSentences(text)[0], max) : undefined;
 }
 
 /** A short first line about the business makes a better headline than its name, which the header already shows. */
 function headlineFrom(data: BusinessData): string | null {
   const lead = firstSentence(data.description, 240);
-  return lead && lead.length <= 80 ? lead.replace(/\.$/, "") : null;
+  const line = lead && lead.length <= 80 ? lead.replace(/[.。]$/, "") : "";
+  // Punctuation on its own is not a headline.
+  return /[\p{L}\p{N}]/u.test(line) ? line : null;
 }
 
 const DEFAULT_HEADINGS: Partial<Record<SectionType, string>> = {
@@ -148,7 +148,8 @@ export function composeSpec(data: BusinessData, opts: ComposeOptions = {}): Site
       ornament: direction.ornament,
     },
     contact: {
-      email: data.contact.email ?? undefined,
+      // Settings accept some addresses the site does not (such as two dots in a row); leave those off rather than fail.
+      email: data.contact.email && ContactSchema.shape.email.safeParse(data.contact.email).success ? data.contact.email : undefined,
       address: clip(data.contact.addresses[0]?.address, 300),
       social: [],
     },
@@ -232,7 +233,8 @@ function draftPages(rawPages: unknown[], base: SiteSpec, direction: ArtDirection
     for (const rawSection of list(p.sections).slice(0, LIMITS.sections)) {
       const r = obj(rawSection);
       const type = oneOf(r.type, SECTION_TYPES);
-      if (!type) continue;
+      // A page has one main headline, so a site has one opening.
+      if (!type || (type === "hero" && [...pages.flatMap((x) => x.sections), ...sections].some((x) => x.type === "hero"))) continue;
       const before = take(type, r.id);
       let next = before;
       if (!next) {
@@ -267,7 +269,11 @@ function draftPages(rawPages: unknown[], base: SiteSpec, direction: ArtDirection
   const all = () => pages.flatMap((p) => p.sections);
   if (!all().some((s) => s.type === "hero")) {
     const hero = take("hero", "hero");
-    if (hero) pages[0].sections.unshift({ ...hero, id: uniqueId(hero.id, sectionIds) });
+    if (hero) {
+      // A full first page gives up its last section, or the whole reply would be thrown away for being one too long.
+      if (pages[0].sections.length >= LIMITS.sections) pages[0].sections.pop();
+      pages[0].sections.unshift({ ...hero, id: uniqueId(hero.id, sectionIds) });
+    }
   }
   for (const s of unused.filter((u) => u.hidden || (u.type === "contact" && !all().some((x) => x.type === "contact")))) {
     if (pages[pages.length - 1].sections.length < LIMITS.sections) pages[pages.length - 1].sections.push({ ...s, id: uniqueId(s.id, sectionIds) });

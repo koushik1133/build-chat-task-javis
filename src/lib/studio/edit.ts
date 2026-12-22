@@ -7,7 +7,8 @@ import { ART_DIRECTIONS } from "./art-direction";
 import { seedSection } from "./compose";
 import { featureHref, type BusinessData } from "./data-types";
 import { toneColors } from "./render/tones";
-import { LIMITS, PHONE_RE, SiteSpecSchema, TONES, type Section, type SectionType, type SiteSpec } from "./spec";
+import { ContactSchema, LIMITS, PHONE_RE, SiteSpecSchema, TONES, type Section, type SectionType, type SiteSpec } from "./spec";
+import { splitSentences } from "./text";
 import { derivePalette, FONT_PAIRINGS, FONT_PAIRING_IDS, luminance, SHAPES, SPACINGS } from "./theme";
 
 export interface EditResult {
@@ -266,7 +267,8 @@ function setWords(spec: SiteSpec, instruction: string, notes: string[]): boolean
   }
   const email = value(/^(?:please )?(?:(?:add|change|set|update|use) )?(?:the |our |my )?e-?mail(?: address)?\s*(?:is|to|:)?\s+([^\s@]+@[^\s@]+\.[a-z]{2,})\.?$/i);
   if (email) {
-    spec.contact.email = email;
+    if (ContactSchema.shape.email.safeParse(email).success) spec.contact.email = email;
+    else notes.push("That email address cannot be used on a site. Check it and try again.");
     return true;
   }
   return false;
@@ -343,9 +345,9 @@ function applyClause(spec: SiteSpec, data: BusinessData, clause: string, verb: "
     let cut = false;
     for (const s of sectionsOf(spec)) {
       if (!s.body || (found.length && !found.some((f) => f.type === s.type))) continue;
-      const end = s.body.search(/[.!?](\s|$)/);
-      if (end > 0 && end + 1 < s.body.length) {
-        s.body = s.body.slice(0, end + 1);
+      const sentences = splitSentences(s.body);
+      if (sentences.length > 1) {
+        s.body = sentences[0];
         cut = true;
       }
     }

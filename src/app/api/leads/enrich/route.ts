@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { enrichLead } from "@/lib/lead-enrichment";
+import { llmErrorResponse } from "@/lib/llm-response";
 
 export const runtime = "nodejs";
 
@@ -38,6 +39,8 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ success: true, ...result }, { status: 200 });
   } catch (err) {
+    const mapped = llmErrorResponse(err);
+    if (mapped) return mapped;
     console.error("Enrichment Error:", err);
     return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
   }

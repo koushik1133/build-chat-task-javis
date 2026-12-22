@@ -142,7 +142,7 @@ export function VisitsPanel({ siteId }: { siteId: string }) {
           <RefreshCw className="h-3.5 w-3.5" aria-hidden />
         </Button>
       </div>
-      {!value.length && <p className="text-xs text-muted-foreground">No views yet. Publish the site and share its link.</p>}
+      {!value.length && <p className="text-xs text-muted-foreground">No views yet. They appear once people open your published link.</p>}
       <ul className="space-y-1.5">
         {value.slice(0, 20).map((v) => (
           <li key={v.id} className="rounded border border-border bg-background p-2 text-xs">

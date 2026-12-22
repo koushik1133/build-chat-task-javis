@@ -125,15 +125,22 @@ async function postHandler(req: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid body" }, { status: 400 });
   const { siteId, action } = parsed.data;
   try {
-    const site = await queryOne<{ html: string }>(`SELECT html FROM sites WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [siteId, scope.dataId]);
+    const site = await queryOne<{ html: string; published_html: string | null }>(`SELECT html, published_html FROM sites WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [siteId, scope.dataId]);
     if (!site) return NextResponse.json({ error: "Site not found" }, { status: 404 });
-    const stripped = site.html.replace(/<script[^>]*\/api\/widget\.js[^>]*><\/script>\s*/gi, "");
-    let html = stripped;
-    if (action === "install") {
+    const apply = (page: string) => {
+      const stripped = page.replace(/<script[^>]*\/api\/widget\.js[^>]*><\/script>\s*/gi, "");
+      if (action !== "install") return stripped;
       const tag = scriptTag(siteId);
-      html = /<\/body>/i.test(stripped) ? stripped.replace(/<\/body>/i, `${tag}\n</body>`) : `${stripped}\n${tag}`;
-    }
-    await query(`UPDATE sites SET html = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [siteId, scope.dataId, html]);
+      return /<\/body>/i.test(stripped) ? stripped.replace(/<\/body>/i, `${tag}\n</body>`) : `${stripped}\n${tag}`;
+    };
+    // The public page gets the same change, so adding or removing chat takes effect for visitors straight away.
+    // Nothing else in the draft is published by this.
+    await query(`UPDATE sites SET html = $3, published_html = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [
+      siteId,
+      scope.dataId,
+      apply(site.html),
+      site.published_html === null ? null : apply(site.published_html),
+    ]);
     void recordAudit(scope, { action: action === "install" ? "widget.installed" : "widget.uninstalled", entity: "site", entityId: siteId, req }).catch(() => undefined);
     return NextResponse.json({ ok: true, installed: action === "install" });
   } catch (err) {

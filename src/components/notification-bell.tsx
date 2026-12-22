@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { CategoryIcon } from "@/components/category-icon";
 import { NavLink } from "@/components/nav-link";
 import { useShellFeed } from "@/lib/nav/use-shell";
-import { getShell, mutateFeed, refreshFeed } from "@/lib/nav/shell-store";
+import { arrivals, getShell, mutateFeed, openFeedPanel, refreshFeed } from "@/lib/nav/shell-store";
 import type { FeedItem } from "@/lib/nav/shell-types";
 
 type Notification = FeedItem;
@@ -62,12 +62,11 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
     window.setTimeout(() => setToast(null), 6000);
   }, []);
 
-  // Announce what was not there last time; the first feed seen is not news.
+  // Announce what was not there last time.
   useEffect(() => {
-    if (!feed) return;
-    const fresh = seenIdsRef.current ? feed.notifications.filter((n) => !seenIdsRef.current?.has(n.id)) : [];
-    seenIdsRef.current = new Set(feed.notifications.map((n) => n.id));
-    if (fresh.length > 0) showToast(fresh[0]);
+    const next = arrivals(seenIdsRef.current, feed);
+    seenIdsRef.current = next.seen;
+    if (next.fresh.length > 0) showToast(next.fresh[0]);
   }, [feed, showToast]);
 
   useEffect(() => {
@@ -112,15 +111,6 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
   function markRead(id: string, source?: "outbox") {
     markLocallyRead((n) => n.id === id, (u) => u - 1);
     void patch(source === "outbox" ? "/api/notifications/outbox" : "/api/notifications", { ids: [id], read: true }).then(() => refreshFeed(true));
-  }
-
-  /** Opening the panel reads the feed afresh. In-app (outbox) rows count as read once it is open. */
-  function openPanel() {
-    const outboxUnread = notifications.filter((n) => n.source === "outbox" && !n.read);
-    if (outboxUnread.length === 0) return void refreshFeed();
-    const ids = new Set(outboxUnread.map((n) => n.id));
-    markLocallyRead((n) => ids.has(n.id), (u) => u - ids.size);
-    void patch("/api/notifications/outbox", { ids: [...ids], read: true }).then(() => refreshFeed(true));
   }
 
   const handleNotifClick = (n: Notification) => {
@@ -181,7 +171,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
         <button
           onClick={() => {
             setShowNotifs(v => !v);
-            if (!showNotifs) openPanel();
+            if (!showNotifs) void openFeedPanel();
           }}
           className={cn(
             "flex items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors relative",

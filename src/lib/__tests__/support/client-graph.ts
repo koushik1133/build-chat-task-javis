@@ -1,6 +1,7 @@
 /**
  * Which source files end up in the browser, worked out from the imports: everything reachable from a "use client"
- * module without going through a type-only import or an `import()` (those arrive later, in their own chunk).
+ * module without going through a type-only import. An `import()` arrives later, in its own chunk, so it is only
+ * followed when asked (`lazy`).
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -15,6 +16,8 @@ export interface Module {
   server: boolean;
   /** Local files imported at run time, relative to `src`. */
   imports: string[];
+  /** Local files fetched later with `import()`. */
+  lazy: string[];
   packages: string[];
   source: ts.SourceFile;
 }
@@ -52,9 +55,19 @@ export function moduleAt(file: string): Module | null {
       if (to) imports.push(to);
     } else packages.push(spec);
   }
+  const lazy: string[] = [];
+  const findLazy = (n: ts.Node) => {
+    if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const spec = n.arguments[0];
+      const to = spec && ts.isStringLiteral(spec) && (spec.text.startsWith("@/") || spec.text.startsWith(".")) ? resolve(file, spec.text) : null;
+      if (to) lazy.push(to);
+    }
+    ts.forEachChild(n, findLazy);
+  };
+  findLazy(source);
   const first = source.statements[0];
   const directive = first && ts.isExpressionStatement(first) && ts.isStringLiteral(first.expression) ? first.expression.text : null;
-  const mod = { file, client: directive === "use client", server: directive === "use server", imports, packages, source };
+  const mod = { file, client: directive === "use client", server: directive === "use server", imports, lazy, packages, source };
   cache.set(file, mod);
   return mod;
 }
@@ -78,7 +91,7 @@ export function layoutsOf(file: string): string[] {
 }
 
 /** Browser modules reached from these entries, each with the module that first pulled it in. */
-export function browserModules(entries: string[]): Map<string, string | null> {
+export function browserModules(entries: string[], { lazy = false } = {}): Map<string, string | null> {
   const parent = new Map<string, string | null>();
   const queue: string[] = [];
   const seen = new Set<string>();
@@ -89,7 +102,7 @@ export function browserModules(entries: string[]): Map<string, string | null> {
     seen.add(file);
     const m = moduleAt(file);
     if (!m) continue;
-    if (!m.client) stack.push(...m.imports);
+    if (!m.client) stack.push(...m.imports, ...(lazy ? m.lazy : []));
     else if (!parent.has(file)) {
       parent.set(file, null);
       queue.push(file);
@@ -98,7 +111,7 @@ export function browserModules(entries: string[]): Map<string, string | null> {
   for (let i = 0; i < queue.length; i++) {
     const m = moduleAt(queue[i]);
     if (!m || m.server) continue;
-    for (const to of m.imports) {
+    for (const to of lazy ? [...m.imports, ...m.lazy] : m.imports) {
       if (parent.has(to)) continue;
       parent.set(to, queue[i]);
       queue.push(to);

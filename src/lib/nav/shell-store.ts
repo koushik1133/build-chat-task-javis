@@ -5,7 +5,7 @@
  *
  * Framework free (React binds to it in `use-shell.ts`). Browser only: nothing here runs during server rendering.
  */
-import type { ShellBootstrap, ShellChat, ShellFavorite, ShellFeed, ShellMenu, ShellOrg } from "@/lib/nav/shell-types";
+import type { FeedItem, ShellBootstrap, ShellChat, ShellFavorite, ShellFeed, ShellMenu, ShellOrg } from "@/lib/nav/shell-types";
 
 export const FEED_POLL_MS = 60_000;
 /** Returning to a tab fires both `focus` and `visibilitychange`; this keeps it to one request. */
@@ -56,6 +56,15 @@ export function subscribeShell(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+/** Leaving the signed-in screens: nothing is kept for whoever signs in next in this tab, not even for one frame. */
+export function forgetShell(): void {
+  owner = null;
+  epoch += 1;
+  boot = "none";
+  feedPending = null;
+  set(EMPTY_SHELL);
 }
 
 /** The status says whether to forget what is on screen (signed out, refused) or keep it (a passing failure). */
@@ -151,6 +160,30 @@ export function mutateFeed(change: (feed: ShellFeed) => ShellFeed) {
   seq.feed += 1;
   feedPending = null;
   set({ feed: change(state.feed ?? EMPTY_FEED) });
+}
+
+/**
+ * The bell's panel was opened: read the feed afresh, then count the in-app rows now on screen as read. The list is not
+ * read again after that, because the server only lists unread ones and they would vanish while being read; the next
+ * poll takes them away.
+ */
+export async function openFeedPanel(): Promise<void> {
+  const mine = epoch;
+  await refreshFeed(true);
+  if (mine !== epoch) return;
+  const ids = new Set((state.feed?.notifications ?? []).filter((n) => n.source === "outbox" && !n.read).map((n) => n.id));
+  if (ids.size === 0) return;
+  mutateFeed((f) => ({ ...f, notifications: f.notifications.map((n) => (ids.has(n.id) ? { ...n, read: true } : n)), unread: Math.max(0, f.unread - ids.size) }));
+  await fetch("/api/notifications/outbox", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [...ids], read: true }) }).catch(() => undefined);
+}
+
+/**
+ * What is new since the last look, for the pop-up. Nothing is news on a first look, which includes the first feed after
+ * a change of workspace (the old feed is cleared first).
+ */
+export function arrivals(seen: ReadonlySet<string> | null, feed: ShellFeed | null): { fresh: FeedItem[]; seen: Set<string> | null } {
+  if (!feed) return { fresh: [], seen: null };
+  return { fresh: seen ? feed.notifications.filter((n) => !seen.has(n.id)) : [], seen: new Set(feed.notifications.map((n) => n.id)) };
 }
 
 let pollers = 0;

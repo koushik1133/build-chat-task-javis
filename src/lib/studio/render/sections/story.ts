@@ -1,5 +1,6 @@
 /** Sections made of the owner's own words: about, text, features, steps, figures, questions, calls to action, gallery. */
 import type { Section } from "../../spec";
+import { splitSentences } from "../../text";
 import type { Ornament } from "../../theme";
 import { artPanel, icon, tile } from "../art";
 import { actions, eyebrow, head, paragraphs, textLink, type Rendered } from "../blocks";
@@ -8,8 +9,6 @@ import { esc, img, linkHref, type Ctx } from "../context";
 /** A second drawing for further down the page, so it does not repeat the opening's. */
 const SECOND: Record<Ornament, Ornament> = { none: "blobs", arches: "arches", rules: "frame", stripes: "grid", grid: "dots", dots: "blobs", blobs: "dots", frame: "rules" };
 
-const sentences = (text: string) => text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]*/g)?.map((s) => s.trim()).filter(Boolean) ?? [text];
-
 function more(ctx: Ctx, item: Section["items"][number]): string {
   return item.link ? textLink(ctx, linkHref(ctx, item.link), item.link.label) : "";
 }
@@ -17,7 +16,7 @@ function more(ctx: Ctx, item: Section["items"][number]): string {
 export function about(ctx: Ctx, s: Section): Rendered {
   const body = s.body ?? "";
   if (s.variant === "statement") {
-    const [first, ...rest] = sentences(body);
+    const [first, ...rest] = splitSentences(body);
     return {
       html: `<div class="wrap statement">${eyebrow(s) || (s.heading ? `<p class="eyebrow">${esc(s.heading)}</p>` : "")}<h2 class="big">${esc(body ? first : s.heading ?? "")}</h2><div class="statement-rest">${rest.length ? `<p>${esc(rest.join(" "))}</p>` : ""}${actions(ctx, s)}</div>${items(ctx, s)}</div>`,
     };
@@ -26,7 +25,7 @@ export function about(ctx: Ctx, s: Section): Rendered {
     return { html: `<div class="wrap about-cols"><header class="head">${eyebrow(s)}${s.heading ? `<h2>${esc(s.heading)}</h2>` : ""}</header><div${body.length > 360 ? ' class="cols"' : ""}>${paragraphs(body)}${actions(ctx, s)}</div>${items(ctx, s)}</div>` };
   }
   if (s.variant === "timeline") {
-    const marks = s.items.length ? s.items.map((i) => ({ title: i.title, text: i.text, meta: i.meta })) : sentences(body).slice(0, 6).map((t) => ({ title: "", text: t, meta: undefined }));
+    const marks = s.items.length ? s.items.map((i) => ({ title: i.title, text: i.text, meta: i.meta })) : splitSentences(body).slice(0, 6).map((t) => ({ title: "", text: t, meta: undefined }));
     return {
       html: `<div class="wrap narrow">${head(s.items.length ? s : { ...s, body: undefined })}<ol class="timeline">${marks.map((m) => `<li>${m.meta ? `<p class="when">${esc(m.meta)}</p>` : ""}${m.title ? `<h3>${esc(m.title)}</h3>` : ""}${m.text ? `<p>${esc(m.text)}</p>` : ""}</li>`).join("")}</ol>${actions(ctx, s)}</div>`,
     };

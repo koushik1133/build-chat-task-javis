@@ -17,10 +17,15 @@ export function renderStored(spec: SiteSpec, data: BusinessData, siteId: string,
   return renderSite(spec, data, { appOrigin: siteOrigin(), siteId, mode });
 }
 
-/** The chat widget is added to `sites.html` from the widget settings; a re-render must not quietly uninstall it. */
+/**
+ * The chat widget is added to `sites.html` from the widget settings. A re-render must not quietly uninstall it, and
+ * restoring an older version must not bring back one that was since removed.
+ */
 export function keepWidget(previous: string | null | undefined, next: string, siteId: string): string {
   const installed = (html: string) => html.includes("/api/widget.js") && html.includes(`data-site="${siteId}"`);
-  if (!previous || !installed(previous) || installed(next)) return next;
+  if (!previous) return next;
+  if (!installed(previous)) return installed(next) ? next.replace(/<script[^>]*\/api\/widget\.js[^>]*><\/script>\s*/gi, "") : next;
+  if (installed(next)) return next;
   const tag = `<script async src="${siteOrigin()}/api/widget.js" data-site="${siteId}"></script>`;
   const at = next.lastIndexOf("</body>");
   return at >= 0 ? `${next.slice(0, at)}${tag}${next.slice(at)}` : next + tag;
@@ -28,7 +33,9 @@ export function keepWidget(previous: string | null | undefined, next: string, si
 
 /** Whether a stored page needs script to work: an older free-form page, or one with the widget. */
 export function needsScripts(html: string): boolean {
-  return /<script[\s/>]/i.test(html) || /<[a-z][^<>]*\son[a-z]+\s*=/i.test(html);
+  if (/<script[\s/>]/i.test(html)) return true;
+  // Attribute values are emptied first: a business description that mentions "onerror=" is text, not a handler.
+  return /<[a-z][^<>]*\son[a-z]+\s*=/i.test(html.replace(/=\s*(?:"[^"]*"|'[^']*')/g, '=""'));
 }
 
 export interface Version {

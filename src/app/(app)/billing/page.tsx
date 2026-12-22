@@ -28,7 +28,7 @@ import { InvoiceDiscountDialog } from "@/components/engagement/invoice-discount"
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
 import { shownStatus } from "@/lib/money/credits";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
-import { PAGE_SIZE, appendPage, reloadLimit } from "./list-paging";
+import { PAGE_SIZE, appendPage, linkedRow, reloadLimit, withLinked } from "./list-paging";
 
 interface Quote {
   id: string; number: string; status: string; currency: string; total_minor: number; contact_id: string | null; contact_name: string | null;
@@ -102,20 +102,26 @@ export default function BillingPage() {
     router.replace("/billing", { scroll: false });
   }, [router]);
 
-  // Deep link: /billing?invoice=<id> switches to the invoices tab, scrolls to that row and highlights it.
-  const [focusInvoice, setFocusInvoice] = useState<string | null>(null);
+  // Deep link: /billing?invoice=<id> or ?quote=<id> switches to that tab, scrolls to the row and highlights it.
+  const [focus, setFocus] = useState<ReturnType<typeof linkedRow>>(null);
+  const scrolledTo = useRef<string | null>(null);
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("invoice");
-    if (!id) return;
-    setTab("invoices");
+    const linked = linkedRow(window.location.search);
+    if (!linked) return;
+    setTab(linked.kind === "quote" ? "quotes" : "invoices");
     setInvoiceView("invoices");
-    setFocusInvoice(id);
+    setFocus(linked);
   }, []);
   useEffect(() => {
-    if (!focusInvoice || loading) return;
-    const el = document.getElementById(`invoice-${focusInvoice}`);
-    if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [focusInvoice, loading, invoices]);
+    if (!focus || loading) return;
+    const id = `${focus.kind}-${focus.id}`;
+    // Once only: "Load more" must not pull the page back to the linked row.
+    if (scrolledTo.current === id) return;
+    const el = document.getElementById(id);
+    if (!el) return;
+    scrolledTo.current = id;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focus, loading, quotes, invoices, tab]);
 
   const load = useCallback(async () => {
     const signal = nextSignal();
@@ -128,16 +134,17 @@ export default function BillingPage() {
         api<{ invoices: Invoice[]; next_cursor: string | null; providers: ProviderInfo[] }>(`/api/invoices?limit=${reloadLimit(shownRef.current.invoices)}`, { signal }),
         api<{ credit_notes: CreditNote[] }>("/api/credit-notes", { signal }).catch(() => ({ credit_notes: [] as CreditNote[] })),
       ]);
-      // A link to one invoice (from Home, or a search result) must find it however old it is.
-      const linked = new URLSearchParams(window.location.search).get("invoice");
-      if (linked && !i.invoices.some((x) => x.id === linked)) {
-        const one = await api<{ invoice: Invoice }>(`/api/invoices/${encodeURIComponent(linked)}`, { signal }).catch(() => null);
-        if (one) i.invoices = [...i.invoices, one.invoice];
-      }
+      const linked = linkedRow(window.location.search);
+      const [quoteRows, invoiceRows] = await Promise.all([
+        withLinked(q.quotes, linked?.kind === "quote" ? linked.id : null, async (id) => (await api<{ quote: Quote }>(`/api/quotes/${encodeURIComponent(id)}`, { signal })).quote),
+        withLinked(i.invoices, linked?.kind === "invoice" ? linked.id : null, async (id) => (await api<{ invoice: Invoice }>(`/api/invoices/${encodeURIComponent(id)}`, { signal })).invoice),
+      ]);
+      // A newer reload has started meanwhile: its answer is the one to show.
+      if (signal.aborted) return;
       setQuoteCursor(q.next_cursor ?? null);
       setInvoiceCursor(i.next_cursor ?? null);
-      setQuotes(q.quotes);
-      setInvoices(i.invoices);
+      setQuotes(quoteRows);
+      setInvoices(invoiceRows);
       setProviders(i.providers);
       setCreditNotes(cn.credit_notes);
       void (async () => {
@@ -276,6 +283,7 @@ export default function BillingPage() {
             <ErrorState message={error} onRetry={() => void load()} />
           ) : tab === "quotes" ? (
             <QuoteList
+              focusId={focus?.kind === "quote" ? focus.id : null}
               quotes={quotes}
               busyId={busyId}
               onFiles={(q) => setFilesFor({ kind: "quote", id: q.id, label: q.number })}
@@ -350,7 +358,7 @@ export default function BillingPage() {
                 />
               ) : (
             <InvoiceList
-              focusId={focusInvoice}
+              focusId={focus?.kind === "invoice" ? focus.id : null}
               invoices={invoices}
               syncState={syncState}
               busyId={busyId}
@@ -512,8 +520,8 @@ export default function BillingPage() {
 
 /* ───────────────────────── lists ───────────────────────── */
 
-function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
-  quotes: Quote[]; busyId: string | null; onNew: () => void; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
+function QuoteList({ focusId, quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
+  focusId?: string | null; quotes: Quote[]; busyId: string | null; onNew: () => void; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   if (quotes.length === 0) {
@@ -533,21 +541,21 @@ function QuoteList({ quotes, busyId, onNew, onSend, onConvert, onDelete, onDecli
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Quotes">
       {quotes.map((q) => (
-        <QuoteRow key={q.id} onTerms={onTerms} onEdit={onEdit} onAccept={onAccept} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
+        <QuoteRow key={q.id} focused={focusId === q.id} onTerms={onTerms} onEdit={onEdit} onAccept={onAccept} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
       ))}
     </ul>
   );
 }
 
-const QuoteRow = memo(function QuoteRow({ q, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
-  q: Quote; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
+const QuoteRow = memo(function QuoteRow({ q, focused, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
+  q: Quote; focused?: boolean; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   const canSend = ["draft", "sent", "viewed"].includes(q.status);
   // Open means not yet agreed or turned down: it can still be changed, and a phone agreement can be recorded.
   const canEdit = !["accepted", "declined"].includes(q.status);
   return (
-    <li className="flex flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between" aria-busy={busy || undefined}>
+    <li id={`quote-${q.id}`} className={`flex scroll-mt-24 flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between${focused ? " bg-primary/5 ring-2 ring-inset ring-primary/40" : ""}`} aria-busy={busy || undefined}>
       <div className="flex min-w-0 items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">

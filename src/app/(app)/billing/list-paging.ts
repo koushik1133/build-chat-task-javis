@@ -16,3 +16,23 @@ export function appendPage<T extends { id: string }>(shown: T[], next: T[]): T[]
   const incoming = new Set(next.map((x) => x.id));
   return [...shown.filter((x) => !incoming.has(x.id)), ...next];
 }
+
+/** Which row a link points at: /billing?quote=<id> (search) or /billing?invoice=<id> (search, Home, orders). */
+export function linkedRow(search: string): { kind: "quote" | "invoice"; id: string } | null {
+  const sp = new URLSearchParams(search);
+  for (const kind of ["invoice", "quote"] as const) {
+    const id = sp.get(kind);
+    if (id) return { kind, id };
+  }
+  return null;
+}
+
+/** A link to one row must find it however old it is: when the first page lacks it, it is asked for by itself. */
+export async function withLinked<T extends { id: string }>(rows: T[], id: string | null, fetchOne: (id: string) => Promise<T>): Promise<T[]> {
+  if (!id || rows.some((x) => x.id === id)) return rows;
+  try {
+    return [...rows, await fetchOne(id)];
+  } catch {
+    return rows; // Deleted since, or not this workspace's: the list is still the list.
+  }
+}

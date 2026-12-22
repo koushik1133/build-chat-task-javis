@@ -26,7 +26,8 @@ interface ChangeOrder {
   id: string; quote_id: string | null; invoice_id: string | null; number: number; label: string; title: string; description: string | null;
   items: LineItem[]; delta_minor: number; currency: string; status: "draft" | "sent" | "accepted" | "rejected"; accepted_at: string | null; created_at: string;
 }
-interface Doc { id: string; number: string; status: string; currency: string; contact_name: string | null }
+/** What `?view=picker` returns, and no more. */
+interface Doc { id: string; number: string; status: string; contact_name: string | null }
 type Docs = { quotes: Doc[]; invoices: Doc[] };
 type DocLabel = (kind: string | null, id: string | null) => string | null;
 

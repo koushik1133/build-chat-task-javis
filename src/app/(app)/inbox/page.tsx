@@ -11,6 +11,7 @@ import { Pill } from "@/components/ui/pill";
 import { CategoryIcon } from "@/components/category-icon";
 import { useT } from "@/components/i18n/provider";
 import { CATEGORY_LABEL, INBOX_CATEGORIES, filterInbox, type InboxItem } from "@/lib/inbox/pure";
+import { refreshFeed } from "@/lib/nav/shell-store";
 import { cn, timeAgo } from "@/lib/utils";
 
 interface InboxResponse {
@@ -28,6 +29,8 @@ async function patch(body: Record<string, unknown>): Promise<boolean> {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+    // The bell is only polled once a minute, so tell it now that something here changed.
+    if (r.ok) void refreshFeed(true);
     return r.ok;
   } catch {
     return false;

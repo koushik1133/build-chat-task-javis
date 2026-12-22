@@ -13,7 +13,7 @@ import { CopilotDrawer } from "@/components/copilot-drawer";
 import { HelpMenu } from "@/components/help-menu";
 import { SearchButton } from "@/components/search-button";
 import { GlobalShortcuts } from "@/components/global-shortcuts";
-import { BUSINESS_TYPE_EVENT, CHATS_CHANGED_EVENT, FAVORITES_CHANGED_EVENT, refreshChats, refreshFavorites, refreshMenu, startShell } from "@/lib/nav/shell-store";
+import { BUSINESS_TYPE_EVENT, CHATS_CHANGED_EVENT, FAVORITES_CHANGED_EVENT, forgetShell, refreshChats, refreshFavorites, refreshMenu, startShell } from "@/lib/nav/shell-store";
 
 // Product tour only renders for first-time visitors; keep it out of the shell chunk.
 const ProductTour = dynamic(() => import("@/components/product-tour").then((m) => m.ProductTour), { ssr: false });
@@ -35,6 +35,9 @@ export function AppShell({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
+
+  // The store outlives this component: a sign-in that ends without a page load must not leave it behind.
+  useEffect(() => forgetShell, []);
 
   // One request for the menu, workspaces, pins, chats and bell. The pathname is only here so a failed load is
   // tried again on the next page; once loaded this does nothing.
