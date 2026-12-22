@@ -35,6 +35,9 @@ export interface StepEnv {
   runId: string;
   automation: { id: string; name: string; autonomy: AutomationAutonomy };
   context: RunContext;
+  /** What tool steps may do: what everyone behind the run may do now. Undefined = the owner's access. */
+  can?: ToolContext["can"];
+  authors?: readonly string[];
 }
 
 export interface StepDeps {
@@ -43,7 +46,7 @@ export interface StepDeps {
   createApproval: (env: StepEnv, toolName: string, input: unknown, preview: string) => Promise<string>;
   enqueueNotification: typeof enqueueNotification;
   canSendMarketing: (dataId: string, contactId: string, channel: "email" | "sms") => Promise<MarketingDecision>;
-  startAgentRun: (dataId: string, agentId: string, prompt: string, automation: { id: string; name: string }) => Promise<string>;
+  startAgentRun: (dataId: string, agentId: string, prompt: string, automation: { id: string; name: string }, authors?: readonly string[]) => Promise<string>;
   sendWebhook: (url: string, secret: string, payload: string, headers: { event: string; delivery: string }) => Promise<{ ok: boolean; status: number; ms: number; error?: string }>;
   now: () => Date;
 }
@@ -64,9 +67,9 @@ export const defaultDeps: StepDeps = {
   createApproval: insertApproval,
   enqueueNotification,
   canSendMarketing: (dataId, contactId, channel) => canSendMarketing(dataId, contactId, channel),
-  startAgentRun: async (dataId, agentId, prompt, automation) => {
+  startAgentRun: async (dataId, agentId, prompt, automation, authors) => {
     const { startRun } = await import("@/lib/agents/runner");
-    return startRun(dataId, agentId, { prompt, triggerKind: "automation", automationId: automation.id, workflowName: automation.name, triggerRef: automation.id });
+    return startRun(dataId, agentId, { prompt, triggerKind: "automation", automationId: automation.id, workflowName: automation.name, triggerRef: automation.id, authors });
   },
   sendWebhook: (url, secret, payload, headers) => sendWebhook(url, secret, payload, headers, { timeoutMs: RUN_LIMITS.toolTimeoutMs }),
   now: () => new Date(),
@@ -93,7 +96,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 }
 
 export function toolContextFor(env: StepEnv): ToolContext {
-  return { userId: env.dataId, runId: `${APPROVAL_RUN_PREFIX}${env.runId}`, agentId: null, autonomy: env.automation.autonomy };
+  return { userId: env.dataId, runId: `${APPROVAL_RUN_PREFIX}${env.runId}`, agentId: null, autonomy: env.automation.autonomy, can: env.can, authors: env.authors, everyArea: true };
 }
 
 /** Validate + render a tool step's input. */
@@ -161,7 +164,7 @@ export async function executeStep(step: Step, env: StepEnv, deps: StepDeps = def
       if (!step.config.agent_id) return { status: "failed", summary: "No agent selected", error: "agent step has no agent_id" };
       const prompt = resolveTemplate(step.config.prompt, context);
       try {
-        const runId = await deps.startAgentRun(env.dataId, step.config.agent_id, prompt, { id: env.automation.id, name: env.automation.name });
+        const runId = await deps.startAgentRun(env.dataId, step.config.agent_id, prompt, { id: env.automation.id, name: env.automation.name }, env.authors);
         return { status: "ok", summary: `Queued agent run ${runId}`, output: { run_id: runId, prompt } };
       } catch (err) {
         return { status: "failed", summary: "Agent run could not be queued", error: errMsg(err) };

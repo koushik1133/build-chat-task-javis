@@ -25,7 +25,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cancel"), from_booking_id: z.string().max(100).nullable().optional(), reason: z.string().trim().max(500).nullable().optional() }).strict(),
-  z.object({ action: z.literal("reschedule"), from_booking_id: z.string().min(1).max(100), starts_at: z.string().datetime({ offset: true }) }).strict(),
+  z.object({ action: z.literal("reschedule"), from_booking_id: z.string().min(1).max(100), starts_at: z.string().datetime({ offset: true }), force: z.boolean().optional() }).strict(),
 ]);
 
 /** POST /api/scheduling/series/[id] — cancel all / this-and-following, or shift this-and-following. */
@@ -40,7 +40,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       void recordAudit(scope, { action: "booking.series_cancelled", entity: "recurrence", entityId: id, after: { cancelled: r.cancelled.length }, req });
       return NextResponse.json(r);
     }
-    const r = await rescheduleSeries(scope.dataId, id, body.data.from_booking_id, body.data.starts_at);
+    const r = await rescheduleSeries(scope.dataId, id, body.data.from_booking_id, body.data.starts_at, { force: body.data.force });
     void recordAudit(scope, { action: "booking.series_rescheduled", entity: "recurrence", entityId: id, after: { moved: r.moved.length, skipped: r.skipped.length }, req });
     return NextResponse.json(r);
   } catch (err) {

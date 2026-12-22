@@ -6,8 +6,12 @@
  * (DSQL requires one DDL per transaction).
  *
  * Usage:
- *   node scripts/run-migrations.mjs
+ *   node scripts/run-migrations.mjs             (local Postgres: DSQL_ENDPOINT=localhost or 127.0.0.1)
+ *   node scripts/run-migrations.mjs --remote    (any other host: Aurora DSQL)
  *   node scripts/run-migrations.mjs --dry-run   (print statements without executing)
+ *
+ * The host it will write to is printed first; a host that is not local is written to only with --remote.
+ * DSQL_ENDPOINT comes from the environment, else from .env.local.
  */
 
 import { readFileSync, existsSync } from "fs";
@@ -17,6 +21,9 @@ import { fileURLToPath } from "url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
+
+// Where the host came from is printed with it, so a forgotten .env.local is not a surprise.
+const hostFrom = process.env.DSQL_ENDPOINT ? "the environment" : ".env.local";
 
 // Load .env.local
 const envFile = join(ROOT, ".env.local");
@@ -35,6 +42,7 @@ if (existsSync(envFile)) {
 }
 
 const isDryRun = process.argv.includes("--dry-run");
+const allowRemote = process.argv.includes("--remote");
 
 // Base schema first (original app tables; all IF NOT EXISTS), then the consolidated migrations.
 const splitSql = (text) => text.replace(/--[^\n]*/g, "").split(";").map((s) => s.trim()).filter(Boolean);
@@ -45,7 +53,13 @@ const entries = [
 
 const statements = entries.map((e) => e.sql);
 
+const DSQL_ENDPOINT = process.env.DSQL_ENDPOINT;
+const AWS_REGION    = process.env.AWS_REGION ?? "us-east-2";
+const isLocal = DSQL_ENDPOINT === "localhost" || DSQL_ENDPOINT === "127.0.0.1";
+const target = DSQL_ENDPOINT ? `${DSQL_ENDPOINT} (${isLocal ? "local Postgres" : "NOT local"}, from ${hostFrom})` : "not set";
+
 if (isDryRun) {
+  console.log(`Database host: ${target}`);
   console.log(`Found ${statements.length} migration statements (DRY RUN)\n`);
   for (const stmt of statements) {
     console.log(`  [dry] ${stmt.replace(/\s+/g, " ").slice(0, 100)}`);
@@ -54,16 +68,19 @@ if (isDryRun) {
   process.exit(0);
 }
 
-const DSQL_ENDPOINT = process.env.DSQL_ENDPOINT;
-const AWS_REGION    = process.env.AWS_REGION ?? "us-east-2";
-const isLocal = DSQL_ENDPOINT === "localhost" || DSQL_ENDPOINT === "127.0.0.1";
-
 /** Normalise whitespace so cosmetic edits don't re-run a statement. */
 const normalise = (stmt) => stmt.replace(/\s+/g, " ").trim();
 const hashOf = (stmt) => createHash("sha256").update(normalise(stmt)).digest("hex");
 
 if (!DSQL_ENDPOINT) {
-  console.error("✗ DSQL_ENDPOINT is not set in .env.local");
+  console.error("✗ DSQL_ENDPOINT is not set (environment or .env.local)");
+  process.exit(1);
+}
+
+console.log(`Database host to be written: ${target}`);
+if (!isLocal && !allowRemote) {
+  console.error("✗ That is not a local database, so nothing was changed. To write to it, run again with --remote");
+  console.error("  (npm run migrate -- --remote, or node scripts/run-migrations.mjs --remote).");
   process.exit(1);
 }
 

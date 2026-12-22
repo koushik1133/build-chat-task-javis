@@ -5,6 +5,9 @@ import { completeJson } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { SECURITY_REVIEW_SYS } from "@/lib/build-prompts";
 import { queryOne } from "@/lib/dsql";
+import { checkSpec } from "@/lib/studio/advice";
+import { collectBusinessData } from "@/lib/studio/business-data";
+import { parseStoredSpec } from "@/lib/studio/spec";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -29,12 +32,16 @@ export async function POST(req: Request) {
   if (!parsed.success)
     return NextResponse.json({ error: "bad request" }, { status: 400 });
 
-  const site = await queryOne<{ html: string }>(
-    "SELECT html FROM sites WHERE id = $1 AND user_id = $2",
+  const site = await queryOne<{ html: string; spec: string | null }>(
+    "SELECT html, spec FROM sites WHERE id = $1 AND user_id = $2",
     [parsed.data.siteId, scope.dataId]
   );
   if (!site)
     return NextResponse.json({ error: "site not found" }, { status: 404 });
+
+  // We write a built site's HTML ourselves, so what is worth checking is its content.
+  const spec = parseStoredSpec(site.spec);
+  if (spec) return NextResponse.json({ issues: checkSpec(spec, await collectBusinessData(scope.dataId)) });
 
   let result: { issues: Issue[] } | null = null;
   try {

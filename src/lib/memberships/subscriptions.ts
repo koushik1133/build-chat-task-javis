@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { createPayLink, recordPayment, voidInvoice } from "@/lib/money/invoices";
+import { createPayLink, getInvoice, recordPayment, voidInvoice } from "@/lib/money/invoices";
 import { PaymentProviderError, PaymentsNotSetUpError } from "@/lib/payments/errors";
 import { canSaveFor, capabilities, providerFor } from "@/lib/payments/resolve";
 import { startSetup, type SavedMethod } from "@/lib/payments/setups";
@@ -65,7 +65,13 @@ async function matchOrCreateContact(dataId: string, c: { name: string; email: st
   return { id, created: true };
 }
 
-/** Public sign-up: contact + subscription + first invoice (setup fee + first period) + pay link. */
+/**
+ * Public sign-up: contact + subscription + first invoice (setup fee + first period) + pay link.
+ *
+ * The caller is anonymous and only typed an address, which may be someone else's and may already have a sign-up
+ * here. So the result is for this server only: the next step (the pay link, or that the membership has started)
+ * goes by email to the address on file, and the public route answers the same for every address.
+ */
 export async function subscribe(dataId: string, planSlug: string, input: SubscribeInput, evidence: ConsentEvidence = {}, now: Date = new Date()): Promise<SubscribeResult> {
   const plan = await getPlanBySlug(dataId, planSlug);
   if (!plan || !plan.active) throw new MembershipError("plan_unavailable", "This plan is not available", 404);
@@ -80,7 +86,27 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
   if (contact.created && input.consent.marketing !== undefined) {
     void recordConsent(dataId, { kind: "contact", id: contact.id }, "marketing_email", input.consent.marketing ? "granted" : "withdrawn", "form", { ...evidence, text: "Membership sign-up" }).catch(() => undefined);
   }
-  return startSubscription(dataId, plan, contact.id, input.quantity, pay.provider, { kind: "public" }, now);
+  const res = await startSubscription(dataId, plan, contact.id, input.quantity, pay.provider, { kind: "public" }, now);
+  await emailNextStep(dataId, plan.name, res);
+  return res;
+}
+
+/** What the person who signed up (or signed up again) does next. A trial's "it has started" email is sent where the trial is made. */
+async function emailNextStep(dataId: string, planName: string, res: AddMemberResult): Promise<void> {
+  const { pay_url: url, invoice_id: invoiceId, subscription_id: subscriptionId } = res;
+  if (url && invoiceId) {
+    const invoice = await getInvoice(dataId, invoiceId);
+    if (!invoice) return;
+    await notifyMember(dataId, res.contact_id, {
+      kind: "membership_invoice",
+      subscriptionId,
+      template: "membershipInvoice",
+      vars: (t) => ({ plan: planName, amount: emailMoney(t, invoice.outstanding_minor, invoice.currency), payLine: emailText("email.membershipInvoice.payLine", t.locale, { url }) }),
+      extra: { pay_url: url },
+    });
+  } else if (res.status === "active") {
+    await notifyMember(dataId, res.contact_id, { kind: "membership_joined", subscriptionId, template: "membershipJoined", vars: () => ({ plan: planName }) });
+  }
 }
 
 /** How a member is paying when staff add them: access now and an invoice, access once paid by link, or cash already taken. */

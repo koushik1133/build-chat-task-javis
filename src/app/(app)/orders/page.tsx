@@ -404,11 +404,13 @@ function RefundDialog({ order, refundable, onClose, onDone, notify }: { order: O
   const [amount, setAmount] = useState(fromMinor(refundable, order.currency));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  // One key per opened dialog: trying again after a lost answer gets the first result, not a second refund.
+  const [requestKey] = useState(() => crypto.randomUUID());
   async function go() {
     setBusy(true);
     try {
       const minor = toMinor(amount, order.currency);
-      const r = await api<{ order: OrderDTO; refunded_minor: number }>(`/api/orders/${order.id}/refund`, { method: "POST", body: JSON.stringify({ amount_minor: minor, reason: reason || null }) });
+      const r = await api<{ order: OrderDTO; refunded_minor: number }>(`/api/orders/${order.id}/refund`, { method: "POST", body: JSON.stringify({ amount_minor: minor, reason: reason || null, request_key: requestKey }) });
       notify({ tone: "success", text: `Refunded ${fmtMoney(r.refunded_minor, order.currency)} on ${order.number}.` });
       onDone(r.order);
     } catch (err) {

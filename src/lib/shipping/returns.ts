@@ -319,7 +319,7 @@ export function suggestedRefund(order: OrderDTO, lines: ReturnLine[]): number {
   return Math.round(goods * (1 + share));
 }
 
-export async function refundReturn(dataId: string, id: string, opts: { amount_minor?: number; resolution?: ReturnResolution; actorId?: string | null } = {}): Promise<{ ret: ReturnDTO; refunded_minor: number }> {
+export async function refundReturn(dataId: string, id: string, opts: { amount_minor?: number; resolution?: ReturnResolution; actorId?: string | null; onSent?: () => void } = {}): Promise<{ ret: ReturnDTO; refunded_minor: number }> {
   const { ret, order } = await load(dataId, id);
   if (ret.status === "refunded") return { ret, refunded_minor: ret.refund_minor };
   if (ret.status !== "received") throw new ShippingError("conflict", `Return is ${ret.status}; mark it received before refunding`, 409);
@@ -332,7 +332,7 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
     // The conditional move first: a double click must not refund twice.
     if (!(await move(dataId, id, ["received"], "refunded", { refund_minor: amount, resolution }))) throw new ShippingError("conflict", "Return changed; reload and try again", 409);
     try {
-      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}` });
+      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}`, onSent: opts.onSent });
       if (done !== amount) await query(`UPDATE return_requests SET refund_minor = $3 WHERE id = $1 AND user_id = $2`, [id, dataId, done]);
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);
@@ -345,6 +345,7 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
       if (amount <= 0) throw new ShippingError("invalid", "Nothing left to credit on this order", 409);
       // refId per return: replays return the existing card instead of minting another.
       await issueGiftCard(dataId, { amountMinor: amount, currency: order.currency, purchaserContactId: order.contact_id ?? null, recipientEmail: order.customer_email ?? null, message: `Store credit for return of ${order.number}`, issuedVia: "manual", orderId: order.id, refId: `credit:return:${id}` });
+      opts.onSent?.();
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);
       throw err;

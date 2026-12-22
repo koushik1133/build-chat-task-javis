@@ -21,7 +21,7 @@ export const scheduling_de: Partial<PublicMessages> = {
   "public.classes.cancel": "Abbrechen",
   "public.classes.booked": "Ihre Buchung ist bestätigt. Eine Bestätigung ist unterwegs an Ihre E-Mail-Adresse.",
   "public.classes.usedCredit": "Ein Kursguthaben wurde verbraucht.",
-  "public.classes.waitlisted": "Sie stehen auf Platz {position} der Warteliste. Wir benachrichtigen Sie per E-Mail, wenn ein Platz frei wird.",
+  "public.classes.onWaitlist": "Sie stehen auf der Warteliste. Wir schreiben Ihnen, wenn ein Platz frei wird.",
   "public.classes.buyPack": "Kurspaket kaufen",
   "public.classes.alreadyBooked": "Sie haben bereits einen Platz in diesem Kurs.",
   "public.classes.failed": "Das hat nicht funktioniert. Versuchen Sie es erneut.",

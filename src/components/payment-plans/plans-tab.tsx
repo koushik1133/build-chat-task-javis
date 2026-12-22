@@ -170,7 +170,11 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                   )}
                   {d.status === "held" && (
                     <>
-                      <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => setAsk({ title: "Refund deposit", submit: "Refund", amount: { label: "Amount", value: d.remaining_minor, max: d.remaining_minor, currency: d.currency }, run: async (v) => { await depAct(d.id, { action: "refund", amount_minor: v.amount, reason: v.reason }); return "Deposit refunded."; } })}>Refund</Button>
+                      <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => {
+                        // One key per opened dialog: trying again after a lost answer gets the first result, not a second refund.
+                        const requestKey = crypto.randomUUID();
+                        setAsk({ title: "Refund deposit", submit: "Refund", amount: { label: "Amount", value: d.remaining_minor, max: d.remaining_minor, currency: d.currency }, run: async (v) => { await depAct(d.id, { action: "refund", amount_minor: v.amount, reason: v.reason, request_key: requestKey }); return "Deposit refunded."; } });
+                      }}>Refund</Button>
                       <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => setAsk({ title: "Keep this deposit", submit: "Keep deposit", danger: true, run: async (v) => { await depAct(d.id, { action: "forfeit", reason: v.reason }); return "Deposit kept."; } })}>Keep</Button>
                     </>
                   )}

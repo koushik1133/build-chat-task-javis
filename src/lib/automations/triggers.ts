@@ -276,7 +276,7 @@ export async function fireDueSchedules(): Promise<{ checked: number; queued: num
 /* ─── manual + webhook ─────────────────────────────────────────────────── */
 
 /** Queue a manual run (optionally against a stored event id or an inline sample payload). */
-export async function enqueueManualRun(dataId: string, row: AutomationRow, opts: { eventId?: string | null; event?: RunEvent | null } = {}): Promise<{ runId: string; context: RunContext }> {
+export async function enqueueManualRun(dataId: string, row: AutomationRow, opts: { eventId?: string | null; event?: RunEvent | null; authors?: readonly string[] } = {}): Promise<{ runId: string; context: RunContext }> {
   const def = definitionOf(row);
   let event: RunEvent | null = opts.event ?? null;
   if (!event && opts.eventId) {
@@ -285,7 +285,7 @@ export async function enqueueManualRun(dataId: string, row: AutomationRow, opts:
   }
   if (!event) event = syntheticEvent("automation.manual", { requested_at: new Date().toISOString() }, "automation", row.id);
   const context = await buildContext(dataId, { id: row.id, name: def.name }, event);
-  const runId = await enqueueRun(dataId, row.id, context, null);
+  const runId = await enqueueRun(dataId, row.id, context, null, opts.authors);
   if (!runId) throw new Error("could not queue run");
   return { runId, context };
 }

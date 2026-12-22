@@ -13,7 +13,9 @@ import { listSlots, wouldClash, zonedParts, type AvailabilityRule, type Interval
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { advancedSlots, isAdvanced, loadTypeConfig, moveAllocations, releaseAllocations, resolveAssignment, resourceConflicts, setAllocations, staffAllocation, staffConflicts, type TypeConfig } from "@/lib/scheduling/availability";
 import type { OfferedSlot } from "@/lib/scheduling/engine";
-import { parseAddress, type SiteAddress } from "@/lib/scheduling/pure";
+import { parseAddress, parseStringArray, type SiteAddress } from "@/lib/scheduling/pure";
+import { checkPeople } from "./move-checks";
+import type { JobMove, MoveWarning } from "./move-request";
 
 /**
  * Booking domain: calendars, availability, booking types, bookings.
@@ -797,18 +799,49 @@ export async function bookingChangeWindowHours(dataId: string): Promise<number> 
   }
 }
 
+/** A staff move onto blocked time, leave or off hours: it goes ahead only when sent again with `force`. */
+export class BookingMoveWarning extends Error {
+  constructor(public readonly warnings: MoveWarning[]) {
+    super(warnings.map((w) => w.message).join(" "));
+    this.name = "BookingMoveWarning";
+  }
+}
+
+interface LinkedJob {
+  id: string;
+  number: string;
+  status: string;
+  scheduled_start: string | Date | null;
+  scheduled_end: string | Date | null;
+  assigned_staff_ids: string | null;
+  resource_id: string | null;
+}
+
+/** Field jobs made from a booking, newest first. */
+async function linkedJobs(dataId: string, bookingId: string): Promise<LinkedJob[]> {
+  try {
+    return await query<LinkedJob>(`SELECT id, number, status, scheduled_start, scheduled_end, assigned_staff_ids, resource_id FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND status <> 'cancelled' ORDER BY created_at DESC`, [dataId, bookingId]);
+  } catch (err) {
+    // A database without field jobs yet has none to move.
+    if (isUndefinedColumn(err) || (err as { code?: unknown }).code === "42P01") return [];
+    throw err;
+  }
+}
+
 /**
  * Move a booking to a new start (duration preserved). Customers (`by: "contact"`) must be outside the
  * change window and land on an open slot (rules, min notice, horizon); staff/agents may override rules
- * but never double-book. Throws BookingConflictError (409) / BookingPolicyError / BookingValidationError.
+ * but never double-book. Staff are asked first (BookingMoveWarning) about blocked time, leave and off
+ * hours, and pass `force` to go ahead. `moveJob` moves the scheduled field job made from the booking to
+ * the same start. Throws BookingConflictError (409) / BookingPolicyError / BookingValidationError.
  */
 export async function rescheduleBooking(
   dataId: string,
   bookingId: string,
   startsAt: string | Date,
   by: RescheduleBy = "staff",
-  opts: { windowHours?: number; now?: Date } = {}
-): Promise<BookingRow> {
+  opts: { windowHours?: number; now?: Date; force?: boolean; moveJob?: boolean; actor?: string | null } = {}
+): Promise<BookingRow & { job_move?: JobMove | null }> {
   const existing = await getBooking(dataId, bookingId);
   if (!existing) throw new BookingValidationError("booking not found");
   if (existing.status !== "confirmed") throw new BookingValidationError("only confirmed bookings can be rescheduled");
@@ -844,6 +877,39 @@ export async function rescheduleBooking(
   const external = by !== "staff" ? await externalBusyIntervals(dataId, new Date(start.getTime() - 24 * 60 * MS_PER_MIN), new Date(end.getTime() + 24 * 60 * MS_PER_MIN)) : [];
 
   const typeCfg = type ? await loadTypeConfig(dataId, type.id) : null;
+  const moving = new Date(existing.starts_at).getTime() !== start.getTime();
+  const jobs = await linkedJobs(dataId, existing.id);
+  const jobIds = jobs.map((j) => j.id);
+  const job = opts.moveJob && by === "staff" && moving ? jobs.find((j) => j.status === "scheduled" && j.scheduled_start) : undefined;
+  // The job keeps its own length and starts when the customer was told the visit starts.
+  const jobSpan = job?.scheduled_start && job.scheduled_end ? new Date(job.scheduled_end).getTime() - new Date(job.scheduled_start).getTime() : durationMs;
+  const jobEnd = new Date(start.getTime() + (jobSpan > 0 ? jobSpan : durationMs));
+
+  /** Ask staff before going ahead. Called after the hard clash checks, so a yes is never followed by a refusal. */
+  const askFirst = async (people: string[], checkBlocks: boolean) => {
+    if (by !== "staff" || opts.force || !moving) return;
+    const found: MoveWarning[] = [];
+    if (checkBlocks) {
+      const blocked = await query<{ id: string }>(`SELECT id FROM calendar_blocks WHERE calendar_id = $1 AND starts_at < $3 AND ends_at > $2 LIMIT 1`, [existing.calendar_id, start.toISOString(), end.toISOString()]);
+      if (blocked.length > 0) found.push({ code: "blocked_time", message: "That time is blocked on the calendar." });
+    }
+    const jobStaff = job ? parseStringArray(job.assigned_staff_ids) : [];
+    if (people.length > 0 || jobStaff.length > 0) {
+      const rules = await listRules(existing.calendar_id);
+      const exclude = { bookingId: existing.id, jobIds };
+      found.push(...(await checkPeople(dataId, people, start, end, cal.timezone, rules, exclude)).warnings);
+      if (job) {
+        const onJob = await checkPeople(dataId, jobStaff, start, jobEnd, cal.timezone, rules, exclude);
+        found.push(...onJob.warnings, ...onJob.busy.map((p): MoveWarning => ({ code: "job_clash", message: `Job ${job.number}: ${p.name} already has other work then.` })));
+      }
+    }
+    if (job?.resource_id && (await resourceConflicts(dataId, [job.resource_id], start, jobEnd, { kind: "job", id: job.id })).length > 0) {
+      found.push({ code: "job_clash", message: `Job ${job.number}: its vehicle or equipment is already in use then.` });
+    }
+    const warnings = found.filter((w, i) => found.findIndex((x) => x.message === w.message) === i);
+    if (warnings.length > 0) throw new BookingMoveWarning(warnings);
+  };
+
   if (by !== "staff") {
     const rules = await listRules(existing.calendar_id);
     // Staffed / resourced / group types clash per person and resource (checked below), not with the whole calendar.
@@ -855,9 +921,11 @@ export async function rescheduleBooking(
 
   if (type && typeCfg && typeCfg.capacity > 1) {
     // Group appointments join (or open) the group at the new time; the old slot keeps its staff and resources while others remain in it.
-    if (new Date(existing.starts_at).getTime() !== start.getTime()) {
-      const target = await resolveAssignment(type, typeCfg, start, { excludeBookingId: existing.id, ignoreRules: by === "staff", skipExternal: by === "staff", now });
+    if (moving) {
+      const target = await resolveAssignment(type, typeCfg, start, { excludeBookingId: existing.id, excludeJobIds: jobIds, ignoreRules: by === "staff", skipExternal: by === "staff", now });
       if (!target) throw new BookingConflictError();
+      // Blocks, leave and shifts already refused a group move above; opening hours and the job are left to ask about.
+      await askFirst(target.staffIds, false);
       await withRetry(() => transaction(async (client) => {
         await lockForBooking((q, v) => client.query(q, v), dataId, existing.calendar_id, target);
         const seats = await client.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM bookings WHERE user_id = $1 AND booking_type_id = $2 AND status = 'confirmed' AND starts_at = $3 AND id <> $4`, [dataId, type.id, start.toISOString(), existing.id]);
@@ -875,8 +943,17 @@ export async function rescheduleBooking(
   const assigned = await queryOne<{ staff_id: string | null }>(`SELECT staff_id FROM bookings WHERE user_id = $1 AND id = $2`, [dataId, existing.id]).catch(() => null);
   const held = await query<{ resource_id: string }>(`SELECT resource_id FROM resource_allocations WHERE user_id = $1 AND ref_kind = 'booking' AND ref_id = $2`, [dataId, existing.id]).catch(() => [] as Array<{ resource_id: string }>);
   const advanced = Boolean(assigned?.staff_id) || held.length > 0;
-  if (assigned?.staff_id && (await staffConflicts(dataId, [assigned.staff_id], start, end, cal.timezone, { bookingId: existing.id })).some((c) => by !== "staff" || c.reason === "busy")) throw new BookingConflictError();
+  // Everyone on the appointment: the named person, plus the others on a collective booking.
+  const people = [...new Set([...(assigned?.staff_id ? [assigned.staff_id] : []), ...held.filter((h) => h.resource_id.startsWith(staffAllocation(""))).map((h) => h.resource_id.slice(staffAllocation("").length))])];
+  if (by !== "staff") {
+    if (people.length > 0 && (await staffConflicts(dataId, people, start, end, cal.timezone, { bookingId: existing.id, jobIds })).length > 0) throw new BookingConflictError();
+  } else if ((await checkPeople(dataId, people, start, end, cal.timezone, [], { bookingId: existing.id, jobIds })).busy.length > 0) {
+    // Read on its own: leave or an off day must not hide that the same person is also booked.
+    throw new BookingConflictError();
+  }
   if (held.length > 0 && (await resourceConflicts(dataId, held.map((h) => h.resource_id), start, end, { kind: "booking", id: existing.id })).length > 0) throw new BookingConflictError();
+  if (by === "staff" && !advanced && wouldClash({ start, end }, await loadBusy((s, p) => query<{ starts_at: string; ends_at: string }>(s, p)), buffers)) throw new BookingConflictError();
+  await askFirst(people, advanced);
 
   await withRetry(() => transaction(async (client) => {
     await lockForBooking((s, p) => client.query(s, p), dataId, existing.calendar_id, { staffIds: assigned?.staff_id ? [assigned.staff_id] : [], resourceIds: held.map((h) => h.resource_id) });
@@ -886,6 +963,19 @@ export async function rescheduleBooking(
   }));
 
   if (held.length > 0) await moveAllocations(dataId, { kind: "booking", id: existing.id }, start, end);
+  }
+  let jobMove: JobMove | null = null;
+  if (job) {
+    // Moving the job in Dispatch terms resets its reminder, so the customer is reminded of the new time.
+    try {
+      const { scheduleJob } = await import("@/lib/scheduling/jobs");
+      // `force`: its clashes were checked above and either found none or were accepted.
+      await scheduleJob(dataId, job.id, { scheduled_start: start.toISOString(), scheduled_end: jobEnd.toISOString(), force: true }, opts.actor ?? null);
+      jobMove = { id: job.id, number: job.number, moved: true };
+    } catch (err) {
+      console.error("[booking] job not moved:", err);
+      jobMove = { id: job.id, number: job.number, moved: false, error: err instanceof Error && err.name === "JobError" ? err.message : undefined };
+    }
   }
   const updated = (await getBooking(dataId, existing.id)) ?? { ...existing, starts_at: start.toISOString(), ends_at: end.toISOString() };
   const when = fmtWhen(updated.starts_at, cal.timezone);
@@ -922,5 +1012,5 @@ export async function rescheduleBooking(
     entityId: existing.id,
     data: { name: existing.name, from: existing.starts_at, to: updated.starts_at, by },
   });
-  return updated;
+  return { ...updated, job_move: jobMove };
 }

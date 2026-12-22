@@ -21,7 +21,7 @@ export const scheduling_id: Partial<PublicMessages> = {
   "public.classes.cancel": "Batal",
   "public.classes.booked": "Pemesanan Anda berhasil. Konfirmasi sedang dikirim ke email Anda.",
   "public.classes.usedCredit": "Satu kredit sesi telah digunakan.",
-  "public.classes.waitlisted": "Anda berada di urutan {position} dalam daftar tunggu. Kami akan mengirim email jika ada tempat yang kosong.",
+  "public.classes.onWaitlist": "Anda ada di daftar tunggu. Kami akan mengirim email jika ada kursi kosong.",
   "public.classes.buyPack": "Beli paket kelas",
   "public.classes.alreadyBooked": "Anda sudah memiliki tempat di kelas ini.",
   "public.classes.failed": "Tidak berhasil. Coba lagi.",

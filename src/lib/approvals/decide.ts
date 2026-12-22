@@ -2,6 +2,7 @@ import { queryOne } from "@/lib/dsql";
 import { enqueueJob } from "@/lib/agents/queue";
 import { getTool } from "@/lib/agents/registry";
 import { rememberCorrection } from "@/lib/agents/memory";
+import { addAgentAuthor } from "@/lib/agents/authority";
 import { areaForTool, keyMayUseTool, scopeForTool } from "@/lib/agents/tool-scopes";
 import type { ToolContext } from "@/lib/agents/types";
 import type { Area } from "@/lib/auth/roles";
@@ -124,7 +125,7 @@ async function executeDirectly(userId: string, row: ApprovalRow): Promise<string
   const parsed = spec.input.safeParse(input);
   if (!parsed.success) return `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ").slice(0, 300)}`;
 
-  const ctx: ToolContext = { userId, runId: row.run_id ?? "copilot", agentId: null, autonomy: "auto", approvedBy: row.decided_by };
+  const ctx: ToolContext = { userId, runId: row.run_id ?? "copilot", agentId: null, autonomy: "auto", approvedBy: row.decided_by, authors: row.decided_by ? [row.decided_by] : undefined };
   try {
     const result = await spec.run(ctx, parsed.data);
     return result.ok ? `Done: ${result.summary}` : `Failed: ${result.error ?? result.summary}`;
@@ -213,6 +214,8 @@ export async function decideApproval(dataId: string, id: string, input: DecideIn
   ).catch(() => null);
 
   if (row && editedJson && original?.agent_id) {
+    // The edit becomes part of the agent's instructions. Someone without the books must not steer an agent that has them.
+    if (opts.can && !opts.can("books")) await addAgentAuthor(dataId, original.agent_id, actorId);
     void rememberCorrection(dataId, {
       agentId: original.agent_id,
       runId: row.run_id,

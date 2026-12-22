@@ -49,7 +49,8 @@ export async function withIdempotency(
   userId: string,
   key: string,
   hash: string,
-  fn: () => Promise<StoredResponse>
+  /** `final`: keep this answer even though it is a 5xx (something happened that must not be done again). */
+  fn: () => Promise<StoredResponse & { final?: boolean }>
 ): Promise<StoredResponse & { replayed: boolean }> {
   const existing = await queryOne<Row>(
     `SELECT id, request_hash, status, response_json, created_at FROM api_idempotency WHERE user_id = $1 AND key = $2`,
@@ -92,7 +93,7 @@ export async function withIdempotency(
 
   try {
     const result = await fn();
-    if (result.status < 500) {
+    if (result.status < 500 || result.final) {
       await query(`UPDATE api_idempotency SET status = 'completed', response_json = $3 WHERE user_id = $1 AND key = $2`, [
         userId,
         key,

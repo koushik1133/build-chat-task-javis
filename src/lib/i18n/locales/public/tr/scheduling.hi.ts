@@ -21,7 +21,7 @@ export const scheduling_hi: Partial<PublicMessages> = {
   "public.classes.cancel": "रद्द करें",
   "public.classes.booked": "आपकी बुकिंग हो गई है। पुष्टि आपके ईमेल पर भेजी जा रही है।",
   "public.classes.usedCredit": "एक सत्र क्रेडिट का उपयोग किया गया।",
-  "public.classes.waitlisted": "आप प्रतीक्षा सूची में {position} नंबर पर हैं। सीट खाली होने पर हम आपको ईमेल करेंगे।",
+  "public.classes.onWaitlist": "आप प्रतीक्षा सूची में हैं। सीट खाली होने पर हम आपको ईमेल करेंगे।",
   "public.classes.buyPack": "कक्षा पैक खरीदें",
   "public.classes.alreadyBooked": "इस कक्षा में आपकी सीट पहले से है।",
   "public.classes.failed": "यह नहीं हो सका। फिर से कोशिश करें।",

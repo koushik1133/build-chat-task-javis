@@ -14,6 +14,7 @@ import { DesignPanel } from "./design-panel";
 import { DetailsPanel } from "./details-panel";
 import { downloadHtml } from "./download";
 import { StudioFrame } from "./frame";
+import { noticeKey } from "./notice";
 import { push, redo, startHistory, undo, type History } from "./history";
 import { DeviceToggle, Preview, type Device } from "./preview";
 import { PublishDialog } from "./publish-dialog";
@@ -31,7 +32,9 @@ const TABS = [
   { id: "activity", label: "Leads" },
 ] as const;
 
-const SUGGESTIONS = ["Make the wording warmer", "Shorten the text", "Add a FAQ section", "Write a stronger headline"];
+const SUGGESTIONS = ["Make the wording warmer", "Shorten the text", "Add an FAQ section", "Write a stronger headline"];
+/** Changes that are done by rule, so they work with no AI key. */
+const PLAIN_SUGGESTIONS = ["Make it darker", "Add an FAQ section", "Add opening hours", "Change the colour to green"];
 
 const fingerprint = (spec: SiteSpec) => JSON.stringify(cleanSpec(spec));
 
@@ -65,10 +68,13 @@ export function SpecStudio({
   const [device, setDevice] = useState<Device>("desktop");
   const [publishing, setPublishing] = useState(false);
   const [origin, setOrigin] = useState("");
+  const [welcome, setWelcome] = useState("");
   const draftRef = useRef(draft);
   draftRef.current = draft;
 
   useEffect(() => setOrigin(window.location.origin), []);
+  // How the first version was written, when the start screen was told something worth passing on.
+  useEffect(() => setWelcome(sessionStorage.getItem(noticeKey(site.id)) ?? ""), [site.id]);
   useEffect(() => {
     // Phones start on the phone preview: it is what fits.
     if (window.matchMedia("(max-width: 640px)").matches) setDevice("phone");
@@ -211,7 +217,7 @@ export function SpecStudio({
         history={{ canUndo: canEdit && history.past.length > 0, canRedo: canEdit && history.future.length > 0, undo: () => step(undo), redo: () => step(redo) }}
         toolbar={<DeviceToggle value={device} onChange={setDevice} />}
         banner={
-          (error || problems.length > 0) && (
+          error || problems.length > 0 ? (
             <Banner tone="error" className="mb-2" onDismiss={() => { setError(""); setProblems([]); }}>
               {error || (
                 <>
@@ -224,7 +230,11 @@ export function SpecStudio({
                 </>
               )}
             </Banner>
-          )
+          ) : welcome ? (
+            <Banner tone="info" className="mb-2" onDismiss={() => { sessionStorage.removeItem(noticeKey(site.id)); setWelcome(""); }}>
+              {welcome}
+            </Banner>
+          ) : null
         }
         preview={
           <>
@@ -250,7 +260,13 @@ export function SpecStudio({
         {!canEdit && tab !== "activity" ? (
           <Empty title="View only" text="Ask a workspace owner for edit access to change this site." />
         ) : tab === "chat" ? (
-          <ChatPanel chat={chat} aiReady={aiReady} disabled={saving} suggestions={SUGGESTIONS} intro="Say what to change in the wording, sections or look. Your prices, reviews and contact details are never rewritten.">
+          <ChatPanel
+            chat={chat}
+            disabled={saving}
+            suggestions={aiReady ? SUGGESTIONS : PLAIN_SUGGESTIONS}
+            intro="Say what to change in the wording, sections or look. Your prices, reviews and contact details are never rewritten."
+            notice={aiReady ? undefined : "No AI key is set up. Simple changes still work here, such as darker or lighter, colours, fonts, adding, hiding or moving sections, and the headline. For wording, edit under Sections."}
+          >
             <AiExtras siteId={site.id} busy={saving || chat.busy} onApply={(text) => void chat.send(text)} />
           </ChatPanel>
         ) : tab === "sections" ? (

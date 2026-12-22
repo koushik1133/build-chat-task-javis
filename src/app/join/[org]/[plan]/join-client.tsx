@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { Check, Loader2 } from "lucide-react";
+import { Check, Loader2, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Banner, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
@@ -10,7 +10,6 @@ import { Checkbox, Input } from "@/components/ui/input";
 import { useFormat, useT, useTn } from "@/components/i18n/provider";
 import type { PluralKey } from "@/lib/i18n";
 import { renderMarkdown } from "@/lib/privacy/markdown";
-import { isSafeRelativePath } from "@/lib/safe-next";
 
 interface JoinPlan {
   slug: string;
@@ -56,7 +55,8 @@ export function JoinClient() {
   const [marketing, setMarketing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<{ trialEndsAt: string } | null>(null);
+  /** The address the next step was emailed to; set once the sign-up is sent. */
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -104,21 +104,7 @@ export function JoinClient() {
         if (code === "quantity_not_allowed") throw new ShownError(t("public.join.quantityNotAllowed"));
         throw new ShownError(t("public.join.startFailed"));
       }
-      if (data.pay_url) {
-        // The pay page lives on this site: follow only its path, never an arbitrary host.
-        let path = "";
-        try {
-          path = new URL(String(data.pay_url), window.location.origin).pathname;
-        } catch {
-          path = "";
-        }
-        if (isSafeRelativePath(path) && path.startsWith("/p/pay/")) {
-          window.location.assign(path);
-          return;
-        }
-        throw new ShownError(t("public.join.payPageFailed"));
-      }
-      setDone({ trialEndsAt: data.trial_ends_at ?? "" });
+      setSentTo(email.trim());
     } catch (err) {
       setError(err instanceof ShownError ? err.message : t("public.join.startFailed"));
     } finally {
@@ -148,17 +134,13 @@ export function JoinClient() {
 
   const period = (count: number) => tn(PERIOD_KEYS[plan.interval] ?? "public.join.per.month", count);
 
-  if (done) {
+  if (sentTo) {
     return (
       <div className="mx-auto w-full max-w-3xl px-4 py-10 sm:px-6">
         <div className="rounded-lg border border-border p-6 text-center" role="status">
-          <Check className="mx-auto h-8 w-8 text-emerald-600" aria-hidden />
-          <h1 className="mt-3 text-xl font-semibold">{t("public.join.doneTitle")}</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {done.trialEndsAt
-              ? t("public.join.trialStartedUntil", { plan: plan.name, date: fmt.date(done.trialEndsAt) })
-              : t("public.join.trialStarted", { plan: plan.name })}
-          </p>
+          <Mail className="mx-auto h-8 w-8 text-emerald-600" aria-hidden />
+          <h1 className="mt-3 text-xl font-semibold">{t("public.join.checkEmailTitle")}</h1>
+          <p className="mt-2 break-words text-sm text-muted-foreground">{t("public.join.checkEmail", { email: sentTo })}</p>
         </div>
       </div>
     );

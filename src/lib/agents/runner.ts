@@ -3,6 +3,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { redactSecrets } from "@/lib/secure-store";
 import { settleRunOutcome } from "@/lib/credits/outcomes";
 import { enqueueJob } from "./queue";
+import { authorsForRun, authorsOf, canForAuthors, joinAuthors, mergeAuthors } from "./authority";
 import { canFromStored, serializePrincipal, type RunPrincipal } from "./principal";
 import {
   CHECKPOINT_STEP_NAME,
@@ -36,6 +37,8 @@ export interface AgentRow extends AgentDefinition {
   status: string;
   template_id?: string | null;
   tasks_completed?: number | null;
+  created_by?: string | null;
+  edited_by?: string | null;
 }
 
 export interface RunRow {
@@ -58,6 +61,7 @@ export interface RunRow {
   attempt: number | null;
   principal_role?: string | null;
   principal_permissions?: string | null;
+  acting_for?: string | null;
   created_at: string;
 }
 
@@ -71,6 +75,8 @@ export interface StartRunOptions {
   enqueue?: boolean;
   /** Principal whose permissions the run carries; omit for system runs (owner matrix). */
   principal?: RunPrincipal | null;
+  /** People behind this run besides the agent's own authors: starter, automation, trigger, swarm, parent run. */
+  authors?: readonly string[];
 }
 
 export type RunOutcome =
@@ -103,6 +109,8 @@ export async function loadAgent(userId: string, agentId: string): Promise<AgentR
     status: String(row.status ?? "idle"),
     template_id: (row.template_id as string | null) ?? null,
     tasks_completed: row.tasks_completed == null ? null : Number(row.tasks_completed),
+    created_by: (row.created_by as string | null) ?? null,
+    edited_by: (row.edited_by as string | null) ?? null,
   };
 }
 
@@ -127,9 +135,10 @@ export async function startRun(userId: string, agentId: string, opts: StartRunOp
   const runId = randomUUID();
   const prompt = buildAgentPrompt(agent, opts.prompt);
   const principal = serializePrincipal(opts.principal);
+  const actingFor = joinAuthors(mergeAuthors(authorsOf(agent), opts.authors));
   await query(
-    `INSERT INTO agent_runs (id, user_id, agent_id, automation_id, workflow_name, prompt, output, status, trigger_kind, trigger_ref, attempt, principal_role, principal_permissions)
-     VALUES ($1, $2, $3, $4, $5, $6, '', 'queued', $7, $8, 0, $9, $10)`,
+    `INSERT INTO agent_runs (id, user_id, agent_id, automation_id, workflow_name, prompt, output, status, trigger_kind, trigger_ref, attempt, principal_role, principal_permissions, acting_for)
+     VALUES ($1, $2, $3, $4, $5, $6, '', 'queued', $7, $8, 0, $9, $10, $11)`,
     [
       runId,
       userId,
@@ -141,6 +150,7 @@ export async function startRun(userId: string, agentId: string, opts: StartRunOp
       opts.triggerRef ?? null,
       principal.role,
       principal.permissions,
+      actingFor,
     ]
   );
   if (opts.enqueue !== false) await enqueueJob(userId, { kind: "run", runId });
@@ -205,9 +215,8 @@ export async function executeRun(runId: string, workerId = "inline"): Promise<Ru
   if (!agent) return finalize(run, { status: "failed", error: "agent not found" });
 
   await markRunning(run.id, workerId);
-  const loopRun: LoopRun = { id: run.id, user_id: run.user_id, agent_id: run.agent_id, prompt: run.prompt ?? buildAgentPrompt(agent), principal_permissions: run.principal_permissions ?? null, trigger_kind: run.trigger_kind ?? null };
-
   try {
+    const loopRun = loopRunFor(run, run.prompt ?? buildAgentPrompt(agent), await runAccess(run, agent));
     const outcome = await runAgentLoop(loopRun, agent);
     if (await isCancelled(run.id)) return { status: "cancelled" };
     return await finalize(run, outcome);
@@ -215,6 +224,16 @@ export async function executeRun(runId: string, workerId = "inline"): Promise<Ru
     console.error(`[agent-runner] run ${run.id} failed:`, err);
     return finalize(run, { status: "failed", error: errorMessage(err) });
   }
+}
+
+/** What this run may do right now: its own permissions narrowed to what every person behind it still has. */
+async function runAccess(run: RunRow, agent: AgentRow) {
+  const authors = await authorsForRun(run, agent);
+  return { authors, can: await canForAuthors(run.user_id, authors, canFromStored(run.principal_permissions)) };
+}
+
+function loopRunFor(run: RunRow, prompt: string, access: Awaited<ReturnType<typeof runAccess>>): LoopRun {
+  return { id: run.id, user_id: run.user_id, agent_id: run.agent_id, prompt, principal_permissions: run.principal_permissions ?? null, trigger_kind: run.trigger_kind ?? null, ...access };
 }
 
 async function loadCheckpoint(runId: string, approvalId: string): Promise<Checkpoint | null> {
@@ -270,10 +289,11 @@ export async function resumeRun(runId: string, approvalId: string, workerId = "i
   if (!cp) return finalize(run, { status: "failed", error: "checkpoint not found; cannot resume" });
 
   await markRunning(run.id, workerId);
-  const loopRun: LoopRun = { id: run.id, user_id: run.user_id, agent_id: run.agent_id, prompt: run.prompt ?? "", principal_permissions: run.principal_permissions ?? null, trigger_kind: run.trigger_kind ?? null };
   const messages: RouterMessage[] = [...cp.messages];
 
   try {
+    const access = await runAccess(run, agent);
+    const loopRun = loopRunFor(run, run.prompt ?? "", access);
     let content: string;
     if (approval.status === "approved") {
       const spec = getTool(cp.toolName);
@@ -285,7 +305,7 @@ export async function resumeRun(runId: string, approvalId: string, workerId = "i
         const started = Date.now();
         const result = await executeTool(
           spec,
-          { userId: run.user_id, runId: run.id, agentId: agent.id, autonomy: resolveAutonomy(agent.autonomy_level), can: canFromStored(run.principal_permissions), approvedBy: approval.decided_by },
+          { userId: run.user_id, runId: run.id, agentId: agent.id, autonomy: resolveAutonomy(agent.autonomy_level), can: access.can, authors: access.authors, everyArea: true, approvedBy: approval.decided_by },
           input
         );
         await persistStep(loopRun, {

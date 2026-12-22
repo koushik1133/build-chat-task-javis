@@ -19,6 +19,18 @@ Storage (`aws/phase15/studio.sql`): `sites.spec`, `site_revisions.spec`, `sites.
 `sites.html` stays the rendered draft. `spec` NULL means an older free-form site: it must keep opening, editing,
 reverting and publishing exactly from `html`.
 
+## Generation and storage (done)
+
+| File | What it gives you |
+| --- | --- |
+| `render/` | `renderSite` and `isVisible` |
+| `generate.ts` | `generateSpec`, `refineSpec` (server only; both work with no AI key) |
+| `edit.ts` | `applyInstruction`: the changes by chat that are done by rule |
+| `advice.ts` | ideas and content checks for a built site, no model |
+| `store.ts` | render for storage, keep the chat widget, save a revision |
+
+The two sections below are the build notes the routes and renderer were written from.
+
 ## Renderer builder (`src/lib/studio/render/**`, the public routes, the lead route)
 
 ```ts

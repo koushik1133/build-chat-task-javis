@@ -154,6 +154,8 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
   const [reason, setReason] = useState("");
   // Ticked by default: money that goes back should not leave the customer owing it (and being reminded for it).
   const [alsoCredit, setAlsoCredit] = useState(true);
+  // One key per opened dialog: trying again after a lost answer gets the first result, not a second refund.
+  const [requestKey] = useState(() => crypto.randomUUID());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -202,7 +204,7 @@ export function RefundDialog({ invoice, onClose, onDone }: { invoice: InvoiceLit
       if (!selected) throw new Error("Pick a payment to refund.");
       const r = await api<{ refund_ref: string; invoice_status: string | null; credit_note: { number: string } | null }>(`/api/invoices/${invoice.id}/refund`, {
         method: "POST",
-        body: JSON.stringify({ paymentId: selected.id, amount_minor: minor, credit_note_id: creditNoteId || null, reason: reason || null, ...(creditNoteId ? {} : { also_credit: alsoCredit }) }),
+        body: JSON.stringify({ paymentId: selected.id, amount_minor: minor, credit_note_id: creditNoteId || null, reason: reason || null, ...(creditNoteId ? {} : { also_credit: alsoCredit }), request_key: requestKey }),
       });
       const credited = r.credit_note ? ` Credit note ${r.credit_note.number} was issued, so the customer does not owe it again.` : "";
       onDone(

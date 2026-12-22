@@ -18,6 +18,11 @@ export interface CreateCheckoutInput {
   token: string;
   /** Raised after a checkout failed, so the same link can open a new one. */
   attempt?: number;
+  /**
+   * When the hosted page stops taking payment. Sent as given, so it must already be inside `checkoutLifetime`; the
+   * same checkout must always be asked for with the same value.
+   */
+  expiresAt?: Date;
 }
 
 export interface CreateCheckoutResult {
@@ -153,6 +158,8 @@ export interface PaymentProvider {
   /** True when the env vars this provider needs are present. */
   configured(): boolean;
   createCheckout(input: CreateCheckoutInput): Promise<CreateCheckoutResult>;
+  /** How soon and how late a hosted checkout may be set to expire. Absent when it cannot be set. */
+  checkoutLifetime?: { minSeconds: number; maxSeconds: number };
   verifyWebhook(rawBody: string, headers: Headers): Promise<VerifyWebhookResult>;
   /** Return money to the payer. Throws when the provider cannot refund (not configured / unsupported). */
   refund(input: RefundInput): Promise<RefundResult>;

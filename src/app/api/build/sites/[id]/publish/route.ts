@@ -2,56 +2,88 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { Octokit } from "@octokit/rest";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { queryOne } from "@/lib/dsql";
+import { recordAudit } from "@/lib/audit";
+import { query, queryOne } from "@/lib/dsql";
+import { collectBusinessData } from "@/lib/studio/business-data";
+import { parseStoredSpec, SLUG_RE } from "@/lib/studio/spec";
+import { keepWidget, ownSite, renderStored, siteOrigin, type SiteRow } from "@/lib/studio/store";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
-const Body = z.object({
+/** Publishing to the app's own address is the normal way. */
+const Hosted = z.object({ slug: z.string().regex(SLUG_RE, "Use lowercase letters, numbers and hyphens, up to 40.") });
+
+/** A copy in the owner's own GitHub account. Only ever with their token: the server never lends one. */
+const Github = z.object({
   repoName: z
     .string()
     .min(1)
     .max(100)
     .regex(/^[a-zA-Z0-9._-]+$/, "letters, numbers, dot, dash, underscore only"),
   enablePages: z.boolean().default(true),
-  githubToken: z.string().optional(),
+  githubToken: z.string({ required_error: "Add your own GitHub access token." }).trim().min(1, "Add your own GitHub access token."),
 });
 
-export async function POST(
-  req: Request,
-  ctx: { params: Promise<{ id: string }> }
-) {
-  let scope;
-  try {
-    scope = await requireScope({ area: "sites", edit: true });
-  } catch (err) {
-    return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
+type Ctx = { params: Promise<{ id: string }> };
 
-  const parsed = Body.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message ?? "bad request" },
-      { status: 400 }
-    );
+async function editor() {
+  try {
+    return { scope: await requireScope({ area: "sites", edit: true }) };
+  } catch (err) {
+    return { denied: scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 }) };
   }
-  const { repoName, enablePages, githubToken } = parsed.data;
+}
+
+/** The page as it should go out now: a built site is drawn again, so prices and hours are current. */
+async function currentPage(site: SiteRow, userId: string, mode: "hosted" | "export") {
+  const spec = parseStoredSpec(site.spec);
+  if (!spec) return site.html;
+  return keepWidget(site.html, renderStored(spec, await collectBusinessData(userId), site.id, mode), site.id);
+}
+
+const taken = () => NextResponse.json({ error: "That link name is already used. Pick another." }, { status: 409 });
+
+export async function POST(req: Request, ctx: Ctx) {
+  const { scope, denied } = await editor();
+  if (!scope) return denied;
+
+  const body: unknown = await req.json().catch(() => null);
+  const github = Boolean(body && typeof body === "object" && "repoName" in body);
+  const parsed = (github ? Github : Hosted).safeParse(body);
+  if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "bad request" }, { status: 400 });
   const { id } = await ctx.params;
 
-  const token = githubToken?.trim() || process.env.GITHUB_TOKEN;
-  if (!token) {
-    return NextResponse.json(
-      { error: "GitHub token not configured on server and no custom token provided" },
-      { status: 400 }
-    );
+  let site: SiteRow | null;
+  let page: string;
+  try {
+    site = await ownSite(id, scope.dataId);
+    if (!site) return NextResponse.json({ error: "This site could not be found." }, { status: 404 });
+    page = await currentPage(site, scope.dataId, github ? "export" : "hosted");
+  } catch (err) {
+    console.error("[publish] could not prepare the page:", err);
+    return NextResponse.json({ error: "The site could not be published. Try again." }, { status: 500 });
   }
 
-  const site = await queryOne<{ id: string; title: string; html: string }>(
-    "SELECT id, title, html FROM sites WHERE id = $1 AND user_id = $2",
-    [id, scope.dataId]
-  );
-  if (!site) return NextResponse.json({ error: "site not found" }, { status: 404 });
+  if ("slug" in parsed.data) {
+    const { slug } = parsed.data;
+    try {
+      if (await queryOne("SELECT id FROM sites WHERE published_slug = $1 AND id <> $2", [slug, site.id])) return taken();
+      await query(
+        `UPDATE sites SET html = $1, published_html = $1, published_slug = $2, published_at = NOW(), updated_at = NOW() WHERE id = $3 AND user_id = $4`,
+        [page, slug, site.id, scope.dataId],
+      );
+    } catch (err) {
+      // Another workspace took the name between the check and the write.
+      if ((err as { code?: string }).code === "23505") return taken();
+      console.error("[publish] failed:", err);
+      return NextResponse.json({ error: "The site could not be published. Try again." }, { status: 500 });
+    }
+    void recordAudit(scope, { action: "site.published", entity: "site", entityId: site.id, after: { slug }, req }).catch(() => undefined);
+    return NextResponse.json({ ok: true, slug, url: `${siteOrigin(req.url)}/w/${slug}` });
+  }
 
+  const { repoName, enablePages, githubToken: token } = parsed.data;
   const octo = new Octokit({ auth: token });
 
   let owner: string;
@@ -98,7 +130,7 @@ export async function POST(
     await octo.repos.createOrUpdateFileContents({
       owner, repo: repoName, path: "index.html",
       message: "Initial site from KernelHub",
-      content: Buffer.from(site.html, "utf-8").toString("base64"),
+      content: Buffer.from(page, "utf-8").toString("base64"),
       branch: defaultBranch,
     });
     await octo.repos.createOrUpdateFileContents({
@@ -130,4 +162,20 @@ export async function POST(
     repoName,
     pagesUrl,
   });
+}
+
+export async function DELETE(req: Request, ctx: Ctx) {
+  const { scope, denied } = await editor();
+  if (!scope) return denied;
+  const { id } = await ctx.params;
+  try {
+    const site = await ownSite(id, scope.dataId);
+    if (!site) return NextResponse.json({ error: "This site could not be found." }, { status: 404 });
+    await query("UPDATE sites SET published_slug = NULL, published_html = NULL, published_at = NULL WHERE id = $1 AND user_id = $2", [site.id, scope.dataId]);
+    void recordAudit(scope, { action: "site.unpublished", entity: "site", entityId: site.id, req }).catch(() => undefined);
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("[publish] unpublish failed:", err);
+    return NextResponse.json({ error: "The site could not be taken offline. Try again." }, { status: 500 });
+  }
 }

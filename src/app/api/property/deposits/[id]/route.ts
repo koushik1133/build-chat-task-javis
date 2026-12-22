@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
 import { requireScope } from "@/lib/auth/scope";
 import { parseBody } from "@/lib/money/http";
+import { refundOnRequestKey } from "@/lib/money/refund-request";
 import { propertyErrorResponse } from "@/lib/property/http";
 import { getDeposit, listDepositEntries, releaseDeposit, syncDeposit } from "@/lib/property/deposits";
 import { DepositRelease } from "@/lib/property/pure";
@@ -31,9 +32,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const { id } = await ctx.params;
     const body = await parseBody(req, DepositRelease);
     if (!body.ok) return body.res;
-    const out = await releaseDeposit(scope.dataId, id, body.data, scope.userId);
-    await recordAudit(scope, { action: "deposit.release", entity: "prop_deposit", entityId: id, after: { kind: body.data.kind, amount_minor: body.data.amount_minor, note: body.data.note }, req });
-    return NextResponse.json(out, { status: 201 });
+    const { request_key, ...input } = body.data;
+    return await refundOnRequestKey({ dataId: scope.dataId, requestKey: request_key, target: `prop-deposit:${id}`, input, fail: (e) => propertyErrorResponse(e, "property.deposits.[id].POST") }, async (sent) => {
+      const out = await releaseDeposit(scope.dataId, id, input, scope.userId, { onSent: sent });
+      await recordAudit(scope, { action: "deposit.release", entity: "prop_deposit", entityId: id, after: { kind: input.kind, amount_minor: input.amount_minor, note: input.note }, req });
+      return { status: 201, body: out };
+    });
   } catch (err) {
     return propertyErrorResponse(err, "property.deposits.[id].POST");
   }

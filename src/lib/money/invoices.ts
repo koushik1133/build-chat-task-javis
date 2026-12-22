@@ -928,10 +928,19 @@ export async function startLinkCheckout(dataId: string, invoiceId: string, token
   const { appOrigin, sharePath } = await import("@/lib/share-tokens");
   const back = `${appOrigin()}${sharePath("pay", token)}`;
   const failed = await queryOne<{ n: string }>(`SELECT COUNT(*) AS n FROM invoice_payments WHERE invoice_id = $1 AND payment_account_id = $2 AND status = 'failed'`, [inv.id, accountId]);
-  const checkout = await provider.createCheckout({
-    invoiceId: inv.id, amountMinor: amount, currency: inv.currency, description: `Invoice ${inv.number}`,
-    successUrl: `${back}?outcome=success`, cancelUrl: `${back}?outcome=cancel`, token, attempt: Number(failed?.n ?? 0),
-  });
+  const attempt = Number(failed?.n ?? 0);
+  // An unpaid shop order is cancelled when its hold runs out: the provider's page closes then too.
+  const { orderCheckoutExpiry } = await import("@/lib/storefront/checkout-expiry");
+  const expiry = provider.checkoutLifetime ? await orderCheckoutExpiry(dataId, { invoiceId: inv.id, token, amountMinor: amount, attempt, limits: provider.checkoutLifetime }) : null;
+  const checkout = await provider
+    .createCheckout({
+      invoiceId: inv.id, amountMinor: amount, currency: inv.currency, description: `Invoice ${inv.number}`,
+      successUrl: `${back}?outcome=success`, cancelUrl: `${back}?outcome=cancel`, token, attempt, ...(expiry ? { expiresAt: expiry.at } : {}),
+    })
+    .catch(async (err: unknown) => {
+      await expiry?.forget();
+      throw err;
+    });
   // Pending row: the webhook finds the invoice (and only this account may settle it). A second click opens the same checkout.
   await insertPaymentRow({ invoiceId: inv.id, provider: provider.id, providerRef: checkout.providerRef, amountMinor: amount, currency: inv.currency, status: "pending", accountId }).catch((err: unknown) => {
     const code = (err as { code?: unknown }).code ?? (err as { cause?: { code?: unknown } }).cause?.code;

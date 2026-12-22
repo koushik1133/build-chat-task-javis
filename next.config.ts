@@ -29,9 +29,9 @@ const nextConfig: NextConfig = {
         source,
         headers: buildSecurityHeaders({ ...env, embeddable: true }),
       })),
-      // Everything else: deny framing.
+      // Everything else: deny framing. Published sites (/w/) send their own, stricter headers from the route.
       {
-        source: "/((?!p/|book/|f/|api/leads/widget/|widget-demo|api/widget).*)",
+        source: "/((?!p/|book/|f/|w/|api/leads/widget/|widget-demo|api/widget).*)",
         headers: buildSecurityHeaders({ ...env, embeddable: false }),
       },
     ];

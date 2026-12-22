@@ -13,6 +13,7 @@ import { fmtMoney } from "./format";
 import { resolveCurrency } from "./workspace-currency";
 import { getInvoice, listPayments, recomputeInvoiceStatus, type PaymentRow } from "./invoices";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { RefundRequestKey } from "./refund-key";
 
 /**
  * Credit notes (negative documents against an invoice or a contact) and
@@ -276,6 +277,8 @@ export const RefundBodySchema = z
      * owing (the money was refunded by mistake, or the customer still owes it).
      */
     also_credit: z.boolean().optional(),
+    /** One-time key of the refund dialog; see `refundOnRequestKey`. */
+    request_key: RefundRequestKey.optional(),
   })
   .strict();
 export type RefundBody = z.infer<typeof RefundBodySchema>;
@@ -372,7 +375,7 @@ export function refundCreditLines(inv: { subtotal_minor: number; tax_minor: numb
  * A refund that leaves the invoice owing is credited (a shop order always, anything else when `also_credit` is
  * true), so the customer is not asked for it again; see `creditRefund`.
  */
-export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody): Promise<RefundOutcome> {
+export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void } = {}): Promise<RefundOutcome> {
   const inv = await getInvoice(dataId, invoiceId);
   if (!inv) throw new Error("Invoice not found");
   const payments = await listPayments(invoiceId);
@@ -442,6 +445,7 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
         throw err;
       });
     }
+    opts.onSent?.();
   } catch (err) {
     // Provider refused: release the claim (only our own increment) so the amount stays refundable.
     if (claimedNow) {

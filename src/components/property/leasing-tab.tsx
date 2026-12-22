@@ -203,6 +203,8 @@ function LeaseDrawer({ id, notify, onClose, reload, onOpen }: { id: string; noti
 
 export function ReleaseDialog({ deposit, invoices, onClose, onDone }: { deposit: DepositDTO; invoices: Array<{ invoice_id: string | null; description: string | null; outstanding_minor: number }>; onClose: () => void; onDone: () => Promise<void> }) {
   const { money } = useFormat();
+  // One key per opened dialog: trying again after a lost answer gets the first result, not a second release.
+  const [requestKey] = useState(() => crypto.randomUUID());
   return (
     <FormDialog
       title="Release deposit"
@@ -219,7 +221,7 @@ export function ReleaseDialog({ deposit, invoices, onClose, onDone }: { deposit:
       onSave={async (b) => {
         const { how, ...rest } = b;
         const target = String(how);
-        await post(`/api/property/deposits/${deposit.id}`, target.startsWith("inv:") ? { ...rest, kind: "deduct", invoice_id: target.slice(4) } : { ...rest, kind: "refund", method: target });
+        await post(`/api/property/deposits/${deposit.id}`, target.startsWith("inv:") ? { ...rest, kind: "deduct", invoice_id: target.slice(4), request_key: requestKey } : { ...rest, kind: "refund", method: target, request_key: requestKey });
         await onDone();
       }}
     />

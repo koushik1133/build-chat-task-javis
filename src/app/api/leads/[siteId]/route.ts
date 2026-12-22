@@ -3,12 +3,17 @@ import { z } from "zod";
 import { queryOne } from "@/lib/dsql";
 import { enrichLead } from "@/lib/lead-enrichment";
 import { emitEvent } from "@/lib/events/bus";
-import { readCappedText, sanitiseLeadPayload, rateLimitAsync } from "@/lib/request-limits";
+import { readCappedText, sanitiseLeadPayload, rateLimitAsync, clientIp } from "@/lib/request-limits";
 import { corsHeadersFor, corsPreflight, siteAllowedOrigins } from "@/lib/cors";
+import { escapeHtml, publicSiteHeaders } from "@/lib/studio/safety";
+import { parseStoredSpec } from "@/lib/studio/spec";
+import { siteOrigin } from "@/lib/studio/store";
 
 export const runtime = "nodejs";
 
 type Ctx = { params: Promise<{ siteId: string }> };
+
+const HOUR = 60 * 60 * 1000;
 
 async function corsFor(siteId: string) {
   const allowedOrigins = z.string().uuid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
@@ -20,44 +25,73 @@ export async function OPTIONS(req: Request, { params }: Ctx) {
   return corsPreflight(req, await corsFor(siteId));
 }
 
+/** The page a visitor lands on after sending a plain HTML form. No script, and nothing from the request is echoed. */
+function resultPage(req: Request, status: number, title: string, message: string, back?: string | null) {
+  const origin = siteOrigin(req.url);
+  const link = back ? `<p><a href="${escapeHtml(`${origin}/w/${back}`)}">Back to the site</a></p>` : "<p>Use your browser's back button to return to the site.</p>";
+  return new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${escapeHtml(title)}</title><style>body{font:17px/1.55 system-ui,sans-serif;background:#f7f7f5;color:#181818;margin:0;padding:18vh 1.5rem}main{max-width:28rem;margin:auto;background:#fff;border:1px solid #e3e3df;border-radius:12px;padding:2rem}h1{font-size:1.4rem;margin:0 0 .6rem}a{color:#1d4ed8}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(message)}</p>${link}</main></body></html>`,
+    { status, headers: publicSiteHeaders(origin, { scripts: false }) },
+  );
+}
+
 /**
- * Public lead-capture endpoint — called by contact forms inside generated sites.
- * Stores form data as JSON text in Aurora DSQL site_leads table.
+ * Public lead-capture endpoint: the contact form on a site. Takes a plain form post (our published pages, which run no
+ * script) or JSON (older pages and custom code). Stores the fields as JSON text in site_leads.
  */
 export async function POST(req: Request, { params }: Ctx) {
   const { siteId } = await params;
+  const isForm = (req.headers.get("content-type") ?? "").toLowerCase().startsWith("application/x-www-form-urlencoded");
   const corsHeaders = corsHeadersFor(req, await corsFor(siteId));
-  try {
+  const fail = (status: number, error: string, shown: string) =>
+    isForm ? resultPage(req, status, "Your message was not sent", shown) : NextResponse.json({ error }, { status, headers: corsHeaders });
 
+  try {
     if (!z.string().uuid().safeParse(siteId).success) {
-      return NextResponse.json(
-        { error: "Invalid site ID format" },
-        { status: 400, headers: corsHeaders }
-      );
+      return fail(400, "Invalid site ID format", "This form is not set up correctly.");
+    }
+
+    // Anyone can call this, so it is bounded per visitor and per site.
+    const ip = await rateLimitAsync(`leads:ip:${clientIp(req)}`, 30, HOUR);
+    if (!ip.allowed || !(await rateLimitAsync(`leads:site:${siteId}`, 600, HOUR)).allowed) {
+      return fail(429, "Too many requests", "Too many messages have been sent. Please try again later.");
     }
 
     const raw = await readCappedText(req);
-    if (raw === null) {
-      return NextResponse.json({ error: "Payload too large" }, { status: 413, headers: corsHeaders });
-    }
+    if (raw === null) return fail(413, "Payload too large", "That message is too long.");
 
     let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      return NextResponse.json({ error: "Invalid JSON" }, { status: 400, headers: corsHeaders });
+    let trapped = false;
+    if (isForm) {
+      const fields = new URLSearchParams(raw);
+      // A field people never see. Only programs that fill in everything put something here.
+      trapped = Boolean(fields.get("website"));
+      fields.delete("website");
+      parsed = Object.fromEntries([...fields].filter(([, v]) => v.trim()));
+    } else {
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return fail(400, "Invalid JSON", "That message could not be read.");
+      }
     }
 
     const data = sanitiseLeadPayload(parsed);
-    if (!data) {
-      return NextResponse.json({ error: "Invalid payload" }, { status: 400, headers: corsHeaders });
-    }
+    if (!data || !Object.keys(data).length) return fail(400, "Invalid payload", "The form was empty. Go back and fill it in.");
 
     // Application-layer integrity check — verify site exists
-    const site = await queryOne<{ id: string; user_id: string }>("SELECT id, user_id FROM sites WHERE id = $1", [siteId]);
-    if (!site) {
-      return NextResponse.json({ error: "Site not found" }, { status: 404, headers: corsHeaders });
-    }
+    const site = await queryOne<{ user_id: string; spec: string | null; published_slug: string | null }>(
+      "SELECT user_id, spec, published_slug FROM sites WHERE id = $1 AND deleted_at IS NULL",
+      [siteId],
+    );
+    if (!site) return fail(404, "Site not found", "This form is no longer in use.");
+
+    const thanks = () =>
+      isForm
+        ? resultPage(req, 200, "Message sent", parseStoredSpec(site.spec)?.form.successMessage ?? "Thank you. We have your message and will reply soon.", site.published_slug)
+        : NextResponse.json({ success: true }, { status: 200, headers: corsHeaders });
+    // Say thank you to a program too, so it has no reason to try something else.
+    if (trapped) return thanks();
 
     // data is stored as TEXT in DSQL (JSON.stringify)
     const result = await queryOne<{ id: string }>(
@@ -69,18 +103,15 @@ export async function POST(req: Request, { params }: Ctx) {
 
     // Auto-enrich in-process (fire-and-forget). The lead is always stored;
     // only the LLM enrichment is throttled per site.
-    if (result?.id && (await rateLimitAsync(`enrich:${siteId}`, 20, 60 * 60 * 1000)).allowed) {
+    if (result?.id && (await rateLimitAsync(`enrich:${siteId}`, 20, HOUR)).allowed) {
       void enrichLead(result.id, site.user_id).catch((err) =>
         console.error("Auto-enrichment failed:", err)
       );
     }
 
-    return NextResponse.json({ success: true }, { status: 200, headers: corsHeaders });
+    return thanks();
   } catch (err) {
     console.error("Widget Lead POST error:", err);
-    return NextResponse.json(
-      { error: "Bad request" },
-      { status: 400, headers: corsHeaders }
-    );
+    return fail(400, "Bad request", "Something went wrong. Please try again.");
   }
 }

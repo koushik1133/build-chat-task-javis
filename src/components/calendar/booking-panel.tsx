@@ -12,6 +12,7 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { api } from "@/components/finance/shared";
 import { fmtMinorMoney } from "@/lib/money/minor";
 import { instantToZonedWall, zonedWallToInstant } from "@/lib/calendar/zoned";
+import { canMoveJob, moveNotice, requestMove } from "@/lib/calendar/move-request";
 import type { BookingBilling } from "@/lib/calendar/booking-invoice";
 import { BookingInvoiceDialog } from "./booking-invoice-dialog";
 
@@ -48,6 +49,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
   const [moving, setMoving] = useState(false);
   const [moveDate, setMoveDate] = useState("");
   const [moveTime, setMoveTime] = useState("");
+  const [moveJob, setMoveJob] = useState(true);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
 
   const load = useCallback(async () => {
@@ -115,6 +117,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
     const w = instantToZonedWall(b.starts_at, tz);
     setMoveDate(w.date);
     setMoveTime(w.time);
+    setMoveJob(true);
     setMoving(true);
     setNotice(null);
   }
@@ -126,14 +129,38 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
       setNotice({ tone: "error", text: "Pick a date and a time." });
       return;
     }
-    if (!(await patch("move", { action: "reschedule", startsAt: at.toISOString() }))) return;
+    setBusy("move");
+    setNotice(null);
+    let result;
+    try {
+      result = await requestMove(
+        (body) => fetch(`/api/bookings/${bookingId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        { startsAt: at.toISOString(), moveJob: moveJob && canMoveJob(x?.job) },
+        (warnings) =>
+          confirm({
+            title: "Move anyway?",
+            body: (
+              <ul className="list-disc space-y-1 ps-5">
+                {warnings.map((w) => (
+                  <li key={w.message}>{w.message}</li>
+                ))}
+              </ul>
+            ),
+            confirmLabel: "Move anyway",
+            cancelLabel: "Pick another time",
+          })
+      );
+    } catch (err) {
+      setNotice({ tone: "error", text: err instanceof Error ? err.message : "That did not work" });
+      return;
+    } finally {
+      setBusy(null);
+    }
+    if (!result) return;
     setMoving(false);
     await load();
     onChanged(email ? "Booking moved. The customer was emailed the new time." : "Booking moved.");
-    const told = email ? "Moved. The customer was emailed the new time." : "Moved. This customer has no email, so nobody was told: let them know.";
-    // The field job made from this visit keeps its own time (and sends its own reminders): staff move it separately.
-    if (x?.job && x.job.status !== "completed" && x.job.status !== "invoiced") setNotice({ tone: "warn", text: `${told} Job ${x.job.number} was not moved: change its time in Dispatch too.` });
-    else setNotice({ tone: "success", text: told });
+    setNotice(moveNotice({ hasEmail: Boolean(email), job: x?.job ?? null, jobMove: result.job }));
   }
 
   async function createJob() {
@@ -280,7 +307,13 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
                 <Field label="New time">
                   <Input type="time" value={moveTime} onChange={(e) => setMoveTime(e.target.value)} required />
                 </Field>
-                <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time already taken by another booking or visit is refused.</p>
+                <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time already taken by another booking or visit is refused; blocked time, leave or off hours ask you first.</p>
+                {x.job && canMoveJob(x.job) && (
+                  <label className="flex min-h-11 items-center gap-2 sm:col-span-2 sm:min-h-0">
+                    <input type="checkbox" className="h-4 w-4" checked={moveJob} onChange={(e) => setMoveJob(e.target.checked)} />
+                    <span>Move job {x.job.number} too, so its reminders follow</span>
+                  </label>
+                )}
                 <div className="flex gap-2 sm:col-span-2">
                   <Button type="submit" size="sm" touch disabled={busy !== null}>
                     {busy === "move" ? "Moving…" : "Move booking"}

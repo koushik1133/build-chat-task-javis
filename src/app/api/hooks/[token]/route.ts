@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { queryOne } from "@/lib/dsql";
 import { rateLimitAsync, readCappedText } from "@/lib/request-limits";
 import { startRun } from "@/lib/agents/runner";
+import { authorsOf } from "@/lib/agents/authority";
 import { parseTriggerConfig } from "@/lib/agents/triggers";
 
 export const runtime = "nodejs";
@@ -24,8 +25,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   }
 
   const hash = createHash("sha256").update(token).digest("hex");
-  const trigger = await queryOne<{ id: string; user_id: string; agent_id: string; config: string | null }>(
-    `SELECT id, user_id, agent_id, config FROM agent_triggers
+  const trigger = await queryOne<{ id: string; user_id: string; agent_id: string; config: string | null; edited_by?: string | null }>(
+    `SELECT * FROM agent_triggers
      WHERE kind = 'webhook' AND secret_hash = $1 AND enabled = TRUE`,
     [hash]
   ).catch(() => null);
@@ -49,6 +50,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
       triggerKind: "webhook",
       triggerRef: trigger.id,
       workflowName: "Webhook",
+      authors: authorsOf(trigger),
     });
     return NextResponse.json({ runId }, { status: 202 });
   } catch (err) {

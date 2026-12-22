@@ -252,8 +252,14 @@ export function LegacyStudio({
         {!canEdit && (tab === "chat" || tab === "history") ? (
           <Empty title="View only" text="Ask a workspace owner for edit access to change this site." />
         ) : tab === "chat" ? (
-          <ChatPanel chat={chat} aiReady={aiReady} disabled={busy} suggestions={SUGGESTIONS} intro="Describe a change to this site.">
-            <AiExtras siteId={site.id} busy={busy || chat.busy} onApply={(text) => void chat.send(text)} />
+          <ChatPanel
+            chat={chat}
+            disabled={busy || !aiReady}
+            suggestions={aiReady ? SUGGESTIONS : []}
+            intro="Describe a change to this site."
+            notice={aiReady ? undefined : "Changing this older site by chat needs an AI key, which is not set up. Rebuild it to make changes without AI, or use Edit text."}
+          >
+            {aiReady && <AiExtras legacy siteId={site.id} busy={busy || chat.busy} onApply={(text) => void chat.send(text)} />}
           </ChatPanel>
         ) : tab === "history" ? (
           <HistoryPanel siteId={site.id} version={version} busy={busy || chat.busy} unsaved={false} onRestore={restore} />

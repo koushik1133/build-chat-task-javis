@@ -90,7 +90,7 @@ registerTool<InstallInputT>({
   preview: (i) => `Install automation template "${i.key}"`,
   async run(ctx, input) {
     try {
-      const { row, swapped } = await installTemplate(ctx.userId, input.key);
+      const { row, swapped } = await installTemplate(ctx.userId, input.key, { authors: ctx.authors });
       const dto = toAutomationDTO(row);
       return {
         ok: true,

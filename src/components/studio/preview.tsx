@@ -9,6 +9,11 @@ export type Device = "desktop" | "phone";
 
 const WIDTHS: Record<Device, number> = { desktop: 1280, phone: 390 };
 
+/** No entrance animations while editing: every change would replay them and the page would flash. */
+export function still(html: string): string {
+  return html.replace("</head>", "<style>*,*::before,*::after{animation:none!important;transition:none!important}</style></head>");
+}
+
 /** The size of an element, followed as it changes. */
 function useSize<E extends HTMLElement>() {
   const ref = useRef<E>(null);
@@ -29,6 +34,8 @@ function useSize<E extends HTMLElement>() {
  */
 function BufferedFrame({ html, title, style }: { html: string; title: string; style: React.CSSProperties }) {
   const [buffer, setBuffer] = useState<{ docs: [string, string]; front: 0 | 1 }>({ docs: [html, ""], front: 0 });
+  // Web fonts can hold back the first paint for a few seconds; say so rather than showing an empty box.
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     setBuffer((b) => {
@@ -44,6 +51,11 @@ function BufferedFrame({ html, title, style }: { html: string; title: string; st
 
   return (
     <>
+      {!loaded && (
+        <p role="status" className="absolute inset-x-0 top-10 z-20 text-center text-sm text-neutral-500">
+          Loading the preview
+        </p>
+      )}
       {([0, 1] as const).map((slot) => {
         const front = buffer.front === slot;
         return (
@@ -54,7 +66,10 @@ function BufferedFrame({ html, title, style }: { html: string; title: string; st
             tabIndex={front ? 0 : -1}
             sandbox={PREVIEW_SANDBOX_STATIC}
             srcDoc={buffer.docs[slot]}
-            onLoad={() => setBuffer((b) => (b.front !== slot && b.docs[slot] === html && html ? { ...b, front: slot } : b))}
+            onLoad={() => {
+              if (front) setLoaded(true);
+              setBuffer((b) => (b.front !== slot && b.docs[slot] === html && html ? { ...b, front: slot } : b));
+            }}
             className={cn("absolute start-0 top-0 border-0 bg-white", front ? "z-10" : "pointer-events-none opacity-0")}
             style={style}
           />
@@ -77,7 +92,7 @@ export function Preview({ html, device, title, className }: { html: string; devi
           className={cn("absolute top-0 overflow-hidden bg-white shadow-sm", device === "phone" ? "rounded-2xl border border-border" : "rounded-lg border border-border")}
           style={{ width: width * scale, height: size.height, left: Math.max(0, (size.width - width * scale) / 2) }}
         >
-          <BufferedFrame html={html} title={title} style={{ width, height, transform: `scale(${scale})`, transformOrigin: "top left" }} />
+          <BufferedFrame html={still(html)} title={title} style={{ width, height, transform: `scale(${scale})`, transformOrigin: "top left" }} />
         </div>
       )}
     </div>
@@ -96,7 +111,7 @@ export function Thumbnail({ html, className }: { html: string; className?: strin
           tabIndex={-1}
           loading="lazy"
           sandbox={PREVIEW_SANDBOX_STATIC}
-          srcDoc={html}
+          srcDoc={still(html)}
           className="absolute start-0 top-0 border-0 bg-white"
           style={{ width: WIDTHS.desktop, height: size.height / scale, transform: `scale(${scale})`, transformOrigin: "top left" }}
         />
@@ -111,7 +126,7 @@ export function DeviceToggle({ value, onChange }: { value: Device; onChange: (d:
     { id: "phone" as const, label: "Phone preview", Icon: Smartphone },
   ];
   return (
-    <div role="group" aria-label="Preview size" className="inline-flex shrink-0 rounded-md border border-border bg-card p-0.5">
+    <div role="group" aria-label="Preview size" className="hidden shrink-0 rounded-md border border-border bg-card p-0.5 sm:inline-flex">
       {options.map(({ id, label, Icon }) => (
         <button
           key={id}

@@ -7,8 +7,11 @@ import { Banner } from "@/components/ui/feedback";
 import { cn } from "@/lib/utils";
 import { reviewSite, suggestFeatures, type Issue, type Suggestion } from "./api";
 
+/** Advice that points at a screen is shown as text; anything else can be asked for in the chat. */
+const byHand = (fix: string) => /\bunder (details|sections|design)\b|in your workspace/i.test(fix);
+
 /** Ideas and a plain-English check, run only when asked for so opening a site costs nothing. */
-export function AiExtras({ siteId, busy, onApply }: { siteId: string; busy: boolean; onApply: (instruction: string) => void }) {
+export function AiExtras({ siteId, busy, onApply, legacy }: { siteId: string; busy: boolean; onApply: (instruction: string) => void; legacy?: boolean }) {
   const [running, setRunning] = useState<"ideas" | "review" | null>(null);
   const [error, setError] = useState("");
   const [ideas, setIdeas] = useState<Suggestion[] | null>(null);
@@ -71,9 +74,13 @@ export function AiExtras({ siteId, busy, onApply }: { siteId: string; busy: bool
                 {issue.title}
               </p>
               <p className="text-xs text-muted-foreground">{issue.explain}</p>
-              <Button type="button" size="sm" variant="outline" touch className="mt-1.5" disabled={busy} onClick={() => onApply(`Fix this issue: ${issue.title}. ${issue.fix}`.slice(0, 800))}>
-                Fix it
-              </Button>
+              {!legacy && byHand(issue.fix) ? (
+                <p className="mt-1 text-xs">{issue.fix}</p>
+              ) : (
+                <Button type="button" size="sm" variant="outline" touch className="mt-1.5" disabled={busy} onClick={() => onApply((legacy ? `Fix this issue: ${issue.title}. ${issue.fix}` : issue.fix).slice(0, 800))}>
+                  Fix it
+                </Button>
+              )}
             </li>
           ))}
         </ul>

@@ -204,7 +204,10 @@ export function createStripeProvider(creds: () => StripeCredentials | null): Pay
       const c = creds();
       return Boolean(c?.secretKey && c.webhookSecret);
     },
+    // Stripe: 30 minutes to 24 hours after the session is made; a minute inside both for the trip there.
+    checkoutLifetime: { minSeconds: 31 * 60, maxSeconds: 24 * 3600 - 60 },
     async createCheckout(input) {
+      const expiresAt = input.expiresAt ? Math.floor(input.expiresAt.getTime() / 1000) : null;
       const json = await call(
         "POST",
         "/checkout/sessions",
@@ -219,9 +222,10 @@ export function createStripeProvider(creds: () => StripeCredentials | null): Pay
           "line_items[0][price_data][currency]": input.currency.toLowerCase(),
           "line_items[0][price_data][unit_amount]": toProviderMinor("stripe", input.amountMinor, input.currency),
           "line_items[0][price_data][product_data][name]": input.description.slice(0, 250),
+          expires_at: expiresAt,
         },
         // A second click within a day opens the same checkout instead of a second one that could also be paid.
-        keyOf("checkout", createHash("sha256").update([input.token, input.invoiceId, input.amountMinor, input.currency, input.attempt ?? 0].join("\n")).digest("hex"))
+        keyOf("checkout", createHash("sha256").update([input.token, input.invoiceId, input.amountMinor, input.currency, input.attempt ?? 0, ...(expiresAt ? [expiresAt] : [])].join("\n")).digest("hex"))
       );
       const url = str(json.url);
       const id = str(json.id);

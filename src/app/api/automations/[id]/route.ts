@@ -69,7 +69,9 @@ export async function PATCH(req: Request, ctx: Ctx) {
   if (!onlySwitchesOff && ((await booksBlocked(scope.dataId, current.steps, scope.can)) || (await booksBlocked(scope.dataId, merged.data.steps, scope.can)))) {
     return NextResponse.json(BOOKS_FORBIDDEN, { status: 403 });
   }
-  const saved = await saveAutomation(scope.dataId, id, merged.data);
+  // Changing what it does takes it over: it then runs with this person's access. Renaming or pausing does not.
+  const rewrites = ["trigger_type", "trigger_config", "conditions", "steps", "autonomy"].some((k) => k in patch.data);
+  const saved = await saveAutomation(scope.dataId, id, merged.data, rewrites ? { authors: [scope.userId] } : {});
   if (!saved) return NextResponse.json({ error: "not found" }, { status: 404 });
   void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: "automation.updated", entity: "automation", entityId: id, after: { enabled: merged.data.enabled, version: saved.version } }).catch(() => undefined);
   return NextResponse.json({ automation: toAutomationDTO(saved), ok: true });

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { recordAudit } from "@/lib/audit";
 import { requireScope } from "@/lib/auth/scope";
 import { paramId, parseBody } from "@/lib/money/http";
+import { RefundRequestKey } from "@/lib/money/refund-key";
+import { refundOnRequestKey } from "@/lib/money/refund-request";
 import { applyDepositTo, cancelPendingDeposit, depositLink, forfeitDeposit, getDeposit, listMovements, recordManualDeposit, refundDeposit, resolveStuckRefund } from "@/lib/payment-plans/deposits";
 import { PayFlexError, payFlexError } from "@/lib/payment-plans/errors";
 
@@ -25,7 +27,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 
 const reason = z.string().trim().min(3).max(300);
 const Action = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("refund"), amount_minor: z.number().int().min(1).max(1_000_000_000).optional(), reason }).strict(),
+  z.object({ action: z.literal("refund"), amount_minor: z.number().int().min(1).max(1_000_000_000).optional(), reason, request_key: RefundRequestKey.optional() }).strict(),
   z.object({ action: z.literal("forfeit"), reason }).strict(),
   z.object({ action: z.literal("apply"), invoice_id: z.string().min(1).max(100) }).strict(),
   z.object({ action: z.literal("record"), method: z.enum(["cash", "bank", "manual"]) }).strict(),
@@ -43,9 +45,16 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!body.ok) return body.res;
     if (!(await getDeposit(scope.dataId, id))) return NextResponse.json({ error: "not_found" }, { status: 404 });
     const a = body.data;
+    if (a.action === "refund") {
+      const { request_key, ...input } = a;
+      return await refundOnRequestKey({ dataId: scope.dataId, requestKey: request_key, target: `deposit:${id}`, input, fail: (e) => payFlexError(e, "payment-plans.deposit.POST") }, async (sent) => {
+        await refundDeposit(scope.dataId, id, { amountMinor: input.amount_minor, reason: input.reason, actor: scope.userId, onSent: sent });
+        await recordAudit(scope, { action: "deposit.refund", entity: "deposit", entityId: id, after: input, req });
+        return { status: 200, body: { deposit: await getDeposit(scope.dataId, id) } };
+      });
+    }
     let url: string | undefined;
-    if (a.action === "refund") await refundDeposit(scope.dataId, id, { amountMinor: a.amount_minor, reason: a.reason, actor: scope.userId });
-    else if (a.action === "forfeit") await forfeitDeposit(scope.dataId, id, { reason: a.reason, actor: scope.userId });
+    if (a.action === "forfeit") await forfeitDeposit(scope.dataId, id, { reason: a.reason, actor: scope.userId });
     else if (a.action === "apply") await applyDepositTo(scope.dataId, id, a.invoice_id);
     else if (a.action === "record") await recordManualDeposit(scope.dataId, id, a.method, scope.userId);
     else if (a.action === "cancel") {

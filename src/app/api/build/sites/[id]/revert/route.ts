@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { queryOne, query } from "@/lib/dsql";
+import { parseStoredSpec } from "@/lib/studio/spec";
+import { keepWidget, ownSite } from "@/lib/studio/store";
 
 export const runtime = "nodejs";
 
@@ -29,20 +31,31 @@ export async function POST(
   const { id } = await ctx.params;
   const { revisionId } = parsed.data;
 
-  // Verify revision belongs to this site (application-layer integrity)
-  const rev = await queryOne<{ html: string; site_id: string }>(
-    "SELECT html, site_id FROM site_revisions WHERE id = $1 AND user_id = $2",
-    [revisionId, scope.dataId]
-  );
-  if (!rev || rev.site_id !== id) {
-    return NextResponse.json({ error: "revision not found" }, { status: 404 });
+  try {
+    const site = await ownSite(id, scope.dataId);
+    if (!site) return NextResponse.json({ error: "This site could not be found." }, { status: 404 });
+
+    // Verify revision belongs to this site (application-layer integrity)
+    const rev = await queryOne<{ html: string; spec: string | null; site_id: string }>(
+      "SELECT html, spec, site_id FROM site_revisions WHERE id = $1 AND user_id = $2",
+      [revisionId, scope.dataId]
+    );
+    if (!rev || rev.site_id !== site.id) {
+      return NextResponse.json({ error: "That version could not be found." }, { status: 404 });
+    }
+
+    const html = keepWidget(site.html, rev.html, site.id);
+    const spec = parseStoredSpec(rev.spec);
+    await query("UPDATE sites SET html = $1, spec = $2, title = COALESCE($3, title), updated_at = NOW() WHERE id = $4 AND user_id = $5", [
+      html,
+      spec ? rev.spec : null,
+      spec?.meta.name ?? null,
+      site.id,
+      scope.dataId,
+    ]);
+    return NextResponse.json({ ok: true, html });
+  } catch (err) {
+    console.error("[studio] revert failed:", err);
+    return NextResponse.json({ error: "That version could not be restored. Try again." }, { status: 500 });
   }
-
-  await query("UPDATE sites SET html = $1, updated_at = NOW() WHERE id = $2 AND user_id = $3", [
-    rev.html,
-    id,
-    scope.dataId,
-  ]);
-
-  return NextResponse.json({ ok: true, html: rev.html });
 }

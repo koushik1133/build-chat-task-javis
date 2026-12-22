@@ -7,7 +7,7 @@ import { resolveOrgBySlug } from "@/lib/calendar/booking";
 import { loadTypeConfig } from "@/lib/scheduling/availability";
 import { loadAccessRule, publicAccessFor } from "@/lib/memberships/class-access";
 import { needsProvenEmail } from "@/lib/scheduling/class-access-pure";
-import { ClassError, bookSeat, getSession, joinWaitlist, listSessions } from "@/lib/scheduling/classes";
+import { ClassError, bookSeat, getSession, joinWaitlist, listSessions, resendSeatEmail } from "@/lib/scheduling/classes";
 import { requestSeat } from "@/lib/scheduling/confirmations";
 import { NO_STORE, schedulingError } from "@/lib/scheduling/http";
 
@@ -69,8 +69,22 @@ const Body = z
   })
   .strict();
 
-/** POST /api/book/[org]/classes — book a seat (201), join the waitlist (202) or, for a pay-first class, email a confirmation link (202). */
+/** An instant booking answers no sooner than this, so a repeat one is not told apart from a new one by how fast it came back. */
+const MIN_ANSWER_MS = 500;
+
+/**
+ * POST /api/book/[org]/classes — book a seat (201), join the waitlist (202) or, for a pay-first class, email a confirmation link (202).
+ * The answer never depends on what the address already holds: no "already booked", no waitlist place and no
+ * cancel link (the email carries it), because the caller has not shown that the address is theirs.
+ */
 export async function POST(req: NextRequest, ctx: Ctx) {
+  const started = Date.now();
+  const answer = async (body: Record<string, unknown>, status: number) => {
+    await new Promise((done) => setTimeout(done, Math.max(0, MIN_ANSWER_MS - (Date.now() - started))));
+    return NextResponse.json(body, { status, headers: NO_STORE });
+  };
+  const booked = () => answer({ seat: { status: "booked" } }, 201);
+  const waitlisted = () => answer({ waitlist: { status: "waiting" } }, 202);
   const block = await limited(req, "book-classes-post", 20);
   if (block) return block;
   try {
@@ -91,17 +105,23 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         await requestSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, marketing: d.consent?.marketing ?? null });
         return NextResponse.json({ confirm: { sent: true } }, { status: 202, headers: NO_STORE });
       }
-      const booked = await bookSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, source: "public" });
+      const made = await bookSeat(org.dataId, d.session_id, { name: d.name, email: d.email, phone: d.phone ?? null, source: "public" });
       // Consent only lands on a contact this booking created (an unverified form never flips an existing customer's choice).
-      if (d.consent && booked.contactCreated && booked.seat.contact_id) {
+      if (d.consent && made.contactCreated && made.seat.contact_id) {
         const status = d.consent.marketing ? "granted" : "withdrawn";
-        for (const purpose of ["marketing_email", "marketing_sms"] as const) void recordConsent(org.dataId, { kind: "contact", id: booked.seat.contact_id }, purpose, status, "form", evidence).catch(() => undefined);
+        for (const purpose of ["marketing_email", "marketing_sms"] as const) void recordConsent(org.dataId, { kind: "contact", id: made.seat.contact_id }, purpose, status, "form", evidence).catch(() => undefined);
       }
-      return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class` }, { status: 201 });
+      return await booked();
     } catch (err) {
+      if (err instanceof ClassError && err.code === "already_booked") {
+        const { roomForOthers } = await resendSeatEmail(org.dataId, d.session_id, d.email);
+        if (roomForOthers) return await booked();
+        if (d.waitlist) return await waitlisted();
+        throw new ClassError("full", "This session is full.", 409);
+      }
       if (err instanceof ClassError && err.code === "full" && d.waitlist) {
-        const entry = await joinWaitlist(org.dataId, { sessionId: d.session_id, name: d.name, email: d.email, phone: d.phone ?? null });
-        return NextResponse.json({ waitlist: { id: entry.id, position: entry.position, status: entry.status } }, { status: 202 });
+        await joinWaitlist(org.dataId, { sessionId: d.session_id, name: d.name, email: d.email, phone: d.phone ?? null });
+        return await waitlisted();
       }
       throw err;
     }

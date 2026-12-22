@@ -21,7 +21,7 @@ export const scheduling_zh: Partial<PublicMessages> = {
   "public.classes.cancel": "取消",
   "public.classes.booked": "预订成功。确认信息正发送到您的邮箱。",
   "public.classes.usedCredit": "已使用一次课时额度。",
-  "public.classes.waitlisted": "您在候补名单中排第 {position} 位。如有空位，我们会通过邮件通知您。",
+  "public.classes.onWaitlist": "您已进入候补名单。如有空位，我们会发邮件通知您。",
   "public.classes.buyPack": "购买课时包",
   "public.classes.alreadyBooked": "您已在此课程中预订了座位。",
   "public.classes.failed": "操作未成功。请重试。",

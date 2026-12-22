@@ -78,14 +78,16 @@ describeDb("scheduling 2.0 + field service flow", () => {
   let winnerCancel = "";
   it("two concurrent bookings for the last seat: one wins, the other is waitlisted", async () => {
     const pub = await import("@/app/api/book/[org]/classes/route");
-    const book = (name: string, email: string) => call<{ seat?: Seat; waitlist?: { position: number }; cancelPath?: string }>(pub.POST, req(`/api/book/${org.slug}/classes`, { json: { session_id: sessionId, name, email, waitlist: true } }), { org: org.slug });
+    const book = (name: string, email: string) => call<{ seat?: { status: string }; waitlist?: { status: string } }>(pub.POST, req(`/api/book/${org.slug}/classes`, { json: { session_id: sessionId, name, email, waitlist: true } }), { org: org.slug });
     const [a, b] = await Promise.all([book("Ana", "ana@example.test"), book("Ben", "ben@example.test")]);
     const statuses = [a.status, b.status].sort();
     expect(statuses).toEqual([201, 202]);
     const win = a.status === 201 ? a : b;
     const lose = a.status === 201 ? b : a;
-    winnerCancel = (win.body.cancelPath ?? "").split("/").pop()?.split("?")[0] ?? "";
-    expect(lose.body.waitlist?.position).toBe(1);
+    // The cancel link travels by email only.
+    const sent = await sqlOne<{ body: string }>(`SELECT body FROM notification_outbox WHERE user_id = $1 AND recipient = $2 AND data LIKE '%class.confirmation%' ORDER BY created_at DESC LIMIT 1`, [org.dataId, win === a ? "ana@example.test" : "ben@example.test"]);
+    winnerCancel = /\/book\/cancel\/([A-Za-z0-9_-]+)/.exec(sent?.body ?? "")?.[1] ?? "";
+    expect(lose.body).toEqual({ waitlist: { status: "waiting" } });
     const row = await sqlOne<{ booked_count: number; waitlist_count: number }>(`SELECT booked_count, waitlist_count FROM class_sessions WHERE id = $1`, [sessionId]);
     expect(Number(row?.booked_count)).toBe(1);
     expect(Number(row?.waitlist_count)).toBe(1);
@@ -96,7 +98,7 @@ describeDb("scheduling 2.0 + field service flow", () => {
     // A third person queues behind.
     const c = await book("Cy", "cy@example.test");
     expect(c.status).toBe(202);
-    expect(c.body.waitlist?.position).toBe(2);
+    expect(Number((await sqlOne<{ position: number }>(`SELECT position FROM waitlist_entries WHERE session_id = $1 AND email = 'cy@example.test'`, [sessionId]))?.position)).toBe(2);
   });
 
   let firstInLine = "";
@@ -113,8 +115,8 @@ describeDb("scheduling 2.0 + field service flow", () => {
     expect(await offerToken(org.dataId, firstInLine)).toMatch(/^[A-Za-z0-9_-]{20,}$/);
     // The freed seat is held by the live offer: a stranger is waitlisted, not seated.
     const pub = await import("@/app/api/book/[org]/classes/route");
-    const s = await api<{ waitlist: { position: number } }>(pub.POST, `/api/book/${org.slug}/classes`, { json: { session_id: sessionId, name: "Dee", email: "dee@example.test", waitlist: true }, params: { org: org.slug }, expect: 202 });
-    expect(s.body.waitlist.position).toBe(3);
+    await api(pub.POST, `/api/book/${org.slug}/classes`, { json: { session_id: sessionId, name: "Dee", email: "dee@example.test", waitlist: true }, params: { org: org.slug }, expect: 202 });
+    expect(Number((await sqlOne<{ position: number }>(`SELECT position FROM waitlist_entries WHERE session_id = $1 AND email = 'dee@example.test'`, [sessionId]))?.position)).toBe(3);
   });
 
   let claimedSeat = "";

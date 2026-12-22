@@ -36,7 +36,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (await booksBlocked(scope.dataId, definitionOf(row).steps, scope.can)) return NextResponse.json(BOOKS_FORBIDDEN, { status: 403 });
   const inline = body.data.event ? syntheticEvent(body.data.event.type, body.data.event.data ?? samplePayload(body.data.event.type).data, samplePayload(body.data.event.type).entity, "sample_id") : null;
   try {
-    const { runId } = await enqueueManualRun(scope.dataId, row, { eventId: body.data.sampleEventId ?? null, event: inline });
+    const { runId } = await enqueueManualRun(scope.dataId, row, { eventId: body.data.sampleEventId ?? null, event: inline, authors: [scope.userId] });
     await runQueued(20);
     const run = await getRun(scope.dataId, runId);
     return NextResponse.json({ run: run ? toRunDTO(run) : null, runId }, { status: 201 });

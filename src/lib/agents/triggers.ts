@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { isValidCron, nextRun } from "@/lib/cron-expr";
 import { startRun } from "./runner";
+import { authorsOf } from "./authority";
 
 /**
  * Schedule triggers: promote due `agent_triggers` rows into queued runs.
@@ -19,6 +20,7 @@ export interface TriggerRow {
   event_type: string | null;
   config: string | null;
   enabled: boolean | null;
+  edited_by?: string | null;
   next_run_at: string | null;
   last_run_at: string | null;
   created_at: string;
@@ -103,6 +105,7 @@ export async function promoteDueTriggers(now: Date = new Date()): Promise<Promot
         triggerKind: "schedule",
         triggerRef: t.id,
         workflowName: "Scheduled",
+        authors: authorsOf(t),
       });
       result.promoted++;
     } catch (err) {

@@ -1,3 +1,4 @@
+import { authorsOf, canForAuthors, joinAuthors, mergeAuthors, parseAuthors } from "@/lib/agents/authority";
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { assertBudget } from "@/lib/llm/budgets";
@@ -36,6 +37,7 @@ export interface EvalRow {
   cases: string | null;
   created_at: string;
   updated_at: string | null;
+  edited_by?: string | null;
 }
 
 export interface EvalRunRow {
@@ -51,6 +53,7 @@ export interface EvalRunRow {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  acting_for?: string | null;
 }
 
 export interface EvalRunDTO {
@@ -111,10 +114,10 @@ export interface SandboxCaseResult {
 }
 
 /** Run one case through the agent in sandbox mode. */
-export async function runSandboxCase(agent: AgentRow, userId: string, evalRunId: string, c: EvalCase): Promise<SandboxCaseResult> {
+export async function runSandboxCase(agent: AgentRow, userId: string, evalRunId: string, c: EvalCase, can?: ToolContext["can"]): Promise<SandboxCaseResult> {
   ensureToolsLoaded();
   const tools = listTools({ names: parseAgentToolNames(agent.tools) }).slice(0, RUN_LIMITS.maxToolsPerRun);
-  const ctx: ToolContext = { userId, runId: `eval:${evalRunId}`, agentId: agent.id, autonomy: "draft" };
+  const ctx: ToolContext = { userId, runId: `eval:${evalRunId}`, agentId: agent.id, autonomy: "draft", can, everyArea: true };
   const maxTurns = Math.min(resolveMaxSteps(agent.max_steps), SANDBOX_MAX_TURNS);
 
   const system =
@@ -236,14 +239,14 @@ export async function listEvalRuns(userId: string, evalId: string, limit = 20): 
 }
 
 /** Create a queued run row and (by default) an `eval` job for the cron worker. */
-export async function startEvalRun(userId: string, evalId: string, opts: { enqueue?: boolean } = {}): Promise<EvalRunRow> {
+export async function startEvalRun(userId: string, evalId: string, opts: { enqueue?: boolean; authors?: readonly string[] } = {}): Promise<EvalRunRow> {
   const ev = await getEval(userId, evalId);
   if (!ev) throw new Error("Eval not found");
   if (parseCases(ev.cases).length === 0) throw new Error("Add at least one case before running");
   const id = randomUUID();
   await query(
-    `INSERT INTO agent_eval_runs (id, user_id, eval_id, agent_id, status, cost_micros) VALUES ($1, $2, $3, $4, 'queued', 0)`,
-    [id, userId, evalId, ev.agent_id]
+    `INSERT INTO agent_eval_runs (id, user_id, eval_id, agent_id, status, cost_micros, acting_for) VALUES ($1, $2, $3, $4, 'queued', 0, $5)`,
+    [id, userId, evalId, ev.agent_id, joinAuthors(opts.authors)]
   );
   if (opts.enqueue !== false) await enqueueJob(userId, { kind: "eval", evalRunId: id }, { maxAttempts: 1 });
   const row = await getEvalRun(userId, id);
@@ -280,11 +283,13 @@ export async function executeEvalRun(evalRunId: string): Promise<EvalRunRow | nu
   let model: string | null = null;
 
   try {
+    // The cases are prompts, so their author counts as much as the agent's and whoever started this run.
+    const can = await canForAuthors(run.user_id, mergeAuthors(parseAuthors(run.acting_for), authorsOf(agent), authorsOf(ev)));
     for (let idx = 0; idx < cases.length; idx++) {
       const c = cases[idx];
       let caseResult: CaseResult;
       try {
-        const sandbox = await runSandboxCase(agent, run.user_id, run.id, c);
+        const sandbox = await runSandboxCase(agent, run.user_id, run.id, c, can);
         model = model ?? sandbox.model;
         totalCost += sandbox.costMicros;
         let verdict: { score: number; reasons: string } | null = null;

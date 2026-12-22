@@ -113,29 +113,43 @@ async function uniquePageSlug(campaignId: string, base: string): Promise<string>
 }
 
 /** Public: create a pending page and email the owner a link that activates it. The link token is never returned. */
-export async function createPeerPage(dataId: string, campaign: { id: string; slug: string; title: string; currency: string; allow_peer_pages: boolean }, orgSlug: string, input: CreatePageInput, now: Date = new Date()): Promise<{ page: PageDTO; token: string }> {
+export async function createPeerPage(dataId: string, campaign: { id: string; slug: string; title: string; currency: string; allow_peer_pages: boolean }, orgSlug: string, input: CreatePageInput, now: Date = new Date()): Promise<{ slug: string; page: PageDTO | null }> {
   if (!campaign.allow_peer_pages) throw new FundError("peer_pages_disabled", "This campaign does not accept supporter pages", 403);
   const pendingFromEmail = await queryOne<{ n: string }>(`SELECT COUNT(*) AS n FROM fund_pages WHERE campaign_id = $1 AND lower(owner_email) = $2 AND status = 'pending'`, [campaign.id, input.owner.email]);
-  if (Number(pendingFromEmail?.n ?? 0) >= 3) throw new FundError("too_many_pending", "Check your inbox for the link we already sent", 429);
   const slug = await uniquePageSlug(campaign.id, input.slug ?? slugify(`${input.owner.name}-${input.title}`).slice(0, 50));
   const token = randomBytes(24).toString("base64url");
+  const expires = new Date(now.getTime() + VERIFY_TTL_MS).toISOString();
+  // Anyone can type this address, so a full queue is not said out loud (that would tell them it has pages waiting).
+  // No fourth page is made; the newest waiting one gets a new link by email and the answer looks like any other.
+  if (Number(pendingFromEmail?.n ?? 0) >= 3) {
+    const waiting = await queryOne<{ id: string; slug: string; title: string; owner_name: string }>(`SELECT id, slug, title, owner_name FROM fund_pages WHERE user_id = $1 AND campaign_id = $2 AND lower(owner_email) = $3 AND status = 'pending' ORDER BY created_at DESC LIMIT 1`, [dataId, campaign.id, input.owner.email]);
+    if (waiting) {
+      await query(`UPDATE fund_pages SET verify_token_hash = $3, verify_expires_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, waiting.id, hashToken(token), expires]);
+      await emailVerifyLink(dataId, campaign, orgSlug, { id: waiting.id, slug: waiting.slug, title: waiting.title, name: waiting.owner_name, email: input.owner.email }, token);
+    }
+    return { slug, page: null };
+  }
   const contact = await matchOrCreateDonor(dataId, { name: input.owner.name, email: input.owner.email });
   const row = await queryOne<PageRow>(
     `INSERT INTO fund_pages (id, user_id, campaign_id, slug, title, story_md, goal_minor, owner_name, owner_email, contact_id, status, verify_token_hash, verify_expires_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', $11, $12) ON CONFLICT (campaign_id, slug) DO NOTHING RETURNING ${COLS}`,
-    [randomUUID(), dataId, campaign.id, slug, input.title, input.story_md ?? null, input.goal_minor, input.owner.name, input.owner.email, contact.id, hashToken(token), new Date(now.getTime() + VERIFY_TTL_MS).toISOString()]
+    [randomUUID(), dataId, campaign.id, slug, input.title, input.story_md ?? null, input.goal_minor, input.owner.name, input.owner.email, contact.id, hashToken(token), expires]
   );
   if (!row) throw new FundError("slug_taken", "That page address is taken, try another", 409);
-  const link = `${appOrigin()}/give/${orgSlug}/${campaign.slug}/p/${slug}?verify=${token}`;
+  await emailVerifyLink(dataId, campaign, orgSlug, { id: row.id, slug, title: input.title, name: input.owner.name, email: input.owner.email }, token);
+  return { slug: row.slug, page: toDTO(row) };
+}
+
+async function emailVerifyLink(dataId: string, campaign: { slug: string; title: string }, orgSlug: string, page: { id: string; slug: string; title: string; name: string; email: string }, token: string): Promise<void> {
+  const link = `${appOrigin()}/give/${orgSlug}/${campaign.slug}/p/${page.slug}?verify=${token}`;
   const org = await businessName(dataId);
   await enqueueNotification(dataId, {
     channel: "email",
-    recipient: input.owner.email,
+    recipient: page.email,
     subject: `Confirm your fundraising page for ${campaign.title}`,
-    body: `Hello ${input.owner.name},\n\nThanks for fundraising for ${campaign.title}. Open this link within 7 days to publish your page "${input.title}":\n${link}\n\nIf you did not ask for this, ignore this email and nothing will be published.\n\n${org}`,
-    data: { category: "billing", kind: "fundraising_page_verify", page_id: row.id },
+    body: `Hello ${page.name},\n\nThanks for fundraising for ${campaign.title}. Open this link within 7 days to publish your page "${page.title}":\n${link}\n\nIf you did not ask for this, ignore this email and nothing will be published.\n\n${org}`,
+    data: { category: "billing", kind: "fundraising_page_verify", page_id: page.id },
   });
-  return { page: toDTO(row), token };
 }
 
 /** Public: activate a pending page with its emailed token (single use, expires). */

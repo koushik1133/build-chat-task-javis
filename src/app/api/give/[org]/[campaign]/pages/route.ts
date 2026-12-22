@@ -36,8 +36,8 @@ async function postHandler(req: NextRequest, ctx: Ctx) {
     if (!org) return NextResponse.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
     const c = await loadPublicCampaign(org.dataId, slug.toLowerCase());
     if (!c || c.status !== "active") return NextResponse.json({ error: "not_found" }, { status: 404, headers: NO_STORE });
-    const { page } = await createPeerPage(org.dataId, c, orgSlug.toLowerCase(), parsed.data);
-    return NextResponse.json({ status: "pending", slug: page.slug }, { status: 202, headers: NO_STORE });
+    const { slug: pageSlug } = await createPeerPage(org.dataId, c, orgSlug.toLowerCase(), parsed.data);
+    return NextResponse.json({ status: "pending", slug: pageSlug }, { status: 202, headers: NO_STORE });
   } catch (err) {
     if (err instanceof FundError) return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status, headers: NO_STORE });
     logger.error("give page create failed", { err: err instanceof Error ? err.message : String(err) });

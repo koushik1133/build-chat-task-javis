@@ -1,7 +1,8 @@
 import { principalFromScope } from "@/lib/agents/principal";
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { AgentNotFoundError, getRun, retryTriggerKind, startRun } from "@/lib/agents/runner";
+import { AgentNotFoundError, getRun, loadAgent, retryTriggerKind, startRun } from "@/lib/agents/runner";
+import { authorsForRun, mergeAuthors } from "@/lib/agents/authority";
 
 export const runtime = "nodejs";
 
@@ -16,6 +17,10 @@ export async function POST(_req: Request, ctx: { params: Promise<{ runId: string
   if (!run) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   try {
+    // Who the original run answered to still counts: its prompt came from them.
+    const agent = await loadAgent(scope.dataId, run.agent_id);
+    if (!agent) throw new AgentNotFoundError(run.agent_id);
+    const authors = mergeAuthors(await authorsForRun(run, agent), [scope.userId]);
     const newRunId = await startRun(scope.dataId, run.agent_id, {
       prompt: run.prompt,
       // Keep the original trigger kind so a retried webhook/event/inbound run stays tainted (action firewall).
@@ -23,6 +28,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ runId: string
       triggerRef: run.id,
       automationId: run.automation_id,
       principal: principalFromScope(scope),
+      authors,
       workflowName: run.workflow_name ? `${run.workflow_name} (retry)` : "Retry",
     });
     return NextResponse.json({ runId: newRunId, retryOf: run.id }, { status: 202 });

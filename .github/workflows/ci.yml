@@ -77,7 +77,7 @@ jobs:
           --health-timeout 3s
           --health-retries 20
     env:
-      # src/__integration__/setup.ts forces DSQL_ENDPOINT to 127.0.0.1; the
+      # The database tests refuse any host but localhost/127.0.0.1; the
       # service container is published on the runner's loopback, so that works.
       DSQL_ENDPOINT: 127.0.0.1
       DB_USER: postgres

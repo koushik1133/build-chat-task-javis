@@ -431,26 +431,8 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     const seat = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE id = $1`, [id]);
     if (!seat) throw new Error("seat insert failed");
 
-    const type = await getBookingType(dataId, session.booking_type_id);
-    const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
     if (seat.email && !input.quiet) {
-      try {
-        const i18n = await getRecipientI18n(dataId, { email: seat.email });
-        const when = fmtWhen(session.starts_at, timezone, i18n);
-        let creditLine = "";
-        if (packId) creditLine = emailText("email.classBooked.creditUsed", i18n.locale);
-        else if (input.source === "public" && !terms.included) {
-          const { creditLinkForSeat } = await import("./confirmations");
-          const url = await creditLinkForSeat(dataId, session, id, { name: seat.name, email: seat.email, phone: seat.phone }).catch(() => null);
-          if (url) creditLine = emailText("email.classBooked.creditOffer", i18n.locale, { url });
-        }
-        const cancelUrl = `${appOrigin()}/book/cancel/${cancelToken}?kind=class`;
-        const subject = emailText("email.classBooked.subject", i18n.locale, { class: type?.name ?? emailText("email.class.name", i18n.locale), when });
-        const body = emailText("email.classBooked.body", i18n.locale, { name: seat.name, class: type?.name ?? emailText("email.class.nameInline", i18n.locale), when, creditLine, url: cancelUrl });
-        await enqueueNotification(dataId, { channel: "email", recipient: seat.email, subject, body, data: { classBookingId: id, sessionId, kind: "class.confirmation" } });
-      } catch (err) {
-        console.error("[classes] notify failed:", err);
-      }
+      await emailSeat(dataId, session, seat, cancelToken, { creditUsed: Boolean(packId), offerCredit: input.source === "public" && !terms.included });
     }
     await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source, membership: terms.included, memberDiscountBp: terms.discountBp } });
     return { seat, cancelToken, packId, contactCreated: upserted?.created ?? false };
@@ -459,6 +441,49 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     if (!seated) await releaseSeatCount(dataId, sessionId).catch(() => undefined);
     throw err;
   }
+}
+
+/** The booking confirmation, with the link that cancels the seat. Never throws: the seat stands without it. */
+async function emailSeat(dataId: string, session: SessionRow, seat: SeatRow, cancelToken: string, opts: { creditUsed: boolean; offerCredit: boolean }): Promise<void> {
+  if (!seat.email) return;
+  try {
+    const type = await getBookingType(dataId, session.booking_type_id);
+    const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
+    const i18n = await getRecipientI18n(dataId, { email: seat.email });
+    const when = fmtWhen(session.starts_at, timezone, i18n);
+    let creditLine = "";
+    if (opts.creditUsed) creditLine = emailText("email.classBooked.creditUsed", i18n.locale);
+    else if (opts.offerCredit) {
+      const { creditLinkForSeat } = await import("./confirmations");
+      const url = await creditLinkForSeat(dataId, session, seat.id, { name: seat.name, email: seat.email, phone: seat.phone }).catch(() => null);
+      if (url) creditLine = emailText("email.classBooked.creditOffer", i18n.locale, { url });
+    }
+    const cancelUrl = `${appOrigin()}/book/cancel/${cancelToken}?kind=class`;
+    const subject = emailText("email.classBooked.subject", i18n.locale, { class: type?.name ?? emailText("email.class.name", i18n.locale), when });
+    const body = emailText("email.classBooked.body", i18n.locale, { name: seat.name, class: type?.name ?? emailText("email.class.nameInline", i18n.locale), when, creditLine, url: cancelUrl });
+    await enqueueNotification(dataId, { channel: "email", recipient: seat.email, subject, body, data: { classBookingId: seat.id, sessionId: session.id, kind: "class.confirmation" } });
+  } catch (err) {
+    console.error("[classes] notify failed:", err);
+  }
+}
+
+/**
+ * The public form was sent again for an address that already holds a seat. The form must not say so, so the
+ * address gets its booking email again, with a new cancel link (only a hash of the old one is kept).
+ * `roomForOthers` is whether someone without a seat could still have booked, so the form can answer as it would to them.
+ */
+export async function resendSeatEmail(dataId: string, sessionId: string, address: string): Promise<{ roomForOthers: boolean }> {
+  const session = await getSession(dataId, sessionId);
+  if (!session) throw new ClassError("not_found", "Session not found", 404);
+  const held = await queryOne<{ n: string | number }>(`SELECT COUNT(*) AS n FROM waitlist_entries WHERE user_id = $1 AND session_id = $2 AND status = 'offered' AND offer_expires_at > NOW()`, [dataId, sessionId]);
+  const roomForOthers = Number(session.booked_count) + Number(held?.n ?? 0) < Number(session.capacity);
+  const seat = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND LOWER(email) = $3 AND status = 'booked' ORDER BY created_at ASC LIMIT 1`, [dataId, sessionId, address.trim().toLowerCase()]);
+  if (seat) {
+    const cancelToken = newToken();
+    await query(`UPDATE class_bookings SET cancel_token_hash = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, seat.id, sha(cancelToken)]);
+    await emailSeat(dataId, session, seat, cancelToken, { creditUsed: Boolean(seat.pack_id), offerCredit: false });
+  }
+  return { roomForOthers };
 }
 
 /**

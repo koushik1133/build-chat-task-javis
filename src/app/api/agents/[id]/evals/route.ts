@@ -85,8 +85,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const evalId = randomUUID();
     const cases = parseCases(parsed.data.cases);
     await query(
-      `INSERT INTO agent_evals (id, user_id, agent_id, name, cases) VALUES ($1, $2, $3, $4, $5)`,
-      [evalId, scope.dataId, id, parsed.data.name, JSON.stringify(cases)]
+      `INSERT INTO agent_evals (id, user_id, agent_id, name, cases, edited_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [evalId, scope.dataId, id, parsed.data.name, JSON.stringify(cases), scope.userId]
     );
     const row = await queryOne<EvalRow>(`SELECT * FROM agent_evals WHERE id = $1`, [evalId]);
     if (!row) throw new Error("eval vanished after insert");

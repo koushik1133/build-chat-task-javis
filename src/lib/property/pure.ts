@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CurrencySchema } from "@/lib/money/items";
+import { RefundRequestKey } from "@/lib/money/refund-key";
 
 /** Property, rentals and stays: constants, request schemas and money/date rules. Pure and client-safe. */
 
@@ -445,7 +446,7 @@ export const InspectionPatch = z.object({ items: z.array(InspectionItem).max(60)
 
 export const ManualCharge = z.object({ lease_id: Id, kind: z.enum(["utility", "damage", "other"]), description: z.string().trim().min(1).max(300), amount_minor: z.number().int().min(1).max(100_000_000_000), due_date: Day, request_id: z.string().trim().min(8).max(100) }).strict();
 export const RentPayment = z.object({ charge_id: Id, amount_minor: z.number().int().min(1).max(100_000_000_000), method: z.enum(["bank", "cash", "manual"]), reference: z.string().trim().min(1).max(100) }).strict();
-export const DepositRelease = z.object({ amount_minor: z.number().int().min(1).max(100_000_000_000), kind: z.enum(["refund", "deduct"]), method: z.enum(RELEASE_METHODS).optional(), invoice_id: Id.optional(), reference: Text(100), note: z.string().trim().min(3).max(500) }).strict();
+export const DepositRelease = z.object({ amount_minor: z.number().int().min(1).max(100_000_000_000), kind: z.enum(["refund", "deduct"]), method: z.enum(RELEASE_METHODS).optional(), invoice_id: Id.optional(), reference: Text(100), note: z.string().trim().min(3).max(500), request_key: RefundRequestKey.optional() }).strict();
 
 export const MaintenanceInput = z
   .object({

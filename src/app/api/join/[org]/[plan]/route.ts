@@ -57,11 +57,16 @@ async function getHandler(req: NextRequest, ctx: Ctx) {
   }
 }
 
+/** A sign-up answers no sooner than this, so a resumed one is not told apart from a new one by how fast it came back. */
+const MIN_ANSWER_MS = 750;
+
 /**
  * POST /api/join/[org]/[plan] — { contact:{name,email,phone?}, quantity?, consent:{terms:true, marketing?} }.
- * The response never says whether the email already belonged to a contact.
+ * Always 202 `{ status: "check_email" }`: never a pay link, a membership status or a trial date, because the
+ * caller has not shown that the address is theirs. Those go by email to the address on file.
  */
 async function postHandler(req: NextRequest, ctx: Ctx) {
+  const started = Date.now();
   const ip = clientIp(req);
   if (!(await rateLimitAsync(`join:post:${ip}`, 10, 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429, headers: NO_STORE });
   try {
@@ -81,8 +86,9 @@ async function postHandler(req: NextRequest, ctx: Ctx) {
     if (!org) return notFound();
     // A workspace whose plan no longer includes memberships stops selling them publicly.
     if (await planGate({ dataId: org.dataId }, { feature: "memberships" })) return notFound();
-    const out = await subscribe(org.dataId, planSlug.toLowerCase(), parsed.data, { ip, ua: req.headers.get("user-agent") });
-    return NextResponse.json({ status: out.status, pay_url: out.pay_url, trial_ends_at: out.trial_ends_at }, { status: 201, headers: NO_STORE });
+    await subscribe(org.dataId, planSlug.toLowerCase(), parsed.data, { ip, ua: req.headers.get("user-agent") });
+    await new Promise((done) => setTimeout(done, Math.max(0, MIN_ANSWER_MS - (Date.now() - started))));
+    return NextResponse.json({ status: "check_email" }, { status: 202, headers: NO_STORE });
   } catch (err) {
     if (err instanceof MembershipError) return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status, headers: NO_STORE });
     logger.error("join POST failed", { err: err instanceof Error ? err.message : String(err) });

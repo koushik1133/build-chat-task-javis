@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { ensureToolsLoaded } from "@/lib/agents/tools/index";
+import { authorsOf, canForAuthors, mergeAuthors, parseAuthors } from "@/lib/agents/authority";
 import { defaultDeps, executeStep, planStep, runTool, type StepDeps, type StepEnv } from "./actions";
 import { evaluateConditions } from "./conditions";
 import { definitionOf, getAutomation, RUN_COLS, type AutomationRow, type RunRow } from "./store";
@@ -61,6 +62,14 @@ async function finish(run: RunRow, status: Extract<RunStatus, "done" | "failed" 
   });
 }
 
+/** Tool and agent steps act for whoever wrote the automation and whoever started the run. */
+async function withAccess(env: StepEnv, step: Step, run: RunRow, automation: AutomationRow): Promise<void> {
+  if (env.authors || (step.kind !== "tool" && step.kind !== "agent")) return;
+  const authors = mergeAuthors(parseAuthors(run.acting_for), authorsOf(automation));
+  env.can = await canForAuthors(run.user_id, authors);
+  env.authors = authors;
+}
+
 function indexOfStep(steps: Step[], id: string): number {
   return steps.findIndex((s) => s.id === id);
 }
@@ -90,6 +99,7 @@ export async function executeRun(run: RunRow, automation: AutomationRow, deps: D
     const started = Date.now();
     let exec;
     try {
+      await withAccess(env, step, run, automation);
       exec = await executeStep(step, env, deps);
     } catch (err) {
       exec = { status: "failed" as const, summary: `${step.kind} step crashed`, error: err instanceof Error ? err.message : String(err) };
@@ -303,6 +313,7 @@ export async function resumeAutomationRun(dataId: string, runId: string, approva
 
   let exec;
   if (step.kind === "tool") {
+    await withAccess(env, step, run, automation);
     const input = parseJson<unknown>(approval.input, {});
     exec = await runTool(env, approval.tool_name, input, deps, true, approval.decided_by ?? null);
   } else {

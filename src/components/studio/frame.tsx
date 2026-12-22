@@ -71,7 +71,8 @@ export function StudioFrame<T extends string>({
         <Link href="/build" onClick={(e) => void back(e)} aria-label="Back to your sites" className={iconButtonCls}>
           <ArrowLeft className="h-4 w-4" aria-hidden />
         </Link>
-        <div className="me-auto min-w-0 flex-1">
+        {/* On a phone the name gets a line of its own, with the buttons under it. */}
+        <div className="me-auto min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-0">
           <h1 className="truncate text-sm font-semibold">{title}</h1>
           <p className="truncate text-xs text-muted-foreground" role="status">
             {status}
@@ -84,6 +85,7 @@ export function StudioFrame<T extends string>({
           <Redo2 className="h-4 w-4" aria-hidden />
         </button>
         {toolbar}
+        <span className="flex-1 sm:hidden" aria-hidden />
         {onSave && (
           <Button type="button" size="sm" variant="outline" touch disabled={!unsaved || saving} onClick={onSave}>
             {saving ? "Saving…" : "Save"}
@@ -119,8 +121,8 @@ export function StudioFrame<T extends string>({
         <section aria-label="Preview" className={cn("min-w-0 flex-1 flex-col gap-2 bg-secondary/30 p-2 sm:p-3 lg:flex", view === "preview" ? "flex" : "hidden")}>
           {preview}
         </section>
-        <aside aria-label="Editor" className={cn("w-full min-w-0 flex-col border-border bg-card lg:flex lg:w-[24rem] lg:shrink-0 lg:border-s", view === "edit" ? "flex" : "hidden")}>
-          <Tabs id="studio" label="Editor panels" tabs={tabs} value={tab} onChange={onTab} className="m-2 shrink-0" />
+        <aside aria-label="Editor" className={cn("w-full min-w-0 flex-col border-border bg-card lg:flex lg:w-[26rem] lg:shrink-0 lg:border-s", view === "edit" ? "flex" : "hidden")}>
+          <Tabs id="studio" label="Editor panels" tabs={tabs} value={tab} onChange={onTab} className="m-2 shrink-0 [&>button]:px-2.5" />
           <TabPanel id="studio" value={tab} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-1">
             {children}
           </TabPanel>

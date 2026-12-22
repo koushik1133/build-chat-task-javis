@@ -22,9 +22,8 @@ if ! pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null; then
   pg_isready -h 127.0.0.1 -p 5432 -q || { echo "[integration] Postgres did not come up"; exit 1; }
 fi
 
-if [ ! -f .env.local ]; then
-  echo "[integration] .env.local is missing (needs DSQL_ENDPOINT=127.0.0.1, DB_USER, optional DB_NAME/DB_PASSWORD)"; exit 1
-fi
-
+# The suite never reads .env.local (it holds real credentials): settings come from this shell.
+export DSQL_ENDPOINT=127.0.0.1
+export DB_USER="${DB_USER:-postgres}"
 export DB_INTEGRATION=1
 exec npx vitest run src/__integration__ "$@"

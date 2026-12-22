@@ -21,7 +21,7 @@ export const scheduling_ar: Partial<PublicMessages> = {
   "public.classes.cancel": "إلغاء",
   "public.classes.booked": "تم حجز مقعدك. التأكيد في طريقه إلى بريدك الإلكتروني.",
   "public.classes.usedCredit": "تم استخدام رصيد جلسة واحدة.",
-  "public.classes.waitlisted": "ترتيبك في قائمة الانتظار هو {position}. سنراسلك إذا توفر مقعد.",
+  "public.classes.onWaitlist": "أنت في قائمة الانتظار. سنراسلك إذا توفّر مقعد.",
   "public.classes.buyPack": "اشترِ باقة حصص",
   "public.classes.alreadyBooked": "لديك مقعد بالفعل في هذه الحصة.",
   "public.classes.failed": "لم تنجح العملية. حاول مرة أخرى.",

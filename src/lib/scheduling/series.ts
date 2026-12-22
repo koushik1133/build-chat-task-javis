@@ -130,8 +130,11 @@ export async function cancelSeries(dataId: string, seriesId: string, opts: { fro
   return { cancelled };
 }
 
-/** Shift this and following occurrences by the same offset as `fromBookingId` → `newStart`. Clashing ones are reported, not moved. */
-export async function rescheduleSeries(dataId: string, seriesId: string, fromBookingId: string, newStart: string): Promise<{ moved: string[]; skipped: Array<{ id: string; reason: string }> }> {
+/**
+ * Shift this and following occurrences by the same offset as `fromBookingId` → `newStart`. Clashing ones are reported,
+ * not moved; so are ones landing on blocked time, leave or off hours unless `force`.
+ */
+export async function rescheduleSeries(dataId: string, seriesId: string, fromBookingId: string, newStart: string, opts: { force?: boolean } = {}): Promise<{ moved: string[]; skipped: Array<{ id: string; reason: string }> }> {
   const all = await listSeriesBookings(dataId, seriesId);
   const pivot = all.find((b) => b.id === fromBookingId);
   if (!pivot) throw new SeriesError("Booking is not part of this series", 404);
@@ -156,7 +159,7 @@ export async function rescheduleSeries(dataId: string, seriesId: string, fromBoo
   if (delta > 0) following.reverse();
   for (const b of following) {
     try {
-      await rescheduleBooking(dataId, b.id, shifted(b.starts_at), "staff");
+      await rescheduleBooking(dataId, b.id, shifted(b.starts_at), "staff", { force: opts.force });
       moved.push(b.id);
     } catch (err) {
       skipped.push({ id: b.id, reason: err instanceof Error ? err.message : "error" });

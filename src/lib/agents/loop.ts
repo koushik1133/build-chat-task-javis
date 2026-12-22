@@ -45,6 +45,9 @@ export interface LoopRun {
   prompt: string;
   /** JSON area->{view,edit} of the principal that triggered the run (null = owner matrix). */
   principal_permissions?: string | null;
+  /** The run's effective access and the people behind it (the runner works these out at execution time). */
+  can?: ToolContext["can"];
+  authors?: readonly string[];
   /** How the run started; webhook/automation/playbook prompts carry external data. */
   trigger_kind?: string | null;
 }
@@ -348,7 +351,7 @@ export async function runAgentLoop(run: LoopRun, agent: AgentDefinition, opts: L
   const autonomy = resolveAutonomy(agent.autonomy_level);
   const maxSteps = resolveMaxSteps(agent.max_steps);
   const tools = listTools({ names: parseAgentToolNames(agent.tools) }).slice(0, RUN_LIMITS.maxToolsPerRun);
-  const ctx: ToolContext = { userId: run.user_id, runId: run.id, agentId: agent.id, autonomy, can: canFromStored(run.principal_permissions) };
+  const ctx: ToolContext = { userId: run.user_id, runId: run.id, agentId: agent.id, autonomy, can: run.can ?? canFromStored(run.principal_permissions), authors: run.authors, everyArea: true };
 
   let messages: RouterMessage[];
   let turn: number;

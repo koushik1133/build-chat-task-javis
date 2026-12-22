@@ -64,7 +64,7 @@ function mainButton(direction: ArtDirection, data: BusinessData): Link {
 }
 
 /** A new section for `type`, or null when there is nothing truthful to put in it. */
-function seedSection(type: SectionType, direction: ArtDirection, data: BusinessData, includeTeam: boolean): Section | null {
+export function seedSection(type: SectionType, direction: ArtDirection, data: BusinessData, includeTeam: boolean): Section | null {
   if (type === "hero") {
     const cta = mainButton(direction, data);
     const actions: Link[] = cta.kind === "section" ? [cta] : [cta, { kind: "section", section: "contact", label: direction.contactLabel }];

@@ -42,7 +42,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid automation", details: parsed.error.flatten() }, { status: 400 });
   try {
     if (await booksBlocked(scope.dataId, parsed.data.steps, scope.can)) return NextResponse.json(BOOKS_FORBIDDEN, { status: 403 });
-    const row = await createAutomation(scope.dataId, parsed.data);
+    const row = await createAutomation(scope.dataId, parsed.data, { authors: [scope.userId] });
     void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: "automation.created", entity: "automation", entityId: row.id, after: { name: parsed.data.name, trigger_type: parsed.data.trigger_type } }).catch(() => undefined);
     return NextResponse.json({ automation: toAutomationDTO(row) }, { status: 201 });
   } catch (err) {

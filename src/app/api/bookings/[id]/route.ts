@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { BookingConflictError, BookingValidationError, cancelBooking, getBooking, getBookingExtras, getBookingType, orgTimezone, rescheduleBooking, setBookingStatus } from "@/lib/calendar/booking";
+import { BookingConflictError, BookingMoveWarning, BookingValidationError, cancelBooking, getBooking, getBookingExtras, getBookingType, orgTimezone, rescheduleBooking, setBookingStatus } from "@/lib/calendar/booking";
 import { getBookingBilling } from "@/lib/calendar/booking-invoice";
 import { query, queryOne } from "@/lib/dsql";
 import { formatAddress } from "@/lib/scheduling/pure";
@@ -51,11 +51,13 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   }
 }
 
-const RescheduleBody = z.object({ startsAt: z.string().datetime({ offset: true }) });
+const RescheduleBody = z.object({ startsAt: z.string().datetime({ offset: true }), force: z.boolean().optional(), moveJob: z.boolean().optional() });
 
 /**
  * PATCH /api/bookings/[id] — { action: "cancel" | "complete" | "no_show", reason? } or
- * { action: "reschedule", startsAt } (staff move: clash checks, customer notified by email).
+ * { action: "reschedule", startsAt, moveJob?, force? } (staff move: clash checks, customer notified by email).
+ * Blocked time, leave or off hours answer 409 "confirm_move" with `warnings`; send `force: true` to move anyway.
+ * `moveJob` moves the scheduled field job made from the booking; `job` in the reply says whether it moved.
  */
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
@@ -64,18 +66,22 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     const body = (await req.json().catch(() => ({}))) as { action?: string; status?: string; reason?: string; startsAt?: unknown };
     const action = body.action ?? body.status;
     let booking = null;
+    let job = null;
     if (action === "cancel" || action === "cancelled") booking = await cancelBooking(scope.dataId, id, typeof body.reason === "string" ? body.reason.slice(0, 500) : undefined);
     else if (action === "complete" || action === "completed") booking = await setBookingStatus(scope.dataId, id, "completed");
     else if (action === "no_show") booking = await setBookingStatus(scope.dataId, id, "no_show");
     else if (action === "reschedule") {
-      const parsed = RescheduleBody.safeParse({ startsAt: body.startsAt });
+      const parsed = RescheduleBody.safeParse(body);
       if (!parsed.success) return NextResponse.json({ error: "startsAt must be a date and time" }, { status: 400 });
-      booking = await rescheduleBooking(scope.dataId, id, parsed.data.startsAt, "staff");
+      const { job_move, ...moved } = await rescheduleBooking(scope.dataId, id, parsed.data.startsAt, "staff", { force: parsed.data.force, moveJob: parsed.data.moveJob, actor: scope.userId });
+      booking = moved;
+      job = job_move ?? null;
     } else return NextResponse.json({ error: "action must be cancel, complete, no_show or reschedule" }, { status: 400 });
     if (!booking) return NextResponse.json({ error: "not_found" }, { status: 404 });
     void recordAudit(scope, { action: `booking.${action === "reschedule" ? "rescheduled" : String(action)}`, entity: "booking", entityId: id, req });
-    return NextResponse.json({ booking });
+    return NextResponse.json(action === "reschedule" ? { booking, job } : { booking });
   } catch (err) {
+    if (err instanceof BookingMoveWarning) return NextResponse.json({ error: "confirm_move", detail: err.message, warnings: err.warnings }, { status: 409 });
     if (err instanceof BookingConflictError) return NextResponse.json({ error: "conflict", detail: "That time is already taken by another booking, a blocked time or the team member's work." }, { status: 409 });
     if (err instanceof BookingValidationError) return NextResponse.json({ error: err.message }, { status: 400 });
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "Internal server error" }, { status: 500 });

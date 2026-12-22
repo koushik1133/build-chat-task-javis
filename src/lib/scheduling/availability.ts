@@ -143,6 +143,8 @@ const toI = (r: Win): Interval => ({ start: new Date(r.starts_at), end: new Date
 export interface AvailabilityExclude {
   bookingId?: string | null;
   jobId?: string | null;
+  /** Further jobs to leave out: the ones made from the booking being moved are the same visit. */
+  jobIds?: readonly string[];
   sessionId?: string | null;
 }
 
@@ -197,7 +199,7 @@ export async function loadStaffAvailability(dataId: string, staffIds: readonly s
     for (const x of extra) if (x.resource_id === staffAllocation(id) && x.ref_id !== exclude.bookingId) busy.push(toI(x));
     for (const s of sessions) if (s.staff_id === id && s.id !== exclude.sessionId) busy.push(toI(s));
     for (const j of jobs) {
-      if (j.id === exclude.jobId) continue;
+      if (j.id === exclude.jobId || exclude.jobIds?.includes(j.id)) continue;
       if (parseStringArray(j.assigned_staff_ids).includes(id)) busy.push({ start: new Date(j.scheduled_start), end: new Date(j.scheduled_end) });
     }
     return {
@@ -289,6 +291,8 @@ export interface SlotOptions {
   /** `specific` mode (or a staff filter): only this person. */
   staffId?: string | null;
   excludeBookingId?: string | null;
+  /** Jobs that are the same visit as the excluded booking. */
+  excludeJobIds?: readonly string[];
   /** Skip the owner's synced external calendar (staff-made bookings may override it). */
   skipExternal?: boolean;
 }
@@ -310,7 +314,7 @@ async function loadContext(type: BookingTypeRow, cfg: TypeConfig, from: Date, to
       [type.calendar_id, lo, hi, type.id, cfg.capacity]
     ),
     opts.skipExternal ? Promise.resolve([] as Interval[]) : externalBusyIntervals(dataId, new Date(lo), new Date(hi)).catch(() => [] as Interval[]),
-    loadStaffAvailability(dataId, staffIds, from, to, timezone, { bookingId: opts.excludeBookingId }),
+    loadStaffAvailability(dataId, staffIds, from, to, timezone, { bookingId: opts.excludeBookingId, jobIds: opts.excludeJobIds }),
     loadResourceBusy(dataId, requiredResources, from, to, opts.excludeBookingId ? { kind: "booking", id: opts.excludeBookingId } : null),
     cfg.capacity > 1
       ? query<{ starts_at: string | Date; n: string }>(

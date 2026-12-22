@@ -5,6 +5,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["src/**/*.test.ts"],
+    // With DB_INTEGRATION=1, refuses any database that is not local (no-op otherwise).
+    setupFiles: ["./src/__integration__/db-guard.ts"],
     // Integration suites live in src/__integration__ and self-skip unless DB_INTEGRATION=1.
     testTimeout: 30_000,
     hookTimeout: 60_000,

@@ -312,12 +312,13 @@ const GALLERY = `
 .mosaic figure>*:first-child,.gal-grid figure>*:first-child,.strip figure>*:first-child{width:100%;height:100%;object-fit:cover}
 .mosaic figcaption,.gal-grid figcaption,.strip figcaption{position:absolute;inset:auto 0 0;padding:2rem 1rem .8rem;background:linear-gradient(transparent,rgba(0,0,0,.78));color:#fff;font-weight:600;font-size:.92rem}
 figcaption span{display:block;font-weight:400;opacity:.85}
-.mosaic{display:grid;gap:.8rem;grid-template-columns:repeat(2,1fr);grid-auto-rows:11rem;grid-auto-flow:dense}
+.mosaic{display:grid;gap:.8rem;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:11rem;grid-auto-flow:dense}
+.mosaic>li,.gal-grid>li{min-width:0}
 .mosaic .g0{grid-column:span 2;grid-row:span 2}.mosaic .g3{grid-column:span 2}
-@media(min-width:48rem){.mosaic{grid-template-columns:repeat(4,1fr);grid-auto-rows:13rem}}
+@media(min-width:48rem){.mosaic{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:13rem}}
 .gal-grid{display:grid;gap:.8rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));grid-auto-rows:15rem}
 .strip{display:flex;gap:1rem;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:.9rem}
-.strip li{flex:0 0 min(78%,21rem);height:26rem;scroll-snap-align:start}
+.strip li{flex:0 0 min(78%,21rem);min-width:0;height:26rem;scroll-snap-align:start}
 `;
 
 const ROWS = `

@@ -77,7 +77,7 @@ migration files and fails on any error or stale/reasonless allow entry.
 
 1. `npm run lint:dsql`, `npx tsc --noEmit`, `npx vitest run`, `npm run test:integration` (Postgres 17) all green.
 2. Fold `aws/phase10/a.sql` into `aws/migrations.sql` (append, do not edit earlier lines); `npm run migrate:dry` and review.
-3. `npm run migrate` against the DSQL endpoint with IAM admin credentials. Confirm every `CREATE INDEX ASYNC` job is `completed`
+3. `npm run migrate -- --remote` against the DSQL endpoint with IAM admin credentials. Confirm every `CREATE INDEX ASYNC` job is `completed`
    (`SELECT job_id, status, details FROM sys.jobs`).
 4. Set `RATE_LIMIT_STORE` and other env vars from `src/lib/env/vars.json`; `npm run smoke` against the deployed URL.
 5. Run the manual verification list below. `npm run test:integration` cannot target DSQL (it assumes Postgres 17), so these are manual.

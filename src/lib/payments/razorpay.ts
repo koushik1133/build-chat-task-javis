@@ -210,8 +210,11 @@ export function createRazorpayProvider(creds: () => RazorpayCredentials | null):
       const c = creds();
       return Boolean(c?.keyId && c.keySecret && c.webhookSecret);
     },
+    // Razorpay payment links: at least 15 minutes ahead (a minute spare for the trip), at most six months.
+    checkoutLifetime: { minSeconds: 16 * 60, maxSeconds: 180 * 86_400 },
     async createCheckout(input) {
-      const reference = shortKey("pl", [input.token, input.invoiceId, input.amountMinor, input.currency, input.attempt ?? 0].join("\n"));
+      const expireBy = input.expiresAt ? Math.floor(input.expiresAt.getTime() / 1000) : null;
+      const reference = shortKey("pl", [input.token, input.invoiceId, input.amountMinor, input.currency, input.attempt ?? 0, ...(expireBy ? [expireBy] : [])].join("\n"));
       let json: Record<string, unknown>;
       try {
         json = await call("POST", "/payment_links", {
@@ -223,6 +226,7 @@ export function createRazorpayProvider(creds: () => RazorpayCredentials | null):
           callback_url: input.successUrl,
           callback_method: "get",
           notes: { invoice_id: input.invoiceId },
+          ...(expireBy ? { expire_by: expireBy } : {}),
         });
       } catch (err) {
         // A second click: the link with this reference exists already, open that one.

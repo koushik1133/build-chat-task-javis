@@ -36,7 +36,7 @@ export async function POST(_req: Request, ctx: Ctx) {
   if (!existing) return NextResponse.json({ error: "not found" }, { status: 404 });
   const automation = await getAutomation(scope.dataId, existing.automation_id).catch(() => null);
   if (automation && (await booksBlocked(scope.dataId, definitionOf(automation).steps, scope.can))) return NextResponse.json(BOOKS_FORBIDDEN, { status: 403 });
-  const requeued = await requeueRun(scope.dataId, runId).catch(() => null);
+  const requeued = await requeueRun(scope.dataId, runId, [scope.userId]).catch(() => null);
   if (!requeued) return NextResponse.json({ error: `run is ${existing.status}; only finished runs can be retried` }, { status: 409 });
   await runQueued(20).catch((err) => console.error("[automations] retry tick failed:", err));
   const run = await getRun(scope.dataId, runId).catch(() => null);

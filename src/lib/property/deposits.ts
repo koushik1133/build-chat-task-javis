@@ -146,7 +146,7 @@ async function finishEntry(dataId: string, id: string, status: "done" | "failed"
 }
 
 /** Give some of the deposit back, or use it to settle a charge invoice. The amount is claimed first. */
-export async function releaseDeposit(dataId: string, depositId: string, input: z.infer<typeof DepositRelease>, actor: string): Promise<{ deposit: DepositDTO; entry_id: string }> {
+export async function releaseDeposit(dataId: string, depositId: string, input: z.infer<typeof DepositRelease>, actor: string, opts: { onSent?: () => void } = {}): Promise<{ deposit: DepositDTO; entry_id: string }> {
   const found = await getDeposit(dataId, depositId);
   if (!found) throw notFound("Deposit");
   const d = await syncDeposit(dataId, found);
@@ -178,16 +178,19 @@ export async function releaseDeposit(dataId: string, depositId: string, input: z
     if (input.kind === "deduct" && invoiceId) {
       const done = await recordPayment({ invoiceId, provider: "security_deposit", providerRef: `dep_${entryId}`, amountMinor: amount, currency: d.currency });
       returned = amount;
+      opts.onSent?.();
       if (done.duplicate) console.warn(`[property] deposit entry ${entryId} was already recorded`);
       await finishEntry(dataId, entryId, "done");
     } else if (method === "provider") {
-      returned = await refundThroughProvider(dataId, d, amount, input.note);
+      returned = await refundThroughProvider(dataId, d, amount, input.note, opts.onSent);
       if (returned === 0) throw new PropertyError("not_refundable", "No online payment of this deposit is left to refund. Refund it by bank or cash.", 409);
       if (returned < amount) await giveBackClaim(dataId, depositId, entryId, amount - returned, returned);
       await settleReturned(dataId, d.invoice_id, entryId, returned, d.currency);
       await finishEntry(dataId, entryId, "done");
     } else {
       await finishEntry(dataId, entryId, "done");
+      // Cash and bank are handed back by a person: recording it is the release.
+      opts.onSent?.();
     }
   } catch (err) {
     // A payment row written before the failure means the money did move: keep the claim.
@@ -230,7 +233,7 @@ async function giveBackClaim(dataId: string, depositId: string, entryId: string,
 }
 
 /** Refund the deposit invoice's online payments, oldest first; returns what actually went back. */
-async function refundThroughProvider(dataId: string, d: DepositDTO, amount: number, reason: string): Promise<number> {
+async function refundThroughProvider(dataId: string, d: DepositDTO, amount: number, reason: string, onSent?: () => void): Promise<number> {
   if (!d.invoice_id) return 0;
   let left = amount;
   for (const p of await listPayments(d.invoice_id)) {
@@ -239,7 +242,7 @@ async function refundThroughProvider(dataId: string, d: DepositDTO, amount: numb
     if (p.status !== "succeeded" || free <= 0 || !["stripe", "razorpay", "simulated"].includes(p.provider)) continue;
     const part = Math.min(free, left);
     try {
-      await refundPayment(dataId, d.invoice_id, { paymentId: p.id, amount_minor: part, reason });
+      await refundPayment(dataId, d.invoice_id, { paymentId: p.id, amount_minor: part, reason }, { onSent });
       left -= part;
     } catch (err) {
       if (left === amount) throw err;

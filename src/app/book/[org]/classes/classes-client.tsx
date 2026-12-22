@@ -30,7 +30,7 @@ interface Offer {
   expiresAt: string | null;
 }
 
-type Result = { tone: "ok" | "error"; text: string; link?: { href: string; label: string } };
+type Result = { tone: "ok" | "error"; text: string };
 
 function fmtWhen(iso: string, tz?: string): string {
   return new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
@@ -80,11 +80,6 @@ export function ClassesClient({ org, claimToken, confirmToken }: { org: string; 
       {result && (
         <div role="status" className={`mb-4 rounded-lg border p-3 text-sm ${result.tone === "ok" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200" : "border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"}`}>
           {result.text}
-          {result.link && (
-            <a className="ms-2 underline" href={result.link.href}>
-              {result.link.label}
-            </a>
-          )}
         </div>
       )}
 
@@ -173,15 +168,14 @@ function SeatForm({ org, session, onCancel, onDone }: { org: string; session: Pu
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: session.id, name, email, phone: phone || null, waitlist: true, consent: { marketing } }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { id: string }; confirm?: { sent: boolean }; cancelPath?: string; waitlist?: { position: number } };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { status: string }; confirm?: { sent: boolean }; waitlist?: { status: string } };
       if (res.status === 201 && data.seat) {
-        onDone({ tone: "ok", text: t("public.classes.booked"), link: data.cancelPath ? { href: data.cancelPath, label: t("public.classes.manageLink") } : undefined });
+        // The cancel link is in the confirmation email: the form cannot know the address is this visitor's.
+        onDone({ tone: "ok", text: t("public.classes.booked") });
       } else if (res.status === 202 && data.waitlist) {
-        onDone({ tone: "ok", text: t("public.classes.waitlisted", { position: data.waitlist.position }) });
+        onDone({ tone: "ok", text: t("public.classes.onWaitlist") });
       } else if (res.status === 202 && data.confirm) {
         onDone({ tone: "ok", text: t("public.classes.checkEmail") });
-      } else if (data.error === "already_booked") {
-        onDone({ tone: "error", text: t("public.classes.alreadyBooked") });
       } else {
         onDone({ tone: "error", text: t("public.classes.failed") });
       }

@@ -403,7 +403,7 @@ export async function returnDepositsFromInvoice(dataId: string, invoiceId: strin
 
 /* ── refund, forfeit, cancel ─────────────────────────────────────────── */
 
-export async function refundDeposit(dataId: string, id: string, opts: { amountMinor?: number; reason?: string | null; actor?: string | null } = {}): Promise<DepositDTO> {
+export async function refundDeposit(dataId: string, id: string, opts: { amountMinor?: number; reason?: string | null; actor?: string | null; onSent?: () => void } = {}): Promise<DepositDTO> {
   const d = await getDepositRow(dataId, id);
   if (!d) throw new PayFlexError("not_found", "Deposit not found", 404);
   if (d.status !== "held") throw new PayFlexError("not_held", "This deposit has nothing left to refund", 409);
@@ -431,8 +431,12 @@ export async function refundDeposit(dataId: string, id: string, opts: { amountMi
       throw new PayFlexError("refund_failed", err instanceof PaymentProviderError ? err.message : "The refund failed", 502);
     }
     // Not confirmed: the claim stays and the sweep finishes it. It is never sent a second time.
-    if (res.outcome === "unknown") throw new PayFlexError("outcome_unknown", "The refund was sent but is not confirmed yet. It is checked again automatically.", 502);
+    if (res.outcome === "unknown") {
+      opts.onSent?.();
+      throw new PayFlexError("outcome_unknown", "The refund was sent but is not confirmed yet. It is checked again automatically.", 502);
+    }
   }
+  opts.onSent?.();
   await completeRefund(dataId, id, ref, amount, res.refundRef, opts);
   return (await getDeposit(dataId, id)) as DepositDTO;
 }

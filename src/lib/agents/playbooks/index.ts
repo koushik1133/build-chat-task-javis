@@ -57,8 +57,6 @@ async function ensurePlaybookAgent(userId: string, pb: PlaybookDef): Promise<str
     `SELECT id FROM agents WHERE user_id = $1 AND name = $2 ORDER BY created_at ASC LIMIT 1`,
     [userId, name]
   ).catch(() => null);
-  if (existing) return existing.id;
-
   const systemPrompt = [
     `You are the "${pb.name}" playbook agent. ${pb.description}`,
     "You are triggered automatically when the situation is detected. Work only on the entity named in the prompt.",
@@ -66,19 +64,28 @@ async function ensurePlaybookAgent(userId: string, pb: PlaybookDef): Promise<str
     `Allowed tools: ${pb.defaultTools.join(", ")}.`,
   ].join("\n");
 
+  if (existing) {
+    // Made before authors were recorded and never reworded: still this code's own agent.
+    await query(
+      `UPDATE agents SET created_by = 'system' WHERE id::text = $1 AND user_id = $2 AND created_by IS NULL AND edited_by IS NULL AND system_prompt = $3`,
+      [existing.id, userId, systemPrompt]
+    ).catch(() => undefined);
+    return existing.id;
+  }
+
   const created = await queryOne<{ id: string }>(
-    `INSERT INTO agents (user_id, name, role, system_prompt, status, tasks_completed, autonomy_level, tools)
-     VALUES ($1, $2, 'Playbook Agent', $3, 'active', 0, 'approve', $4) RETURNING id`,
+    `INSERT INTO agents (user_id, name, role, system_prompt, status, tasks_completed, autonomy_level, tools, created_by)
+     VALUES ($1, $2, 'Playbook Agent', $3, 'active', 0, 'approve', $4, 'system') RETURNING id`,
     [userId, name, systemPrompt, JSON.stringify(pb.defaultTools)]
   );
   if (!created) throw new Error(`could not create agent for playbook ${pb.id}`);
   return created.id;
 }
 
-type StartRunFn = (userId: string, agentId: string, opts: { prompt: string; triggerKind: string; triggerRef: string }) => Promise<string | { runId: string }>;
+type StartRunFn = (userId: string, agentId: string, opts: { prompt: string; triggerKind: string; triggerRef: string; authors?: readonly string[] }) => Promise<string | { runId: string }>;
 
 /** `@/lib/agents/runner` is loaded separately; resolve it at call time and fall back to a raw enqueue. */
-async function startRunCompat(args: { userId: string; agentId: string; prompt: string; triggerRef: string }): Promise<string> {
+async function startRunCompat(args: { userId: string; agentId: string; prompt: string; triggerRef: string; authors?: readonly string[] }): Promise<string> {
   const modulePath = "@/lib/agents/" + "runner";
   const mod = (await import(modulePath).catch(() => null)) as { startRun?: StartRunFn } | null;
   if (mod && typeof mod.startRun === "function") {
@@ -86,6 +93,7 @@ async function startRunCompat(args: { userId: string; agentId: string; prompt: s
       prompt: args.prompt,
       triggerKind: "playbook",
       triggerRef: args.triggerRef,
+      authors: args.authors,
     });
     return typeof out === "string" ? out : out.runId;
   }
@@ -102,7 +110,9 @@ async function startRunCompat(args: { userId: string; agentId: string; prompt: s
 export async function runPlaybook(
   userId: string,
   playbookId: string,
-  entityId?: string
+  entityId?: string,
+  /** Who asked, when a person ran it. */
+  authors?: readonly string[]
 ): Promise<{ runId?: string; skipped?: string }> {
   const pb = getPlaybook(playbookId);
   if (!pb) return { skipped: "unknown playbook" };
@@ -118,7 +128,7 @@ export async function runPlaybook(
 
   const agentId = await ensurePlaybookAgent(userId, pb);
   const prompt = await pb.buildPrompt(userId, target);
-  const runId = await startRunCompat({ userId, agentId, prompt, triggerRef: pb.id });
+  const runId = await startRunCompat({ userId, agentId, prompt, triggerRef: pb.id, authors });
 
   await query(
     `INSERT INTO playbook_runs (id, user_id, playbook_id, entity_id, run_id, status) VALUES ($1, $2, $3, $4, $5, 'queued')`,

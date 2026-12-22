@@ -1,3 +1,4 @@
+import { apiKeyAuthor } from "@/lib/agents/authority";
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { readFile } from "fs/promises";
@@ -92,7 +93,7 @@ function buildServer(principal: Principal, specs: ToolSpec[], origin: string) {
     // The key's scopes travel with the call, so a tool that reads several areas (reports, say) cannot widen them.
     const { permissions } = principalFromApiScopes(principal.scopes);
     const can: ToolContext["can"] = (area, edit = false) => permissions[area].view && (!edit || permissions[area].edit);
-    const ctx: ToolContext = { userId: principal.userId, runId: "mcp", agentId: null, autonomy: "approve", can };
+    const ctx: ToolContext = { userId: principal.userId, runId: "mcp", agentId: null, autonomy: "approve", can, authors: [apiKeyAuthor(principal.keyId)] };
     if (needsApproval(spec, parsed.data, ctx)) {
       const approvalId = await insertApproval(principal.userId, spec, parsed.data, principal.keyId);
       return text({ status: "awaiting_approval", approval_id: approvalId, tool: spec.name, decide: `POST ${origin}/api/v1/approvals/${approvalId}/decide` });

@@ -58,6 +58,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
   if (body.autonomy_level) updates.push(["autonomy_level", body.autonomy_level]);
   if (body.max_steps !== undefined) updates.push(["max_steps", body.max_steps]);
 
+  // Anyone who changes what the agent is or may do takes it over: it then runs with their access. Recorded first, so
+  // a change is never saved under the previous author.
+  if (updates.some(([column]) => column !== "status")) {
+    await query(`UPDATE agents SET edited_by = $1 WHERE id = $2 AND user_id = $3`, [scope.userId, id, scope.dataId]);
+  }
+
   for (const [column, value] of updates) {
     await query(`UPDATE agents SET ${column} = $1 WHERE id = $2 AND user_id = $3`, [value, id, scope.dataId]).catch((err) => {
       console.error(`[agents] failed to update ${column}:`, err);

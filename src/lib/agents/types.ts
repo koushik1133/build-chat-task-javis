@@ -43,6 +43,16 @@ export interface ToolContext {
    */
   can?: (area: Area, edit?: boolean) => boolean;
   /**
+   * The people this run answers to (src/lib/agents/authority.ts). Anything the run queues or creates answers to
+   * them too.
+   */
+  authors?: readonly string[];
+  /**
+   * Set for agent, automation and eval runs: `can` is checked against the area of every tool, not only Books. Such a
+   * run has nobody at the keyboard, so this is what keeps it to what its authors could see on screen.
+   */
+  everyArea?: boolean;
+  /**
    * True once untrusted (customer-originated) content has entered this run's
    * context. High-risk write tools then always need a human, whatever the
    * autonomy level (the action firewall).

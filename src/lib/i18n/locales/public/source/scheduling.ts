@@ -21,7 +21,7 @@ export const scheduling = {
   "public.classes.cancel": "Cancel",
   "public.classes.booked": "You're booked. A confirmation is on its way to your email.",
   "public.classes.usedCredit": "One session credit was used.",
-  "public.classes.waitlisted": "You're number {position} on the waitlist. We'll email you if a seat opens up.",
+  "public.classes.onWaitlist": "You're on the waitlist. We'll email you if a seat opens up.",
   "public.classes.buyPack": "Buy a class pack",
   "public.classes.alreadyBooked": "You already have a seat in this class.",
   "public.classes.failed": "That didn't work. Try again.",

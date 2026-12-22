@@ -20,6 +20,8 @@ function isPublicPath(raw: string) {
   // Public token-scoped surfaces: shared quotes/invoices/pay links, client
   // portal, booking pages and invite acceptance (which handles sign-in itself).
   if (path.startsWith("/p/") || path.startsWith("/book/") || path.startsWith("/invite/")) return true;
+  // Published sites: sandboxed static pages served to anyone.
+  if (path.startsWith("/w/")) return true;
   if (path.startsWith("/help/") || path.startsWith("/careers/") || path.startsWith("/stay/") || path.startsWith("/homes/") || path.startsWith("/kitchen/") || path.startsWith("/dine/") || path.startsWith("/f/") || path.startsWith("/learn/") || path.startsWith("/give/") || path.startsWith("/events/") || path.startsWith("/tickets/") || path.startsWith("/checkin/") || path.startsWith("/shop/") || path.startsWith("/u/") || path.startsWith("/join/") || path.startsWith("/track/") || path.startsWith("/s/") || path.startsWith("/reviews/") || path === "/pricing" || path === "/services" || path.startsWith("/services/") || path === "/for" || path.startsWith("/for/") || path === "/how-it-connects" || path === "/integrations" || path === "/switch" || path === "/security" || path === "/contact" || path === "/sitemap.xml" || path === "/robots.txt" || path.startsWith("/opengraph-image") || path === "/privacy" || path === "/terms" || path.startsWith("/api/calendar/feed/") || path.startsWith("/m/") || path === "/offline" || path === "/widget-demo" || path === "/sw.js" || path === "/manifest.webmanifest") return true;
   // API routes enforce auth individually (requireUser, cron secret, public webhooks).
   if (path.startsWith("/api/")) return true;

@@ -25,7 +25,8 @@ curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://YOUR-APP/api/adm
 
 Or set `AUTO_MIGRATE=1` in the deployment: the worker tick (`/api/cron/agents`) then applies
 pending migrations itself, a bounded batch per tick. From a machine with AWS access,
-`npm run migrate` does the same thing.
+`npm run migrate -- --remote` does the same thing. The command prints the database host
+first, and writes to a host that is not `localhost`/`127.0.0.1` only with `--remote`.
 
 Both runners apply the base schema (`aws/schema.sql`: chats, tasks, sites, agents, ...) first,
 then `aws/migrations.sql`. Base-schema indexes are skipped for tables that already exist, so
@@ -54,7 +55,7 @@ node scripts/check-env.mjs --file .env.production --strict
 |---|---|---|
 | `DSQL_ENDPOINT` | `<cluster>.dsql.<region>.on.aws` | `localhost` or `127.0.0.1` (anything else is treated as DSQL) |
 | Auth | IAM (instance role or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`, `AWS_REGION`) via `@aws/aurora-dsql-node-postgres-connector` | `DB_USER`, `DB_PASSWORD`, `DB_NAME`, port 5432 |
-| Migrations | `node scripts/run-migrations.mjs` (admin token) | same script; it strips `CREATE INDEX ASYNC` |
+| Migrations | `node scripts/run-migrations.mjs --remote` (admin token) | same script without `--remote`; it strips `CREATE INDEX ASYNC` |
 | Backups | DSQL snapshots / AWS Backup | `scripts/backup-db.sh` (pg_dump custom format) |
 
 The schema is DSQL-constrained (no FKs/triggers/sequences), so it runs unchanged on both. Because `src/lib/dsql.ts` only recognises `localhost`/`127.0.0.1` as the password-auth path, a Postgres on another host must be reached through a local proxy/sidecar or shared network namespace (this is what `docker-compose.yml` does). Set `RATE_LIMIT_STORE=db` whenever more than one app instance runs.
@@ -88,7 +89,8 @@ curl -fsS localhost:3001/api/health
 - Multi-stage `node:22-alpine`; the build stage sets `NEXT_OUTPUT=standalone` (this is the only place `output: "standalone"` is meant to be on — `next.config.ts` reads the flag). Runtime runs as the non-root `nextjs` user with a `HEALTHCHECK` on `/api/health`, `PORT=3001`.
 - `NEXT_PUBLIC_*` values are inlined at build time → pass them as build args. Everything else is runtime env.
 - The image also carries `scripts/`, `aws/` and `src/lib/env/vars.json`, so the same image runs migrations, the cron sidecar and `check-env`:
-  `docker run --rm --env-file .env.production kernelhub node scripts/run-migrations.mjs`.
+  `docker run --rm --env-file .env.production kernelhub node scripts/run-migrations.mjs --remote`
+  (leave `--remote` out only when `DSQL_ENDPOINT` is `localhost`/`127.0.0.1`).
 
 ### Docker Compose (app + Postgres 17 + migrate + cron)
 
@@ -106,7 +108,7 @@ Services: `postgres` (volume `pgdata`, host port 5433 for psql/backups), `migrat
 2. Add every variable from `.env.example` you use (Settings → Environment Variables). `NEXT_PUBLIC_APP_URL` must be the production domain.
 3. Database: Aurora DSQL with `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` (serverless functions have no instance role), or a managed Postgres fronted so that it is reachable — see the table above. Set `RATE_LIMIT_STORE=db` (functions do not share memory).
 4. Cron: `vercel.json` schedules `/api/cron/agents` once a day (`0 3 * * *`) because the Hobby plan rejects anything more frequent and fails the whole build. For frequent ticks use `.github/workflows/cron.yml` (every 5 minutes, free on public repos; set repository secrets `APP_URL` and `CRON_SECRET`), an external pinger such as cron-job.org, or on a Pro plan change the schedule to `* * * * *`. Vercel sends `Authorization: Bearer $CRON_SECRET` automatically when `CRON_SECRET` is set in the project. **Hobby plan runs crons at most once per day and caps functions at 60 s**; per-minute schedules need Pro. The cron route exports `maxDuration = 60`; import/PDF/export routes get 60 s via `vercel.json`.
-5. Migrations are not run by Vercel: run `node scripts/run-migrations.mjs` from CI or a laptop with the production `DSQL_ENDPOINT` before promoting a build that needs new tables.
+5. Migrations are not run by Vercel: run `node scripts/run-migrations.mjs --remote` from CI or a laptop with the production `DSQL_ENDPOINT` before promoting a build that needs new tables.
 
 ## 3. Other container hosts (Cloud Run, ECS, Fly)
 
@@ -132,7 +134,7 @@ One tick drains: automations, agent jobs, notification outbox, webhook fan-out, 
 ## Release checklist
 
 1. `node scripts/check-env.mjs --file .env.production --strict`
-2. `npm run migrate` against the target database
+2. `npm run migrate -- --remote` against the target database (no `--remote` for a local Postgres); check the host it prints
 3. Deploy; `node scripts/smoke.mjs https://your-domain`
 4. Confirm `GET /api/health?verbose=1` (bearer) has `env.ok: true` and the providers you expect are `configured`
 5. Settings → System health shows a recent cron tick within two minutes

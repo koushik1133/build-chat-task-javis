@@ -44,14 +44,15 @@ export function useChat(apply: (instruction: string) => Promise<string>) {
 
 export function ChatPanel({
   chat,
-  aiReady,
+  notice,
   disabled,
   suggestions,
   intro,
   children,
 }: {
   chat: ReturnType<typeof useChat>;
-  aiReady: boolean;
+  /** Shown instead of the intro when something limits what the chat can do. */
+  notice?: string;
   disabled: boolean;
   suggestions: string[];
   intro: string;
@@ -61,13 +62,13 @@ export function ChatPanel({
   useEffect(() => {
     end.current?.scrollIntoView({ block: "nearest" });
   }, [chat.turns.length, chat.busy]);
-  const off = !aiReady || disabled;
+  const off = disabled;
 
   return (
     <div className="flex min-h-full flex-col gap-3">
-      {!aiReady ? (
+      {notice ? (
         <Banner tone="info" className="mb-0">
-          Changing the site by chat needs an AI key, which is not set up. Everything can still be edited under Sections, Design and Details.
+          {notice}
         </Banner>
       ) : (
         <p className="text-xs text-muted-foreground">{intro}</p>
@@ -94,7 +95,7 @@ export function ChatPanel({
         <div ref={end} />
       </div>
 
-      {aiReady && (
+      {suggestions.length > 0 && (
         <ul className="flex flex-wrap gap-1.5">
           {suggestions.map((s) => (
             <li key={s}>
@@ -127,7 +128,7 @@ export function ChatPanel({
           maxLength={800}
           value={chat.draft}
           disabled={off}
-          placeholder={aiReady ? "Describe a change" : "Needs an AI key"}
+          placeholder="Describe a change"
           className="resize-none"
           onChange={(e) => chat.setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -141,7 +142,7 @@ export function ChatPanel({
           <Send className="h-4 w-4" aria-hidden />
         </Button>
       </form>
-      {aiReady && children}
+      {children}
     </div>
   );
 }

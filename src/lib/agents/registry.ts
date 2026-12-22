@@ -1,4 +1,6 @@
 import { guardCustomerReply } from "@/lib/ai/output-guard";
+import { AREA_INFO, type Area } from "@/lib/auth/roles";
+import { areaForTool } from "./tool-scopes";
 import type { ToolContext, ToolSpec } from "./types";
 
 /**
@@ -19,23 +21,33 @@ export function registerTool<T>(spec: ToolSpec<T>): ToolSpec<T> {
     // Hot reload in dev re-imports modules; the latest definition wins.
     tools.delete(spec.name);
   }
-  tools.set(spec.name, guardBooks(spec as ToolSpec));
+  tools.set(spec.name, guardAccess(spec as ToolSpec));
   return spec;
 }
 
+/** Tools that read across areas and work out from `ctx.can` which of them to show. */
+const SELF_FILTERING = new Set(["home.summary", "reports.run", "reports.list_saved"]);
+
+/** Tools whose module bucket is not the area their screen asks for. */
+const GATE_AREA: Record<string, Area> = { "chat.send": "messaging", "optimize.pricing": "billing" };
+
 /**
- * Books and bank is the most sensitive area. Whoever starts a run (copilot, agent run, approval) carries a `can`
- * check; a books tool refuses when that person could not open the Books screens themselves. A call with no `can`
- * (cron, webhook, playbook) uses the owner matrix, which is allowed. The MCP route filters by key scope separately.
+ * Whoever a run acts for carries a `can` check; a tool refuses when they could not do the same on screen. Books and
+ * bank is checked for every caller that has one, every other area for runs (`ctx.everyArea`). A call with no `can`
+ * is owner-run work, which is allowed.
  */
-function guardBooks(spec: ToolSpec): ToolSpec {
-  if (spec.module !== "books") return spec;
+function guardAccess(spec: ToolSpec): ToolSpec {
+  if (SELF_FILTERING.has(spec.name)) return spec;
+  const area = GATE_AREA[spec.name] ?? areaForTool(spec);
   const run = spec.run;
   return {
     ...spec,
     async run(ctx, input) {
-      if (ctx.can && !ctx.can("books", spec.scope === "write")) {
-        const error = "Your role does not have access to Books and bank.";
+      if (ctx.can && (ctx.everyArea || area === "books") && !ctx.can(area, spec.scope === "write")) {
+        const error =
+          area === "books"
+            ? "Your role does not have access to Books and bank."
+            : `This needs access to ${AREA_INFO[area].label}, which the person this runs for does not have.`;
         return { ok: false, summary: error, error };
       }
       return run(ctx, input);

@@ -37,6 +37,7 @@ export async function runAgentJob(
     workflowName?: string;
     automationId?: string | null;
     principal?: RunPrincipal | null;
+    authors?: readonly string[];
   } = {}
 ): Promise<AgentRunResult | null> {
   const agent = await loadAgent(userId, agentId);
@@ -51,6 +52,7 @@ export async function runAgentJob(
       triggerKind: opts.automationId ? "automation" : "manual",
       enqueue: false,
       principal: opts.principal ?? null,
+      authors: opts.authors,
     });
   } catch (err) {
     if (err instanceof AgentNotFoundError) return null;

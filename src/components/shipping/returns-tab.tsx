@@ -98,15 +98,19 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
     void load();
   }, [load]);
 
-  async function post(action: string, extra: Record<string, unknown> = {}, ok: string) {
+  /** The error message when it did not work. */
+  async function post(action: string, extra: Record<string, unknown> = {}, ok: string): Promise<string | null> {
     setBusy(action);
     try {
       await api(`/api/shipping/returns/${id}`, { method: "POST", body: JSON.stringify({ action, ...extra }) });
       notify({ tone: "success", text: ok });
       onChanged();
       await load();
+      return null;
     } catch (e) {
-      notify({ tone: "error", text: e instanceof Error ? e.message : "Action failed" });
+      const text = e instanceof Error ? e.message : "Action failed";
+      notify({ tone: "error", text });
+      return text;
     } finally {
       setBusy(null);
     }
@@ -138,7 +142,7 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
         // Damaged goods are never put back on the shelf as sellable stock.
         await post("receive", { restock: choice === "restock", condition: choice === "damaged" ? "damaged" : "sellable" }, choice === "restock" ? "Received and restocked." : choice === "damaged" ? "Received as damaged; not restocked." : "Marked as received.");
       }} />}
-      {dlg === "refund" && ret && order && <RefundDialog ret={ret} refundable={order.refundable_minor} currency={order.currency} onClose={() => setDlg(null)} onSubmit={async (b) => { setDlg(null); await post("refund", b, "Return resolved."); }} />}
+      {dlg === "refund" && ret && order && <RefundDialog ret={ret} refundable={order.refundable_minor} currency={order.currency} onClose={() => setDlg(null)} onSubmit={async (b) => { const failed = await post("refund", b, "Return resolved."); if (!failed) setDlg(null); return failed; }} />}
     </Drawer>
   );
 }
@@ -184,16 +188,30 @@ function LabelDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (b:
   );
 }
 
-function RefundDialog({ ret, refundable, currency, onClose, onSubmit }: { ret: ReturnView; refundable: number; currency: string; onClose: () => void; onSubmit: (b: Record<string, unknown>) => Promise<void> }) {
+function RefundDialog({ ret, refundable, currency, onClose, onSubmit }: { ret: ReturnView; refundable: number; currency: string; onClose: () => void; onSubmit: (b: Record<string, unknown>) => Promise<string | null> }) {
   const [resolution, setResolution] = useState(ret.resolution);
+  // The dialog stays open until it worked, and keeps one key: trying again after a lost answer cannot refund twice.
+  const [requestKey] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function go() {
+    setBusy(true);
+    setError(null);
+    const failed = await onSubmit({ resolution, ...(resolution === "exchange" ? {} : { amount_minor: Math.min(toMinor(amount, currency), refundable) }), request_key: requestKey });
+    if (failed) {
+      setError(failed);
+      setBusy(false);
+    }
+  }
   const [amount, setAmount] = useState(fromMinor(Math.min(ret.suggested_refund_minor ?? 0, refundable), currency));
   const over = toMinor(amount, currency) > refundable;
   return (
     <Dialog title="Resolve return" description={`At most ${fmtMoney(refundable, currency)} can still be refunded on this order.`} onClose={onClose}>
+      {error && <Banner tone="error" className="mb-3">{error}</Banner>}
       <Field label="Resolution"><Select value={resolution} onChange={(e) => setResolution(e.target.value as ReturnView["resolution"])}><option value="refund">Refund to original payment</option><option value="store_credit">Store credit (gift card)</option><option value="exchange">Exchange (no refund)</option></Select></Field>
       {resolution !== "exchange" && <Field label={`Amount (${currency})`} error={over ? "More than is refundable; it will be capped." : null} className="mt-3"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>}
       {resolution === "refund" && <Banner tone="info" className="mt-3">The refund goes through the payment provider and cannot be undone.</Banner>}
-      <DialogFooter><Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button><Button type="button" touch onClick={() => void onSubmit({ resolution, ...(resolution === "exchange" ? {} : { amount_minor: Math.min(toMinor(amount, currency), refundable) }) })}>Confirm</Button></DialogFooter>
+      <DialogFooter><Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button><Button type="button" touch onClick={() => void go()} disabled={busy} aria-busy={busy || undefined}>Confirm</Button></DialogFooter>
     </Dialog>
   );
 }

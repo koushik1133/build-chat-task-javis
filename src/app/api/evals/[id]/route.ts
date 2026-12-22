@@ -59,7 +59,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     if (!ev) return NextResponse.json({ error: "not found" }, { status: 404 });
     const name = parsed.data.name ?? ev.name;
     const cases = parsed.data.cases !== undefined ? JSON.stringify(parseCases(parsed.data.cases)) : ev.cases ?? "[]";
-    await query(`UPDATE agent_evals SET name = $2, cases = $3, updated_at = NOW() WHERE id = $1 AND user_id = $4`, [id, name, cases, scope.dataId]);
+    await query(`UPDATE agent_evals SET name = $2, cases = $3, updated_at = NOW(), edited_by = COALESCE($5, edited_by) WHERE id = $1 AND user_id = $4`, [id, name, cases, scope.dataId, parsed.data.cases !== undefined ? scope.userId : null]);
     const fresh = await queryOne<EvalRow>(`SELECT * FROM agent_evals WHERE id = $1 AND user_id = $2`, [id, scope.dataId]);
     return NextResponse.json({ eval: toDTO(fresh ?? ev) });
   } catch (err) {

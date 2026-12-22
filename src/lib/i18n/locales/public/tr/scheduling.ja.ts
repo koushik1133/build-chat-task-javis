@@ -21,7 +21,7 @@ export const scheduling_ja: Partial<PublicMessages> = {
   "public.classes.cancel": "キャンセル",
   "public.classes.booked": "ご予約が完了しました。確認メールをお送りしています。",
   "public.classes.usedCredit": "回数券を 1 回分使用しました。",
-  "public.classes.waitlisted": "キャンセル待ちの {position} 番目に登録されました。席が空いた場合は、メールでお知らせします。",
+  "public.classes.onWaitlist": "キャンセル待ちに登録しました。空きが出たらメールでお知らせします。",
   "public.classes.buyPack": "クラスの回数券を購入",
   "public.classes.alreadyBooked": "このクラスの席はすでに予約済みです。",
   "public.classes.failed": "うまくいきませんでした。もう一度お試しください。",

@@ -6,6 +6,9 @@ import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { NICHE_FEATURES_SYS, FEATURE_SUGGESTIONS_SYS } from "@/lib/build-prompts";
 import { getCategory } from "@/lib/build-categories";
 import { queryOne } from "@/lib/dsql";
+import { ideasFor } from "@/lib/studio/advice";
+import { collectBusinessData } from "@/lib/studio/business-data";
+import { parseStoredSpec } from "@/lib/studio/spec";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -31,11 +34,15 @@ export async function POST(req: Request) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "bad request" }, { status: 400 });
 
-  const site = await queryOne<{ plan: string | null; title: string; persona: string | null }>(
-    "SELECT plan, title, persona FROM sites WHERE id = $1 AND user_id = $2",
+  const site = await queryOne<{ plan: string | null; title: string; persona: string | null; spec: string | null }>(
+    "SELECT plan, title, persona, spec FROM sites WHERE id = $1 AND user_id = $2",
     [parsed.data.siteId, scope.dataId]
   );
   if (!site) return NextResponse.json({ error: "site not found" }, { status: 404 });
+
+  // A built site is compared with what the workspace actually offers: exact, and free.
+  const spec = parseStoredSpec(site.spec);
+  if (spec) return NextResponse.json({ headline: "Ideas for your site", features: ideasFor(spec, await collectBusinessData(scope.dataId)) });
 
   // plan is stored as JSON text in DSQL
   const plan: Plan = site.plan ? JSON.parse(site.plan) : {};

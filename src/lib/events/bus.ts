@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { query } from "@/lib/dsql";
 import { enqueueJob } from "@/lib/agents/queue";
+import { authorsOf, joinAuthors } from "@/lib/agents/authority";
 import type { EventRecord } from "@/lib/agents/types";
 
 /**
@@ -26,8 +27,8 @@ export async function emitEvent(userId: string, evt: EventRecord): Promise<void>
   }
 
   try {
-    const triggers = await query<{ id: string; agent_id: string; config: string | null }>(
-      `SELECT id, agent_id, config FROM agent_triggers
+    const triggers = await query<{ id: string; agent_id: string; config: string | null; edited_by?: string | null }>(
+      `SELECT * FROM agent_triggers
        WHERE user_id = $1 AND kind = 'event' AND enabled = TRUE AND event_type = $2`,
       [userId, evt.type]
     );
@@ -35,14 +36,15 @@ export async function emitEvent(userId: string, evt: EventRecord): Promise<void>
     for (const t of triggers) {
       const runId = randomUUID();
       await query(
-        `INSERT INTO agent_runs (id, user_id, agent_id, status, trigger_kind, trigger_ref, prompt, output)
-         VALUES ($1, $2, $3, 'queued', 'event', $4, $5, '')`,
+        `INSERT INTO agent_runs (id, user_id, agent_id, status, trigger_kind, trigger_ref, prompt, output, acting_for)
+         VALUES ($1, $2, $3, 'queued', 'event', $4, $5, '', $6)`,
         [
           runId,
           userId,
           t.agent_id,
           t.id,
           `Event ${evt.type} on ${evt.entity} ${evt.entityId}: ${JSON.stringify(evt.data ?? {}).slice(0, 2000)}`,
+          joinAuthors(authorsOf(t)),
         ]
       );
       await enqueueJob(userId, { kind: "run", runId });

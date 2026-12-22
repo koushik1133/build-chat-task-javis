@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { queryOne, query } from "@/lib/dsql";
+import { collectBusinessData } from "@/lib/studio/business-data";
+import { SiteSpecSchema } from "@/lib/studio/spec";
+import { keepWidget, ownSite, renderStored, saveVersion } from "@/lib/studio/store";
 
 export const runtime = "nodejs";
 
 const Body = z.object({
   siteId: z.string().uuid(),
-  html: z.string().min(20).max(500_000),
+  spec: z.unknown().optional(),
+  /** Older free-form sites only. */
+  html: z.string().min(20).max(500_000).optional(),
 });
 
 export async function POST(req: Request) {
@@ -19,25 +23,34 @@ export async function POST(req: Request) {
   }
 
   const parsed = Body.safeParse(await req.json().catch(() => null));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "bad request" }, { status: 400 });
+  if (!parsed.success || (parsed.data.spec === undefined) === (parsed.data.html === undefined)) {
+    return NextResponse.json({ error: "Nothing to save was sent." }, { status: 400 });
   }
   const { siteId, html } = parsed.data;
 
-  if (!html.toLowerCase().includes("<!doctype")) {
-    return NextResponse.json({ error: "invalid html" }, { status: 400 });
+  try {
+    const site = await ownSite(siteId, scope.dataId);
+    if (!site) return NextResponse.json({ error: "This site could not be found." }, { status: 404 });
+
+    if (html !== undefined) {
+      // A built site's page comes only from its spec, so hand-sent HTML can never be published through it.
+      if (site.spec) return NextResponse.json({ error: "Edit this site with the editor; it does not accept HTML." }, { status: 409 });
+      if (!/^\s*<!doctype html/i.test(html)) return NextResponse.json({ error: "That is not a web page." }, { status: 400 });
+      await saveVersion({ siteId: site.id, userId: scope.dataId, html, spec: null, source: "manual", prompt: "Edited text" });
+      return NextResponse.json({ ok: true });
+    }
+
+    const spec = SiteSpecSchema.safeParse(parsed.data.spec);
+    if (!spec.success) {
+      const issue = spec.error.issues[0];
+      return NextResponse.json({ error: `Not saved. Check ${issue.path.join(" > ") || "the page"}: ${issue.message}` }, { status: 400 });
+    }
+    const data = await collectBusinessData(scope.dataId);
+    const rendered = keepWidget(site.html, renderStored(spec.data, data, site.id), site.id);
+    await saveVersion({ siteId: site.id, userId: scope.dataId, html: rendered, spec: spec.data, source: "manual", prompt: "Edited" });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("[studio] save failed:", err);
+    return NextResponse.json({ error: "The site could not be saved. Try again." }, { status: 500 });
   }
-
-  const site = await queryOne("SELECT id FROM sites WHERE id = $1 AND user_id = $2", [siteId, scope.dataId]);
-  if (!site) return NextResponse.json({ error: "site not found" }, { status: 404 });
-
-  await query("UPDATE sites SET html = $1, updated_at = NOW() WHERE id = $2", [html, siteId]);
-
-  await query(
-    `INSERT INTO site_revisions (site_id, user_id, source, prompt, html)
-     VALUES ($1, $2, 'manual', 'inline edit', $3)`,
-    [siteId, scope.dataId, html]
-  );
-
-  return NextResponse.json({ ok: true });
 }

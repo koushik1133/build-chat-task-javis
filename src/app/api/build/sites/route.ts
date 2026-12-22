@@ -13,9 +13,9 @@ export async function GET() {
   }
 
   const sites = await query(
-    `SELECT id, title, persona, updated_at
+    `SELECT id, title, persona, updated_at, published_slug
      FROM sites
-     WHERE user_id = $1
+     WHERE user_id = $1 AND deleted_at IS NULL
      ORDER BY updated_at DESC
      LIMIT 50`,
     [scope.dataId]

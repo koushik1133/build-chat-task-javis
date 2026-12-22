@@ -20,6 +20,7 @@ import { ART_DIRECTION_IDS, type ArtDirectionId } from "@/lib/studio/spec";
 import { deleteSite, generateSite, listSites, readResume, type SiteSummary } from "./api";
 import { iconButtonCls } from "./fields";
 import { Thumbnail } from "./preview";
+import { noticeKey } from "./notice";
 import { foundSummary, pickDirections } from "./spec-edit";
 
 const NOTES_MAX = 1500;
@@ -69,7 +70,8 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
     setCreating(true);
     setError("");
     try {
-      const { siteId } = await generateSite({ artDirection: direction, notes: notes.trim() || undefined, includeTeam });
+      const { siteId, notice } = await generateSite({ artDirection: direction, notes: notes.trim() || undefined, includeTeam });
+      if (notice) sessionStorage.setItem(noticeKey(siteId), notice);
       router.push(`/build/${siteId}`);
     } catch (e) {
       setError((e as Error).message);
@@ -133,7 +135,7 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
           <>
             {!aiReady && (
               <Banner tone="info" className="mb-0">
-                No AI key is set up, so your site is written from your business details as they are. You can still edit everything by hand. Changing it by chat needs AI.
+                No AI key is set up, so your site is written from your business details as they are. You can edit everything by hand, and simple changes such as colours and sections also work by chat.
               </Banner>
             )}
 
@@ -222,7 +224,7 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
               </Button>
             </section>
 
-            <div className="sticky bottom-0 -mx-4 border-t border-border bg-background/95 px-4 py-3 sm:mx-0 sm:rounded-xl sm:border">
+            <div className="sticky bottom-0 -mx-4 border-t border-border bg-background px-4 py-3 sm:mx-0 sm:rounded-xl sm:border">
               {error && (
                 <Banner tone="error" className="mb-2" onDismiss={() => setError("")}>
                   {error}
