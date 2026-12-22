@@ -154,15 +154,15 @@ export default function SystemHealthPage() {
       ) : (
         <div className="space-y-8" aria-busy={loading || undefined}>
           <section aria-label="Health summary" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Stat label="Database" value={status.database.ok ? `${status.database.latencyMs ?? 0} ms` : "Down"} tone={status.database.ok ? "success" : "danger"} hint={status.database.ok ? "SELECT 1 round trip" : status.database.error} />
-            <Stat label="Cron last tick" value={status.cron ? ago(status.cron.lastTickAt) : "Never"} tone={status.cron && !cronStale ? "success" : "warning"} hint={status.cron ? fmtTime(status.cron.lastTickAt) : "No tick recorded yet (see cron hook)"} />
+            <Stat label="Database" value={status.database.ok ? `${status.database.latencyMs ?? 0} ms` : "Down"} tone={status.database.ok ? "success" : "danger"} hint={status.database.ok ? "Time to answer a test request" : status.database.error} />
+            <Stat label="Background jobs last ran" value={status.cron ? ago(status.cron.lastTickAt) : "Never"} tone={status.cron && !cronStale ? "success" : "warning"} hint={status.cron ? fmtTime(status.cron.lastTickAt) : "They have not run yet. Scheduled work waits until they do."} />
             <Stat label="Agent queue" value={queued} tone={queued > 100 ? "warning" : "success"} hint={`${status.queue?.queued ?? 0} queued · ${status.queue?.running ?? 0} running · ${status.queue?.dead ?? 0} dead`} />
             <Stat label="Delivery failures" value={outboxFailed + deadHooks} tone={outboxFailed + deadHooks > 0 ? "warning" : "success"} hint={`${outboxFailed} outbox failed · ${deadHooks} webhook deliveries dead`} />
           </section>
 
           {status.cron && Object.keys(status.cron.counts).length > 0 && (
             <section aria-labelledby="cron-heading" className="rounded-xl border border-border bg-card p-4 sm:p-5">
-              <h2 id="cron-heading" className="text-sm font-semibold">Last cron tick</h2>
+              <h2 id="cron-heading" className="text-sm font-semibold">Last background run</h2>
               <dl className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {Object.entries(status.cron.counts).map(([k, v]) => (
                   <div key={k} className="rounded-lg bg-secondary/40 px-3 py-2">

@@ -16,6 +16,8 @@ import type { LineItem } from "./items";
  * - Tax: with a tax profile the invoice engine re-points every line (see `resolveDocumentTotals`); without one the
  *   labour line carries the workspace's default catalogue tax rate.
  * - A job that came from an accepted quote bills that quote's invoice instead of pricing the job again.
+ * - A job made from an appointment with a price charges that price (what the customer saw when booking) plus parts,
+ *   not labour by the hour.
  */
 
 export interface JobBillingSettings {
@@ -87,6 +89,8 @@ export interface JobBillInput {
   products: ReadonlyMap<string, BillableProduct>;
   labourTax: { tax_rate_id: string | null; tax_rate_bp: number };
   fallbackCurrency: string;
+  /** The job came from an appointment booked at a set price: that line is charged in place of hourly labour. */
+  booked?: { line: LineItem; currency: string | null } | null;
 }
 
 export interface JobBill {
@@ -119,6 +123,16 @@ export function buildJobBill(i: JobBillInput): JobBill {
     lines.push({ description: prod.name.slice(0, 500), qty: p.qty, unit_minor: Math.round(prod.unit_price_minor) || 0, tax_rate_bp: Math.round(prod.tax_rate_bp) || 0, product_id: prod.id });
   }
   const partCurrency = lines.length > 0 ? i.products.get(lines[0].product_id ?? "")?.currency : null;
+  if (i.booked) {
+    const currency = i.booked.currency ?? partCurrency ?? i.fallbackCurrency;
+    if (partCurrency && partCurrency.toUpperCase() !== currency.toUpperCase()) {
+      notes.push(`Parts were left off: they are priced in ${partCurrency} but the visit was booked in ${currency}. Add them in Billing.`);
+      lines.length = 0;
+    }
+    lines.unshift(i.booked.line);
+    notes.push(`Charged at the price the customer booked${i.minutes > 0 ? `; the ${describeMinutes(i.minutes)} of labour is covered by it` : ""}. Add any extra time in Billing before sending.`);
+    return { lines, currency, notes, emptyReason: null, labourBilled: true };
+  }
   const rateSet = i.rate.rateMinor > 0;
   const currency = partCurrency ?? (rateSet ? i.rate.currency : i.fallbackCurrency);
 

@@ -25,6 +25,25 @@ describe("buildJobBill", () => {
     expect(b.currency).toBe("USD");
   });
 
+  it("a visit booked at a set price charges that price plus parts, not labour by the hour", () => {
+    const line = { description: "Home visit on 2026-12-25", qty: 1, unit_minor: 9000, tax_rate_bp: 1000 };
+    for (const rateMinor of [8500, 0]) {
+      const b = buildJobBill({ ...base, rate: { rateMinor, currency: "USD" }, booked: { line, currency: "USD" } });
+      expect(b.lines.map((l) => [l.description, l.qty, l.unit_minor])).toEqual([["Home visit on 2026-12-25", 1, 9000], ["Filter", 2, 1200]]);
+      expect(b.labourBilled).toBe(true);
+      expect(b.emptyReason).toBeNull();
+      expect(b.notes.join(" ")).toMatch(/price the customer booked.*1h 30m/);
+    }
+  });
+
+  it("parts priced in another currency are left off a booked price, and the owner is told", () => {
+    const line = { description: "Home visit", qty: 1, unit_minor: 9000, tax_rate_bp: 0 };
+    const b = buildJobBill({ ...base, booked: { line, currency: "GBP" } });
+    expect(b.currency).toBe("GBP");
+    expect(b.lines).toEqual([line]);
+    expect(b.notes.join(" ")).toMatch(/Parts were left off/);
+  });
+
   it("never uses a pay rate: with no customer rate set, labour is left off and the owner is told", () => {
     const b = buildJobBill({ ...base, rate: { rateMinor: 0, currency: "USD" } });
     expect(b.lines).toHaveLength(1);

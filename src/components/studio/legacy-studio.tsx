@@ -185,6 +185,7 @@ export function LegacyStudio({
         unsaved={false}
         onPublish={canEdit ? () => setPublishing(true) : undefined}
         published={published}
+        stale={stale}
         history={{
           canUndo: canEdit && !busy && !chat.busy && position > 0,
           canRedo: canEdit && !busy && !chat.busy && at !== null && position < revisions.length - 1,

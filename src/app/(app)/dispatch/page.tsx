@@ -246,7 +246,7 @@ function Board() {
               </div>
             )}
 
-            <h2 className="mb-2 mt-6 text-sm font-semibold">Jobs on {date}</h2>
+            <h2 className="mb-2 mt-6 text-sm font-semibold">Jobs on {new Date(`${date}T12:00:00Z`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" })}</h2>
             {day.jobs.length === 0 ? (
               <Empty title="Nothing scheduled" text="Assign a job from the tray to put it on the board." />
             ) : (
@@ -255,7 +255,7 @@ function Board() {
                   .sort((a, b) => (a.route_order ?? 999) - (b.route_order ?? 999) || (a.scheduled_start ?? "").localeCompare(b.scheduled_start ?? ""))
                   .map((j) => (
                     <li key={j.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3">
-                      <span className="w-6 text-xs tabular-nums text-muted-foreground">{j.route_order ?? "–"}</span>
+                      {day.jobs.some((x) => x.route_order) && <span className="w-6 text-xs tabular-nums text-muted-foreground" title="Stop number on the route">{j.route_order ?? "–"}</span>}
                       <button type="button" className="min-w-0 flex-1 text-left text-sm font-medium hover:underline" onClick={() => setOpenJob(j.id)}>
                         {j.number} · {j.title}
                         <span className="block text-xs font-normal text-muted-foreground">
@@ -293,7 +293,7 @@ function Board() {
                       </p>
                     )}
                     <div className="mt-2 flex items-center justify-between gap-2">
-                      <Pill tone={PRIORITY_TONE[j.priority] ?? "neutral"}>{j.priority}</Pill>
+                      <Pill tone={PRIORITY_TONE[j.priority] ?? "neutral"} className="capitalize">{j.priority} priority</Pill>
                       <Button size="sm" touch onClick={() => setAssigning(j)}>
                         <UserPlus className="h-4 w-4" aria-hidden />
                         <span className="ml-1">Assign</span>
@@ -343,7 +343,7 @@ function Board() {
           }}
         />
       )}
-      {openJob && <JobDrawer jobId={openJob} onClose={() => setOpenJob(null)} onChanged={() => void load()} />}
+      {openJob && <JobDrawer jobId={openJob} timezone={day?.timezone} onClose={() => setOpenJob(null)} onChanged={() => void load()} />}
     </PageContainer>
   );
 }
@@ -635,17 +635,22 @@ function CreateJobDialog({ onClose, onCreated }: { onClose: () => void; onCreate
         <Field label="City">
           <Input value={city} onChange={(e) => setCity(e.target.value)} maxLength={120} disabled={Boolean(bookingId)} />
         </Field>
-        <Field label="Latitude" hint="Optional; used for route ordering.">
-          <Input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} disabled={Boolean(bookingId)} />
-        </Field>
-        <Field label="Longitude">
-          <Input inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} disabled={Boolean(bookingId)} />
-        </Field>
+        <details className="sm:col-span-2">
+          <summary className="flex min-h-11 cursor-pointer items-center text-sm font-medium sm:min-h-0">Map position (optional, used to order routes)</summary>
+          <div className="mt-2 grid gap-3 sm:grid-cols-2">
+            <Field label="Latitude">
+              <Input inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} disabled={Boolean(bookingId)} />
+            </Field>
+            <Field label="Longitude">
+              <Input inputMode="decimal" value={lng} onChange={(e) => setLng(e.target.value)} disabled={Boolean(bookingId)} />
+            </Field>
+          </div>
+        </details>
         <Field label="Priority">
           <Select value={priority} onChange={(e) => setPriority(e.target.value)} disabled={Boolean(bookingId)}>
             {["low", "normal", "high", "urgent"].map((p) => (
               <option key={p} value={p}>
-                {p}
+                {p.charAt(0).toUpperCase() + p.slice(1)}
               </option>
             ))}
           </Select>

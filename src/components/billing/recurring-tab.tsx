@@ -14,6 +14,8 @@ import { previewRuns, SCHEDULE_INTERVALS, type ScheduleInterval } from "@/lib/mo
 import { BLANK_ITEM, LineItemsEditor, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "./shared";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 import { CustomerPicker, type PickedCustomer } from "./customer-picker";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { useCanEdit } from "./use-can-edit";
 
 export interface Schedule {
   id: string; name: string; contact_id: string | null; contact_name: string | null; contact_email: string | null;
@@ -45,6 +47,7 @@ export function RecurringTab({ onNotice, onInvoiceCreated }: { onNotice: (n: { t
   const [busyId, setBusyId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | { mode: "create" } | { mode: "edit"; schedule: Schedule }>(null);
   const nextSignal = useAbortable();
+  const canEdit = useCanEdit("billing");
 
   const load = useCallback(async () => {
     const signal = nextSignal();
@@ -83,10 +86,12 @@ export function RecurringTab({ onNotice, onInvoiceCreated }: { onNotice: (n: { t
   return (
     <div aria-busy={loading || undefined}>
       <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-muted-foreground">Invoices created automatically on a cadence. Pause any time; Run now creates the next one immediately.</p>
-        <Button touch size="sm" className="self-start sm:self-auto" onClick={() => setDialog({ mode: "create" })}>
-          <Plus className="h-4 w-4" aria-hidden /> New schedule
-        </Button>
+        <p className="text-sm text-muted-foreground">Invoices that repeat on their own, weekly to yearly. Pause any time, or choose Run now to create the next one straight away.</p>
+        {canEdit && schedules.length > 0 && (
+          <Button touch size="sm" className="self-start sm:self-auto" onClick={() => setDialog({ mode: "create" })}>
+            <Plus className="h-4 w-4" aria-hidden /> New schedule
+          </Button>
+        )}
       </div>
       {loading && schedules.length === 0 ? (
         <Loading label="Loading schedules…" className="rounded-xl border border-border bg-card" />
@@ -98,9 +103,11 @@ export function RecurringTab({ onNotice, onInvoiceCreated }: { onNotice: (n: { t
           title="No recurring invoices"
           text="Set up a retainer, subscription or maintenance plan and the invoice goes out on schedule."
           action={
-            <Button touch onClick={() => setDialog({ mode: "create" })}>
-              <Plus className="h-4 w-4" aria-hidden /> New schedule
-            </Button>
+            canEdit ? (
+              <Button touch onClick={() => setDialog({ mode: "create" })}>
+                <Plus className="h-4 w-4" aria-hidden /> New schedule
+              </Button>
+            ) : undefined
           }
         />
       ) : (
@@ -114,15 +121,15 @@ export function RecurringTab({ onNotice, onInvoiceCreated }: { onNotice: (n: { t
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium">{s.name}</span>
                     <Pill tone={STATUS_TONE[s.status]} className="capitalize">{s.status}</Pill>
-                    {s.auto_send && <Pill tone="info">Auto-send</Pill>}
+                    {s.auto_send && <Pill tone="info">Sends itself</Pill>}
                   </div>
-                  <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                  <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
                     {s.contact_name ?? "No contact"} · {cadenceLabel(s)} · {s.status === "ended" ? "ended" : `next ${fmtDate(s.next_run_at)}`} · {s.run_count} run{s.run_count === 1 ? "" : "s"}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="mr-1 font-medium tabular-nums">{fmtMoney(total, s.currency)}<span className="text-xs font-normal text-muted-foreground"> net</span></span>
-                  {s.status === "active" && (
+                  <span className="mr-1 font-medium tabular-nums">{fmtMoney(total, s.currency)}<span className="text-xs font-normal text-muted-foreground"> before tax</span></span>
+                  {canEdit && s.status === "active" && (
                     <Button size="sm" variant="outline" touch disabled={busy} title="Create the next invoice now" onClick={() => act(s.id, async () => {
                       const r = await api<{ result: { invoice_id: string | null; sent: boolean } }>(`/api/invoice-schedules/${s.id}/run`, { method: "POST" });
                       onInvoiceCreated();
@@ -131,7 +138,7 @@ export function RecurringTab({ onNotice, onInvoiceCreated }: { onNotice: (n: { t
                       <Zap className="h-3.5 w-3.5" aria-hidden /> Run now
                     </Button>
                   )}
-                  {s.status !== "ended" && (
+                  {canEdit && s.status !== "ended" && (
                     <Button size="sm" variant="outline" touch disabled={busy} onClick={() => act(s.id, async () => {
                       const status = s.status === "active" ? "paused" : "active";
                       await api(`/api/invoice-schedules/${s.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
@@ -140,18 +147,22 @@ export function RecurringTab({ onNotice, onInvoiceCreated }: { onNotice: (n: { t
                       {s.status === "active" ? <Pause className="h-3.5 w-3.5" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />} {s.status === "active" ? "Pause" : "Resume"}
                     </Button>
                   )}
-                  <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => setDialog({ mode: "edit", schedule: s })} aria-label={`Edit ${s.name}`}>
-                    <Pencil className="h-3.5 w-3.5" aria-hidden />
-                  </Button>
-                  <Button size="sm" variant="ghost" touch disabled={busy} aria-label={`Delete ${s.name}`} onClick={() => {
-                    if (!window.confirm(`Delete schedule "${s.name}"? Existing invoices are kept.`)) return;
-                    void act(s.id, async () => {
-                      await api(`/api/invoice-schedules/${s.id}`, { method: "DELETE" });
-                      return `Deleted ${s.name}.`;
-                    });
-                  }}>
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                  </Button>
+                  {canEdit && (
+                    <>
+                      <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => setDialog({ mode: "edit", schedule: s })} aria-label={`Edit ${s.name}`}>
+                        <Pencil className="h-3.5 w-3.5" aria-hidden />
+                      </Button>
+                      <Button size="sm" variant="ghost" touch disabled={busy} aria-label={`Delete ${s.name}`} onClick={() => void (async () => {
+                        if (!(await confirmDialog({ title: `Delete "${s.name}"?`, body: "No more invoices are created from this schedule. Invoices already created are kept.", confirmLabel: "Delete schedule", tone: "danger" }))) return;
+                        await act(s.id, async () => {
+                          await api(`/api/invoice-schedules/${s.id}`, { method: "DELETE" });
+                          return `Deleted ${s.name}.`;
+                        });
+                      })()}>
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                      </Button>
+                    </>
+                  )}
                   {busy && <span role="status" className="inline-flex items-center">{spinner}<span className="sr-only">Working…</span></span>}
                 </div>
               </li>

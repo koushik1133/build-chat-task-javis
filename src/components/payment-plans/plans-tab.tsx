@@ -9,6 +9,7 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
+import { useCanEdit } from "@/components/billing/use-can-edit";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/capability";
@@ -44,6 +45,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
   const [service, setService] = useState(false);
   const caps = usePaymentCapabilities();
   const canSave = caps?.savedMethods.supported !== false;
+  const canEdit = useCanEdit("billing");
 
   const load = useCallback(async () => {
     setError(null);
@@ -98,7 +100,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
       <section aria-labelledby="plans-h">
         <h2 id="plans-h" className="mb-2 text-sm font-semibold">Payment plans</h2>
         {plans.length === 0 ? (
-          <Empty icon={<CalendarClock className="h-5 w-5" />} title="No payment plans" text="Open an invoice in the Invoices tab and choose Plan to let a customer pay in instalments." />
+          <Empty icon={<CalendarClock className="h-5 w-5" />} title="No payment plans" text="To let a customer pay in instalments, open the Invoices tab and choose More, then Pay in instalments, on their invoice." />
         ) : (
           <ul className="divide-y divide-border rounded-xl border border-border bg-card">
             {plans.map((p) => {
@@ -114,8 +116,8 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                       {next?.error && next.error !== "awaiting_payment" && ` · ${next.error.replace(/_/g, " ")}`}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {p.status !== "completed" && p.status !== "cancelled" && <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(p.id, async () => copy((await planAct(p.id, { action: "link" })).url ?? ""))}><Copy className="h-3.5 w-3.5" aria-hidden /> Link</Button>}
+                  {canEdit && <div className="flex flex-wrap gap-2">
+                    {p.status !== "completed" && p.status !== "cancelled" && <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(p.id, async () => copy((await planAct(p.id, { action: "link" })).url ?? ""))}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy link</Button>}
                     {open && p.autopay && <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(p.id, async () => `Charge result: ${(await planAct(p.id, { action: "retry" })).outcome?.replace(/_/g, " ") ?? "done"}.`)}>Charge due now</Button>}
                     {open && p.autopay && (
                       <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void (async () => {
@@ -125,9 +127,9 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                     {p.status !== "completed" && p.status !== "cancelled" && (
                       <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => void (async () => {
                         if (await confirmDialog({ title: "Cancel this plan?", body: "Payments already made stay on the invoice. What is left is due now.", confirmLabel: "Cancel plan", tone: "danger" })) await act(p.id, async () => { await planAct(p.id, { action: "cancel" }); return "Plan cancelled."; });
-                      })()}>Cancel</Button>
+                      })()}>Cancel plan</Button>
                     )}
-                  </div>
+                  </div>}
                 </li>
               );
             })}
@@ -138,13 +140,13 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
       <section aria-labelledby="deposits-h">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 id="deposits-h" className="text-sm font-semibold">Deposits</h2>
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" touch onClick={() => setService(true)}><Settings2 className="h-3.5 w-3.5" aria-hidden /> Service terms</Button>
+          {canEdit && <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" touch onClick={() => setService(true)}><Settings2 className="h-3.5 w-3.5" aria-hidden /> Deposits by service</Button>
             <Button size="sm" variant="outline" touch onClick={() => setCreate("deposit")}><Plus className="h-3.5 w-3.5" aria-hidden /> Ask for a deposit</Button>
-          </div>
+          </div>}
         </div>
         {deposits.length === 0 ? (
-          <Empty icon={<PiggyBank className="h-5 w-5" />} title="No deposits" text="Set deposit terms on a booking type, a quote or a service. A deposit stays a liability in your books until it is earned." />
+          <Empty icon={<PiggyBank className="h-5 w-5" />} title="No deposits" text="Set deposit terms on a booking type, a quote or a service. A deposit is held for the customer until you have earned it." />
         ) : (
           <ul className="divide-y divide-border rounded-xl border border-border bg-card">
             {deposits.map((d) => (
@@ -159,14 +161,16 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                     {` · ${d.refundable ? (d.cutoff_hours > 0 ? `refundable up to ${d.cutoff_hours} h before` : "refundable") : "not refundable"}`}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                {canEdit && <div className="flex flex-wrap gap-2">
                   {d.status === "pending" && (
                     <>
-                      <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(d.id, async () => copy((await depAct(d.id, { action: "link" })).url ?? ""))}><Copy className="h-3.5 w-3.5" aria-hidden /> Link</Button>
+                      <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(d.id, async () => copy((await depAct(d.id, { action: "link" })).url ?? ""))}><Copy className="h-3.5 w-3.5" aria-hidden /> Copy link</Button>
                       <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void (async () => {
                         if (await confirmDialog({ title: "Record this deposit as paid?", body: `${fmtMoney(d.amount_minor, d.currency)} received in cash.`, confirmLabel: "Record" })) await act(d.id, async () => { await depAct(d.id, { action: "record", method: "cash" }); return "Deposit recorded."; });
                       })()}>Paid in cash</Button>
-                      <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => void act(d.id, async () => { await depAct(d.id, { action: "cancel" }); return "Deposit request cancelled."; })}>Cancel</Button>
+                      <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => void (async () => {
+                        if (await confirmDialog({ title: "Cancel this deposit request?", body: "The customer can no longer pay it through its link.", confirmLabel: "Cancel request", cancelLabel: "Keep it", tone: "danger" })) await act(d.id, async () => { await depAct(d.id, { action: "cancel" }); return "Deposit request cancelled."; });
+                      })()}>Cancel request</Button>
                     </>
                   )}
                   {d.status === "held" && (
@@ -176,7 +180,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                         const requestKey = crypto.randomUUID();
                         setAsk({ title: "Refund deposit", submit: "Refund", amount: { label: "Amount", value: d.remaining_minor, max: d.remaining_minor, currency: d.currency }, run: async (v) => { await depAct(d.id, { action: "refund", amount_minor: v.amount, reason: v.reason, request_key: requestKey }); return "Deposit refunded."; } });
                       }}>Refund</Button>
-                      <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => setAsk({ title: "Keep this deposit", submit: "Keep deposit", danger: true, run: async (v) => { await depAct(d.id, { action: "forfeit", reason: v.reason }); return "Deposit kept."; } })}>Keep</Button>
+                      <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => setAsk({ title: "Keep this deposit", submit: "Keep deposit", danger: true, run: async (v) => { await depAct(d.id, { action: "forfeit", reason: v.reason }); return "Deposit kept."; } })}>Keep deposit</Button>
                     </>
                   )}
                   {d.status === "refunding" && (
@@ -185,7 +189,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                       <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => void act(d.id, async () => { await depAct(d.id, { action: "resolve", outcome: "not_refunded" }); return "Deposit is held again."; })}>It was not</Button>
                     </>
                   )}
-                </div>
+                </div>}
               </li>
             ))}
           </ul>
@@ -195,7 +199,7 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
       <section aria-labelledby="cards-h">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 id="cards-h" className="text-sm font-semibold">Saved cards</h2>
-          {canSave && <Button size="sm" variant="outline" touch onClick={() => setCreate("card")}><Plus className="h-3.5 w-3.5" aria-hidden /> Ask for a card</Button>}
+          {canEdit && canSave && <Button size="sm" variant="outline" touch onClick={() => setCreate("card")}><Plus className="h-3.5 w-3.5" aria-hidden /> Ask for a card</Button>}
         </div>
         {methods.length === 0 ? (
           <Empty icon={<CreditCard className="h-5 w-5" />} title="No saved cards" text="Ask for a card on a booking type, or send one customer a link. They agree to a maximum before it is saved." />
@@ -209,16 +213,16 @@ export function PlansTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
                     {m.label ?? "No card yet"} · up to {fmtMoney(m.max_charge_minor, m.currency)}{m.charged_minor > 0 && ` · charged ${fmtMoney(m.charged_minor, m.currency)}`}{m.consent_at && ` · agreed ${fmtDate(m.consent_at)}`}
                   </p>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                {canEdit && <div className="flex flex-wrap gap-2">
                   {m.status === "active" && m.purpose === "card_on_file" && m.available_minor > 0 && (
-                    <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => setAsk({ title: `Charge ${m.contact_name ?? "customer"}`, submit: "Charge card", kinds: true, amount: { label: "Amount", value: m.available_minor, max: m.available_minor, currency: m.currency }, run: cardChargeRequest((body) => api(`/api/payment-plans/cards/${m.id}`, { method: "POST", body: JSON.stringify(body) })) })}>Charge</Button>
+                    <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => setAsk({ title: `Charge ${m.contact_name ?? "customer"}`, submit: "Charge card", kinds: true, amount: { label: "Amount", value: m.available_minor, max: m.available_minor, currency: m.currency }, run: cardChargeRequest((body) => api(`/api/payment-plans/cards/${m.id}`, { method: "POST", body: JSON.stringify(body) }), undefined, m.id) })}>Charge</Button>
                   )}
                   {m.status !== "removed" && (
                     <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => void (async () => {
                       if (await confirmDialog({ title: "Remove this card?", body: "It cannot be charged again.", confirmLabel: "Remove", tone: "danger" })) await act(m.id, async () => { await api(`/api/payment-plans/cards/${m.id}`, { method: "POST", body: JSON.stringify({ action: "remove" }) }); return "Card removed."; });
                     })()}>Remove</Button>
                   )}
-                </div>
+                </div>}
               </li>
             ))}
           </ul>
@@ -336,7 +340,7 @@ function ServiceRules({ onClose, onNotice }: { onClose: () => void; onNotice: (n
   const chosen = products?.find((p) => p.id === pick);
   if (chosen) return <PaymentRuleDialog kind="service" targetId={chosen.id} title={chosen.name} currency={chosen.currency} onClose={() => setPick("")} onSaved={(m) => { onNotice({ tone: "success", text: m }); onClose(); }} />;
   return (
-    <Dialog title="Service terms" onClose={onClose}>
+    <Dialog title="Deposits by service" onClose={onClose}>
       {!products ? <Loading label="Loading services…" /> : products.length === 0 ? (
         <p className="text-sm text-muted-foreground">Add services to your pricebook first.</p>
       ) : (

@@ -76,8 +76,8 @@ export function ChatWindow({
         body: JSON.stringify({ chatId, message: text }),
       });
       if (!res.ok || !res.body) {
-        const err = await res.text().catch(() => "");
-        throw new Error(err || `HTTP ${res.status}`);
+        const detail = await res.json().then((d: { detail?: string }) => d.detail).catch(() => undefined);
+        throw new Error(detail || "Sorry, I could not answer just now. Please try again.");
       }
       const newId = res.headers.get("X-Chat-Id");
       const reader = res.body.getReader();
@@ -104,7 +104,7 @@ export function ChatWindow({
         const copy = [...m];
         copy[copy.length - 1] = {
           role: "assistant",
-          content: `_Error: ${(e as Error).message}_`,
+          content: `_${(e as Error).message}_`,
         };
         return copy;
       });
@@ -148,7 +148,7 @@ export function ChatWindow({
           </Button>
         </div>
         <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-muted-foreground">
-          Business AI grounded in your Business DNA and uploaded files. Shift+Enter for newline.
+          AI can make mistakes. Check anything important.<span className="hidden sm:inline"> Shift+Enter starts a new line.</span>
         </p>
       </div>
     </div>

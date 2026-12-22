@@ -4,8 +4,8 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Globe, Plus, Search, Filter, Users, Coins,
-  Mail, Phone, Building2, Tag, X, Loader2, Pencil, Trash2, Check, FileText, Paperclip
+  Globe, Plus, Search, RefreshCw, Users, Coins,
+  Mail, Phone, Building2, Tag, Loader2, Pencil, Trash2, Check, FileText, Paperclip
 } from "lucide-react";
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,11 @@ import { useFormat, useT } from "@/components/i18n/provider";
 import { majorToMinor } from "@/lib/i18n/format";
 import { LOCALES, LOCALE_LABELS } from "@/lib/i18n/core";
 import { LoadMore } from "@/components/ui/load-more";
+import { Dialog, DialogFooter } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
+import { Banner, ErrorState } from "@/components/ui/feedback";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 type Contact = {
   id: string;
@@ -50,7 +55,7 @@ const LIFECYCLE_COLORS: Record<string, string> = {
 const LIFECYCLE_OPTIONS: Lifecycle[] = ["lead", "prospect", "customer", "churned", "donor", "patient", "student"];
 
 const DOMAIN_OPTIONS = [
-  { value: "general", label: "All Domains" },
+  { value: "general", label: "All industries" },
   { value: "agency", label: "Agency" },
   { value: "healthcare", label: "Healthcare" },
   { value: "education", label: "Education" },
@@ -102,6 +107,10 @@ export default function CrmPage() {
     tags: "", lifecycle: "lead" as Lifecycle, notes: "", deal_value: 0, domain: "general", language: "", receipt_emails_opt_out: false
   });
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const confirm = useConfirm();
 
   const buildParams = useCallback(() => {
     const params = new URLSearchParams({ limit: "50" });
@@ -116,8 +125,11 @@ export default function CrmPage() {
     try {
       const res = await fetch(`/api/crm/contacts?${buildParams()}`);
       const data = await res.json().catch(() => ({}));
+      setLoadError(!res.ok);
       setContacts(data.contacts ?? []);
       setCursor(typeof data.next_cursor === "string" ? data.next_cursor : null);
+    } catch {
+      setLoadError(true);
     } finally { setLoading(false); }
   }, [buildParams]);
 
@@ -157,6 +169,7 @@ export default function CrmPage() {
   function openAdd() {
     setEditingId(null);
     setForm({ full_name: "", email: "", phone: "", company: "", role: "", tags: "", lifecycle: "lead", notes: "", deal_value: 0, domain: "general", language: "", receipt_emails_opt_out: false });
+    setSaveError(null);
     setShowAdd(true);
   }
 
@@ -169,12 +182,15 @@ export default function CrmPage() {
       tags: tags.join(", "), lifecycle: contact.lifecycle as Lifecycle,
       notes: contact.notes ?? "", deal_value: contact.deal_value, domain: contact.domain, language: contact.language ?? "", receipt_emails_opt_out: contact.receipt_emails_opt_out === true
     });
+    setSaveError(null);
     setShowAdd(true);
   }
 
   async function handleSave() {
     if (!form.full_name.trim()) return;
     setSaving(true);
+    setSaveError(null);
+    const failed = "Could not save this contact. Check the details and try again.";
     try {
       const tags = form.tags.split(",").map(t => t.trim()).filter(Boolean);
       const payload = { ...form, tags };
@@ -189,7 +205,7 @@ export default function CrmPage() {
         if (data.contact) {
           setContacts(c => c.map(x => x.id === editingId ? data.contact : x));
           setShowAdd(false);
-        }
+        } else setSaveError(data.detail ?? failed);
       } else {
         const res = await fetch("/api/crm/contacts", {
           method: "POST",
@@ -200,16 +216,24 @@ export default function CrmPage() {
         if (data.contact) {
           setContacts(c => [data.contact, ...c]);
           setShowAdd(false);
-        }
+        } else setSaveError(data.detail ?? failed);
       }
+    } catch {
+      setSaveError(failed);
     } finally { setSaving(false); }
   }
 
-  async function handleDelete(id: string) {
+  async function handleDelete(id: string, name: string) {
+    const ok = await confirm({ title: `Delete ${name}?`, body: "They will be removed from your contacts.", confirmLabel: "Delete contact", tone: "danger" });
+    if (!ok) return;
     setDeletingId(id);
+    setActionError(null);
     try {
-      await fetch(`/api/crm/contacts?id=${id}`, { method: "DELETE" });
+      const res = await fetch(`/api/crm/contacts?id=${id}`, { method: "DELETE" });
+      if (!res.ok) throw new Error();
       setContacts(c => c.filter(x => x.id !== id));
+    } catch {
+      setActionError(`Could not delete ${name}. Please try again.`);
     } finally { setDeletingId(null); }
   }
 
@@ -218,6 +242,35 @@ export default function CrmPage() {
     acc[l] = contacts.filter(c => c.lifecycle === l).length;
     return acc;
   }, {} as Record<string, number>);
+
+  // Row actions, shared by the table (tablet and up) and the stacked list on phones.
+  const rowBtn = "flex h-11 w-11 touch-manipulation items-center justify-center rounded hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors motion-reduce:transition-none sm:h-7 sm:w-7";
+  const rowActions = (contact: Contact) => (
+    <>
+      <a href={`/api/crm/contacts/${contact.id}/statement?format=pdf`} target="_blank" rel="noopener"
+        title="Customer statement (PDF)" aria-label={`Statement for ${contact.full_name}`} className={rowBtn}>
+        <FileText className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+      </a>
+      <button type="button" onClick={() => setFilesFor({ kind: "contact", id: contact.id, label: contact.full_name })} aria-label={`Files for ${contact.full_name}`} title="Files" className={rowBtn}>
+        <Paperclip className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+      </button>
+      <button type="button" onClick={() => openEdit(contact)} aria-label={`Edit ${contact.full_name}`} title="Edit" className={rowBtn}>
+        <Pencil className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+      </button>
+      <button type="button" onClick={() => void handleDelete(contact.id, contact.full_name)} disabled={deletingId === contact.id} aria-label={`Delete ${contact.full_name}`} title="Delete" aria-busy={deletingId === contact.id || undefined}
+        className={`${rowBtn} hover:bg-red-50 dark:hover:bg-red-950/20`}>
+        {deletingId === contact.id
+          ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-muted-foreground" aria-hidden />
+          : <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-red-500" aria-hidden />
+        }
+      </button>
+    </>
+  );
+  const stagePill = (contact: Contact) => (
+    <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full capitalize ${LIFECYCLE_COLORS[contact.lifecycle] ?? "bg-secondary text-muted-foreground"}`}>
+      {contact.lifecycle}
+    </span>
+  );
 
   return (
     <div className="h-full overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6 sm:py-7 lg:px-8 lg:py-8">
@@ -228,14 +281,14 @@ export default function CrmPage() {
           <div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
               <Globe className="h-6 w-6 text-primary" />
-              Universal CRM
+              CRM
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Unified contacts database for all domains — clients, leads, donors, patients, students, and investors.
+              Everyone your business deals with, and where each relationship stands.
             </p>
           </div>
-          <Button onClick={openAdd} className="shrink-0">
-            <Plus className="h-3.5 w-3.5 mr-1" /> Add Contact
+          <Button onClick={openAdd} touch className="shrink-0">
+            <Plus className="h-3.5 w-3.5 mr-1" /> Add contact
           </Button>
         </div>
 
@@ -243,37 +296,37 @@ export default function CrmPage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-muted-foreground mb-2">
-              <span className="text-xs">Total Contacts</span>
+              <span className="text-xs">Contacts</span>
               <Users className="h-4 w-4 text-primary" />
             </div>
-            <div className="text-2xl font-bold">{contacts.length}</div>
-            <div className="text-[11px] text-muted-foreground mt-1">Across all domains</div>
+            <div className="text-2xl font-bold">{contacts.length}{cursor ? "+" : ""}</div>
+            <div className="text-[11px] text-muted-foreground mt-1">{cursor ? "Load more to count the rest" : search || filterLifecycle || filterDomain !== "general" ? "Matching your filters" : "In your list"}</div>
           </div>
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-muted-foreground mb-2">
-              <span className="text-xs">Pipeline Value</span>
+              <span className="text-xs">Deal value</span>
               <Coins className="h-4 w-4 text-emerald-500" />
             </div>
             <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
               {dealMoney(totalDealValue)}
             </div>
-            <div className="text-[11px] text-muted-foreground mt-1">Total deal value</div>
+            <div className="text-[11px] text-muted-foreground mt-1">{cursor ? "Of the contacts loaded so far" : "Added up across contacts"}</div>
           </div>
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-muted-foreground mb-2">
-              <span className="text-xs">Active Customers</span>
+              <span className="text-xs">Customers</span>
               <Check className="h-4 w-4 text-blue-500" />
             </div>
             <div className="text-2xl font-bold">{byLifecycle.customer || 0}</div>
-            <div className="text-[11px] text-muted-foreground mt-1">Converted contacts</div>
+            <div className="text-[11px] text-muted-foreground mt-1">Have bought from you</div>
           </div>
           <div className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-center justify-between text-muted-foreground mb-2">
-              <span className="text-xs">Active Leads</span>
+              <span className="text-xs">Leads and prospects</span>
               <Tag className="h-4 w-4 text-amber-500" />
             </div>
             <div className="text-2xl font-bold text-amber-600 dark:text-amber-400">{(byLifecycle.lead || 0) + (byLifecycle.prospect || 0)}</div>
-            <div className="text-[11px] text-muted-foreground mt-1">In pipeline</div>
+            <div className="text-[11px] text-muted-foreground mt-1">Not yet customers</div>
           </div>
         </div>
 
@@ -289,35 +342,44 @@ export default function CrmPage() {
             />
           </div>
           <div className="flex gap-2">
-            <select aria-label="Filter by domain" value={filterDomain} onChange={e => setFilterDomain(e.target.value)}
+            <select aria-label="Filter by industry" value={filterDomain} onChange={e => setFilterDomain(e.target.value)}
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none">
               {DOMAIN_OPTIONS.map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
             </select>
-            <select aria-label="Filter by lifecycle" value={filterLifecycle} onChange={e => setFilterLifecycle(e.target.value)}
+            <select aria-label="Filter by stage" value={filterLifecycle} onChange={e => setFilterLifecycle(e.target.value)}
               className="rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none">
-              <option value="">All Stages</option>
+              <option value="">All stages</option>
               {LIFECYCLE_OPTIONS.map(l => <option key={l} value={l}>{l.charAt(0).toUpperCase() + l.slice(1)}</option>)}
             </select>
-            <Button aria-label="Refresh" variant="outline" size="sm" onClick={fetchContacts}>
-              <Filter className="h-3.5 w-3.5" />
+            <Button aria-label="Refresh" title="Refresh" variant="outline" size="sm" touch className="h-auto self-stretch" onClick={fetchContacts}>
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
             </Button>
           </div>
         </div>
+
+        {actionError && <Banner tone="error" onDismiss={() => setActionError(null)}>{actionError}</Banner>}
 
         {/* ── Contacts Table ── */}
         {loading ? (
           <div className="flex items-center gap-2 py-8 text-sm text-muted-foreground justify-center">
             <Loader2 className="h-4 w-4 animate-spin" /> Loading contacts...
           </div>
+        ) : loadError && contacts.length === 0 ? (
+          <ErrorState message="Could not load your contacts." onRetry={() => void fetchContacts()} />
+        ) : contacts.length === 0 && (search || filterLifecycle || filterDomain !== "general") ? (
+          <div className="rounded-xl border border-dashed border-border p-12 text-center">
+            <p className="text-sm font-medium mb-3">No contacts match your search or filters</p>
+            <Button size="sm" variant="outline" touch onClick={() => { setSearch(""); setFilterLifecycle(""); setFilterDomain("general"); }}>Clear filters</Button>
+          </div>
         ) : contacts.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border p-12 text-center">
             <Users className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-            <p className="text-sm font-medium mb-1">No contacts found</p>
+            <p className="text-sm font-medium mb-1">No contacts yet</p>
             <p className="text-xs text-muted-foreground mb-4">
-              Start adding contacts — clients, leads, donors, patients, investors, or students.
+              Add the people you work with: customers, leads, donors, patients or students.
             </p>
             <Button size="sm" onClick={openAdd}>
-              <Plus className="h-3.5 w-3.5 mr-1" /> Add First Contact
+              <Plus className="h-3.5 w-3.5 mr-1" /> Add your first contact
             </Button>
           </div>
         ) : (
@@ -328,10 +390,10 @@ export default function CrmPage() {
                   <tr className="border-b border-border/60 bg-secondary/30">
                     <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground">Contact</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground hidden sm:table-cell">Company</th>
-                    <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground hidden md:table-cell">Domain</th>
-                    <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground">Stage</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground hidden md:table-cell">Industry</th>
+                    <th className="hidden text-left px-4 py-3 text-xs font-medium text-muted-foreground sm:table-cell">Stage</th>
                     <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground hidden lg:table-cell">Value</th>
-                    <th className="px-4 py-3 text-xs font-medium text-muted-foreground text-right">Actions</th>
+                    <th className="hidden px-4 py-3 text-xs font-medium text-muted-foreground text-right sm:table-cell">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/40">
@@ -341,8 +403,9 @@ export default function CrmPage() {
                       <tr key={contact.id} className="hover:bg-secondary/20 transition-colors">
                         <td className="px-4 py-3">
                           <Link href={`/crm/${encodeURIComponent(contact.id)}`} className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{contact.full_name}</Link>
-                          <div className="text-xs text-muted-foreground flex items-center gap-2 mt-0.5">
-                            {contact.email && <span className="flex items-center gap-1"><Mail className="h-3 w-3" />{contact.email}</span>}
+                          <span className="ms-2 sm:hidden">{stagePill(contact)}</span>
+                          <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 mt-0.5">
+                            {contact.email && <span className="flex min-w-0 items-center gap-1 break-all"><Mail className="h-3 w-3 shrink-0" />{contact.email}</span>}
                             {contact.phone && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /><bdi dir="ltr">{contact.phone}</bdi></span>}
                           </div>
                           {tags.length > 0 && (
@@ -352,6 +415,7 @@ export default function CrmPage() {
                               ))}
                             </div>
                           )}
+                          <div className="-ms-3 mt-1 flex items-center gap-1 sm:hidden">{rowActions(contact)}</div>
                         </td>
                         <td className="px-4 py-3 hidden sm:table-cell">
                           {contact.company ? (
@@ -365,11 +429,7 @@ export default function CrmPage() {
                         <td className="px-4 py-3 hidden md:table-cell">
                           <span className="text-xs capitalize text-muted-foreground">{contact.domain}</span>
                         </td>
-                        <td className="px-4 py-3">
-                          <span className={`text-[10px] font-medium px-2 py-0.5 rounded-full capitalize ${LIFECYCLE_COLORS[contact.lifecycle] ?? "bg-secondary text-muted-foreground"}`}>
-                            {contact.lifecycle}
-                          </span>
-                        </td>
+                        <td className="hidden px-4 py-3 sm:table-cell">{stagePill(contact)}</td>
                         <td className="px-4 py-3 hidden lg:table-cell">
                           {Number(contact.deal_value) > 0 ? (
                             <span className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
@@ -377,29 +437,8 @@ export default function CrmPage() {
                             </span>
                           ) : <span className="text-muted-foreground text-xs">—</span>}
                         </td>
-                        <td className="px-4 py-3 text-right">
-                          <div className="flex items-center gap-1 justify-end">
-                            <a href={`/api/crm/contacts/${contact.id}/statement?format=pdf`} target="_blank" rel="noopener"
-                              title="Customer statement (PDF)" aria-label={`Statement for ${contact.full_name}`}
-                              className="flex h-11 w-11 touch-manipulation items-center justify-center rounded hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors motion-reduce:transition-none sm:h-7 sm:w-7">
-                              <FileText className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                            </a>
-                            <button type="button" onClick={() => setFilesFor({ kind: "contact", id: contact.id, label: contact.full_name })} aria-label={`Files for ${contact.full_name}`} title="Files"
-                              className="flex h-11 w-11 touch-manipulation items-center justify-center rounded hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors motion-reduce:transition-none sm:h-7 sm:w-7">
-                              <Paperclip className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                            </button>
-                            <button type="button" onClick={() => openEdit(contact)} aria-label={`Edit ${contact.full_name}`}
-                              className="flex h-11 w-11 touch-manipulation items-center justify-center rounded hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors motion-reduce:transition-none sm:h-7 sm:w-7">
-                              <Pencil className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                            </button>
-                            <button type="button" onClick={() => handleDelete(contact.id)} disabled={deletingId === contact.id} aria-label={`Delete ${contact.full_name}`} aria-busy={deletingId === contact.id || undefined}
-                              className="flex h-11 w-11 touch-manipulation items-center justify-center rounded hover:bg-red-50 dark:hover:bg-red-950/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors motion-reduce:transition-none sm:h-7 sm:w-7">
-                              {deletingId === contact.id
-                                ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none text-muted-foreground" aria-hidden />
-                                : <Trash2 className="h-3.5 w-3.5 text-muted-foreground hover:text-red-500" aria-hidden />
-                              }
-                            </button>
-                          </div>
+                        <td className="hidden px-4 py-3 text-right sm:table-cell">
+                          <div className="flex items-center gap-1 justify-end">{rowActions(contact)}</div>
                         </td>
                       </tr>
                     );
@@ -412,115 +451,77 @@ export default function CrmPage() {
         )}
       </div>
 
-      {/* ── Add / Edit Contact Modal ── */}
+      {/* ── Add / Edit Contact ── */}
       {showAdd && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowAdd(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-lg shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border/40 pb-3">
-              <h2 className="font-semibold text-base">{editingId ? "Edit Contact" : "New Contact"}</h2>
-              <button aria-label="Close" onClick={() => setShowAdd(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Full Name *</label>
-                <input value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))}
-                  placeholder="Jane Smith" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Domain</label>
-                <select value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none">
-                  {DOMAIN_OPTIONS.filter(d => d.value !== "general").map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
+        <Dialog title={editingId ? "Edit contact" : "New contact"} onClose={() => setShowAdd(false)}>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => { e.preventDefault(); void handleSave(); }}
+          >
+            {saveError && <Banner tone="error" className="mb-0">{saveError}</Banner>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Full name" required>
+                <Input required data-autofocus="" autoComplete="off" value={form.full_name} onChange={e => setForm(f => ({ ...f, full_name: e.target.value }))} placeholder="Jane Smith" />
+              </Field>
+              <Field label="Industry">
+                <Select value={form.domain} onChange={e => setForm(f => ({ ...f, domain: e.target.value }))}>
                   <option value="general">General</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Email</label>
-                <input value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
-                  placeholder="jane@company.com" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Phone</label>
-                <input value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
-                  placeholder="+1 555 0100" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Company</label>
-                <input value={form.company} onChange={e => setForm(f => ({ ...f, company: e.target.value }))}
-                  placeholder="Acme Corp" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Role / Title</label>
-                <input value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}
-                  placeholder="CTO, Director..." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Lifecycle Stage</label>
-                <select value={form.lifecycle} onChange={e => setForm(f => ({ ...f, lifecycle: e.target.value as Lifecycle }))}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none">
+                  {DOMAIN_OPTIONS.filter(d => d.value !== "general").map(d => <option key={d.value} value={d.value}>{d.label}</option>)}
+                </Select>
+              </Field>
+              <Field label="Email">
+                <Input type="email" autoComplete="off" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} placeholder="jane@company.com" />
+              </Field>
+              <Field label="Phone">
+                <Input type="tel" autoComplete="off" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} placeholder="+1 555 0100" />
+              </Field>
+              <Field label="Company">
+                <Input value={form.company} onChange={e => setForm(f => ({ ...f, company: e.target.value }))} />
+              </Field>
+              <Field label="Job title">
+                <Input value={form.role} onChange={e => setForm(f => ({ ...f, role: e.target.value }))} />
+              </Field>
+              <Field label="Stage">
+                <Select value={form.lifecycle} onChange={e => setForm(f => ({ ...f, lifecycle: e.target.value as Lifecycle }))}>
                   {LIFECYCLE_OPTIONS.map(l => <option key={l} value={l}>{l.charAt(0).toUpperCase() + l.slice(1)}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground mb-1 block">Deal Value ({fmt.currency})</label>
-                <input type="number" value={form.deal_value} onChange={e => setForm(f => ({ ...f, deal_value: Number(e.target.value) }))}
-                  placeholder="0" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
-              </div>
+                </Select>
+              </Field>
+              <Field label={`Deal value (${fmt.currency})`}>
+                <Input type="number" min={0} value={form.deal_value} onFocus={e => e.target.select()} onChange={e => setForm(f => ({ ...f, deal_value: Number(e.target.value) }))} />
+              </Field>
             </div>
 
-            <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Tags (comma-separated)</label>
-              <input value={form.tags} onChange={e => setForm(f => ({ ...f, tags: e.target.value }))}
-                placeholder="enterprise, warm-lead, saas..." className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
-            </div>
+            <Field label="Tags" hint="Separate with commas.">
+              <Input value={form.tags} onChange={e => setForm(f => ({ ...f, tags: e.target.value }))} placeholder="regular, referred" />
+            </Field>
 
-            <div>
-              <label htmlFor="contact-language" className="text-xs font-medium text-muted-foreground mb-1 block">{t("crm.contactLanguage")}</label>
-              <select id="contact-language" value={form.language} onChange={e => setForm(f => ({ ...f, language: e.target.value }))} aria-describedby="contact-language-hint"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Field label={t("crm.contactLanguage")} hint={t("crm.contactLanguageHint")}>
+              <Select value={form.language} onChange={e => setForm(f => ({ ...f, language: e.target.value }))}>
                 <option value="">{t("crm.contactLanguageDefault")}</option>
                 {LOCALES.map(l => <option key={l} value={l} lang={l}>{LOCALE_LABELS[l]}</option>)}
-              </select>
-              <p id="contact-language-hint" className="mt-1 text-xs text-muted-foreground">{t("crm.contactLanguageHint")}</p>
-            </div>
+              </Select>
+            </Field>
+
+            <Field label="Notes">
+              <Textarea value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} rows={2} className="resize-none" />
+            </Field>
 
             <div>
-              <label className="text-xs font-medium text-muted-foreground mb-1 block">Notes</label>
-              <textarea value={form.notes} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-                rows={2} placeholder="Key notes about this contact..."
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none resize-none" />
+              <Checkbox role="switch" label="Do not email payment receipts" checked={form.receipt_emails_opt_out} onChange={e => setForm(f => ({ ...f, receipt_emails_opt_out: e.target.checked }))} aria-describedby="contact-receipts-hint" />
+              <p id="contact-receipts-hint" className="ps-6 text-xs text-muted-foreground">Payments from this customer are still recorded; only the receipt email is skipped. You can still send one by hand.</p>
             </div>
-
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" role="switch" checked={form.receipt_emails_opt_out} onChange={e => setForm(f => ({ ...f, receipt_emails_opt_out: e.target.checked }))} aria-describedby="contact-receipts-hint"
-                className="mt-0.5 h-4 w-4 rounded border-border accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
-              <span>
-                Do not email payment receipts
-                <span id="contact-receipts-hint" className="block text-xs text-muted-foreground">Payments from this customer are still recorded; only the receipt email is skipped. You can still send one by hand.</span>
-              </span>
-            </label>
 
             {editingId && <ContactTaxFields contactId={editingId} />}
 
-            <div className="flex gap-3 pt-2">
-              <Button variant="outline" onClick={() => setShowAdd(false)} className="flex-1">Cancel</Button>
-              <Button onClick={handleSave} disabled={saving || !form.full_name.trim()} className="flex-1">
-                {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Check className="h-4 w-4 mr-2" />}
-                {editingId ? "Save Changes" : "Add Contact"}
+            <DialogFooter>
+              <Button type="button" variant="outline" touch onClick={() => setShowAdd(false)}>Cancel</Button>
+              <Button type="submit" touch disabled={saving || !form.full_name.trim()}>
+                {saving ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Check className="h-4 w-4" aria-hidden />}
+                {editingId ? "Save changes" : "Add contact"}
               </Button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+          </form>
+        </Dialog>
       )}
       {filesFor && <FilesDialog target={filesFor} onClose={() => setFilesFor(null)} />}
     </div>

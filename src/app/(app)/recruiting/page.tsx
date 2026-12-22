@@ -84,13 +84,13 @@ function Inner() {
     <PageContainer
       wide
       title="Recruiting"
-      description="Job postings, a public careers page, a stage pipeline with interviews, blind scorecards, AI-drafted summaries and e-signed offers."
+      description="Post jobs, take applications on your careers page, interview and score candidates, and send offers to sign."
       icon={<Briefcase className="h-5 w-5" aria-hidden />}
       actions={
         <div className="flex flex-wrap gap-2">
           {careersUrl && (
-            <Button variant="outline" touch onClick={() => void copyCareers()} aria-label="Copy careers page link">
-              {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Copied" : "Careers page"}
+            <Button variant="outline" touch onClick={() => void copyCareers()} title="Copy the link to your public careers page">
+              {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Link copied" : "Copy careers link"}
             </Button>
           )}
           {meta?.can_manage && (

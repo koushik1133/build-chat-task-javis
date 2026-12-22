@@ -281,7 +281,7 @@ function LoginForm() {
   const tabs: { id: Tab; icon: React.ReactNode; label: string; short: string }[] = [
     { id: "signin",  icon: <LogIn className="h-3.5 w-3.5" />,    label: "Sign in",        short: "Sign in" },
     { id: "signup",  icon: <UserPlus className="h-3.5 w-3.5" />, label: "Create account", short: "Sign up" },
-    { id: "magic",   icon: <Mail className="h-3.5 w-3.5" />,     label: "Magic link",     short: "Magic" },
+    { id: "magic",   icon: <Mail className="h-3.5 w-3.5" />,     label: "Email link",     short: "Email link" },
   ];
 
   if (checking) {
@@ -342,8 +342,7 @@ function LoginForm() {
                 <>
                   <p><strong>{email}</strong> — check your inbox to confirm your account.</p>
                   <p className="text-xs opacity-80">
-                    Confirmation emails are sent by Supabase. Check spam, or ask your admin to
-                    configure SMTP under Supabase → Authentication → Email.
+                    Check your spam folder. If nothing arrives in a few minutes, contact whoever runs this system.
                   </p>
                 </>
               )}
@@ -351,13 +350,15 @@ function LoginForm() {
 
           ) : tab === "signin" ? (
             <form onSubmit={signIn} className="space-y-3">
+              <label htmlFor="signin-email" className="-mb-1.5 block text-xs font-medium text-muted-foreground">Email</label>
               <Input id="signin-email" name="email" type="email" required autoFocus
                 autoComplete="email" placeholder="you@domain.com"
                 value={email} onChange={e => setEmail(e.target.value)} />
+              <label htmlFor="signin-password" className="-mb-1.5 block text-xs font-medium text-muted-foreground">Password</label>
               <div className="relative">
                 <Input id="signin-password" name="password"
                   type={showPw ? "text" : "password"} required
-                  autoComplete="current-password" placeholder="Password"
+                  autoComplete="current-password" 
                   value={password} onChange={e => setPassword(e.target.value)} className="pr-10" />
                 <button type="button" onClick={() => setShowPw(!showPw)}
                   aria-label={showPw ? "Hide password" : "Show password"} aria-pressed={showPw}
@@ -380,6 +381,7 @@ function LoginForm() {
 
           ) : tab === "reset" ? (
             <form onSubmit={requestReset} className="space-y-3">
+              <label htmlFor="reset-email" className="-mb-1.5 block text-xs font-medium text-muted-foreground">Email</label>
               <Input id="reset-email" name="email" type="email" required autoFocus
                 autoComplete="email" placeholder="you@domain.com"
                 value={email} onChange={e => setEmail(e.target.value)} />
@@ -394,9 +396,11 @@ function LoginForm() {
 
           ) : tab === "signup" ? (
             <form onSubmit={signUp} className="space-y-3">
+              <label htmlFor="signup-email" className="-mb-1.5 block text-xs font-medium text-muted-foreground">Email</label>
               <Input id="signup-email" name="email" type="email" required autoFocus
                 autoComplete="email" placeholder="you@domain.com"
                 value={email} onChange={e => setEmail(e.target.value)} />
+              <label htmlFor="signup-password" className="-mb-1.5 block text-xs font-medium text-muted-foreground">New password</label>
               <div className="relative">
                 <Input id="signup-password" name="password"
                   type={showPw ? "text" : "password"} required
@@ -436,11 +440,12 @@ function LoginForm() {
 
           ) : (
             <form onSubmit={sendMagicLink} className="space-y-3">
+              <label htmlFor="magic-email" className="-mb-1.5 block text-xs font-medium text-muted-foreground">Email</label>
               <Input id="magic-email" name="email" type="email" required autoFocus
                 autoComplete="email" placeholder="you@domain.com"
                 value={email} onChange={e => setEmail(e.target.value)} />
               <Button type="submit" className="w-full" disabled={busy || !email}>
-                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Send magic link"}
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Email me a sign-in link"}
               </Button>
               <p className="text-center text-[11px] text-muted-foreground">
                 We email a one-click sign-in link — no password needed.

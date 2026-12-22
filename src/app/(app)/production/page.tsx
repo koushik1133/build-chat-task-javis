@@ -8,6 +8,9 @@ import {
   Search, Filter, History,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/feedback";
 import { NotificationBell } from "@/components/notification-bell";
 import { timeAgo, cn } from "@/lib/utils";
 import { validateMove, sortByPriority } from "@/lib/production-board";
@@ -141,7 +144,8 @@ export default function ProductionPage() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Undo stack
-  const [history, setHistory] = useState<PTask[][]>([]);
+  const [history, setHistory] = useState<{ id: string; from: string }[]>([]);
+  const [loadError, setLoadError] = useState(false);
 
   // Card form (inline per column)
   const [showCardForm, setShowCardForm] = useState<string | null>(null);
@@ -188,12 +192,19 @@ export default function ProductionPage() {
   /* Load ------------------------------------------------------------------ */
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(false);
     const [tasksRes, cfgRes] = await Promise.allSettled([
       fetch("/api/production").then(r => r.json()),
       fetch("/api/production/config").then(r => r.json()),
     ]);
-    if (tasksRes.status === "fulfilled") setTasks(tasksRes.value.tasks ?? []);
-    if (cfgRes.status === "fulfilled" && cfgRes.value.config) {
+    // A failed load must not look like an empty board (or let a default layout overwrite the saved one).
+    if (tasksRes.status !== "fulfilled" || !tasksRes.value.tasks || cfgRes.status !== "fulfilled" || cfgRes.value.error) {
+      setLoadError(true);
+      setLoading(false);
+      return;
+    }
+    setTasks(tasksRes.value.tasks);
+    if (cfgRes.value.config) {
       const cfg = cfgRes.value.config;
       const parsed: BoardConfig = {
         ...cfg,
@@ -219,16 +230,6 @@ export default function ProductionPage() {
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 3000);
   }, []);
 
-  /* Snapshot / Undo ------------------------------------------------------- */
-  const snapshot = useCallback(() => setHistory(h => [...h.slice(-19), tasks]), [tasks]);
-
-  function undo() {
-    if (history.length === 0) return;
-    setTasks(history[history.length - 1]);
-    setHistory(h => h.slice(0, -1));
-    toast("Undone");
-  }
-
   /* Config save ----------------------------------------------------------- */
   const saveConfig = useCallback(async (updated: BoardConfig) => {
     setConfig(updated);
@@ -251,7 +252,6 @@ export default function ProductionPage() {
   async function addTask(colId?: string) {
     const title = colId ? cardForm.title.trim() : input.trim();
     if (!title || !config) return;
-    snapshot();
     const body: Record<string, unknown> = {
       title,
       status:   colId ?? (config.columns[0]?.id ?? "todo"),
@@ -282,14 +282,14 @@ export default function ProductionPage() {
   }
 
   /* Move task -------------------------------------------------------------- */
-  async function moveTask(id: string, newStatus: string) {
+  async function moveTask(id: string, newStatus: string, isUndo = false) {
     const task = tasks.find(t => t.id === id);
     if (!task || task.status === newStatus) return;
 
     const check = validateMove(cols, task.status, newStatus);
-    if (!check.ok) { toast(check.reason, "err"); return; }
+    if (!check.ok) { toast("Cards in an approval column can only be approved or rejected.", "err"); return; }
 
-    snapshot();
+    const fromStatus = task.status;
     setTasks(t => t.map(tk => tk.id === id ? { ...tk, status: newStatus } : tk));
 
     const res = await fetch(`/api/production/${id}`, {
@@ -304,6 +304,9 @@ export default function ProductionPage() {
     }
 
     setTasks(t => t.map(tk => tk.id === id ? res.task : tk));
+    // A move into an approval column cannot be moved back, so there is nothing to undo.
+    if (isUndo) toast("Move undone");
+    else if (!cols.find(c => c.id === newStatus)?.hitl) setHistory(h => [...h.slice(-19), { id, from: fromStatus }]);
     if (res.fired?.length > 0) {
       res.fired.forEach((a: { name: string; success: boolean; message: string; detail?: string }) =>
         toast(a.success ? `⚡ ${a.name}: ${a.message}` : `${a.name} failed: ${a.detail ?? a.message}`, a.success ? "ok" : "err")
@@ -311,9 +314,15 @@ export default function ProductionPage() {
     }
   }
 
+  function undo() {
+    const last = history[history.length - 1];
+    if (!last) return;
+    setHistory(h => h.slice(0, -1));
+    void moveTask(last.id, last.from, true);
+  }
+
   /* Approve / Reject (HITL) ----------------------------------------------- */
   async function approve(id: string) {
-    snapshot();
     const res = await fetch(`/api/production/${id}/approve`, { method: "POST" })
       .then(r => r.json()).catch(() => null);
 
@@ -334,7 +343,6 @@ export default function ProductionPage() {
 
   async function confirmReject() {
     if (!rejectTarget) return;
-    snapshot();
     const res = await fetch(`/api/production/${rejectTarget.id}/reject`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -402,8 +410,12 @@ export default function ProductionPage() {
   }
 
   /* Delete task ----------------------------------------------------------- */
+  async function requestDelete(id: string) {
+    const title = tasks.find(t => t.id === id)?.title ?? "this card";
+    if (await confirmDialog({ title: "Delete this card?", body: `"${title}" will be removed for good.`, confirmLabel: "Delete card", tone: "danger" })) await deleteTask(id);
+  }
+
   async function deleteTask(id: string) {
-    snapshot();
     const r = await fetch(`/api/production/${id}`, { method: "DELETE" }).catch(() => null);
     if (r?.ok) { setTasks(t => t.filter(tk => tk.id !== id)); toast("Card deleted"); }
     else toast("Delete failed", "err");
@@ -413,7 +425,11 @@ export default function ProductionPage() {
   /* Column management ------------------------------------------------------ */
   function addColumn() {
     if (!config) return;
-    saveConfig({ ...config, columns: [...config.columns, { id: `col_${Date.now()}`, label: "New Column", hitl: false, color: "#6366f1" }] });
+    const id = `col_${Date.now()}`;
+    saveConfig({ ...config, columns: [...config.columns, { id, label: "New column", hitl: false, color: "#6366f1" }] });
+    // Name it straight away.
+    setEditingCol(id);
+    setEditColLabel("New column");
   }
 
   function updateColumn(id: string, patch: Partial<Column>) {
@@ -421,11 +437,16 @@ export default function ProductionPage() {
     saveConfig({ ...config, columns: config.columns.map(c => c.id === id ? { ...c, ...patch } : c) });
   }
 
-  function deleteColumn(id: string) {
+  async function deleteColumn(id: string) {
     if (!config) return;
     const col = config.columns.find(c => c.id === id);
     const orphaned = tasks.filter(t => t.status === id).length;
-    if (orphaned > 0 && !confirm(`"${col?.label}" has ${orphaned} card(s). Delete column and its cards?`)) return;
+    if (!(await confirmDialog({
+      title: `Delete the "${col?.label}" column?`,
+      body: orphaned > 0 ? `Its ${orphaned} card${orphaned === 1 ? "" : "s"} will be deleted too. This cannot be undone.` : "The column is empty.",
+      confirmLabel: orphaned > 0 ? "Delete column and cards" : "Delete column",
+      tone: "danger",
+    }))) return;
     if (orphaned > 0) tasks.filter(t => t.status === id).forEach(t => deleteTask(t.id));
     saveConfig({ ...config, columns: config.columns.filter(c => c.id !== id) });
   }
@@ -446,10 +467,11 @@ export default function ProductionPage() {
     saveConfig({ ...config, card_fields: fields as CardField[] });
   }
 
-  function applyTemplate(templateId: string) {
+  async function applyTemplate(templateId: string) {
     if (!config) return;
     const tmpl = TEMPLATES[templateId];
     if (!tmpl) return;
+    if (!(await confirmDialog({ title: `Use the ${tmpl.label} layout?`, body: "Your columns are replaced. Cards in columns the new layout does not have will need to be moved.", confirmLabel: "Replace columns" }))) return;
     saveConfig({ ...config, template: templateId, columns: tmpl.columns });
     toast(`Template "${tmpl.label}" applied`);
   }
@@ -472,7 +494,7 @@ export default function ProductionPage() {
       const task = tasks.find(t => t.id === dragTaskId);
       if (task && task.status !== colId) {
         const check = validateMove(cols, task.status, colId);
-        if (!check.ok) toast(check.reason, "err");
+        if (!check.ok) toast("Cards in an approval column can only be approved or rejected.", "err");
         else moveTask(dragTaskId, colId);
       }
     }
@@ -521,11 +543,17 @@ export default function ProductionPage() {
     </div>
   );
 
+  if (loadError) return (
+    <div className="p-6">
+      <ErrorState message="Your board could not be loaded." onRetry={() => void load()} />
+    </div>
+  );
+
   return (
     <div className="h-full flex flex-col overflow-hidden relative">
 
       {/* ── Toasts ─────────────────────────────────────────────────────── */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-2 pointer-events-none">
+      <div role="status" aria-live="polite" className="fixed bottom-6 right-6 z-[70] flex flex-col gap-2 pointer-events-none">
         {toasts.map(t => (
           <div key={t.id} className={cn(
             "flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm shadow-xl backdrop-blur border pointer-events-auto transition-all",
@@ -559,7 +587,7 @@ export default function ProductionPage() {
                   <span className="truncate">{boardName || "My Board"}</span>
                   <Pencil className="h-3.5 w-3.5 shrink-0 opacity-0 transition-opacity group-hover:opacity-50" aria-hidden />
                 </button></h1>
-                <InfoTooltip text="Your project management board. Track tasks, deadlines, and progress. Agents can also create tasks here." />
+                <InfoTooltip text="Your project management board. Track tasks, deadlines, and progress. AI helpers can also add cards here." />
               </div>
             )}
             <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
@@ -568,10 +596,10 @@ export default function ProductionPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="hidden items-center gap-3 border-r border-border pr-2 text-xs xl:flex xl:gap-4">
-            <span className="text-muted-foreground">Pipeline <strong className="text-foreground">{inPipeline}</strong></span>
+            <span className="text-muted-foreground">Open <strong className="text-foreground">{inPipeline}</strong></span>
             <span className="text-muted-foreground">Done <strong className="text-foreground">{done}</strong></span>
             <span className={cn("font-semibold", efficiency >= 70 ? "text-green-600" : efficiency >= 40 ? "text-yellow-600" : "text-muted-foreground")}>
-              {efficiency}% efficiency
+              {efficiency}% done
             </span>
             {hitlPending > 0 && (
               <button
@@ -586,10 +614,10 @@ export default function ProductionPage() {
             )}
           </div>
           <Button variant="outline" size="sm" onClick={undo} disabled={history.length === 0}>
-            <Undo2 className="h-3.5 w-3.5" /> Undo
+            <Undo2 className="h-3.5 w-3.5" /> Undo move
           </Button>
           <Button variant="outline" size="sm" onClick={() => setShowSettings(true)}>
-            <Settings2 className="h-3.5 w-3.5" /> Configure
+            <Settings2 className="h-3.5 w-3.5" /> Board settings
           </Button>
             <NotificationBell />
           </div>
@@ -612,9 +640,9 @@ export default function ProductionPage() {
           <Filter className="mr-1 hidden h-3.5 w-3.5 shrink-0 text-muted-foreground sm:block" />
           {([
             { id: "all" as FilterMode, label: "All" },
-            { id: "hitl" as FilterMode, label: "Needs Approval", count: hitlPending },
+            { id: "hitl" as FilterMode, label: "Needs approval", count: hitlPending },
             { id: "overdue" as FilterMode, label: "Overdue" },
-            { id: "high" as FilterMode, label: "High Priority" },
+            { id: "high" as FilterMode, label: "High priority" },
           ]).map(f => (
             <button
               key={f.id}
@@ -641,7 +669,7 @@ export default function ProductionPage() {
           placeholder={`Quick add to "${cols[0]?.label ?? "first column"}"…`}
           className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-sm outline-none focus:ring-2 focus:ring-primary/30"
         />
-        <Button aria-label="Add task" size="sm" onClick={() => addTask()} disabled={!input.trim()}>
+        <Button aria-label="Add card" size="sm" onClick={() => addTask()} disabled={!input.trim()}>
           <Plus className="h-4 w-4" />
         </Button>
       </div>
@@ -695,15 +723,16 @@ export default function ProductionPage() {
                     title="Click to change color"
                     aria-label="Change column color"
                   />
-                  {editingCol === col.id ? (
+                  {editingCol === col.id && !showSettings ? (
                     <input aria-label="Column name"
                       value={editColLabel}
                       onChange={e => setEditColLabel(e.target.value)}
+                      onFocus={e => e.target.select()}
                       onKeyDown={e => {
-                        if (e.key === "Enter") { updateColumn(col.id, { label: editColLabel }); setEditingCol(null); }
+                        if (e.key === "Enter") { updateColumn(col.id, { label: editColLabel.trim() || col.label }); setEditingCol(null); }
                         if (e.key === "Escape") setEditingCol(null);
                       }}
-                      onBlur={() => { updateColumn(col.id, { label: editColLabel }); setEditingCol(null); }}
+                      onBlur={() => { updateColumn(col.id, { label: editColLabel.trim() || col.label }); setEditingCol(null); }}
                       autoFocus
                       className="flex-1 bg-transparent text-xs font-semibold uppercase tracking-wider outline-none border-b border-primary"
                     />
@@ -718,7 +747,7 @@ export default function ProductionPage() {
                   )}
                   {col.hitl && (
                     <span className="text-[10px] text-amber-600 bg-amber-50 dark:bg-amber-950 dark:text-amber-400 rounded px-1.5 py-0.5 font-semibold flex items-center gap-0.5 shrink-0">
-                      <Shield className="h-2.5 w-2.5" /> HITL
+                      <Shield className="h-2.5 w-2.5" /> Approval
                     </span>
                   )}
                   <span className="text-xs font-bold text-muted-foreground shrink-0 tabular-nums">{colTasks.length}</span>
@@ -737,6 +766,7 @@ export default function ProductionPage() {
                       value={cardForm.title}
                       onChange={e => setCardForm(f => ({ ...f, title: e.target.value }))}
                       onKeyDown={e => e.key === "Enter" && addTask(col.id)}
+                      aria-label="Card title"
                       placeholder="Card title…"
                       autoFocus
                       className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-primary/30"
@@ -744,12 +774,13 @@ export default function ProductionPage() {
                     <textarea
                       value={cardForm.description}
                       onChange={e => setCardForm(f => ({ ...f, description: e.target.value }))}
+                      aria-label="Description"
                       placeholder="Description (optional)…"
                       rows={2}
                       className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:ring-2 focus:ring-primary/30 resize-none"
                     />
                     {fields.includes("priority") && (
-                      <select
+                      <select aria-label="Priority"
                         value={cardForm.priority}
                         onChange={e => setCardForm(f => ({ ...f, priority: e.target.value }))}
                         className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none"
@@ -760,33 +791,36 @@ export default function ProductionPage() {
                       </select>
                     )}
                     {fields.includes("due_date") && (
-                      <input type="date" value={cardForm.due_date}
+                      <input type="date" aria-label="Due date" value={cardForm.due_date}
                         onChange={e => setCardForm(f => ({ ...f, due_date: e.target.value }))}
                         className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none" />
                     )}
                     {fields.includes("tags") && (
                       <input value={cardForm.tags}
                         onChange={e => setCardForm(f => ({ ...f, tags: e.target.value }))}
-                        placeholder="Tags (comma separated)"
+                        aria-label="Tags"
+                      placeholder="Tags (comma separated)"
                         className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none" />
                     )}
                     {fields.includes("assignee") && (
                       <input value={cardForm.assignee}
                         onChange={e => setCardForm(f => ({ ...f, assignee: e.target.value }))}
-                        placeholder="Assignee"
+                        aria-label="Assignee"
+                      placeholder="Assignee"
                         className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none" />
                     )}
                     {fields.includes("automation") && (
                       <input value={cardForm.automation}
                         onChange={e => setCardForm(f => ({ ...f, automation: e.target.value }))}
-                        placeholder="Automation trigger"
+                        aria-label="Automation name"
+                        placeholder="Automation name (optional)"
                         className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none" />
                     )}
                     <div className="flex gap-1.5">
                       <Button size="sm" className="flex-1 h-7 text-xs" onClick={() => addTask(col.id)} disabled={!cardForm.title.trim()}>
                         Add card
                       </Button>
-                      <Button aria-label="Close" variant="ghost" size="sm" className="h-7 px-2" onClick={() => setShowCardForm(null)}>
+                      <Button aria-label="Cancel adding card" variant="ghost" size="sm" className="h-7 px-2" onClick={() => setShowCardForm(null)}>
                         <X className="h-3 w-3" />
                       </Button>
                     </div>
@@ -813,20 +847,21 @@ export default function ProductionPage() {
                         {/* Title row */}
                         <div className="flex items-start justify-between gap-1.5 mb-1.5">
                           <p className="text-sm font-medium leading-snug flex-1 break-words">{task.title}</p>
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                          <div className="flex items-center gap-1 transition-opacity shrink-0 sm:gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                             <button
                               onClick={() => openEdit(task)}
-                              className="text-muted-foreground hover:text-foreground p-0.5 rounded"
+                              className="text-muted-foreground hover:text-foreground p-1.5 sm:p-0.5 rounded"
                               title="Edit card"
+                              aria-label="Edit card"
                             >
                               <Pencil className="h-3 w-3" />
                             </button>
                             {/* Move to column dropdown */}
                             <div className="relative group/move">
-                              <button aria-label="Move card" className="text-muted-foreground hover:text-foreground p-0.5 rounded">
+                              <button type="button" aria-label="Move or delete card" className="text-muted-foreground hover:text-foreground p-1.5 sm:p-0.5 rounded">
                                 <MoreHorizontal className="h-3.5 w-3.5" />
                               </button>
-                              <div className="absolute right-0 top-full mt-1 w-40 rounded-xl border border-border bg-card shadow-xl hidden group-hover/move:block z-30">
+                              <div className="absolute right-0 top-full mt-1 w-40 rounded-xl border border-border bg-card shadow-xl hidden group-hover/move:block group-focus-within/move:block z-30">
                                 <div className="p-1">
                                   {cols.filter(c => c.id !== task.status && validateMove(cols, task.status, c.id).ok).map(c => (
                                     <button key={c.id} onClick={() => moveTask(task.id, c.id)}
@@ -836,7 +871,7 @@ export default function ProductionPage() {
                                     </button>
                                   ))}
                                   <div className="border-t border-border mt-1 pt-1">
-                                    <button onClick={() => deleteTask(task.id)}
+                                    <button onClick={() => void requestDelete(task.id)}
                                       className="flex items-center gap-2 w-full px-2.5 py-1.5 text-xs rounded-lg text-destructive hover:bg-secondary transition-colors">
                                       <Trash2 className="h-3 w-3" /> Delete
                                     </button>
@@ -906,7 +941,7 @@ export default function ProductionPage() {
                         {col.hitl && (
                           <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1.5 flex items-center gap-1">
                             <Shield className="h-2.5 w-2.5 shrink-0" />
-                            Human approval required — automations pause here
+                            Waiting for your approval
                           </p>
                         )}
 
@@ -956,20 +991,11 @@ export default function ProductionPage() {
 
       {/* ── Card Edit Modal ─────────────────────────────────────────────── */}
       {editTask && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={() => setEditTask(null)}>
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
-          <div className="relative bg-card rounded-2xl border border-border shadow-2xl w-full max-w-md p-6" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="font-semibold text-base">Edit Card</h2>
-              <button aria-label="Close" onClick={() => setEditTask(null)} className="text-muted-foreground hover:text-foreground">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
+        <Dialog title="Edit card" onClose={() => setEditTask(null)}>
             <div className="space-y-3">
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">Title</label>
-                <input
+                <input aria-label="Title"
                   value={editForm.title}
                   onChange={e => setEditForm(f => ({ ...f, title: e.target.value }))}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
@@ -979,7 +1005,7 @@ export default function ProductionPage() {
 
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">Description</label>
-                <textarea
+                <textarea aria-label="Description"
                   value={editForm.description}
                   onChange={e => setEditForm(f => ({ ...f, description: e.target.value }))}
                   placeholder="Add more context, acceptance criteria, links…"
@@ -995,10 +1021,10 @@ export default function ProductionPage() {
                   return (
                     <div className="rounded-lg border border-amber-300/50 bg-amber-50 dark:bg-amber-950/30 p-3 space-y-2">
                       <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-400">
-                        <Shield className="h-3.5 w-3.5" /> HITL gate — {currentCol.label}
+                        <Shield className="h-3.5 w-3.5" /> Needs approval: {currentCol.label}
                       </div>
                       <p className="text-[11px] text-muted-foreground">
-                        This card is waiting for human approval. Automations are paused until you approve.
+                        This card is waiting for your approval. Nothing automatic runs until you approve it.
                       </p>
                       <div className="flex gap-2">
                         <Button size="sm" className="flex-1 h-8 text-xs" onClick={() => approve(editTask.id)}>
@@ -1014,7 +1040,7 @@ export default function ProductionPage() {
                 return (
                   <div>
                     <label className="text-xs font-medium text-muted-foreground block mb-1">Column</label>
-                    <select
+                    <select aria-label="Column"
                       value={editTask.status}
                       onChange={e => { moveTask(editTask.id, e.target.value); setEditTask(t => t ? { ...t, status: e.target.value } : t); }}
                       className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
@@ -1023,7 +1049,7 @@ export default function ProductionPage() {
                         const blocked = !validateMove(cols, editTask.status, c.id).ok && c.id !== editTask.status;
                         return (
                           <option key={c.id} value={c.id} disabled={blocked}>
-                            {c.label}{blocked ? " (HITL — use Approve)" : ""}
+                            {c.label}{blocked ? " (approve the card first)" : ""}
                           </option>
                         );
                       })}
@@ -1034,7 +1060,7 @@ export default function ProductionPage() {
 
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">Priority</label>
-                <select value={editForm.priority} onChange={e => setEditForm(f => ({ ...f, priority: e.target.value }))}
+                <select aria-label="Priority" value={editForm.priority} onChange={e => setEditForm(f => ({ ...f, priority: e.target.value }))}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none">
                   <option value="low">Low</option>
                   <option value="medium">Medium</option>
@@ -1044,33 +1070,33 @@ export default function ProductionPage() {
 
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">Due Date</label>
-                <input type="date" value={editForm.due_date} onChange={e => setEditForm(f => ({ ...f, due_date: e.target.value }))}
+                <input type="date" aria-label="Due date" value={editForm.due_date} onChange={e => setEditForm(f => ({ ...f, due_date: e.target.value }))}
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
               </div>
 
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">Assignee</label>
-                <input value={editForm.assignee} onChange={e => setEditForm(f => ({ ...f, assignee: e.target.value }))}
+                <input aria-label="Assignee" value={editForm.assignee} onChange={e => setEditForm(f => ({ ...f, assignee: e.target.value }))}
                   placeholder="Name or @handle"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
               </div>
 
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">Tags (comma separated)</label>
-                <input value={editForm.tags} onChange={e => setEditForm(f => ({ ...f, tags: e.target.value }))}
+                <input aria-label="Tags" value={editForm.tags} onChange={e => setEditForm(f => ({ ...f, tags: e.target.value }))}
                   placeholder="design, urgent, v2"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
               </div>
 
               <div>
                 <label className="text-xs font-medium text-muted-foreground block mb-1">
-                  Automation Label
+                  Automation name
                   <span className="ml-1.5 text-[10px] bg-primary/10 text-primary rounded-full px-1.5 py-0.5">optional</span>
                 </label>
                 <p className="text-[11px] text-muted-foreground mb-1.5">
-                  Links this card to <strong className="text-foreground">AI Automations</strong>. Automations fire only after HITL approval or when moving between normal columns — not while waiting in a HITL gate.
+                  Runs the matching automation when the card is approved or moved to another column. It does not run while the card is waiting for approval.
                 </p>
-                <input value={editForm.automation} onChange={e => setEditForm(f => ({ ...f, automation: e.target.value }))}
+                <input aria-label="Automation name" value={editForm.automation} onChange={e => setEditForm(f => ({ ...f, automation: e.target.value }))}
                   placeholder="e.g. notify-slack, send-invoice, run-tests"
                   className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none" />
               </div>
@@ -1105,27 +1131,21 @@ export default function ProductionPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 mt-6">
-              <Button className="flex-1" onClick={saveEdit} disabled={editSaving}>
+            <DialogFooter start={<Button variant="ghost" size="sm" touch className="text-destructive" onClick={() => void requestDelete(editTask.id)}><Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete card</Button>}>
+              <Button variant="outline" touch onClick={() => setEditTask(null)}>Cancel</Button>
+              <Button touch onClick={saveEdit} disabled={editSaving}>
                 {editSaving ? <div className="h-3.5 w-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <Save className="h-3.5 w-3.5" />}
                 Save changes
               </Button>
-              <Button aria-label="Delete" variant="destructive" size="sm" onClick={() => deleteTask(editTask.id)}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+        </Dialog>
       )}
 
       {/* ── Reject reason modal ─────────────────────────────────────────── */}
       {rejectTarget && (
-        <div role="presentation" className="fixed inset-0 z-[60] flex items-center justify-center p-4" onClick={() => setRejectTarget(null)}>
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
-          <div className="relative bg-card rounded-2xl border border-border shadow-2xl w-full max-w-sm p-6" onClick={e => e.stopPropagation()}>
-            <h2 className="font-semibold mb-1">Reject card</h2>
+        <Dialog title="Reject card" size="sm" onClose={() => setRejectTarget(null)}>
             <p className="text-xs text-muted-foreground mb-4">
-              &ldquo;{rejectTarget.title}&rdquo; will be removed. Optionally add a reason (logged in activity).
+              &ldquo;{rejectTarget.title}&rdquo; will be removed from the board. You can add a reason for the activity history.
             </p>
             <textarea aria-label="Rejection reason"
               value={rejectReason}
@@ -1135,30 +1155,29 @@ export default function ProductionPage() {
               className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none resize-none mb-4"
               autoFocus
             />
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => setRejectTarget(null)}>Cancel</Button>
-              <Button variant="destructive" className="flex-1" onClick={confirmReject}>
-                <XCircle className="h-3.5 w-3.5" /> Reject
+            <DialogFooter>
+              <Button variant="outline" touch onClick={() => setRejectTarget(null)}>Cancel</Button>
+              <Button variant="destructive" touch onClick={confirmReject}>
+                <XCircle className="h-3.5 w-3.5" aria-hidden /> Reject and remove
               </Button>
-            </div>
-          </div>
-        </div>
+            </DialogFooter>
+        </Dialog>
       )}
 
       {/* ── Settings Drawer ─────────────────────────────────────────────── */}
       {showSettings && (
-        <div role="presentation" className="fixed inset-0 z-50 flex" onClick={() => setShowSettings(false)}>
-          <div className="flex-1 bg-black/30 backdrop-blur-sm" />
-          <div className="h-full w-full max-w-[400px] overflow-y-auto border-l border-border bg-card shadow-2xl sm:w-[min(400px,92vw)]" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-5 border-b border-border sticky top-0 bg-card z-10">
-              <div>
-                <h2 className="font-semibold">Board Settings</h2>
-                <p className="text-xs text-muted-foreground">Customize columns, fields, and layout</p>
-              </div>
-              <button aria-label="Close" onClick={() => setShowSettings(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
+        <Drawer
+          labelledBy="board-settings-title"
+          className="sm:max-w-md"
+          onClose={() => { setShowSettings(false); setEditingCol(null); }}
+          header={
+            <div>
+              <h2 id="board-settings-title" className="font-semibold">Board settings</h2>
+              <p className="text-xs text-muted-foreground">Change the name, columns and card details</p>
             </div>
-
-            <div className="p-5 space-y-7">
+          }
+        >
+            <div className="space-y-7">
               {/* Board name */}
               <div>
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">Board Name</label>
@@ -1171,15 +1190,15 @@ export default function ProductionPage() {
 
               {/* Template picker */}
               <div>
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">Apply Template</label>
+                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block mb-2">Start from a layout</label>
                 <div className="space-y-1.5">
                   {Object.entries(TEMPLATES).map(([id, tmpl]) => (
-                    <button key={id} onClick={() => applyTemplate(id)}
+                    <button key={id} onClick={() => void applyTemplate(id)}
                       className={cn("w-full text-left rounded-lg border px-3 py-2 text-sm transition-colors",
                         config?.template === id ? "border-primary bg-primary/10 text-primary font-medium" : "border-border hover:border-primary/30"
                       )}>
                       {tmpl.label}
-                      <span className="text-xs text-muted-foreground ml-2">({tmpl.columns.length} cols)</span>
+                      <span className="text-xs text-muted-foreground ml-2">{tmpl.columns.length} columns</span>
                     </button>
                   ))}
                 </div>
@@ -1193,7 +1212,7 @@ export default function ProductionPage() {
                     <Plus className="h-3 w-3" /> Add
                   </button>
                 </div>
-                <p className="text-xs text-muted-foreground mb-3">Drag to reorder · Click color dot to cycle · Click shield to toggle HITL</p>
+                <p className="text-xs text-muted-foreground mb-3">Drag to reorder. Tap the dot to change the colour. Tap the shield to require approval in a column.</p>
                 <div className="space-y-2">
                   {cols.map((col, idx) => (
                     <div key={col.id}
@@ -1245,7 +1264,9 @@ export default function ProductionPage() {
                       <button
                         onMouseDown={e => e.stopPropagation()}
                         onClick={() => updateColumn(col.id, { hitl: !col.hitl })}
-                        title={col.hitl ? "HITL on — click to remove" : "Click to add HITL approval gate"}
+                        title={col.hitl ? "Approval required. Tap to turn off" : "Require approval in this column"}
+                        aria-label={`Require approval in ${col.label}`}
+                        aria-pressed={col.hitl}
                         className={cn("flex items-center gap-0.5 text-[10px] rounded px-1.5 py-0.5 shrink-0 font-semibold transition-colors",
                           col.hitl ? "bg-amber-50 text-amber-600 dark:bg-amber-950 dark:text-amber-400" : "bg-secondary text-muted-foreground hover:bg-amber-50 hover:text-amber-600"
                         )}
@@ -1257,14 +1278,16 @@ export default function ProductionPage() {
                         onClick={() => { setEditingCol(col.id); setEditColLabel(col.label); }}
                         className="text-muted-foreground hover:text-foreground shrink-0"
                         title="Rename column"
+                        aria-label={`Rename ${col.label}`}
                       >
                         <Pencil className="h-3 w-3" />
                       </button>
                       <button
                         onMouseDown={e => e.stopPropagation()}
-                        onClick={() => deleteColumn(col.id)}
+                        onClick={() => void deleteColumn(col.id)}
                         className="text-muted-foreground hover:text-destructive shrink-0"
                         title="Delete column"
+                        aria-label={`Delete ${col.label}`}
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1297,8 +1320,7 @@ export default function ProductionPage() {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
+        </Drawer>
       )}
     </div>
   );

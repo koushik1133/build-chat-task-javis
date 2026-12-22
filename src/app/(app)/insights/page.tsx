@@ -34,6 +34,7 @@ const TABS = [
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const hrs = (min: number) => `${Math.round(min / 60)}h`;
+const SUGGESTION_LABEL: Record<string, string> = { ok: "On track", extra_hours: "Extra hours", hire: "Time to hire", underused: "Room for more work" };
 
 /** Fetch an optimize endpoint. A 503/402/502 still carries the data; the narrative is reported separately. */
 async function fetchOptimize<T>(path: string, key: string, init?: RequestInit, signal?: AbortSignal): Promise<{ data: T; narrative: NarrativeState }> {
@@ -46,7 +47,7 @@ async function fetchOptimize<T>(path: string, key: string, init?: RequestInit, s
   }
   let narrative: NarrativeState;
   if (body.narrative) narrative = { status: "ready", narrative: body.narrative as Narrative };
-  else if (res.status === 503) narrative = { status: "unavailable", narrative: null, message: "AI narration is not configured. Set GROQ_API_KEY or GEMINI_API_KEY to enable it." };
+  else if (res.status === 503) narrative = { status: "unavailable", narrative: null, message: "The AI summary is not switched on for this system. The numbers on this page are not affected." };
   else if (res.status === 402) narrative = { status: "unavailable", narrative: null, message: body?.detail ?? "AI budget exhausted for this month." };
   else if (!res.ok) narrative = { status: "error", narrative: null, message: "The AI summary could not be generated. The numbers below are unaffected." };
   else narrative = { status: "idle", narrative: null };
@@ -179,7 +180,7 @@ function CashflowTab() {
           {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
         </Button>
       </div>
-      {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
+      {error && data && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {loading && !data ? (
         <Loading label="Building the forecast…" />
       ) : !data && error ? (
@@ -201,7 +202,7 @@ function CashflowTab() {
           ) : (
             <>
               <section aria-label="Summary" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <Stat label="Open receivables" value={fmtMoney(s.receivablesOpen, ccy)} />
+                <Stat label="Customers owe you" value={fmtMoney(s.receivablesOpen, ccy)} />
                 <Stat label="Overdue" value={fmtMoney(s.receivablesOverdue, ccy)} tone={s.receivablesOverdue > 0 ? "bad" : undefined} />
                 <Stat label={`Lowest balance${s.lowestWeek ? ` · ${s.lowestWeek}` : ""}`} value={fmtMoney(s.lowestBalance, ccy)} tone={s.lowestBalance < 0 ? "bad" : "good"} />
                 <Stat label={`Ending balance (${weeks}w)`} value={fmtMoney(s.endingBalance, ccy)} tone={s.endingBalance < 0 ? "bad" : "good"} />
@@ -211,11 +212,11 @@ function CashflowTab() {
               </section>
               {data.risks.length > 0 && (
                 <section aria-labelledby="risks-heading" className="rounded-xl border border-border bg-card p-4 sm:p-5">
-                  <h2 id="risks-heading" className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-300" aria-hidden /> Risk flags</h2>
+                  <h2 id="risks-heading" className="flex items-center gap-2 text-sm font-semibold"><AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-300" aria-hidden /> Things to watch</h2>
                   <ul className="mt-3 space-y-2">
                     {data.risks.map((r, i) => (
                       <li key={i} className="flex items-start gap-2 text-sm">
-                        <Pill tone={r.severity === "serious" ? "danger" : "warning"} className="mt-0.5 shrink-0">{r.severity}</Pill>
+                        <Pill tone={r.severity === "serious" ? "danger" : "warning"} className="mt-0.5 shrink-0">{r.severity === "serious" ? "Urgent" : "Watch"}</Pill>
                         <span>{r.message}</span>
                       </li>
                     ))}
@@ -319,7 +320,7 @@ function CapacityTab() {
             {[4, 8, 12, 26].map((w) => <option key={w} value={w}>{w} weeks</option>)}
           </Select>
         </Field>
-        <Field label="Target utilisation">
+        <Field label="Target utilisation" hint="Share of working hours booked">
           <Select value={String(target)} onChange={(e) => setTarget(Number(e.target.value))} className="w-full sm:w-28">
             {[70, 75, 80, 85, 90, 100].map((t) => <option key={t} value={t}>{t}%</option>)}
           </Select>
@@ -328,7 +329,7 @@ function CapacityTab() {
           {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
         </Button>
       </div>
-      {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
+      {error && data && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {loading && !data ? (
         <Loading label="Planning capacity…" />
       ) : !data && error ? (
@@ -359,7 +360,7 @@ function CapacityTab() {
                 <UtilisationChart target={data.target} points={data.weeks.map((w) => ({ weekStart: w.weekStart, utilisation: w.utilisation, bottleneck: w.bottleneck, past: w.past }))} />
               </section>
               <section aria-labelledby="suggestion-heading" className="rounded-xl border border-border bg-card p-4 sm:p-5">
-                <h2 id="suggestion-heading" className="flex items-center gap-2 text-sm font-semibold"><Lightbulb className="h-4 w-4 text-primary" aria-hidden /> Suggestion <Pill tone={sugTone}>{sug.kind.replace("_", " ")}</Pill></h2>
+                <h2 id="suggestion-heading" className="flex items-center gap-2 text-sm font-semibold"><Lightbulb className="h-4 w-4 text-primary" aria-hidden /> Suggestion <Pill tone={sugTone}>{SUGGESTION_LABEL[sug.kind] ?? sug.kind}</Pill></h2>
                 <p className="mt-2 text-sm">{sug.message}</p>
                 {(sug.hires > 0 || sug.extraHoursPerWeek > 0) && (
                   <p className="mt-1 text-sm text-muted-foreground">{sug.hires > 0 ? `${sug.hires} hire${sug.hires === 1 ? "" : "s"}` : `${sug.extraHoursPerWeek}h extra per week at peak`}</p>
@@ -483,7 +484,7 @@ function PricingTab() {
             <Field label="Load from a quote" className="w-full sm:w-auto">
               <Select defaultValue="" onChange={(e) => loadQuote(e.target.value)} className="w-full sm:w-56">
                 <option value="">Choose a quote…</option>
-                {quotes.map((q) => <option key={q.id} value={q.id}>{q.number} · {q.status} · {q.items.length} item{q.items.length === 1 ? "" : "s"}</option>)}
+                {quotes.map((q) => <option key={q.id} value={q.id}>{q.number} · {q.status.charAt(0).toUpperCase() + q.status.slice(1)} · {q.items.length} item{q.items.length === 1 ? "" : "s"}</option>)}
               </Select>
             </Field>
           )}

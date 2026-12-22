@@ -262,12 +262,14 @@ const products: ImportTarget = {
   fields: [
     { key: "sku", label: "SKU", type: "string", synonyms: ["sku", "code", "product code", "item code", "part number", "id"] },
     { key: "name", label: "Name", type: "string", required: true, synonyms: ["name", "product", "product name", "item", "title", "service"] },
-    { key: "kind", label: "Kind", type: "enum", values: ["product", "service"], synonyms: ["kind", "type", "category"] },
+    { key: "kind", label: "Kind", type: "enum", values: ["product", "service"], synonyms: ["kind", "type"] },
     { key: "unit_price_minor", label: "Selling price", type: "money", synonyms: ["price", "selling price", "sell price", "sale price", "retail price", "unit price", "amount", "rate"], description: "What a customer pays." },
     { key: "cost_minor", label: "Cost", type: "money", synonyms: ["cost", "unit cost", "cost price", "buy price", "buying price", "purchase price", "wholesale", "wholesale price"], description: "What it costs you. Used for margin and the value of your stock." },
     { key: "currency", label: "Currency", type: "string", synonyms: ["currency", "ccy", "currency code"] },
     { key: "stock_on_hand", label: "Stock on hand", type: "number", synonyms: ["stock", "stock on hand", "quantity", "qty", "inventory", "on hand", "in stock"], description: "When given, stock tracking is switched on and the quantity is recorded as opening stock." },
     { key: "reorder_point", label: "Reorder level", type: "number", synonyms: ["reorder level", "reorder point", "reorder", "low stock", "min stock", "minimum stock", "par level"] },
+    { key: "barcode", label: "Barcode", type: "string", synonyms: ["barcode", "bar code", "ean", "upc", "gtin", "isbn"], description: "What the till scanner reads. One product per barcode." },
+    { key: "pos_category", label: "Till category", type: "string", synonyms: ["category", "till category", "department", "product group"], description: "The tab it sits under at the till." },
   ],
   async existingKeys(dataId) {
     const rows = await query<{ sku: string | null; name: string | null; kind: string | null; unit_price_minor: string | number | null; deleted_at: string | null }>(
@@ -282,10 +284,18 @@ const products: ImportTarget = {
     const fallback = await getWorkspaceCurrency(dataId);
     const plans = rows.map((r) => productPlan(r, fallback));
     const ids = plans.map(() => randomUUID());
+    // A scanner must land on one product. Thrown before anything is written; the caller retries row by row, so only the clash is refused.
+    const codes = plans.flatMap((p) => (p.barcode ? [p.barcode] : []));
+    if (codes.length) {
+      const taken = await query<{ barcode: string; name: string }>(`SELECT barcode, name FROM products WHERE user_id = $1 AND barcode = ANY($2::text[]) AND deleted_at IS NULL LIMIT 1`, [dataId, codes]);
+      if (taken[0]) throw new Error(`Barcode ${taken[0].barcode} is already on "${taken[0].name}"`);
+      const twice = codes.find((c, i) => codes.indexOf(c) !== i);
+      if (twice) throw new Error(`Barcode ${twice} is on two rows`);
+    }
     await insertRows(
       "products",
-      ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "cost_minor", "currency", "track_stock", "stock_on_hand", "reorder_point"],
-      plans.map((p, i) => [ids[i], dataId, p.sku, p.name, p.kind, p.price, p.cost, p.currency, p.track, p.qty, p.reorder])
+      ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "cost_minor", "currency", "track_stock", "stock_on_hand", "reorder_point", "barcode", "pos_category"],
+      plans.map((p, i) => [ids[i], dataId, p.sku, p.name, p.kind, p.price, p.cost, p.currency, p.track, p.qty, p.reorder, p.barcode, p.category])
     );
     // The opening quantity is a real stock movement, so the books carry it as the owner's stock (never as income).
     const opening = plans.flatMap((p, i) => (p.track && p.qty > 0 ? [[randomUUID(), dataId, ids[i], "receive", p.qty, "manual", null, OPENING_STOCK_NOTE]] : []));
@@ -317,6 +327,8 @@ export function productPlan(r: NormalisedRow, fallbackCurrency: string) {
     track,
     qty: track ? Math.max(0, Math.round(given as number)) : 0,
     reorder: Math.max(0, Math.round(n(r.reorder_point) ?? 0)),
+    barcode: s(r.barcode)?.slice(0, 100) ?? null,
+    category: s(r.pos_category)?.slice(0, 60) ?? null,
   };
 }
 

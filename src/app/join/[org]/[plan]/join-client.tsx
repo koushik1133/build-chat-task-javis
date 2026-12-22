@@ -38,7 +38,7 @@ const PERIOD_KEYS: Record<string, PluralKey> = {
 /** Error carrying an already-translated message. */
 class ShownError extends Error {}
 
-export function JoinClient() {
+export function JoinClient({ businessName }: { businessName?: string | null }) {
   const { org, plan: planSlug } = useParams<{ org: string; plan: string }>();
   const t = useT();
   const tn = useTn();
@@ -159,7 +159,7 @@ export function JoinClient() {
   return (
     <div className="mx-auto grid w-full max-w-3xl gap-8 px-4 py-8 sm:px-6 md:grid-cols-[1fr_320px]">
       <section aria-labelledby="plan-name" className="min-w-0">
-        {orgName && <p className="text-sm text-muted-foreground">{orgName}</p>}
+        {(businessName || orgName) && <p className="text-sm text-muted-foreground">{businessName || orgName}</p>}
         <h1 id="plan-name" className="mt-1 text-2xl font-semibold">
           {plan.name}
         </h1>
@@ -211,8 +211,10 @@ export function JoinClient() {
             </p>
           )}
         </div>
-        <Checkbox checked={terms} onChange={(e) => setTerms(e.target.checked)} label={t("public.join.agreeTerms")} required />
-        <Checkbox checked={marketing} onChange={(e) => setMarketing(e.target.checked)} label={t("public.join.marketingOptIn")} />
+        <div className="flex flex-col items-start gap-2">
+          <Checkbox checked={terms} onChange={(e) => setTerms(e.target.checked)} label={t("public.join.agreeTerms")} required />
+          <Checkbox checked={marketing} onChange={(e) => setMarketing(e.target.checked)} label={t("public.join.marketingOptIn")} />
+        </div>
         {!terms && <p className="text-xs text-muted-foreground">{t("public.join.tickAgreement")}</p>}
         <Button type="submit" className="w-full" disabled={busy || plan.full || !terms || !name.trim() || !email.trim()} touch>
           {busy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}

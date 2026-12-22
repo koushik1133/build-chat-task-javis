@@ -183,8 +183,8 @@ export default function MessagingPage() {
           data.error
             ? `Send failed (${data.error}) — saved to the thread only.`
             : selectedConv.channel === "email"
-              ? "Simulated mailbox — reply saved to the thread but no email left the server."
-              : "No Twilio credentials on file — reply saved to the thread but not delivered."
+              ? "This is a test mailbox: the reply was saved here but no email was sent."
+              : "No business phone number is connected, so the reply was saved here but not delivered."
         );
       }
     } catch (err) {
@@ -197,14 +197,14 @@ export default function MessagingPage() {
   return (
     <PageContainer
       title="Messages"
-      tooltip="View all incoming SMS, WhatsApp, voice and email conversations. The AI receptionist drafts replies; you approve or send."
-      description="Omnichannel customer inbox with an AI receptionist that drafts replies."
+      tooltip="All incoming texts, WhatsApp, calls, email and website chats in one place. The AI receptionist drafts replies; you approve or send."
+      description="Customer texts, calls, email and chat in one place, with an AI receptionist that drafts replies."
       wide
     >
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
         <Button type="button" variant="outline" touch onClick={() => setShowSimulate(true)}>
           <FlaskConical className="h-4 w-4" aria-hidden />
-          Simulate inbound message
+          Try a test message
         </Button>
       </div>
 
@@ -274,10 +274,10 @@ export default function MessagingPage() {
                 className="m-3 py-10"
                 icon={<MessageSquare className="h-5 w-5" />}
                 title="No messages yet"
-                text="When customers text or call your Twilio number, or email a connected mailbox, conversations appear here."
+                text="When customers text or call your business number, or email a connected mailbox, conversations appear here."
                 action={
                   <Button variant="outline" onClick={() => setShowSimulate(true)}>
-                    <FlaskConical className="h-4 w-4" aria-hidden /> Simulate inbound message
+                    <FlaskConical className="h-4 w-4" aria-hidden /> Try a test message
                   </Button>
                 }
               />
@@ -306,7 +306,7 @@ export default function MessagingPage() {
                       <ChannelChip channel={selectedConv.channel} />
                     </h3>
                     <p className="text-[10px] text-muted-foreground mt-0.5 truncate">
-                      Last active: {new Date(selectedConv.updated_at).toLocaleString()}
+                      Last active: {new Date(selectedConv.updated_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
                       {selectedConv.channel === "webchat" && selectedConv.page_url ? (
                         <>
                           {" · "}
@@ -439,7 +439,7 @@ export default function MessagingPage() {
                           ? "Reply by email…"
                           : selectedConv.channel === "webchat"
                             ? "Reply to the website visitor…"
-                            : `Reply via ${selectedConv.channel.toUpperCase()}…`
+                            : `Reply by ${selectedConv.channel === "sms" ? "text" : selectedConv.channel === "whatsapp" ? "WhatsApp" : selectedConv.channel}…`
                     }
                     className="flex-1 resize-none"
                   />
@@ -453,7 +453,7 @@ export default function MessagingPage() {
                     ? "Email replies go out through the mailbox that received the thread."
                     : selectedConv.channel === "webchat"
                       ? "Replies appear in the visitor's chat window within a few seconds."
-                      : "Replies go out through your Twilio number when it is connected."}
+                      : "Replies are delivered once a business phone number is connected."}
                 </p>
               </form>
             </>
@@ -506,10 +506,10 @@ function SimulateDialog({
         body: JSON.stringify({ fromNumber: fromNumber.trim(), channel, text: text.trim() }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? "Simulation failed.");
+      if (!res.ok) throw new Error(data?.error ?? "The test message could not be sent.");
       onDone(data.conversation as Conversation);
     } catch (e2) {
-      setErr(e2 instanceof Error ? e2.message : "Simulation failed.");
+      setErr(e2 instanceof Error ? e2.message : "The test message could not be sent.");
     } finally {
       setBusy(false);
     }
@@ -517,8 +517,8 @@ function SimulateDialog({
 
   return (
     <Dialog
-      title="Simulate an inbound message"
-      description="Runs the AI receptionist exactly as a real webhook would — no phone number required."
+      title="Try a test message"
+      description="Pretend to be a customer and see how the AI receptionist answers. No phone number needed."
       onClose={onClose}
       size="sm"
     >
@@ -526,7 +526,7 @@ function SimulateDialog({
         {err && <Banner tone="error" className="mb-0">{err}</Banner>}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="From number" required>
+          <Field label="Customer's number" required>
             <Input id="sim-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} data-autofocus />
           </Field>
           <Field label="Channel">
@@ -547,7 +547,7 @@ function SimulateDialog({
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
           <Button type="submit" touch disabled={busy || !text.trim() || !fromNumber.trim()}>
             {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
-            {busy ? "Running…" : "Send to receptionist"}
+            {busy ? "Running…" : "Send test"}
           </Button>
         </DialogFooter>
       </form>

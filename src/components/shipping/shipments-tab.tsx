@@ -15,6 +15,7 @@ import { OrderShipping } from "./order-shipping";
 import { SHIPMENT_TONE, fmtWhen, type ShipmentView } from "./shared";
 
 type Notice = { tone: "success" | "error"; text: string };
+const statusName = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
 export function ShipmentsTab({ selectedId, onSelect, notify }: { selectedId: string | null; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
@@ -63,7 +64,7 @@ export function ShipmentsTab({ selectedId, onSelect, notify }: { selectedId: str
           <span className="mb-1 block text-xs text-muted-foreground">Status</span>
           <Select value={status} onChange={(e) => setStatus(e.target.value)} className="w-48">
             <option value="">All statuses</option>
-            {SHIPMENT_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
+            {SHIPMENT_STATUSES.map((s) => <option key={s} value={s}>{statusName(s)}</option>)}
           </Select>
         </label>
         <Button type="button" touch className="ml-auto" onClick={() => setBulk(true)}><PackagePlus className="mr-1.5 h-4 w-4" aria-hidden />Ship paid orders</Button>

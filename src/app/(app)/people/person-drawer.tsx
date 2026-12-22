@@ -5,10 +5,12 @@ import { FileLock2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Drawer } from "@/components/ui/dialog";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { api } from "@/components/finance/shared";
+import { useFormat } from "@/components/i18n/provider";
 import { ATTACHMENT_ACCEPT, formatBytes } from "@/lib/attachments/types";
 import { EMPLOYEE_DOC_KINDS, type DirectoryEntry, type EmployeeDocDTO } from "@/lib/people/types";
 import { errText, type Me } from "./shared";
@@ -22,6 +24,7 @@ export function PersonDrawer({ person, people, me, onClose, onChanged }: { perso
   const isSelf = person.id === me.staff_id;
   const canDocs = me.is_admin || isSelf;
   const headingId = `person-${person.id}`;
+  const { date } = useFormat();
   const managerName = people.find((p) => p.id === person.manager_id)?.display_name;
 
   async function savePlacement(e: React.FormEvent) {
@@ -47,7 +50,7 @@ export function PersonDrawer({ person, people, me, onClose, onChanged }: { perso
           <dt className="text-muted-foreground">Email</dt><dd className="break-all">{person.email ?? "—"}</dd>
           <dt className="text-muted-foreground">Phone</dt><dd>{person.phone ?? "—"}</dd>
           <dt className="text-muted-foreground">Location</dt><dd>{person.location ?? "—"}</dd>
-          <dt className="text-muted-foreground">Started</dt><dd>{person.start_date ?? "—"}</dd>
+          <dt className="text-muted-foreground">Started</dt><dd>{person.start_date ? date(person.start_date, { dateStyle: "medium", timeZone: "UTC" }) : "—"}</dd>
         </dl>
         {me.can_manage_team && (
           <form onSubmit={savePlacement} className="space-y-2 rounded-lg border border-border p-3">
@@ -70,6 +73,8 @@ export function PersonDrawer({ person, people, me, onClose, onChanged }: { perso
     </Drawer>
   );
 }
+
+const docKind = (k: string) => (k === "id" ? "ID" : k.charAt(0).toUpperCase() + k.slice(1));
 
 function Documents({ staffId, canManage }: { staffId: string; canManage: boolean }) {
   const [docs, setDocs] = useState<EmployeeDocDTO[] | null>(null);
@@ -120,6 +125,7 @@ function Documents({ staffId, canManage }: { staffId: string; canManage: boolean
     }
   }
   async function remove(id: string) {
+    if (!(await confirmDialog({ title: "Delete this document?", body: "This cannot be undone.", confirmLabel: "Delete", tone: "danger" }))) return;
     try {
       await api(`/api/people/documents/${id}`, { method: "DELETE" });
       void load();
@@ -139,11 +145,11 @@ function Documents({ staffId, canManage }: { staffId: string; canManage: boolean
             <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 p-2 text-sm">
               <div className="min-w-0">
                 <a href={`/api/people/documents/${d.id}`} className="font-medium text-primary underline-offset-2 hover:underline">{d.title}</a>
-                <p className="text-xs text-muted-foreground">{d.kind}{d.size_bytes != null ? ` · ${formatBytes(d.size_bytes)}` : ""}{d.expires_on ? ` · expires ${d.expires_on}` : ""}</p>
+                <p className="text-xs text-muted-foreground">{docKind(d.kind)}{d.size_bytes != null ? ` · ${formatBytes(d.size_bytes)}` : ""}{d.expires_on ? ` · expires ${d.expires_on}` : ""}</p>
               </div>
               <div className="flex items-center gap-2">
                 {d.employee_visible && <Pill tone="info">Shared</Pill>}
-                {canManage && <Button variant="ghost" size="sm" touch onClick={() => void remove(d.id)}>Remove</Button>}
+                {canManage && <Button variant="ghost" size="sm" touch onClick={() => void remove(d.id)}>Delete</Button>}
               </div>
             </li>
           ))}
@@ -153,13 +159,15 @@ function Documents({ staffId, canManage }: { staffId: string; canManage: boolean
         <form onSubmit={upload} className="space-y-2 rounded-md border border-border p-3">
           <div className="grid gap-2 sm:grid-cols-2">
             <Field label="Title"><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={160} /></Field>
-            <Field label="Kind"><Select value={kind} onChange={(e) => setKind(e.target.value)}>{EMPLOYEE_DOC_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}</Select></Field>
+            <Field label="Kind"><Select value={kind} onChange={(e) => setKind(e.target.value)}>{EMPLOYEE_DOC_KINDS.map((k) => <option key={k} value={k}>{docKind(k)}</option>)}</Select></Field>
           </div>
           <label className="block text-sm">
             <span className="mb-1 block font-medium">File</span>
             <input ref={fileRef} type="file" accept={ATTACHMENT_ACCEPT} className="block w-full text-sm" />
           </label>
-          <Checkbox label="Share with the employee" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
+          <div>
+            <Checkbox label="Share with the employee" checked={visible} onChange={(e) => setVisible(e.target.checked)} />
+          </div>
           <Button type="submit" size="sm" touch disabled={busy}><Upload className="h-4 w-4" aria-hidden /> Upload</Button>
         </form>
       )}

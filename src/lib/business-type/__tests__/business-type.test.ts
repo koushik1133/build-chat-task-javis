@@ -7,8 +7,8 @@ import { buildMenu, YOUR_TOOLS_TITLE } from "@/lib/nav/menu";
 const ALL_HREFS = new Set(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.href)));
 
 describe("business types", () => {
-  it("offers the seven choices", () => {
-    expect([...BUSINESS_TYPE_IDS]).toEqual(["retail", "restaurant", "salon", "fitness", "trades", "events", "other"]);
+  it("offers the nine choices", () => {
+    expect([...BUSINESS_TYPE_IDS]).toEqual(["retail", "restaurant", "salon", "fitness", "trades", "events", "school", "nonprofit", "other"]);
     expect(isBusinessTypeId("salon")).toBe(true);
     expect(isBusinessTypeId("healthcare")).toBe(false);
     expect(getBusinessType("nope")).toBeNull();
@@ -43,6 +43,16 @@ describe("business types", () => {
     expect(homeLayoutFor(null)).toBe(DEFAULT_HOME_LAYOUT);
     expect(homeLayoutFor("other")).toBe(DEFAULT_HOME_LAYOUT);
     expect(DEFAULT_HOME_LAYOUT.primary.label).toBe("New quote");
+  });
+
+  it("a school and a charity get their own starter records, menu and Home", () => {
+    expect(setupDefaultsFor("school")?.pack).toBe("education");
+    expect(setupDefaultsFor("nonprofit")?.pack).toBe("nonprofit");
+    expect(homeLayoutFor("school").primary.href).toBe("/calendar");
+    expect(homeLayoutFor("nonprofit").primary.href).toBe("/fundraising");
+    const first = (businessType: string) => buildMenu(NAV_GROUPS, { businessType, showAll: false }).groups[0].items.map((i) => i.href);
+    expect(first("school").slice(0, 2)).toEqual(["/calendar", "/learning"]);
+    expect(first("nonprofit").slice(0, 2)).toEqual(["/fundraising", "/crm"]);
   });
 
   it("puts the numbers a type cares about first and keeps the rest in order", () => {

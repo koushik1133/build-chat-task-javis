@@ -146,7 +146,8 @@ export function QuoteClient({ token }: { token: string }) {
   return (
     <PublicShell business={view.business} title={view.title}>
       <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
-        <StatusPill status={view.status} />
+        {/* "Sent" and "Viewed" are the business's own tracking; a customer is shown only what concerns them. */}
+        {view.status !== "sent" && view.status !== "viewed" && <StatusPill status={view.status} />}
         {view.meta.map((m) => (
           <span key={m}>{m}</span>
         ))}

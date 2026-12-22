@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useModal } from "@/components/ui/hooks";
 import Link from "next/link";
 import { Archive, BarChart3, Camera, Minus, PauseCircle, Plus, ScanLine, Search, ShoppingCart, Trash2, UserRound, Users, Wallet, WifiOff } from "lucide-react";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { CloseButton, Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -304,7 +305,7 @@ export function PosTerminal() {
   );
 
   const openTender = () => {
-    if (!session) return setNotice({ tone: "warn", text: "Open a session first" });
+    if (!session) return setNotice({ tone: "warn", text: "Open the till first" });
     setTenderError(null);
     setDialog("tender");
     void requote(voucherCodes, points);
@@ -386,7 +387,13 @@ export function PosTerminal() {
   if (loadError) return <ErrorState message={loadError} onRetry={() => void loadRegisters()} />;
   if (!registers) return <Loading label="Loading point of sale…" />;
   if (!register) return <RegisterPicker registers={registers} onPick={setRegister} onCreated={(r) => { setRegisters((x) => [...(x ?? []), r]); setRegister(r); }} />;
-  if (!session) return <OpenSession register={register} registers={registers} onSwitch={setRegister} onOpened={setSession} />;
+  if (!session)
+    return (
+      <>
+        <OpenSession register={register} registers={registers} onSwitch={setRegister} onOpened={(s) => { setZReport(null); setDialog(null); setSession(s); }} />
+        {dialog === "zreport" && zReport && <ZReportDialog report={zReport} onClose={() => setDialog(null)} />}
+      </>
+    );
 
   const editing = cart.find((c) => c.key === editKey) ?? null;
   const cartPanel = (
@@ -450,7 +457,7 @@ export function PosTerminal() {
           <dt className="text-base font-semibold">Total</dt><dd className="text-right text-base font-semibold tabular-nums">{m(totals.total_minor)}</dd>
         </dl>
         <div className="grid grid-cols-[auto_1fr] gap-2">
-          <Button type="button" variant="outline" className="h-14" disabled={cart.length === 0 || !online} onClick={() => void park()} aria-label="Park sale"><PauseCircle className="h-5 w-5" aria-hidden="true" /></Button>
+          <Button type="button" variant="outline" className="h-14" disabled={cart.length === 0 || !online} onClick={() => void park()} aria-label="Park sale" title="Park this sale and serve the next customer"><PauseCircle className="h-5 w-5" aria-hidden="true" /></Button>
           <Button type="button" className="h-14 text-base" disabled={cart.length === 0} onClick={openTender}>Charge {m(totals.total_minor)}</Button>
         </div>
       </div>
@@ -468,15 +475,15 @@ export function PosTerminal() {
         </div>
       )}
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-        <h1 className="mr-auto text-base font-semibold">{register.name}</h1>
-        <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("staff")}><Users className="h-4 w-4" aria-hidden="true" />{cashier ? cashier.name : "Cashier"}</Button>
-        <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("parked")}><Archive className="h-4 w-4" aria-hidden="true" />Parked</Button>
-        <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("session")}><Wallet className="h-4 w-4" aria-hidden="true" />Drawer</Button>
-        <Button asChild variant="ghost" size="sm" className="min-h-12"><Link href="/pos/reports"><BarChart3 className="h-4 w-4" aria-hidden="true" />Reports</Link></Button>
+        <h1 className="mr-auto min-w-0 basis-full truncate text-base font-semibold sm:basis-auto">{register.name}</h1>
+        <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("staff")}><Users className="h-4 w-4 max-sm:hidden" aria-hidden="true" /><span className="max-w-24 truncate">{cashier ? cashier.name : "Cashier"}</span></Button>
+        <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("parked")}><Archive className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Parked</Button>
+        <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("session")}><Wallet className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Cash drawer</Button>
+        <Button asChild variant="ghost" size="sm" className="min-h-12"><Link href="/pos/reports"><BarChart3 className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Reports</Link></Button>
       </header>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="m-3">{notice.text}</Banner>}
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[1fr_380px]">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px]">
         <section aria-label="Products" className="flex min-h-0 flex-col gap-3 p-3 pb-24 lg:pb-3">
           <form
             className="flex gap-2"
@@ -507,7 +514,7 @@ export function PosTerminal() {
             </div>
           )}
           {products.length === 0 ? (
-            <Empty title="No products" text={q ? "Nothing matches that search." : "Add products in Inventory, then mark the ones you sell most as quick keys."} />
+            <Empty title={q ? "No matching products" : "No products to sell yet"} text={q ? "Nothing matches that search." : "Add products in Inventory and they appear here."} action={q ? <Button type="button" variant="outline" className="h-12" onClick={() => setQ("")}>Clear search</Button> : <Button asChild variant="outline" className="h-12"><Link href="/inventory">Open inventory</Link></Button>} />
           ) : (
             <ul className="grid grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4" aria-label="Product grid">
               {products.map((p) => {
@@ -675,17 +682,18 @@ function OpenSession({ register, registers, onSwitch, onOpened }: { register: Re
       const r = await posFetch<{ session: SessionDTO }>("/api/pos/sessions", { json: { register_id: register.id, opening_float_minor: parseAmount(float || "0", register.currency) ?? 0 } });
       onOpened(r.session);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not open the session");
+      setError(err instanceof Error ? err.message : "Could not open the till");
     }
   };
   return (
     <form className="mx-auto max-w-md space-y-4 p-4" onSubmit={(e) => { e.preventDefault(); void open(); }}>
       <h1 className="text-xl font-semibold">Open {register.name}</h1>
       {error && <Banner tone="error">{error}</Banner>}
-      <label className="block text-sm" htmlFor="pos-float">Opening float (cash in the drawer)</label>
+      <label className="block text-sm" htmlFor="pos-float">Opening cash in the drawer</label>
       <Input id="pos-float" inputMode="decimal" value={float} onChange={(e) => setFloat(e.target.value)} placeholder={minorPlaceholder(register.currency)} className="h-14 text-lg" />
-      <Button type="submit" className="h-14 w-full text-base">Open session</Button>
+      <Button type="submit" className="h-14 w-full text-base">Open till</Button>
       {registers.length > 1 && <Button type="button" variant="ghost" className="h-12 w-full" onClick={() => onSwitch(null)}>Switch register</Button>}
+      <Button asChild variant="ghost" className="h-12 w-full"><Link href="/pos/reports"><BarChart3 className="h-4 w-4" aria-hidden="true" />Past sales and reports</Link></Button>
     </form>
   );
 }
@@ -795,11 +803,26 @@ function CustomerDialog({ currency, onClose, onPick }: { currency: string; onClo
 
 function ParkedDialog({ registerId, currency, onClose, onResume }: { registerId: string; currency: string; onClose: () => void; onResume: (p: ParkedSale) => void }) {
   const [rows, setRows] = useState<ParkedSale[] | null>(null);
-  const load = useCallback(() => void posFetch<{ parked: ParkedSale[] }>(`/api/pos/sales/park?register_id=${encodeURIComponent(registerId)}`).then((r) => setRows(r.parked)).catch(() => setRows([])), [registerId]);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(() => {
+    setError(null);
+    void posFetch<{ parked: ParkedSale[] }>(`/api/pos/sales/park?register_id=${encodeURIComponent(registerId)}`)
+      .then((r) => setRows(r.parked))
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load parked sales"));
+  }, [registerId]);
   useEffect(load, [load]);
+  const discard = async (p: ParkedSale) => {
+    if (!(await confirmDialog({ title: "Discard this parked sale?", body: `${p.label ?? `${p.lines} item${p.lines === 1 ? "" : "s"}`} for ${formatMoney(p.total_minor, currency)} will be removed. This cannot be undone.`, confirmLabel: "Discard", tone: "danger" }))) return;
+    try {
+      await posFetch(`/api/pos/sales/${p.id}`, { method: "DELETE" });
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not discard the sale");
+    }
+  };
   return (
     <Dialog title="Parked sales" onClose={onClose}>
-      {!rows ? <Loading /> : rows.length === 0 ? <Empty title="Nothing parked" text="Park a sale to serve the next customer and come back to it." /> : (
+      {error ? <ErrorState message={error} onRetry={load} /> : !rows ? <Loading /> : rows.length === 0 ? <Empty title="Nothing parked" text="Park a sale to serve the next customer and come back to it." /> : (
         <ul className="divide-y divide-border">
           {rows.map((p) => (
             <li key={p.id} className="flex items-center gap-2 py-2">
@@ -807,7 +830,7 @@ function ParkedDialog({ registerId, currency, onClose, onResume }: { registerId:
                 <span className="block font-medium">{p.label ?? `${p.lines} item${p.lines === 1 ? "" : "s"}`}</span>
                 <span className="block text-xs text-muted-foreground">{new Date(p.created_at).toLocaleTimeString()} · {formatMoney(p.total_minor, currency)}</span>
               </button>
-              <Button type="button" variant="ghost" className="h-12 w-12" aria-label="Discard parked sale" onClick={() => void posFetch(`/api/pos/sales/${p.id}`, { method: "DELETE" }).then(load)}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
+              <Button type="button" variant="ghost" className="h-12 w-12" aria-label="Discard parked sale" onClick={() => void discard(p)}><Trash2 className="h-4 w-4" aria-hidden="true" /></Button>
             </li>
           ))}
         </ul>
@@ -1032,12 +1055,12 @@ function SuccessDialog({ done, currency, onClose }: { done: Done; currency: stri
 function ZReportDialog({ report, onClose }: { report: SessionReport; onClose: () => void }) {
   const m = (v: number) => formatMoney(v, report.currency);
   return (
-    <Drawer labelledBy="pos-z-title" onClose={onClose} header={<div className="flex items-center justify-between"><h2 id="pos-z-title" className="text-lg font-semibold">Z report · {report.session.register_name}</h2><CloseButton onClick={onClose} /></div>}>
+    <Drawer labelledBy="pos-z-title" onClose={onClose} header={<h2 id="pos-z-title" className="min-w-0 text-lg font-semibold">End of day (Z report) · {report.session.register_name}</h2>}>
       <style>{PRINT_CSS.replace(/#pos-receipt/g, "#pos-z")}</style>
-      <div id="pos-z" className="space-y-3 p-4 text-sm">
+      <div id="pos-z" className="space-y-3 text-sm">
         <ZReportBody report={report} m={m} />
       </div>
-      <div className="p-4"><Button type="button" variant="outline" className="h-12 w-full" onClick={() => window.print()}>Print</Button></div>
+      <div className="pt-4"><Button type="button" variant="outline" className="h-12 w-full" onClick={() => window.print()}>Print</Button></div>
     </Drawer>
   );
 }
@@ -1055,7 +1078,7 @@ export function ZReportBody({ report, m }: { report: SessionReport; m: (v: numbe
         <dt>Voids</dt><dd className="text-right tabular-nums">{report.sales.voided_count} · {m(report.sales.voided_minor)}</dd>
         <dt className="font-semibold">Net</dt><dd className="text-right font-semibold tabular-nums">{m(report.net_minor)}</dd>
       </dl>
-      <h3 className="font-medium">Tenders</h3>
+      <h3 className="font-medium">Payments by method</h3>
       <ul>{report.tenders.map((t) => <li key={t.method} className="flex justify-between"><span>{METHOD_LABEL[t.method] ?? t.method} ({t.count})</span><span className="tabular-nums">{m(t.amount_minor)}{t.refunded_minor ? ` / -${m(t.refunded_minor)}` : ""}</span></li>)}</ul>
       <h3 className="font-medium">Tax by rate</h3>
       <ul>{report.tax.map((t) => <li key={`${t.name}${t.rate_bp}`} className="flex justify-between"><span>{t.name} ({t.rate_bp / 100}%)</span><span className="tabular-nums">{m(t.tax_minor)}</span></li>)}</ul>
@@ -1065,7 +1088,7 @@ export function ZReportBody({ report, m }: { report: SessionReport; m: (v: numbe
       <dl className="grid grid-cols-2 gap-y-1">
         <dt>Expected</dt><dd className="text-right tabular-nums">{m(report.session.expected_cash_minor)}</dd>
         <dt>Counted</dt><dd className="text-right tabular-nums">{report.session.counted_cash_minor === null ? "–" : m(report.session.counted_cash_minor)}</dd>
-        <dt className="font-semibold">Variance</dt><dd className="text-right font-semibold tabular-nums">{report.session.variance_minor === null ? "–" : m(report.session.variance_minor)}</dd>
+        <dt className="font-semibold">Over or short</dt><dd className="text-right font-semibold tabular-nums">{report.session.variance_minor === null ? "–" : m(report.session.variance_minor)}</dd>
       </dl>
     </>
   );

@@ -68,10 +68,13 @@ export function LoadMore({
     return () => io.disconnect();
   }, [auto, hasMore, loading, count, request]);
 
+  // Nouns are passed as plurals; say "1 project", not "1 projects".
+  const word = count === 1 ? noun.replace(/ies$/, "y").replace(/s$/, "") : noun;
+
   return (
     <div className={cn("flex flex-col items-center gap-2 py-3", className)}>
       <p aria-live="polite" className="text-xs text-muted-foreground tabular-nums">
-        {t("ui.showing", { count, noun })}
+        {t("ui.showing", { count, noun: word })}
         {hasMore ? t("ui.moreAvailable") : count > 0 ? t("ui.endOfList") : ""}
       </p>
       {hasMore && (

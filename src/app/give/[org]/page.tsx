@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { HandHeart } from "lucide-react";
 import { getBranding } from "@/lib/branding";
+import { namedBranding } from "@/components/branding/named-branding";
 import { resolveOrgBySlug } from "@/lib/memberships/plans";
 import { getLayoutI18n } from "@/lib/i18n/document";
 import type { I18nBundle } from "@/lib/i18n/public";
@@ -21,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { t } = await getLayoutI18n(org?.dataId);
   if (!org) return { title: t("public.give.notFoundMeta") };
   const b = await getBranding(org.dataId).catch(() => null);
-  const name = b?.brand_name ?? org.name;
+  const name = b ? namedBranding(b, org.name).brand_name : org.name;
   return { title: t("public.give.metaTitle", { org: name }), description: t("public.give.metaDescription", { org: name }) };
 }
 
@@ -30,7 +31,7 @@ export default async function GiveOrgPage({ params }: Props) {
   const org = await resolveOrgBySlug(slug);
   if (!org) notFound();
   const [campaigns, branding] = await Promise.all([publicCampaigns(org.dataId), getBranding(org.dataId).catch(() => null)]);
-  const name = branding?.brand_name ?? org.name;
+  const name = branding ? namedBranding(branding, org.name).brand_name : org.name;
   const i18n = await getLayoutI18n(org.dataId);
   const { t } = i18n;
   const open = campaigns.filter((c) => c.open);

@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   TrendingUp, Users, Eye, Bot, ListTodo, Clock, DollarSign,
-  Briefcase, Zap, Loader2, ChevronRight, Sparkles,
+  Briefcase, Zap, Loader2, ChevronRight, Sparkles, Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
+import { ErrorState, Loading } from "@/components/ui/feedback";
 
 type Analytics = {
   totalLeads: number;
@@ -39,7 +40,7 @@ function MiniBarChart({ data, color = "#f97316" }: { data: number[]; color?: str
 
   return (
     <div className="mt-4">
-      <div className="flex items-end gap-1.5 h-24">
+      <div className="flex items-end gap-1.5 h-24" role="img" aria-label={data.map((v, i) => `${labels[i]} ${v}`).join(", ")}>
         {data.map((v, i) => (
           <div key={i} className="flex-1 flex flex-col items-center gap-1">
             <div
@@ -49,7 +50,7 @@ function MiniBarChart({ data, color = "#f97316" }: { data: number[]; color?: str
           </div>
         ))}
       </div>
-      <div className="flex gap-1.5 mt-1">
+      <div className="flex gap-1.5 mt-1" aria-hidden>
         {labels.map(d => (
           <div key={d} className="flex-1 text-center text-[9px] text-muted-foreground">{d}</div>
         ))}
@@ -74,7 +75,7 @@ function AreaChart({ data, color = "#f97316" }: { data: number[]; color?: string
 
   return (
     <div className="mt-4">
-      <svg viewBox={`0 0 ${w} ${h}`} className="w-full" preserveAspectRatio="none" style={{ height: 96 }}>
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full" preserveAspectRatio="none" style={{ height: 96 }} role="img" aria-label={data.map((v, i) => `${labels[i]} ${v}`).join(", ")}>
         <defs>
           <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={color} stopOpacity="0.3" />
@@ -84,7 +85,7 @@ function AreaChart({ data, color = "#f97316" }: { data: number[]; color?: string
         <polygon points={area} fill="url(#areaGrad)" />
         <polyline points={polyline} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      <div className="flex mt-1">
+      <div className="flex mt-1" aria-hidden>
         {labels.map(d => (
           <div key={d} className="flex-1 text-center text-[9px] text-muted-foreground">{d}</div>
         ))}
@@ -115,24 +116,17 @@ export default function AnalyticsPage() {
       .catch(() => { setError("Could not load analytics."); setLoading(false); });
   }, []);
 
-  if (loading) {
+  if (loading || error || !stats) {
     return (
-      <div className="h-full flex items-center justify-center text-muted-foreground text-sm gap-2">
-        <Loader2 className="h-4 w-4 animate-spin" /> Loading analytics…
+      <div className="h-full overflow-y-auto px-4 py-5 sm:px-6 sm:py-7 lg:px-8 lg:py-8">
+        <div className="mx-auto w-full max-w-5xl space-y-6">
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Analytics</h1>
+          {loading ? <Loading label="Loading analytics…" /> : <ErrorState message={error ?? "Could not load analytics."} onRetry={() => window.location.reload()} />}
+        </div>
       </div>
     );
   }
 
-  if (error || !stats) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center gap-3">
-        <p className="text-sm text-muted-foreground">{error ?? "No data"}</p>
-        <Button variant="outline" size="sm" onClick={() => window.location.reload()}>Retry</Button>
-      </div>
-    );
-  }
-
-  const juniorAnalysts = (stats.hoursAutomated / 160).toFixed(1);
   const completionRate = stats.productionTasks > 0
     ? Math.round((stats.productionDone / stats.productionTasks) * 100)
     : 0;
@@ -149,11 +143,11 @@ export default function AnalyticsPage() {
       <div className="mx-auto w-full max-w-5xl space-y-6">
         <div>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
-            Data Analysis
+            Analytics
             <InfoTooltip text="See your business metrics at a glance. Use the AI consultant below to ask questions about your data." />
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Live metrics from your sites, agents, production board, and automations.
+            Live numbers from your sites, agents, production board and automations.
           </p>
           {stats.warning && (
             <p className="mt-2 text-xs text-amber-600">{stats.warning}</p>
@@ -201,13 +195,13 @@ export default function AnalyticsPage() {
                 <Clock className="h-4 w-4 text-primary" />
               </div>
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Efficiency Index</div>
-                <div className="text-2xl font-bold">{stats.hoursAutomated} hrs reclaimed</div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Time saved (estimate)</div>
+                <div className="text-2xl font-bold">{stats.hoursAutomated} hours</div>
               </div>
             </div>
             <p className="text-sm text-muted-foreground mt-2">
-              Based on {stats.agentRuns} agent runs, {stats.automationRuns} automation fires,
-              {stats.productionTasks} production tasks, and {stats.strategies} strategies generated.
+              Based on {stats.agentRuns} agent runs, {stats.automationRuns} automation runs,{" "}
+              {stats.productionTasks} production tasks and {stats.strategies} strategies.
             </p>
             {stats.automationRuns > 0 && (
               <div className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-green-700 bg-green-50 dark:bg-green-950 dark:text-green-400 rounded-full px-2.5 py-1">
@@ -222,13 +216,12 @@ export default function AnalyticsPage() {
                 <DollarSign className="h-4 w-4 text-green-600" />
               </div>
               <div>
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Estimated ROI</div>
-                <div className="text-2xl font-bold">${stats.dollarsSaved.toLocaleString()} saved</div>
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Money saved (estimate)</div>
+                <div className="text-2xl font-bold">${stats.dollarsSaved.toLocaleString()}</div>
               </div>
             </div>
             <p className="text-sm text-muted-foreground mt-2">
-              At $45/hr operational benchmark. Your agent fleet is performing at the capacity of{" "}
-              <strong className="text-primary">{juniorAnalysts} junior analysts</strong>.
+              A rough guide: each hour saved is counted at $45.
             </p>
             {stats.productionTasks > 0 && (
               <div className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-primary bg-primary/10 rounded-full px-2.5 py-1">
@@ -367,7 +360,7 @@ function ConsultantPanel() {
       }
     } catch (err) {
       console.error(err);
-      setAnswer("Error communicating with AI Consultant.");
+      setAnswer("No answer came back. Please try again.");
     } finally {
       setLoading(false);
     }
@@ -386,12 +379,12 @@ function ConsultantPanel() {
       </div>
       
       <div className="p-6 flex flex-col gap-6">
-        <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
+        <div className="flex flex-wrap gap-2">
           {suggestions.map((s, i) => (
             <button type="button" 
               key={i}
               onClick={() => askQuestion(s)}
-              className="shrink-0 rounded-full border border-border bg-secondary/50 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground whitespace-nowrap"
+              className="min-h-11 rounded-full border border-border bg-secondary/50 px-3 py-1.5 text-start text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground sm:min-h-0"
             >
               {s}
             </button>
@@ -405,7 +398,7 @@ function ConsultantPanel() {
           <input aria-label="Question"
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask your AI business consultant..."
+            placeholder="Ask about your business"
             className="w-full rounded-lg border border-input bg-background py-3 pl-4 pr-12 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary shadow-sm"
           />
           <button aria-label="Send" 
@@ -413,12 +406,12 @@ function ConsultantPanel() {
             disabled={!question.trim() || loading}
             className="absolute right-2 p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-secondary/80 disabled:opacity-50 transition-colors"
           >
-            <Bot className="h-5 w-5" />
+            <Send className="h-5 w-5" aria-hidden />
           </button>
         </form>
 
         {(answer || loading) && (
-          <div className="rounded-lg bg-secondary/30 p-4 border border-border">
+          <div className="rounded-lg bg-secondary/30 p-4 border border-border" aria-live="polite" aria-busy={loading}>
             {answer ? (
               <div className="text-sm prose prose-sm dark:prose-invert max-w-none whitespace-pre-wrap">
                 {answer}

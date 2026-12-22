@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Drawer } from "@/components/ui/dialog";
+import { Banner } from "@/components/ui/feedback";
 import { api } from "@/components/finance/shared";
 import type { Tone } from "@/components/ui/pill";
 import type { ProductionStatus } from "@/lib/manufacturing/pure";
@@ -48,6 +49,20 @@ export function ProgressBar({ value, label }: { value: number; label: string }) 
 
 export function errText(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
+}
+
+/** The page banner is hidden behind an open drawer, so drawers show results themselves too. */
+export function useDrawerNotice(notify: (n: Notice) => void) {
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const report = useCallback(
+    (n: Notice) => {
+      setNotice(n);
+      notify(n);
+    },
+    [notify]
+  );
+  const banner = notice ? <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-0">{notice.text}</Banner> : null;
+  return { banner, report };
 }
 
 /** Side drawer with a titled header (the kit drawer supplies the close button). */

@@ -123,7 +123,7 @@ export function AutomationsClient() {
     <PageContainer
       wide
       title="Automations"
-      description="Event-driven workflows: when something happens, check conditions, then run tools, notify people or ask an agent."
+      description="Set things to happen on their own: when something happens, send a message, create a task or ask an AI agent to help."
       icon={<Zap className="h-5 w-5" aria-hidden />}
       actions={
         <div className="flex flex-wrap gap-2">
@@ -180,7 +180,7 @@ export function AutomationsClient() {
                       {a.stats.waiting > 0 && <Pill tone="warning">{a.stats.waiting} waiting</Pill>}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      <span className="capitalize">{a.trigger_type}</span> · {describeTrigger(a)} · {a.steps.length} step{a.steps.length === 1 ? "" : "s"} · {a.autonomy === "auto" ? "automatic" : "approve writes"}
+                      <span className="capitalize">{a.trigger_type}</span> · {describeTrigger(a)} · {a.steps.length} step{a.steps.length === 1 ? "" : "s"} · {a.autonomy === "auto" ? "runs by itself" : "asks before changing anything"}
                     </p>
                     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
@@ -270,11 +270,11 @@ export function AutomationsClient() {
               <li key={t.key} className="flex flex-col rounded-xl border border-border bg-card p-4">
                 <div className="mb-1 flex items-center gap-2">
                   <Pill tone="accent">{t.category}</Pill>
-                  <span className="text-xs text-muted-foreground">{t.definition.steps.length} steps</span>
+                  <span className="text-xs text-muted-foreground">{t.definition.steps.length} step{t.definition.steps.length === 1 ? "" : "s"}</span>
                 </div>
                 <h3 className="font-medium">{t.title}</h3>
                 <p className="mt-1 flex-1 text-sm text-muted-foreground">{t.summary}</p>
-                <p className="mt-2 text-xs text-muted-foreground">Trigger: {describeTrigger(t.definition)}</p>
+                <p className="mt-2 text-xs text-muted-foreground">Starts when: {describeTrigger(t.definition)}</p>
                 <Button type="button" className="mt-3 self-start" size="sm" touch disabled={busyId === t.key} onClick={() => install(t)}>
                   <Download className="h-3.5 w-3.5" aria-hidden /> {busyId === t.key ? "Installing…" : "Install"}
                 </Button>

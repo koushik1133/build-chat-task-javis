@@ -80,11 +80,11 @@ export function CarriersTab({ notify }: { notify: (n: Notice) => void }) {
         <section key={c.provider} className="rounded-lg border border-border p-4" aria-label={c.label}>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-sm font-semibold">{c.label}</h2>
-            <Pill tone={c.available ? "success" : "neutral"}>{c.available ? (c.uses_platform_key ? "platform key (dev)" : "available") : "not connected"}</Pill>
+            <Pill tone={c.available ? "success" : "neutral"}>{c.available ? (c.provider === "simulated" ? "Practice only" : "Connected") : "Not connected"}</Pill>
             {c.key_hint && <span className="text-xs text-muted-foreground">key {c.key_hint}</span>}
           </div>
           {c.provider === "simulated" ? (
-            <p className="mt-2 text-sm text-muted-foreground">Deterministic rates, fake tracking numbers and scripted tracking events. Labels are marked not valid for postage.</p>
+            <p className="mt-2 text-sm text-muted-foreground">A practice carrier for trying shipping out. Rates and tracking numbers are made up, and its labels cannot be used to post a parcel.</p>
           ) : (
             <>
               {!c.available && c.reason && <Banner tone="info" className="mt-2">{c.reason}</Banner>}
@@ -92,7 +92,7 @@ export function CarriersTab({ notify }: { notify: (n: Notice) => void }) {
                 <Field label={c.provider === "easypost" ? "EasyPost API key" : "Shippo API token"} className="min-w-0 flex-1 basis-64"><Input type="password" autoComplete="off" value={keys[c.provider] ?? ""} onChange={(e) => setKeys({ ...keys, [c.provider]: e.target.value })} placeholder={c.key_hint ?? ""} /></Field>
                 <Button type="button" touch disabled={(keys[c.provider] ?? "").length < 8 || busy !== null} onClick={() => void save(c.provider, { api_key: keys[c.provider] }, c.label)}>{c.key_hint ? "Replace key" : "Connect"}</Button>
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">Keys are encrypted at rest and never shown again. Live integration is untested against the real {c.label} API.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Your key is stored encrypted and is not shown again. This connection has not yet been tested with {c.label}, so check your first label carefully.</p>
             </>
           )}
         </section>

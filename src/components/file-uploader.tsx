@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Trash2, UploadCloud, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { timeAgo } from "@/lib/utils";
 
 type FileRow = {
@@ -19,6 +20,7 @@ export function FileUploader() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const confirm = useConfirm();
 
   async function refresh() {
     const r = await fetch("/api/files").then((r) => r.json());
@@ -43,12 +45,16 @@ export function FileUploader() {
     refresh();
   }
 
-  async function remove(id: string) {
-    await fetch("/api/files", {
+  async function remove(id: string, name: string) {
+    const ok = await confirm({ title: `Delete ${name}?`, body: "The AI chat will no longer be able to read it.", confirmLabel: "Delete file", tone: "danger" });
+    if (!ok) return;
+    setError(null);
+    const res = await fetch("/api/files", {
       method: "DELETE",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) setError(`Could not delete ${name}. Please try again.`);
     refresh();
   }
 
@@ -74,7 +80,7 @@ export function FileUploader() {
           onClick={() => inputRef.current?.click()}
           disabled={uploading}
         >
-          {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : "Choose file"}
+          {uploading ? <><Loader2 className="h-4 w-4 animate-spin" aria-hidden /> Uploading…</> : "Choose file"}
         </Button>
         <input
           ref={inputRef}
@@ -86,13 +92,13 @@ export function FileUploader() {
             e.target.value = "";
           }}
         />
-        {error && <p className="mt-3 text-xs text-destructive">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-xs text-destructive">{error}</p>}
       </div>
 
       <div>
         <h2 className="mb-2 text-sm font-semibold">Your files</h2>
         {files.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No files yet. Upload one to enable RAG over its contents.</p>
+          <p className="text-xs text-muted-foreground">No files yet. Upload one and the AI chat can answer questions about it.</p>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {files.map((f) => (
@@ -101,10 +107,10 @@ export function FileUploader() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm">{f.name}</div>
                   <div className="text-[11px] text-muted-foreground">
-                    {f.chunk_count} chunks · {(f.size_bytes / 1024).toFixed(1)} KB · {timeAgo(f.created_at)}
+                    {(f.size_bytes / 1024).toFixed(1)} KB · {timeAgo(f.created_at)}{f.chunk_count === 0 ? " · no readable text" : ""}
                   </div>
                 </div>
-                <Button aria-label="Delete" variant="ghost" size="icon" onClick={() => remove(f.id)}>
+                <Button aria-label={`Delete ${f.name}`} variant="ghost" size="icon" touch onClick={() => void remove(f.id, f.name)}>
                   <Trash2 className="h-4 w-4" />
                 </Button>
               </li>

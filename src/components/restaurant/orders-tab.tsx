@@ -154,7 +154,7 @@ function KitchenSetup({ settings, notify }: { settings: SettingsPayload; notify:
     void load();
   }, [load]);
   async function revoke(l: KitchenLinkDTO) {
-    if (!(await confirmDialog({ title: `Close ${l.name}?`, body: "Screens using this link stop showing tickets.", confirmLabel: "Close screen", tone: "danger" }))) return;
+    if (!(await confirmDialog({ title: `Remove the ${l.name} screen?`, body: "Its link stops working and screens using it stop showing tickets.", confirmLabel: "Remove screen", tone: "danger" }))) return;
     try {
       await rfetch(`/api/restaurant/kitchen-links/${l.id}`, { method: "DELETE" });
       await load();
@@ -164,7 +164,7 @@ function KitchenSetup({ settings, notify }: { settings: SettingsPayload; notify:
   }
   return (
     <section aria-label="Kitchen" className="grid gap-4 lg:grid-cols-2">
-      <SetupList entity="stations" title="Kitchen stations" noun="station" currency={settings.currency} canEdit notify={notify} onChanged={() => void load()} describe={() => ""} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Order", type: "number", initial: 0, min: 0 }, { name: "active", label: "In use", type: "bool", initial: true }]} />
+      <SetupList entity="stations" title="Kitchen stations" noun="station" currency={settings.currency} canEdit notify={notify} onChanged={() => void load()} describe={() => ""} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }, { name: "active", label: "In use", type: "bool", initial: true }]} />
       <div className="rounded-lg border border-border bg-card p-4">
         <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-medium">Kitchen screens</h3><Button size="sm" variant="outline" touch onClick={() => setAdd(true)}>Add screen</Button></div>
         {fresh && <Banner tone="success" onDismiss={() => setFresh(null)}>Open this link on the screen. It is shown once: <a className="break-all underline" dir="ltr" href={fresh} target="_blank" rel="noopener noreferrer">{fresh}</a></Banner>}
@@ -173,7 +173,7 @@ function KitchenSetup({ settings, notify }: { settings: SettingsPayload; notify:
             {links.map((l) => (
               <li key={l.id} className="flex min-h-11 items-center justify-between gap-2 py-1">
                 <span><span className="font-medium" dir="auto">{l.name}</span> <span className="text-muted-foreground">{l.station_ids.length > 0 ? l.station_ids.map((id) => String(stations.find((s) => s.id === id)?.name ?? "?")).join(", ") : "All stations"}</span> {l.has_pin && <Pill>PIN</Pill>}</span>
-                <Button size="sm" variant="ghost" touch onClick={() => void revoke(l)}>Close</Button>
+                <Button size="sm" variant="ghost" touch aria-label={`Remove screen ${l.name}`} onClick={() => void revoke(l)}>Remove</Button>
               </li>
             ))}
           </ul>

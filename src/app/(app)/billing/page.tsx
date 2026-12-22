@@ -29,6 +29,9 @@ import { FilesDialog, type FilesTarget } from "@/components/attachments/files-di
 import { shownStatus } from "@/lib/money/credits";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 import { PAGE_SIZE, appendPage, linkedRow, reloadLimit, withLinked } from "./list-paging";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { RowMenu } from "@/components/billing/row-menu";
+import { useCanEdit } from "@/components/billing/use-can-edit";
 
 interface Quote {
   id: string; number: string; status: string; currency: string; total_minor: number; contact_id: string | null; contact_name: string | null;
@@ -83,6 +86,8 @@ export default function BillingPage() {
   const [syncState, setSyncState] = useState<Record<string, SyncState> | null>(null);
   const nextSignal = useAbortable();
   const router = useRouter();
+  const confirm = useConfirm();
+  const canEdit = useCanEdit("billing");
   // Where each list's next page starts; null when everything is on screen.
   const [quoteCursor, setQuoteCursor] = useState<string | null>(null);
   const [invoiceCursor, setInvoiceCursor] = useState<string | null>(null);
@@ -247,7 +252,7 @@ export default function BillingPage() {
           <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh billing">
             {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
           </Button>
-          {(tab === "quotes" || tab === "invoices") && (
+          {canEdit && (tab === "quotes" || tab === "invoices") && (
             <Button touch onClick={() => setDialog(tab === "quotes" ? "quote" : "invoice")}>
               <Plus className="h-4 w-4" aria-hidden /> New {tab === "quotes" ? "quote" : "invoice"}
             </Button>
@@ -259,7 +264,7 @@ export default function BillingPage() {
         <Tabs id="billing" label="Billing section" tabs={tabs} value={tab} onChange={setTab} className="w-full sm:w-fit" />
         {active && (
           <p className="text-xs text-muted-foreground">
-            Payments: <Link href="/settings/payments" className="font-medium capitalize underline-offset-4 hover:underline">{active.configured ? active.id : "not set up"}</Link>
+            Online payments: <Link href="/settings/payments" className="font-medium underline underline-offset-4">{!active.configured ? "not set up" : active.id === "simulated" ? "test mode, no money moves" : active.id.charAt(0).toUpperCase() + active.id.slice(1)}</Link>
           </p>
         )}
       </div>
@@ -283,6 +288,7 @@ export default function BillingPage() {
             <ErrorState message={error} onRetry={() => void load()} />
           ) : tab === "quotes" ? (
             <QuoteList
+              canEdit={canEdit}
               focusId={focus?.kind === "quote" ? focus.id : null}
               quotes={quotes}
               busyId={busyId}
@@ -304,12 +310,13 @@ export default function BillingPage() {
                   return `Created invoice ${r.invoice.number}.`;
                 })
               }
-              onDelete={(q) =>
-                act(q.id, async () => {
+              onDelete={async (q) => {
+                if (!(await confirm({ title: `Delete draft ${q.number}?`, body: "The draft is removed for good. It was never sent.", confirmLabel: "Delete draft", tone: "danger" }))) return;
+                void act(q.id, async () => {
                   await api(`/api/quotes/${q.id}`, { method: "DELETE" });
                   return `Deleted ${q.number}.`;
-                })
-              }
+                });
+              }}
               onSuggest={(q) =>
                 act(q.id, async () => {
                   const r = await api<{ suggestion: { items: Array<{ description: string; basis: string; suggested_min_minor: number | null; suggested_max_minor: number | null; expectedWinProbability: number }> } }>(`/api/quotes/${q.id}/pricing-suggestion`);
@@ -321,8 +328,8 @@ export default function BillingPage() {
                   return `Pricing for ${q.number} — ${lines.join(" · ")}. Full detail on Insights → Pricing.`;
                 })
               }
-              onDecline={(q) => {
-                if (!window.confirm(`Decline quote ${q.number}? Any reserved stock is released.`)) return;
+              onDecline={async (q) => {
+                if (!(await confirm({ title: `Decline quote ${q.number}?`, body: "The customer can no longer accept it, and any stock held for it is released.", confirmLabel: "Decline quote", tone: "danger" }))) return;
                 void act(q.id, async () => {
                   await api(`/api/quotes/${q.id}/decline`, { method: "POST", body: "{}" });
                   return `Declined ${q.number}.`;
@@ -345,19 +352,24 @@ export default function BillingPage() {
               </div>
               {invoiceView === "credit_notes" ? (
                 <CreditNoteList
+                  canEdit={canEdit}
                   notes={creditNotes}
                   busyId={busyId}
                   onIssue={(n) => act(n.id, async () => {
                     await api(`/api/credit-notes/${n.id}/issue`, { method: "POST" });
                     return `Issued ${n.number}.`;
                   })}
-                  onDelete={(n) => act(n.id, async () => {
-                    await api(`/api/credit-notes/${n.id}`, { method: "DELETE" });
-                    return `Deleted ${n.number}.`;
-                  })}
+                  onDelete={async (n) => {
+                    if (!(await confirm({ title: `Delete draft ${n.number}?`, body: "The draft credit note is removed for good.", confirmLabel: "Delete draft", tone: "danger" }))) return;
+                    void act(n.id, async () => {
+                      await api(`/api/credit-notes/${n.id}`, { method: "DELETE" });
+                      return `Deleted ${n.number}.`;
+                    });
+                  }}
                 />
               ) : (
             <InvoiceList
+              canEdit={canEdit}
               focusId={focus?.kind === "invoice" ? focus.id : null}
               invoices={invoices}
               syncState={syncState}
@@ -391,8 +403,8 @@ export default function BillingPage() {
                   return `Payment link for ${i.number} texted to ${r.phone}.`;
                 })
               }
-              onVoid={(i) => {
-                if (!window.confirm(`Void invoice ${i.number}? This cannot be undone.`)) return;
+              onVoid={async (i) => {
+                if (!(await confirm({ title: `Void invoice ${i.number}?`, body: "The customer can no longer pay it. This cannot be undone.", confirmLabel: "Void invoice", tone: "danger" }))) return;
                 void act(i.id, async () => {
                   await api(`/api/invoices/${i.id}/void`, { method: "POST" });
                   return `Voided ${i.number}.`;
@@ -437,7 +449,7 @@ export default function BillingPage() {
           }}
         />
       )}
-      {filesFor && <FilesDialog target={filesFor} onClose={() => setFilesFor(null)} />}
+      {filesFor && <FilesDialog target={filesFor} canEdit={canEdit} onClose={() => setFilesFor(null)} />}
 
       {creditFor && (
         <CreditNoteDialog
@@ -520,8 +532,10 @@ export default function BillingPage() {
 
 /* ───────────────────────── lists ───────────────────────── */
 
-function QuoteList({ focusId, quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
-  focusId?: string | null; quotes: Quote[]; busyId: string | null; onNew: () => void; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
+function QuoteList({ canEdit, focusId, quotes, busyId, onNew, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
+  canEdit: boolean;
+  onTerms: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
+  focusId?: string | null; quotes: Quote[]; busyId: string | null; onNew: () => void; onFiles: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
   if (quotes.length === 0) {
@@ -531,9 +545,11 @@ function QuoteList({ focusId, quotes, busyId, onNew, onSend, onConvert, onDelete
         title="No quotes yet"
         text="Create a quote, send the share link and your client can accept and sign it online."
         action={
-          <Button touch onClick={onNew}>
-            <Plus className="h-4 w-4" aria-hidden /> New quote
-          </Button>
+          canEdit ? (
+            <Button touch onClick={onNew}>
+              <Plus className="h-4 w-4" aria-hidden /> New quote
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -541,85 +557,85 @@ function QuoteList({ focusId, quotes, busyId, onNew, onSend, onConvert, onDelete
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Quotes">
       {quotes.map((q) => (
-        <QuoteRow key={q.id} focused={focusId === q.id} onTerms={onTerms} onEdit={onEdit} onAccept={onAccept} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
+        <QuoteRow key={q.id} canEdit={canEdit} focused={focusId === q.id} onTerms={onTerms} onEdit={onEdit} onAccept={onAccept} q={q} busy={busyId === q.id} onFiles={onFiles} onSend={onSend} onConvert={onConvert} onDelete={onDelete} onDecline={onDecline} onSuggest={onSuggest} />
       ))}
     </ul>
   );
 }
 
-const QuoteRow = memo(function QuoteRow({ q, focused, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
-  q: Quote; focused?: boolean; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
+/** A list row: what it is, the amount in its own column, then the next step and "More". */
+const ROW = "flex scroll-mt-24 flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center";
+const ACTIONS = "flex flex-wrap items-center gap-2 lg:w-[22rem] lg:shrink-0 lg:justify-end";
+
+const QuoteRow = memo(function QuoteRow({ q, canEdit, focused, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
+  q: Quote; canEdit: boolean; focused?: boolean; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;
   onSend: (q: Quote) => void; onConvert: (q: Quote) => void; onDelete: (q: Quote) => void; onDecline: (q: Quote) => void; onSuggest: (q: Quote) => void;
 }) {
-  const canSend = ["draft", "sent", "viewed"].includes(q.status);
+  const canSend = canEdit && ["draft", "sent", "viewed"].includes(q.status);
   // Open means not yet agreed or turned down: it can still be changed, and a phone agreement can be recorded.
-  const canEdit = !["accepted", "declined"].includes(q.status);
+  const editable = canEdit && !["accepted", "declined"].includes(q.status);
+  const waiting = ["sent", "viewed"].includes(q.status);
+  const canAccept = canSend && q.items.length > 0;
+  // The row shows the next step for its status; everything else is under More.
+  const showAccept = waiting && canAccept;
+  const showEdit = editable && !waiting;
   return (
-    <li id={`quote-${q.id}`} className={`flex scroll-mt-24 flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between${focused ? " bg-primary/5 ring-2 ring-inset ring-primary/40" : ""}`} aria-busy={busy || undefined}>
-      <div className="flex min-w-0 items-start justify-between gap-3">
+    <li id={`quote-${q.id}`} className={`${ROW}${focused ? " bg-primary/5 ring-2 ring-inset ring-primary/40" : ""}`} aria-busy={busy || undefined}>
+      <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm">{q.number}</span>
             <StatusPill status={q.status} />
           </div>
-          <p className="mt-0.5 truncate text-sm text-muted-foreground">
-            {q.contact_name ?? "No contact"}
-            {q.contact_email ? ` · ${q.contact_email}` : ""} · {q.items.length} item{q.items.length === 1 ? "" : "s"} · {fmtDate(q.created_at)}
+          <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {q.contact_name ?? "No contact"} · {q.items.length} item{q.items.length === 1 ? "" : "s"} · {fmtDate(q.created_at)}
+            {q.valid_until && ["draft", "sent", "viewed"].includes(q.status) ? ` · valid until ${fmtDate(q.valid_until)}` : ""}
+            {q.contact_email ? ` · ${q.contact_email}` : ""}
           </p>
         </div>
         <span className="shrink-0 font-medium tabular-nums lg:hidden">{fmtMoney(q.total_minor, q.currency)}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-1 hidden font-medium tabular-nums lg:inline">{fmtMoney(q.total_minor, q.currency)}</span>
-        {canSend && q.items.length > 0 && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onSuggest(q)} title="Compare these prices with past accepted and declined quotes">
-            <Sparkles className="h-3.5 w-3.5" aria-hidden /> Suggest pricing
-          </Button>
-        )}
-        {canEdit && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onEdit(q)} title="Change the customer, lines, price or dates" aria-label={`Edit quote ${q.number}`}>
-            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
-          </Button>
-        )}
-        {canSend && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onSend(q)} title="Email a share link">
-            <Send className="h-3.5 w-3.5" aria-hidden /> Send
-          </Button>
-        )}
-        {canSend && q.items.length > 0 && (
+      <span className="hidden w-32 shrink-0 text-end font-medium tabular-nums lg:block">{fmtMoney(q.total_minor, q.currency)}</span>
+      <div className={ACTIONS}>
+        {showAccept && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onAccept(q)} title="The customer agreed by phone or in person" aria-label={`Mark quote ${q.number} accepted`}>
             <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> Mark accepted
           </Button>
         )}
         {canSend && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onTerms(q)} title="Deposit due when the quote is accepted">
-            <PiggyBank className="h-3.5 w-3.5" aria-hidden /> Deposit
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onSend(q)} title="Email a share link">
+            <Send className="h-3.5 w-3.5" aria-hidden /> {waiting ? "Send again" : "Send"}
           </Button>
         )}
-        {q.status !== "draft" && (
+        {showEdit && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onEdit(q)} title="Change the customer, lines, price or dates" aria-label={`Edit quote ${q.number}`}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
+          </Button>
+        )}
+        {canEdit && q.status === "accepted" && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onConvert(q)} title="Create an invoice from this quote">
-            <FileCheck2 className="h-3.5 w-3.5" aria-hidden /> Invoice
+            <FileCheck2 className="h-3.5 w-3.5" aria-hidden /> Create invoice
           </Button>
         )}
-        {q.status === "accepted" && <CreateJobFromQuoteButton quoteId={q.id} quoteNumber={q.number} />}
-        <Button size="sm" variant="outline" touch onClick={() => onFiles(q)} title="Files attached to this quote" aria-label={`Files for ${q.number}`}>
-          <Paperclip className="h-3.5 w-3.5" aria-hidden /> Files
-        </Button>
-        <Button asChild size="sm" variant="outline" touch title={q.status === "accepted" ? "Download the signed PDF" : "Download PDF"}>
-          <a href={`/api/quotes/${q.id}/pdf`} target="_blank" rel="noopener" aria-label={`Download PDF for ${q.number}`}>
-            <FileDown className="h-3.5 w-3.5" aria-hidden /> PDF
-          </a>
-        </Button>
-        {["sent", "viewed"].includes(q.status) && (
-          <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => onDecline(q)} aria-label={`Decline ${q.number}`} title="Mark as declined and release reserved stock">
-            <XCircle className="h-3.5 w-3.5" aria-hidden />
-          </Button>
+        {canEdit && (
+          <>
+            {q.status === "accepted" && <CreateJobFromQuoteButton quoteId={q.id} quoteNumber={q.number} />}
+          </>
         )}
-        {q.status === "draft" && (
-          <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(q)} aria-label={`Delete draft ${q.number}`}>
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
+        <RowMenu
+          label={`More actions for quote ${q.number}`}
+          actions={[
+            editable && !showEdit && { label: "Edit", icon: <Pencil aria-hidden />, disabled: busy, onSelect: () => onEdit(q) },
+            canAccept && !showAccept && { label: "Mark accepted", icon: <CheckCircle2 aria-hidden />, disabled: busy, onSelect: () => onAccept(q) },
+            canSend && q.items.length > 0 && { label: "Suggest pricing", icon: <Sparkles aria-hidden />, disabled: busy, onSelect: () => onSuggest(q) },
+            canSend && { label: "Ask for a deposit", icon: <PiggyBank aria-hidden />, disabled: busy, onSelect: () => onTerms(q) },
+            canEdit && !["draft", "accepted"].includes(q.status) && { label: "Create invoice", icon: <FileCheck2 aria-hidden />, disabled: busy, onSelect: () => onConvert(q) },
+            { label: "Files", icon: <Paperclip aria-hidden />, onSelect: () => onFiles(q) },
+            { label: q.status === "accepted" ? "Download signed PDF" : "Download PDF", icon: <FileDown aria-hidden />, href: `/api/quotes/${q.id}/pdf` },
+            canEdit && waiting && { label: "Decline quote", icon: <XCircle aria-hidden />, danger: true, disabled: busy, onSelect: () => onDecline(q) },
+            canEdit && q.status === "draft" && { label: "Delete draft", icon: <Trash2 aria-hidden />, danger: true, disabled: busy, onSelect: () => onDelete(q) },
+          ]}
+        />
         {busy && (
           <span role="status" className="inline-flex items-center">
             {spinner}
@@ -631,7 +647,8 @@ const QuoteRow = memo(function QuoteRow({ q, focused, busy, onSend, onConvert, o
   );
 });
 
-function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+function InvoiceList({ canEdit, focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+  canEdit: boolean;
   onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void;
   focusId?: string | null; invoices: Invoice[]; syncState: Record<string, SyncState> | null; busyId: string | null; onNew: () => void; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
@@ -644,9 +661,11 @@ function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPa
         title="No invoices yet"
         text="Convert an accepted quote into an invoice, or create one directly and share a pay link."
         action={
-          <Button touch onClick={onNew}>
-            <Plus className="h-4 w-4" aria-hidden /> New invoice
-          </Button>
+          canEdit ? (
+            <Button touch onClick={onNew}>
+              <Plus className="h-4 w-4" aria-hidden /> New invoice
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -654,52 +673,53 @@ function InvoiceList({ focusId, invoices, syncState, busyId, onNew, onSend, onPa
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Invoices">
       {invoices.map((i) => (
-        <InvoiceRow key={i.id} onPlan={onPlan} onTextPay={onTextPay} onRecordPayment={onRecordPayment} onPayments={onPayments} onEdit={onEdit} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
+        <InvoiceRow key={i.id} canEdit={canEdit} onPlan={onPlan} onTextPay={onTextPay} onRecordPayment={onRecordPayment} onPayments={onPayments} onEdit={onEdit} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
       ))}
     </ul>
   );
 }
 
-const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+const InvoiceRow = memo(function InvoiceRow({ i, canEdit, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+  canEdit: boolean;
   onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void;
   i: Invoice; focused?: boolean; sync: SyncState | null; busy: boolean; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
 }) {
-  const open = !["paid", "void"].includes(i.status);
-  const issued = !["draft", "void"].includes(i.status);
+  const open = canEdit && !["paid", "void"].includes(i.status);
+  const issued = canEdit && !["draft", "void"].includes(i.status);
+  const hasPayments = i.paid_minor > 0 || i.refunded_minor > 0;
+  // The row shows the next step: take or ask for the money. A draft is checked and sent; a settled one shows its payments.
+  const showRecord = open && i.status !== "draft" && i.outstanding_minor > 0;
+  const showEdit = open && i.status === "draft";
+  const showPayments = hasPayments && !open;
   return (
-    <li id={`invoice-${i.id}`} className={`flex scroll-mt-24 flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center lg:justify-between${focused ? " bg-primary/5 ring-2 ring-inset ring-primary/40" : ""}`} aria-busy={busy || undefined}>
-      <div className="flex min-w-0 items-start justify-between gap-3">
+    <li id={`invoice-${i.id}`} className={`${ROW}${focused ? " bg-primary/5 ring-2 ring-inset ring-primary/40" : ""}`} aria-busy={busy || undefined}>
+      <div className="flex min-w-0 flex-1 items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-sm">{i.number}</span>
             <StatusPill status={shownStatus(i)} />
-            {sync && <Pill tone={SYNC_TONE[sync]} title="Accounting sync">{sync === "synced" ? "Synced" : sync === "error" ? "Sync error" : "Pending"}</Pill>}
+            {sync && <Pill tone={SYNC_TONE[sync]} title="Accounting sync">{sync === "synced" ? "Synced" : sync === "error" ? "Sync error" : "Sync pending"}</Pill>}
           </div>
-          <p className="mt-0.5 truncate text-sm text-muted-foreground">
-            {i.contact_name ?? "No contact"}
-            {i.contact_email ? ` · ${i.contact_email}` : ""} · due {fmtDate(i.due_at)}
+          <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
+            {i.contact_name ?? "No contact"} · due {fmtDate(i.due_at)}
             {i.paid_minor > 0 && ` · paid ${fmtMoney(i.paid_minor, i.currency)}`}
             {i.credited_minor > 0 && ` · credited ${fmtMoney(i.credited_minor, i.currency)}`}
             {i.credited_minor > 0 && i.outstanding_minor > 0 && ` · owed ${fmtMoney(i.outstanding_minor, i.currency)}`}
             {i.refund_due_minor > 0 && ` · ${fmtMoney(i.refund_due_minor, i.currency)} to give back`}
             {i.refunded_minor > 0 && ` · refunded ${fmtMoney(i.refunded_minor, i.currency)}`}
             {i.status === "overdue" && i.reminder_count > 0 && ` · ${i.reminder_count} reminder${i.reminder_count === 1 ? "" : "s"} sent`}
+            {i.contact_email ? ` · ${i.contact_email}` : ""}
           </p>
         </div>
         <span className="shrink-0 font-medium tabular-nums lg:hidden">{fmtMoney(i.total_minor, i.currency)}</span>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-1 hidden font-medium tabular-nums lg:inline">{fmtMoney(i.total_minor, i.currency)}</span>
-        {open && i.outstanding_minor > 0 && (
+      <span className="hidden w-32 shrink-0 text-end font-medium tabular-nums lg:block">{fmtMoney(i.total_minor, i.currency)}</span>
+      <div className={ACTIONS}>
+        {showRecord && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onRecordPayment(i)} title="Cash, bank transfer, cheque, card machine or UPI received" aria-label={`Record a payment on invoice ${i.number}`}>
             <Banknote className="h-3.5 w-3.5" aria-hidden /> Record payment
-          </Button>
-        )}
-        {open && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onEdit(i)} title="Change the customer, lines, price or due date" aria-label={`Edit invoice ${i.number}`}>
-            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
           </Button>
         )}
         {open && (
@@ -707,57 +727,34 @@ const InvoiceRow = memo(function InvoiceRow({ i, focused, sync, busy, onSend, on
             <Send className="h-3.5 w-3.5" aria-hidden /> Send
           </Button>
         )}
-        {open && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onPayLink(i)} title="Create and copy a payment link">
-            <Link2 className="h-3.5 w-3.5" aria-hidden /> Pay link
+        {showEdit && (
+          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onEdit(i)} title="Change the customer, lines, price or due date" aria-label={`Edit invoice ${i.number}`}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit
           </Button>
         )}
-        {open && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onTextPay(i)} title="Text the payment link to the customer">
-            <MessageSquare className="h-3.5 w-3.5" aria-hidden /> Text to pay
-          </Button>
-        )}
-        {open && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onPlan(i)} title="Let the customer pay in instalments">
-            <CalendarClock className="h-3.5 w-3.5" aria-hidden /> Plan
-          </Button>
-        )}
-        {open && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onDiscount(i)} title="Apply a voucher, points or a gift card">
-            <Tag className="h-3.5 w-3.5" aria-hidden /> Discount
-          </Button>
-        )}
-        {issued && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onCreditNote(i)} title="Credit part or all of this invoice">
-            <FileMinus className="h-3.5 w-3.5" aria-hidden /> Credit note
-          </Button>
-        )}
-        {(i.paid_minor > 0 || i.refunded_minor > 0) && (
+        {showPayments && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onPayments(i)} title="See each payment and email its receipt again" aria-label={`Payments on invoice ${i.number}`}>
             <ListChecks className="h-3.5 w-3.5" aria-hidden /> Payments
           </Button>
         )}
-        {i.paid_minor > 0 && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onRefund(i)} title="Refund a recorded payment">
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Refund
-          </Button>
-        )}
-        <Button size="sm" variant="outline" touch onClick={() => onFiles(i)} title="Files attached to this invoice" aria-label={`Files for ${i.number}`}>
-          <Paperclip className="h-3.5 w-3.5" aria-hidden /> Files
-        </Button>
-        <Button asChild size="sm" variant="outline" touch title="Download PDF">
-          <a href={`/api/invoices/${i.id}/pdf`} target="_blank" rel="noopener" aria-label={`Download PDF for ${i.number}`}>
-            <FileDown className="h-3.5 w-3.5" aria-hidden /> PDF
-          </a>
-        </Button>
-        {open && (
-          <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => onVoid(i)} aria-label={`Void invoice ${i.number}`}>
-            <Ban className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
-        <Button size="sm" variant="ghost" touch onClick={() => onCopy(i.number)} aria-label={`Copy invoice number ${i.number}`}>
-          <Copy className="h-3.5 w-3.5" aria-hidden />
-        </Button>
+        <RowMenu
+          label={`More actions for invoice ${i.number}`}
+          actions={[
+            open && !showRecord && i.outstanding_minor > 0 && { label: "Record payment", icon: <Banknote aria-hidden />, disabled: busy, onSelect: () => onRecordPayment(i) },
+            open && !showEdit && { label: "Edit", icon: <Pencil aria-hidden />, disabled: busy, onSelect: () => onEdit(i) },
+            open && { label: "Copy payment link", icon: <Link2 aria-hidden />, disabled: busy, onSelect: () => onPayLink(i) },
+            open && { label: "Text payment link", icon: <MessageSquare aria-hidden />, disabled: busy, onSelect: () => onTextPay(i) },
+            open && { label: "Pay in instalments", icon: <CalendarClock aria-hidden />, disabled: busy, onSelect: () => onPlan(i) },
+            open && { label: "Apply a discount", icon: <Tag aria-hidden />, disabled: busy, onSelect: () => onDiscount(i) },
+            hasPayments && !showPayments && { label: "Payments and receipts", icon: <ListChecks aria-hidden />, disabled: busy, onSelect: () => onPayments(i) },
+            issued && { label: "Credit note", icon: <FileMinus aria-hidden />, disabled: busy, onSelect: () => onCreditNote(i) },
+            canEdit && i.paid_minor > 0 && { label: "Refund", icon: <RotateCcw aria-hidden />, disabled: busy, onSelect: () => onRefund(i) },
+            { label: "Files", icon: <Paperclip aria-hidden />, onSelect: () => onFiles(i) },
+            { label: "Download PDF", icon: <FileDown aria-hidden />, href: `/api/invoices/${i.id}/pdf` },
+            { label: "Copy invoice number", icon: <Copy aria-hidden />, onSelect: () => onCopy(i.number) },
+            open && { label: "Void invoice", icon: <Ban aria-hidden />, danger: true, disabled: busy, onSelect: () => onVoid(i) },
+          ]}
+        />
         {busy && (
           <span role="status" className="inline-flex items-center">
             {spinner}
@@ -867,14 +864,14 @@ function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invo
           <Field label="Customer" className="sm:col-span-2">
             <CustomerPicker value={customer} onChange={setCustomer} />
           </Field>
-          <Field label="Currency" hint={currencyLocked ? "Fixed once money is involved" : "Three-letter code"}>
+          <Field label="Currency" hint={currencyLocked ? "Fixed once money is involved" : "e.g. USD, GBP, INR"}>
             <Input value={currency} maxLength={3} autoCapitalize="characters" disabled={currencyLocked} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
           </Field>
           <Field label={kind === "quote" ? "Valid until" : "Due date"} className={kind === "quote" ? "sm:col-span-3" : "sm:col-span-2"} hint={kind === "invoice" ? "Leave blank to use payment terms" : undefined}>
             <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
           {kind === "invoice" && (
-            <Field label="Terms (days)" hint="Blank = org default">
+            <Field label="Payment terms (days)" hint="Leave blank for your usual terms">
               <Input type="number" min={0} max={365} value={terms} onChange={(e) => setTerms(e.target.value)} />
             </Field>
           )}

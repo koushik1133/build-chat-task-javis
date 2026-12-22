@@ -14,7 +14,7 @@ import type { Notice } from "@/components/contracts/shared";
 
 type Tab = "repository" | "approvals" | "renewals" | "clauses" | "templates" | "rules";
 const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
-  { id: "repository", label: "Repository" },
+  { id: "repository", label: "All contracts" },
   { id: "approvals", label: "My approvals" },
   { id: "renewals", label: "Renewals" },
   { id: "clauses", label: "Clause library" },

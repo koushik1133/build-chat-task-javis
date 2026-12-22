@@ -173,7 +173,7 @@ export function CopilotDrawer() {
         onClick={() => setOpen(true)}
         aria-label="Open copilot (Cmd/Ctrl+J)"
         title="Ask copilot (⌘J)"
-        className="inline-flex h-9 touch-manipulation items-center justify-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-primary/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        className="inline-flex h-10 min-w-10 sm:h-9 touch-manipulation items-center justify-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-primary/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <Sparkles className="h-4 w-4 text-primary" aria-hidden />
         <span className="hidden xl:inline">Ask copilot</span>

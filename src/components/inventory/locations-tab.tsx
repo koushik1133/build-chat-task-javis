@@ -22,7 +22,7 @@ export function LocationsTab({ locations, loading, onChanged, onNotice }: { loca
   const confirm = useConfirm();
 
   async function archive(l: LocationItem) {
-    if (!(await confirm({ title: `Archive “${l.name}”?`, body: "It must hold no stock. You can restore it later from the API.", confirmLabel: "Archive", tone: "danger" }))) return;
+    if (!(await confirm({ title: `Archive “${l.name}”?`, body: "It must hold no stock first. An archived location can’t be brought back from this screen.", confirmLabel: "Archive", tone: "danger" }))) return;
     setBusy(l.id);
     setError(null);
     try {

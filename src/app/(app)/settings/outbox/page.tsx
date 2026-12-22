@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { LoadMore } from "@/components/ui/load-more";
 import { PageContainer } from "@/components/page-container";
 import { cn, timeAgo } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 type Channel = "email" | "sms" | "whatsapp" | "in_app" | "webhook" | "push";
 type Status = "queued" | "sent" | "simulated" | "failed" | "read";
@@ -111,9 +112,12 @@ export default function OutboxSettingsPage() {
         <div role="status" className="mb-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
           <div>
-            Some channels are simulated. Set <code className="font-mono">RESEND_API_KEY</code> for email and{" "}
-            <code className="font-mono">TWILIO_ACCOUNT_SID</code>, <code className="font-mono">TWILIO_AUTH_TOKEN</code>,{" "}
-            <code className="font-mono">TWILIO_FROM_NUMBER</code> for SMS / WhatsApp to send for real.
+            Some channels are in practice mode: messages are listed here but not delivered to anyone.
+            <OperatorDetails>
+              Set <code className="font-mono">RESEND_API_KEY</code> for email, and{" "}
+              <code className="font-mono">TWILIO_ACCOUNT_SID</code>, <code className="font-mono">TWILIO_AUTH_TOKEN</code> and{" "}
+              <code className="font-mono">TWILIO_FROM_NUMBER</code> for SMS and WhatsApp.
+            </OperatorDetails>
           </div>
         </div>
       )}

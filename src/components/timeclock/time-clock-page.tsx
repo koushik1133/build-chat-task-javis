@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Clock, FileText } from "lucide-react";
 import { I18nProvider } from "@/components/i18n/provider";
 import { PageContainer } from "@/components/page-container";
+import { Button } from "@/components/ui/button";
 import { Banner, Empty, ErrorState, Loading, SkeletonList } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
@@ -125,7 +126,7 @@ function MyTime({ locale, messages, timezone }: { locale: Locale; messages: Mess
 
   if (error) return <ErrorState message={error} onRetry={() => void load()} />;
   if (!data) return <SkeletonList count={3} itemClassName="h-16" label="Loading your time…" />;
-  if (!data.staff) return <Empty icon={<Clock className="h-6 w-6" aria-hidden />} title="No staff profile yet" text="Ask a manager to link your login to a staff profile under Workforce, Staff. Then you can clock in here." />;
+  if (!data.staff) return <Empty icon={<Clock className="h-6 w-6" aria-hidden />} title="You are not set up to clock in yet" text="Your login needs a staff profile. Add yourself under Workforce, Staff, or ask a manager to do it." action={<Button asChild variant="outline" touch><a href="/workforce">Open Workforce</a></Button>} />;
 
   return (
     <div className="grid gap-6 lg:grid-cols-2">

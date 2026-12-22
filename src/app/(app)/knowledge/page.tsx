@@ -421,7 +421,7 @@ function Editor({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Slug" hint="Filled in from the title if left blank.">
+        <Field label="Web address" hint="The end of this article&apos;s link. Filled in from the title if left blank.">
           <Input maxLength={120} value={d.slug} onChange={(e) => setD({ ...d, slug: e.target.value })} placeholder="reset-your-password" spellCheck={false} autoComplete="off" />
         </Field>
         <div className="min-w-0">

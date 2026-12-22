@@ -7,7 +7,6 @@ import {
   Plus,
   Moon,
   Sun,
-  Command,
   Plug,
   Sparkles,
   X,
@@ -354,19 +353,16 @@ export function Sidebar({
       </div>
 
       <div className="space-y-2 border-t border-border p-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={toggleTheme}
             aria-label={dark ? "Light mode" : "Dark mode"}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
           >
             {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{dark ? "Light mode" : "Dark mode"}</span>
+            <span>{dark ? "Light mode" : "Dark mode"}</span>
           </button>
-          <span className="flex items-center gap-0.5 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            <Command className="h-2.5 w-2.5" />K
-          </span>
         </div>
         <div className="truncate text-xs text-muted-foreground" title={userEmail}>
           {userEmail}

@@ -8,7 +8,7 @@
  * Pure and client-safe (no database, no icons): the screens map `icon` keys to their own icons.
  */
 
-export const BUSINESS_TYPE_IDS = ["retail", "restaurant", "salon", "fitness", "trades", "events", "other"] as const;
+export const BUSINESS_TYPE_IDS = ["retail", "restaurant", "salon", "fitness", "trades", "events", "school", "nonprofit", "other"] as const;
 export type BusinessTypeId = (typeof BUSINESS_TYPE_IDS)[number];
 
 export function isBusinessTypeId(v: unknown): v is BusinessTypeId {
@@ -195,6 +195,44 @@ export const BUSINESS_TYPES: Record<BusinessTypeId, BusinessType> = {
         act("staff", "Staff rota", "Plan who is working the event.", "/workforce"),
       ],
       kpiOrder: ["quotes", "revenue", "bookings", "tasks"],
+    },
+  },
+  school: {
+    id: "school",
+    label: "School or training",
+    blurb: "You teach classes or courses and enrol students.",
+    pack: "education",
+    modules: mods({ booking: true }),
+    defaults: defs({ booking: true, memberships: true }),
+    menu: ["/calendar", "/learning", "/crm", "/messaging", "/memberships", "/billing", "/events", "/knowledge", "/workforce", "/marketing", "/books"],
+    home: {
+      primary: { href: "/calendar", label: "Classes", icon: "booking" },
+      quickActions: [
+        act("booking", "Classes and enrolments", "See today's classes and who is enrolled.", "/calendar"),
+        act("job", "Courses", "Build a course and follow students' progress.", "/learning"),
+        act("contact", "New student or parent", "Add someone and their contact details.", "/crm?new=contact"),
+        act("quote", "New invoice or quote", "Bill fees or price a course.", "/billing?new=quote"),
+      ],
+      kpiOrder: ["bookings", "revenue", "tasks", "quotes"],
+    },
+  },
+  nonprofit: {
+    id: "nonprofit",
+    label: "Charity or nonprofit",
+    blurb: "You raise money, run events and look after supporters.",
+    pack: "nonprofit",
+    modules: mods({}),
+    defaults: defs({ memberships: true }),
+    menu: ["/fundraising", "/crm", "/events", "/memberships", "/marketing", "/engagement", "/messaging", "/workforce", "/billing", "/reports", "/books"],
+    home: {
+      primary: { href: "/fundraising", label: "Fundraising", icon: "membership" },
+      quickActions: [
+        act("membership", "Donations and appeals", "See gifts, run an appeal or record a donation.", "/fundraising"),
+        act("contact", "New supporter", "Add a donor, member or volunteer.", "/crm?new=contact"),
+        act("event", "Events", "Plan an event or check ticket sales.", "/events"),
+        act("staff", "Volunteers and staff", "Plan who is helping this week.", "/workforce"),
+      ],
+      kpiOrder: ["revenue", "tasks", "bookings", "takings"],
     },
   },
   other: {

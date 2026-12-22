@@ -9,6 +9,6 @@ export const RESOURCE_KINDS = [
 export const STAFF_MODES_LABEL = [
   { id: "any", label: "Any qualified person (first free)" },
   { id: "specific", label: "A specific person (customer picks)" },
-  { id: "round_robin", label: "Round robin (fewest bookings)" },
-  { id: "collective", label: "Everyone selected (collective)" },
+  { id: "round_robin", label: "Take turns (whoever has had fewest)" },
+  { id: "collective", label: "Everyone ticked, together" },
 ] as const;

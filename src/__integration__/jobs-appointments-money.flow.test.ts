@@ -101,11 +101,42 @@ describeDb("jobs and appointments: charged once, taxed, deposit credited", () =>
     const b = await booking();
     const jobId = await finishedJob(b.id);
     const billed = await invoiceJob(jobId);
-    expect(billed.body.source).toBe("labour_parts");
+    // The booked price (120.00 plus tax), not the 90.00 an hour of labour would come to.
+    expect(billed.body.source).toBe("appointment");
+    expect(billed.body.invoice.total_minor).toBe(13200);
     const again = await invoiceAppointment(b.id);
     expect(again.body.created).toBe(false);
     expect(again.body.invoice.id).toBe(billed.body.invoice.id);
     expect(await liveInvoices(b.email as string)).toBe(1);
+  });
+
+  it("a job from a priced booking charges that price with no labour rate set, and says so once when there is no price", async () => {
+    const settings = await import("@/app/api/jobs/settings/route");
+    const status = await import("@/app/api/jobs/[id]/status/route");
+    const { createJobFrom } = await import("@/lib/scheduling/jobs");
+    await api(settings.PUT, "/api/jobs/settings", { method: "PUT", json: { labour_rate_minor: null }, expect: 200 });
+    const finish = async (bookingId: string) => {
+      const job = await createJobFrom(org.dataId, "booking", bookingId);
+      await sql(`UPDATE service_jobs SET status = 'on_site', on_site_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [job.id]);
+      const r = await api<{ completion: { invoice: Inv | null; invoiceNotes: string[] } }>(status.POST, `/api/jobs/${job.id}/status`, { json: { status: "completed" }, params: { id: job.id }, expect: 200 });
+      return r.body.completion;
+    };
+    try {
+      const b = await booking();
+      const done = await finish(b.id);
+      expect(done.invoice?.total_minor).toBe(13200);
+      expect((await invoiceAppointment(b.id)).body.invoice.id).toBe(done.invoice?.id);
+      expect((await sqlOne<{ invoice_id: string }>(`SELECT invoice_id FROM bookings WHERE id = $1`, [b.id]))?.invoice_id).toBe(done.invoice?.id);
+      expect(await liveInvoices(b.email as string)).toBe(1);
+
+      const free = await booking("Frank Free");
+      await sql(`UPDATE bookings SET booking_type_id = NULL WHERE id = $1`, [free.id]);
+      const none = await finish(free.id);
+      expect(none.invoice).toBeNull();
+      expect(none.invoiceNotes.join(" ").match(/no customer labour rate/g)).toHaveLength(1);
+    } finally {
+      await api(settings.PUT, "/api/jobs/settings", { method: "PUT", json: { labour_rate_minor: 9000 }, expect: 200 });
+    }
   });
 
   it("the deposit comes off the job's invoice", async () => {

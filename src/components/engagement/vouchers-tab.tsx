@@ -16,7 +16,7 @@ import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
-const describe = (v: VoucherDTO) => (v.kind === "percent" ? `${v.value / 100}% off` : v.kind === "fixed" ? `${formatMoney(v.value, v.currency ?? "USD")} off` : "Free shipping");
+const describe = (v: VoucherDTO, fallback: string) => (v.kind === "percent" ? `${v.value / 100}% off` : v.kind === "fixed" ? `${formatMoney(v.value, v.currency ?? fallback)} off` : "Free shipping");
 const toLocalInput = (iso: string | null) => (iso ? iso.slice(0, 16) : "");
 
 function VoucherDialog({ voucher, onClose, onDone }: { voucher: VoucherDTO | null; onClose: () => void; onDone: () => void }) {
@@ -72,6 +72,7 @@ function VoucherDialog({ voucher, onClose, onDone }: { voucher: VoucherDTO | nul
 }
 
 export function VouchersTab() {
+  const org = useWorkspaceCurrency();
   const [rows, setRows] = useState<VoucherDTO[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<VoucherDTO | "new" | null>(null);
@@ -86,7 +87,7 @@ export function VouchersTab() {
             <tbody className="divide-y divide-border">{rows.map((v) => {
               const pctUsed = v.max_uses ? Math.min(100, Math.round((v.used_count / v.max_uses) * 100)) : null;
               return (
-                <tr key={v.id}><td className="px-3 py-2 font-mono">{v.code_upper}<div className="font-sans text-xs text-muted-foreground">{v.name}</div></td><td className="px-3 py-2">{describe(v)}{v.min_subtotal_minor > 0 && <div className="text-xs text-muted-foreground">min {formatMoney(v.min_subtotal_minor, v.currency ?? "USD")}</div>}</td>
+                <tr key={v.id}><td className="px-3 py-2 font-mono">{v.code_upper}<div className="font-sans text-xs text-muted-foreground">{v.name}</div></td><td className="px-3 py-2">{describe(v, org)}{v.min_subtotal_minor > 0 && <div className="text-xs text-muted-foreground">Minimum spend {formatMoney(v.min_subtotal_minor, v.currency ?? org)}</div>}</td>
                   <td className="px-3 py-2"><div className="tabular-nums">{v.used_count}{v.max_uses ? ` / ${v.max_uses}` : ""}</div>{pctUsed !== null && <div role="progressbar" aria-label={`${v.code_upper} usage`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pctUsed} className="mt-1 h-1.5 w-24 overflow-hidden rounded-full bg-secondary"><div className="h-full bg-primary" style={{ width: `${pctUsed}%` }} /></div>}</td>
                   <td className="px-3 py-2"><Pill tone={v.active ? "success" : "neutral"}>{v.active ? "Active" : "Off"}</Pill></td><td className="px-3 py-2 text-right"><Button size="sm" variant="outline" touch onClick={() => setEdit(v)}>Edit</Button></td></tr>
               );

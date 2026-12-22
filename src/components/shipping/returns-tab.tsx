@@ -18,6 +18,8 @@ import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 type Notice = { tone: "success" | "error"; text: string };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
+const statusName = (s: string) => s.charAt(0).toUpperCase() + s.slice(1).replace(/_/g, " ");
+
 interface OrderInfo { refundable_minor: number }
 
 export function ReturnsTab({ selectedId, onSelect, notify }: { selectedId: string | null; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
@@ -43,7 +45,7 @@ export function ReturnsTab({ selectedId, onSelect, notify }: { selectedId: strin
         <span className="mb-1 block text-xs text-muted-foreground">Status</span>
         <Select value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">All statuses</option>
-          {RETURN_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, " ")}</option>)}
+          {RETURN_STATUSES.map((s) => <option key={s} value={s}>{statusName(s)}</option>)}
         </Select>
       </label>
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : !rows ? <Loading label="Loading returns…" /> : rows.length === 0 ? (

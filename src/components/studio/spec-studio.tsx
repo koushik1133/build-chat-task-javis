@@ -214,6 +214,7 @@ export function SpecStudio({
         onSave={canEdit ? () => void save() : undefined}
         onPublish={canEdit ? () => setPublishing(true) : undefined}
         published={published}
+        stale={stale}
         history={{ canUndo: canEdit && history.past.length > 0, canRedo: canEdit && history.future.length > 0, undo: () => step(undo), redo: () => step(redo) }}
         toolbar={<DeviceToggle value={device} onChange={setDevice} />}
         banner={

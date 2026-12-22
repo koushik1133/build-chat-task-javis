@@ -73,7 +73,7 @@ function Inner() {
     <PageContainer wide title="Fundraising" description="Campaigns, donations, donors, regular gifts, pledges, tax receipts and Gift Aid." icon={<HandHeart className="h-5 w-5" aria-hidden />}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <dl className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Raised (all time)" value={main ? fmtMoney(main.total_minor, main.currency) : "—"} hint={main ? `${main.gifts} gifts` : undefined} />
+        <Stat label="Raised (all time)" value={main ? fmtMoney(main.total_minor, main.currency) : "—"} hint={main ? `${main.gifts} gift${main.gifts === 1 ? "" : "s"}` : undefined} />
         <Stat label="Last 30 days" value={recent ? fmtMoney(recent.total_minor, recent.currency) : main ? fmtMoney(0, main.currency) : "—"} hint={recent ? `${recent.gifts} gifts` : undefined} />
         <Stat label="Donors" value={summary ? String(summary.donors) : "—"} />
         <Stat label="Regular gifts" value={summary ? String(summary.recurring.active) : "—"} hint={summary?.recurring.failing ? `${summary.recurring.failing} failing` : undefined} warn={Boolean(summary?.recurring.failing)} />

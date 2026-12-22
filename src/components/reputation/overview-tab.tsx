@@ -17,6 +17,8 @@ function Stat({ label, value, note }: { label: string; value: string; note?: str
   );
 }
 
+const monthName = (month: string) => new Date(`${month.slice(0, 7)}-15T12:00:00Z`).toLocaleDateString(undefined, { month: "short" });
+
 /** Rating trend by month, spread of ratings, sources and private feedback. */
 export function OverviewTab({ summary, feedback }: { summary: ReputationSummary; feedback: FeedbackRow[] }) {
   const avg = (n: number | null) => (n === null ? "–" : n.toFixed(2));
@@ -37,7 +39,7 @@ export function OverviewTab({ summary, feedback }: { summary: ReputationSummary;
             <li key={b.month} className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${b.month}: ${avg(b.average)} from ${b.count}`}>
               <span className="text-[10px] tabular-nums text-muted-foreground">{b.average === null ? "" : b.average.toFixed(1)}</span>
               <span className="w-full rounded-t bg-primary/70" style={{ height: `${b.average === null ? 2 : Math.max(4, ((b.average - 1) / 4) * 100)}%`, opacity: b.average === null ? 0.2 : 1 }} aria-hidden />
-              <span className="text-[10px] text-muted-foreground">{b.month.slice(5)}</span>
+              <span className="text-[10px] text-muted-foreground">{monthName(b.month)}</span>
               <span className="sr-only">{b.month}: average {avg(b.average)}, {b.count} reviews</span>
             </li>
           ))}

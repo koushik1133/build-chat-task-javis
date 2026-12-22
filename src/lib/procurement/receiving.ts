@@ -155,6 +155,9 @@ async function receiveOnce(dataId: string, poId: string, input: ReceiveLinesInpu
   );
   if (claimed.length === 0) throw new ReceiptRace();
 
+  // Sales not yet in the books are booked at the cost they were made at, before this delivery changes the average.
+  await (await import("@/lib/ledger/posting")).postStockBeforeRecost(dataId, input.lines.map((l) => l.product_id));
+
   const recosted: Record<string, number> = {};
   for (const l of input.lines) {
     await adjustStock(dataId, l.product_id, { kind: "receive", qty: l.qty, ref_kind: "purchase_order", ref_id: po.id, note: `Received on ${po.number}`, location_id: input.location_id ?? null }, actorId ?? null);

@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import { PublicI18n } from "@/components/i18n/public-i18n";
+import { namedBranding } from "@/components/branding/named-branding";
+import { getBranding } from "@/lib/branding";
 import { resolveOrgBySlug } from "@/lib/memberships/plans";
 import { getPublicT } from "@/lib/i18n/public-server";
 import { JoinClient } from "./join-client";
@@ -27,9 +29,11 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 export default async function JoinPage({ params, searchParams }: Props) {
   const [{ org }, sp] = await Promise.all([params, searchParams]);
   const i18n = await joinI18n(org, firstParam(sp.lang));
+  const business = await resolveOrgBySlug(org).catch(() => null);
+  const businessName = business ? namedBranding(await getBranding(business.dataId), business.name).brand_name : null;
   return (
     <PublicI18n i18n={i18n}>
-      <JoinClient />
+      <JoinClient businessName={businessName} />
     </PublicI18n>
   );
 }

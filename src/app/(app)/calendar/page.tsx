@@ -1,13 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarDays, Check, ChevronLeft, ChevronRight, Copy, CreditCard, Loader2, MapPin, Plus, Save, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, CreditCard, Loader2, MapPin, Pause, Play, Plus, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogFooter } from "@/components/ui/dialog";
+import { Banner } from "@/components/ui/feedback";
+import { Field } from "@/components/ui/field";
+import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { PageContainer } from "@/components/page-container";
 import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
-import { BookingPanel } from "@/components/calendar/booking-panel";
+import { BookingPanel, sourceLabel } from "@/components/calendar/booking-panel";
 import { cn } from "@/lib/utils";
-import { fmtMinorMoney, inputMinor } from "@/lib/money/minor";
+import { fmtMinorMoney, inputMinor, minorPlaceholder } from "@/lib/money/minor";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 interface Rule { id?: string; weekday: number; start_minute: number; end_minute: number }
@@ -149,7 +154,7 @@ export default function CalendarPage() {
         }),
       });
       const j = await res.json().catch(() => ({}));
-      if (res.status === 409) throw new Error("That link slug is already in use.");
+      if (res.status === 409) throw new Error("Another booking type already uses that web address ending.");
       if (!res.ok) throw new Error(j.error ?? "Could not create the booking type.");
       setTypes((t) => [...t, j.type]);
       if (typeForm.home_visit) {
@@ -178,7 +183,7 @@ export default function CalendarPage() {
   }
 
   async function deleteType(id: string) {
-    if (!confirm("Delete this booking type? Existing bookings are kept.")) return;
+    if (!(await confirmDialog({ title: "Delete this booking type?", body: "Its booking link stops working. Existing bookings are kept.", confirmLabel: "Delete", tone: "danger" }))) return;
     const res = await fetch(`/api/calendar/booking-types/${id}`, { method: "DELETE" });
     if (res.ok) setTypes((all) => all.filter((x) => x.id !== id));
   }
@@ -241,7 +246,7 @@ export default function CalendarPage() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs text-muted-foreground">{timezone}</span>
-                {canEdit && <Button size="sm" onClick={() => setShowBooking(true)}><Plus className="h-3.5 w-3.5" /> New booking</Button>}
+                {canEdit && <Button size="sm" onClick={() => { setError(null); setShowBooking(true); }}><Plus className="h-3.5 w-3.5" /> New booking</Button>}
               </div>
             </div>
             <div className="grid grid-cols-1 divide-y divide-border/60 md:grid-cols-7 md:divide-x md:divide-y-0">
@@ -264,7 +269,7 @@ export default function CalendarPage() {
                           className={cn("block w-full rounded-md px-2 py-1.5 text-start text-xs transition-shadow hover:ring-2 hover:ring-primary/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", STATUS_STYLE[b.status] ?? "bg-secondary")}
                         >
                           <span className="block truncate font-medium"><bdi>{fmtTime(b.starts_at, timezone)}</bdi> · <bdi>{b.name}</bdi></span>
-                          <span className="block truncate opacity-80">{types.find((t) => t.id === b.booking_type_id)?.name ?? "Appointment"} · {b.source}</span>
+                          <span className="block truncate opacity-80">{types.find((t) => t.id === b.booking_type_id)?.name ?? "Appointment"} · {sourceLabel(b.source)}</span>
                           {b.site_address?.line1 && <span className="flex items-center gap-1 truncate opacity-80"><MapPin className="h-3 w-3 shrink-0" aria-hidden /><bdi className="truncate">{b.site_address.line1}</bdi></span>}
                           {b.invoice_id && <span className="block opacity-80">Invoiced</span>}
                         </button>
@@ -315,7 +320,7 @@ export default function CalendarPage() {
             <section className="min-w-0 rounded-xl border border-border bg-card p-4">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-sm font-semibold">Booking types</h2>
-                {canEdit && <Button size="sm" variant="outline" onClick={() => setShowType(true)}><Plus className="h-3.5 w-3.5" /> New type</Button>}
+                {canEdit && <Button size="sm" variant="outline" onClick={() => { setError(null); setShowType(true); }}><Plus className="h-3.5 w-3.5" /> New type</Button>}
               </div>
               {types.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No booking types yet. Create one to get a public booking link.</p>
@@ -326,20 +331,20 @@ export default function CalendarPage() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 text-sm font-medium">
                           <span className="truncate">{t.name}</span>
-                          <span className={cn("rounded-full px-2 py-0.5 text-[10px]", t.active ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" : "bg-secondary text-muted-foreground")}>{t.active ? "live" : "off"}</span>
+                          <span className={cn("rounded-full px-2 py-0.5 text-[10px]", t.active ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" : "bg-secondary text-muted-foreground")}>{t.active ? "Live" : "Off"}</span>
                         </div>
                         <div className="truncate text-xs text-muted-foreground">
                           {t.duration_minutes} min · /book/{orgSlug}/{t.slug}
-                          {t.price_minor != null && ` · ${fmtMinorMoney(t.price_minor, t.currency ?? workspaceCurrency)}`}
+                          {t.price_minor != null && ` · ${t.price_minor === 0 ? "Free" : fmtMinorMoney(t.price_minor, t.currency ?? workspaceCurrency)}`}
                           {homeVisit.has(t.id) && " · home visit"}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <Button variant="ghost" size="icon" onClick={() => copyLink(t)} aria-label="Copy public link"><Copy className="h-3.5 w-3.5" /></Button>
+                        <Button variant="ghost" size="icon" onClick={() => copyLink(t)} aria-label={`Copy public link for ${t.name}`} title="Copy public link"><Copy className="h-3.5 w-3.5" /></Button>
                         {canEdit && <Button variant="ghost" size="icon" onClick={() => setTermsFor(t)} aria-label={`Deposit and card terms for ${t.name}`} title="Deposit and card terms"><CreditCard className="h-3.5 w-3.5" aria-hidden /></Button>}
                         {canEdit && <Button variant={homeVisit.has(t.id) ? "secondary" : "ghost"} size="icon" onClick={() => void toggleHomeVisit(t)} aria-pressed={homeVisit.has(t.id)} aria-label={`Ask for the visit address on ${t.name}`} title={homeVisit.has(t.id) ? "Home visit: asks the customer where to come" : "Turn on to ask the customer where to come"}><MapPin className="h-3.5 w-3.5" aria-hidden /></Button>}
-                        {canEdit && <Button variant="ghost" size="icon" onClick={() => toggleType(t)} aria-label={t.active ? "Turn off" : "Turn on"}>{t.active ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}</Button>}
-                        {canEdit && <Button variant="ghost" size="icon" onClick={() => deleteType(t.id)} aria-label="Delete"><Trash2 className="h-3.5 w-3.5 text-muted-foreground" /></Button>}
+                        {canEdit && <Button variant="ghost" size="icon" onClick={() => toggleType(t)} aria-label={`${t.active ? "Turn off" : "Turn on"} ${t.name}`} title={t.active ? "Turn off online booking" : "Turn on online booking"}>{t.active ? <Pause className="h-3.5 w-3.5" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}</Button>}
+                        {canEdit && <Button variant="ghost" size="icon" onClick={() => deleteType(t.id)} aria-label={`Delete ${t.name}`} title="Delete"><Trash2 className="h-3.5 w-3.5 text-muted-foreground" /></Button>}
                       </div>
                     </li>
                   ))}
@@ -352,27 +357,29 @@ export default function CalendarPage() {
 
       {/* ── New booking type dialog ── */}
       {showType && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setShowType(false)}>
-          <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between"><h3 className="text-sm font-semibold">New booking type</h3><button aria-label="Close" onClick={() => setShowType(false)}><X className="h-4 w-4" /></button></div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="col-span-2 text-xs text-muted-foreground">Name<input value={typeForm.name} onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })} className={cn(inputCls, "mt-1")} placeholder="Intro call" /></label>
-              <label className="col-span-2 text-xs text-muted-foreground">Link slug (optional)<input value={typeForm.slug} onChange={(e) => setTypeForm({ ...typeForm, slug: e.target.value })} className={cn(inputCls, "mt-1")} placeholder="intro-call" /></label>
-              <label className="col-span-2 text-xs text-muted-foreground">Description<textarea rows={2} value={typeForm.description} onChange={(e) => setTypeForm({ ...typeForm, description: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Duration (min)<input type="number" min={5} value={typeForm.duration_minutes} onChange={(e) => setTypeForm({ ...typeForm, duration_minutes: Number(e.target.value) })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Min notice (min)<input type="number" min={0} value={typeForm.min_notice_minutes} onChange={(e) => setTypeForm({ ...typeForm, min_notice_minutes: Number(e.target.value) })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Buffer before (min)<input type="number" min={0} value={typeForm.buffer_before} onChange={(e) => setTypeForm({ ...typeForm, buffer_before: Number(e.target.value) })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Buffer after (min)<input type="number" min={0} value={typeForm.buffer_after} onChange={(e) => setTypeForm({ ...typeForm, buffer_after: Number(e.target.value) })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Max days ahead<input type="number" min={1} value={typeForm.max_days_ahead} onChange={(e) => setTypeForm({ ...typeForm, max_days_ahead: Number(e.target.value) })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="col-span-2 flex items-start gap-2 text-xs text-muted-foreground"><input type="checkbox" checked={typeForm.home_visit} onChange={(e) => setTypeForm({ ...typeForm, home_visit: e.target.checked })} className="mt-0.5 h-4 w-4" /><span><span className="font-medium text-foreground">Home visit</span><br />The booking page asks the customer where you should come, and the job made from the booking gets that address.</span></label>
-              <label className="text-xs text-muted-foreground">Price (optional)<div className="mt-1 flex gap-2"><input value={typeForm.price} onChange={(e) => setTypeForm({ ...typeForm, price: e.target.value })} className={inputCls} placeholder="0.00" /><input value={typeForm.currency} onChange={(e) => setTypeForm({ ...typeForm, currency: e.target.value })} className={cn(inputCls, "w-20")} /></div></label>
+        <Dialog title="New booking type" onClose={() => setShowType(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); void saveType(); }} className="grid grid-cols-2 gap-3">
+            {error && <Banner tone="error" className="col-span-2 mb-0">{error}</Banner>}
+            <Field label="Name" required className="col-span-2"><Input value={typeForm.name} onChange={(e) => setTypeForm({ ...typeForm, name: e.target.value })} placeholder="Intro call" required /></Field>
+            <Field label="Web address ending (optional)" hint={`Your booking link will be /book/${orgSlug}/… Left empty, it is made from the name.`} className="col-span-2"><Input value={typeForm.slug} onChange={(e) => setTypeForm({ ...typeForm, slug: e.target.value })} placeholder="intro-call" /></Field>
+            <Field label="Description" className="col-span-2"><Textarea rows={2} value={typeForm.description} onChange={(e) => setTypeForm({ ...typeForm, description: e.target.value })} /></Field>
+            <Field label="Length (minutes)"><Input type="number" min={5} value={typeForm.duration_minutes} onChange={(e) => setTypeForm({ ...typeForm, duration_minutes: Number(e.target.value) })} /></Field>
+            <Field label="Notice needed (minutes)"><Input type="number" min={0} value={typeForm.min_notice_minutes} onChange={(e) => setTypeForm({ ...typeForm, min_notice_minutes: Number(e.target.value) })} /></Field>
+            <Field label="Gap before (minutes)"><Input type="number" min={0} value={typeForm.buffer_before} onChange={(e) => setTypeForm({ ...typeForm, buffer_before: Number(e.target.value) })} /></Field>
+            <Field label="Gap after (minutes)"><Input type="number" min={0} value={typeForm.buffer_after} onChange={(e) => setTypeForm({ ...typeForm, buffer_after: Number(e.target.value) })} /></Field>
+            <Field label="Bookable days ahead"><Input type="number" min={1} value={typeForm.max_days_ahead} onChange={(e) => setTypeForm({ ...typeForm, max_days_ahead: Number(e.target.value) })} /></Field>
+            <div className="col-span-2">
+              <Checkbox label="Home visit: ask the customer where to come" checked={typeForm.home_visit} onChange={(e) => setTypeForm({ ...typeForm, home_visit: e.target.checked })} />
+              <p className="ms-6 text-xs text-muted-foreground">The job made from the booking gets that address.</p>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowType(false)}>Cancel</Button>
-              <Button onClick={saveType} disabled={savingType || !typeForm.name.trim()}>{savingType && <Loader2 className="h-4 w-4 animate-spin" />} Create</Button>
-            </div>
-          </div>
-        </div>
+            <Field label="Price (optional)"><Input inputMode="decimal" value={typeForm.price} onChange={(e) => setTypeForm({ ...typeForm, price: e.target.value })} placeholder={minorPlaceholder(typeForm.currency.trim() || workspaceCurrency)} /></Field>
+            <Field label="Currency"><Input value={typeForm.currency} maxLength={3} onChange={(e) => setTypeForm({ ...typeForm, currency: e.target.value.toUpperCase() })} /></Field>
+            <DialogFooter className="col-span-2">
+              <Button type="button" variant="outline" touch onClick={() => setShowType(false)}>Cancel</Button>
+              <Button type="submit" touch disabled={savingType || !typeForm.name.trim()}>{savingType && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Create</Button>
+            </DialogFooter>
+          </form>
+        </Dialog>
       )}
 
       {openBookingId && (
@@ -400,32 +407,35 @@ export default function CalendarPage() {
 
       {/* ── New booking dialog ── */}
       {showBooking && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setShowBooking(false)}>
-          <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-4 flex items-center justify-between"><h3 className="flex items-center gap-2 text-sm font-semibold"><CalendarDays className="h-4 w-4 text-primary" /> New booking</h3><button aria-label="Close" onClick={() => setShowBooking(false)}><X className="h-4 w-4" /></button></div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="col-span-2 text-xs text-muted-foreground">Customer name<input value={bookingForm.name} onChange={(e) => setBookingForm({ ...bookingForm, name: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Email<input type="email" value={bookingForm.email} onChange={(e) => setBookingForm({ ...bookingForm, email: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Phone<input value={bookingForm.phone} onChange={(e) => setBookingForm({ ...bookingForm, phone: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Date<input type="date" value={bookingForm.date} onChange={(e) => setBookingForm({ ...bookingForm, date: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Time (your local time)<input type="time" value={bookingForm.time} onChange={(e) => setBookingForm({ ...bookingForm, time: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-              <label className="text-xs text-muted-foreground">Booking type<select value={bookingForm.bookingTypeId} onChange={(e) => setBookingForm({ ...bookingForm, bookingTypeId: e.target.value })} className={cn(inputCls, "mt-1")}><option value="">Custom</option>{types.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.duration_minutes} min)</option>)}</select></label>
-              {!bookingForm.bookingTypeId && <label className="text-xs text-muted-foreground">Duration (min)<input type="number" min={5} value={bookingForm.durationMinutes} onChange={(e) => setBookingForm({ ...bookingForm, durationMinutes: Number(e.target.value) })} className={cn(inputCls, "mt-1")} /></label>}
-              {homeVisit.has(bookingForm.bookingTypeId) && (
-                <>
-                  <label className="col-span-2 text-xs text-muted-foreground">Visit address (street)<input value={bookingForm.addressLine1} onChange={(e) => setBookingForm({ ...bookingForm, addressLine1: e.target.value })} autoComplete="street-address" maxLength={200} className={cn(inputCls, "mt-1")} /></label>
-                  <label className="text-xs text-muted-foreground">City<input value={bookingForm.addressCity} onChange={(e) => setBookingForm({ ...bookingForm, addressCity: e.target.value })} maxLength={120} className={cn(inputCls, "mt-1")} /></label>
-                  <label className="text-xs text-muted-foreground">Postal code<input value={bookingForm.addressPostal} onChange={(e) => setBookingForm({ ...bookingForm, addressPostal: e.target.value })} maxLength={20} className={cn(inputCls, "mt-1")} /></label>
-                </>
-              )}
-              <label className="col-span-2 text-xs text-muted-foreground">Notes<textarea rows={2} value={bookingForm.notes} onChange={(e) => setBookingForm({ ...bookingForm, notes: e.target.value })} className={cn(inputCls, "mt-1")} /></label>
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setShowBooking(false)}>Cancel</Button>
-              <Button onClick={createBooking} disabled={savingBooking || !bookingForm.name.trim() || !bookingForm.date}>{savingBooking && <Loader2 className="h-4 w-4 animate-spin" />} Book</Button>
-            </div>
-          </div>
-        </div>
+        <Dialog title="New booking" onClose={() => setShowBooking(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); void createBooking(); }} className="grid grid-cols-2 gap-3">
+            {error && <Banner tone="error" className="col-span-2 mb-0">{error}</Banner>}
+            <Field label="Customer name" required className="col-span-2"><Input value={bookingForm.name} onChange={(e) => setBookingForm({ ...bookingForm, name: e.target.value })} required /></Field>
+            <Field label="Email" className="col-span-2 sm:col-span-1"><Input type="email" value={bookingForm.email} onChange={(e) => setBookingForm({ ...bookingForm, email: e.target.value })} /></Field>
+            <Field label="Phone" className="col-span-2 sm:col-span-1"><Input type="tel" value={bookingForm.phone} onChange={(e) => setBookingForm({ ...bookingForm, phone: e.target.value })} /></Field>
+            <Field label="Date" required><Input type="date" value={bookingForm.date} onChange={(e) => setBookingForm({ ...bookingForm, date: e.target.value })} required /></Field>
+            <Field label="Time (your local time)"><Input type="time" value={bookingForm.time} onChange={(e) => setBookingForm({ ...bookingForm, time: e.target.value })} /></Field>
+            <Field label="Booking type" className="col-span-2 sm:col-span-1">
+              <Select value={bookingForm.bookingTypeId} onChange={(e) => setBookingForm({ ...bookingForm, bookingTypeId: e.target.value })}>
+                <option value="">Custom</option>
+                {types.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.duration_minutes} min)</option>)}
+              </Select>
+            </Field>
+            {!bookingForm.bookingTypeId && <Field label="Length (minutes)" className="col-span-2 sm:col-span-1"><Input type="number" min={5} value={bookingForm.durationMinutes} onChange={(e) => setBookingForm({ ...bookingForm, durationMinutes: Number(e.target.value) })} /></Field>}
+            {homeVisit.has(bookingForm.bookingTypeId) && (
+              <>
+                <Field label="Visit address (street)" className="col-span-2"><Input value={bookingForm.addressLine1} onChange={(e) => setBookingForm({ ...bookingForm, addressLine1: e.target.value })} autoComplete="street-address" maxLength={200} /></Field>
+                <Field label="City"><Input value={bookingForm.addressCity} onChange={(e) => setBookingForm({ ...bookingForm, addressCity: e.target.value })} maxLength={120} /></Field>
+                <Field label="Postal code"><Input value={bookingForm.addressPostal} onChange={(e) => setBookingForm({ ...bookingForm, addressPostal: e.target.value })} maxLength={20} /></Field>
+              </>
+            )}
+            <Field label="Notes" className="col-span-2"><Textarea rows={2} value={bookingForm.notes} onChange={(e) => setBookingForm({ ...bookingForm, notes: e.target.value })} /></Field>
+            <DialogFooter className="col-span-2">
+              <Button type="button" variant="outline" touch onClick={() => setShowBooking(false)}>Cancel</Button>
+              <Button type="submit" touch disabled={savingBooking || !bookingForm.name.trim() || !bookingForm.date}>{savingBooking && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Book</Button>
+            </DialogFooter>
+          </form>
+        </Dialog>
       )}
     </PageContainer>
   );
@@ -448,8 +458,8 @@ function SubscribeIcs() {
     setTimeout(() => setState("idle"), 2500);
   }
   return (
-    <button type="button" onClick={() => void copy()} disabled={state === "busy"} aria-live="polite" className="inline-flex min-h-[40px] items-center rounded-md border border-border px-3 text-sm hover:bg-secondary disabled:opacity-60">
-      {state === "copied" ? "Link copied" : state === "error" ? "Could not create link" : "Subscribe (ICS)"}
+    <button type="button" onClick={() => void copy()} disabled={state === "busy"} aria-live="polite" title="Copy a link that shows these bookings in your own calendar app" className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary/60 disabled:opacity-60 sm:min-h-8">
+      {state === "copied" ? "Link copied" : state === "error" ? "Could not create link" : "Sync to my calendar"}
     </button>
   );
 }

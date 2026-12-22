@@ -3,6 +3,7 @@ import { HandHeart, Lock } from "lucide-react";
 import { brandingToCssVars, getBranding } from "@/lib/branding";
 import { resolveOrgBySlug } from "@/lib/memberships/plans";
 import { PublicBrandHeader } from "@/components/branding/public-brand-header";
+import { namedBranding } from "@/components/branding/named-branding";
 import { PublicI18n } from "@/components/i18n/public-i18n";
 import { getLayoutI18n } from "@/lib/i18n/document";
 
@@ -11,7 +12,7 @@ export default async function GiveLayout({ children, params }: { children: React
   const { org: slug } = await params;
   const org = await resolveOrgBySlug(slug);
   if (!org) notFound();
-  const branding = await getBranding(org.dataId);
+  const branding = namedBranding(await getBranding(org.dataId), org.name);
   const vars = brandingToCssVars(branding) as React.CSSProperties;
   const i18n = await getLayoutI18n(org.dataId);
   return (

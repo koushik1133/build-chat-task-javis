@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { cardChargeRequest } from "../card-charge";
 
 const values = { kind: "other", amount: 1500, reason: "agreed fee" };
@@ -29,6 +29,40 @@ describe("saved-card Charge dialog", () => {
     expect(sent[2].request_key).not.toBe(sent[0].request_key);
   });
 
+  it("asks about the same charge when the dialog is closed and opened again after a lost answer", async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v), removeItem: (k: string) => void stored.delete(k) });
+    const sent: string[] = [];
+    let answer: () => Promise<{ charge?: { status?: string } }> = async () => { throw new TypeError("Failed to fetch"); };
+    const send = async (body: Record<string, unknown>) => { sent.push(String(body.request_key)); return answer(); };
+    const open = (card: string) => cardChargeRequest(send, undefined, card);
+
+    await expect(open("card-a")(values)).rejects.toThrow("Failed to fetch");
+    // Another customer's card is a different charge.
+    await expect(open("card-b")(values)).rejects.toThrow("Failed to fetch");
+    expect(sent[1]).not.toBe(sent[0]);
+    answer = async () => ({ charge: { status: "claimed" } });
+    await open("card-a")(values);
+    answer = async () => ({ charge: { status: "succeeded" } });
+    expect(await open("card-a")(values)).toContain("not charged twice");
+    expect(sent.slice(2)).toEqual([sent[0], sent[0]]);
+    // The server has confirmed it, so the next dialog is a new charge.
+    expect(await open("card-a")(values)).toBe("Card charged.");
+    expect(sent[4]).not.toBe(sent[0]);
+    vi.unstubAllGlobals();
+  });
+
+  it("starts again after the server has said no to the key", async () => {
+    const sent: string[] = [];
+    for (const [card, message] of [["card-c", "Request failed (402)"], ["card-d", "A charge of $15.00 was already sent from this window. Close it and check the list before charging again."]]) {
+      sent.length = 0;
+      const send = async (body: Record<string, unknown>): Promise<{ charge?: { status?: string } }> => { sent.push(String(body.request_key)); throw new Error(message); };
+      await expect(cardChargeRequest(send, undefined, card)(values)).rejects.toThrow();
+      await expect(cardChargeRequest(send, undefined, card)(values)).rejects.toThrow();
+      expect(sent[1]).not.toBe(sent[0]);
+    }
+  });
+
   it("does not say the card was charged while the provider has not answered", async () => {
     expect(await cardChargeRequest(async () => ({ charge: { status: "claimed" } }))(values)).toContain("not confirmed yet");
   });
@@ -37,6 +71,7 @@ describe("saved-card Charge dialog", () => {
     const tab = readFileSync(join(process.cwd(), "src/components/payment-plans/plans-tab.tsx"), "utf8");
     // Called in the button's handler, not inside `run`: there it would make a new key on every try.
     expect(tab).toMatch(/run: cardChargeRequest\(/);
+    expect(tab).toMatch(/undefined, m\.id\)/);
     expect(tab).not.toMatch(/action: "charge"/);
   });
 });

@@ -935,6 +935,8 @@ export async function completeProductionOrder(dataId: string, id: string, input:
   let productCost: number | null = null;
   let lotIds: string[] = [];
   if (good > 0) {
+    // Sales not yet in the books are booked at the cost they were made at, before this batch changes the average.
+    await (await import("@/lib/ledger/posting")).postStockBeforeRecost(dataId, [o.product_id]);
     await adjustStock(dataId, o.product_id, { kind: "receive", qty: good, ref_kind: REF, ref_id: o.id, note: `Produced on ${o.number}`, location_id: o.location_id }, actorId ?? null);
     productCost = await recostProduct(dataId, o.product_id, good, cost.unit_cost_minor);
     lotIds = await addLotsIfTracked(dataId, {

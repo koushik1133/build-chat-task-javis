@@ -4,6 +4,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useSt
 import Link from "next/link";
 import { AlertTriangle, Boxes, Loader2, Package, Pencil, Plus, RefreshCw, Trash2, Undo2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { SearchField } from "@/components/ui/search-field";
@@ -26,7 +27,7 @@ interface Product {
   id: string; sku: string | null; name: string; description: string | null; kind: "product" | "service" | "rental"; unit: string;
   unit_price_minor: number; cost_minor: number; currency: string; tax_rate_bp: number; track_stock: boolean;
   stock_on_hand: number; stock_reserved: number; stock_available: number; reorder_point: number; low_stock: boolean; active: boolean;
-  barcode?: string | null; pos_quick_key?: boolean; pos_category?: string | null; is_gift_card?: boolean;
+  barcode?: string | null; pos_quick_key?: boolean; pos_category?: string | null; is_gift_card?: boolean; preferred_supplier_id?: string | null;
 }
 interface Checkout {
   id: string; product_id: string; product_name: string; product_sku: string | null; qty: number; checked_out_to: string | null;
@@ -134,8 +135,8 @@ export default function InventoryPage() {
   const onEdit = useCallback((p: Product) => setEditing(p), []);
   const onAdjust = useCallback((p: Product) => setAdjusting(p), []);
   const onDelete = useCallback(
-    (p: Product) => {
-      if (!window.confirm(`Delete “${p.name}”? It will disappear from the pricebook.`)) return;
+    async (p: Product) => {
+      if (!(await confirmDialog({ title: `Delete “${p.name}”?`, body: "It will no longer be offered on quotes, invoices or the till.", confirmLabel: "Delete", tone: "danger" }))) return;
       void act(p.id, async () => {
         await api(`/api/products/${p.id}`, { method: "DELETE" });
         return `Deleted ${p.name}.`;
@@ -153,13 +154,14 @@ export default function InventoryPage() {
   );
 
   const filtered = Boolean(q || lowOnly);
+  const loadFailed = Boolean(error) && products.length === 0;
 
   return (
     <PageContainer
       wide
       title="Inventory & pricebook"
       description="Products, services and rentals you sell, what they cost you, and what’s on the shelf."
-      tooltip="Track stock so accepted quotes reserve it and invoices consume it. Low-stock items show up here and in the agent’s low-stock tool."
+      tooltip="Turn on stock tracking for a product so accepted quotes set it aside and invoices take it off the shelf. Items running low are flagged here."
       actions={
         <>
           <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh">
@@ -184,7 +186,8 @@ export default function InventoryPage() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "products", label: "Products", count: products.length },
+            // Only a full, unfiltered list gives a true total.
+            { id: "products", label: "Products", count: cursor || filtered ? undefined : products.length },
             { id: "equipment", label: "Equipment out", count: openCheckouts.length },
             { id: "locations", label: "Locations", count: locations.length },
             { id: "transfers", label: "Transfers" },
@@ -225,6 +228,10 @@ export default function InventoryPage() {
           </div>
           {loading && products.length === 0 ? (
             <Loading label="Loading products…" />
+          ) : loadFailed ? (
+            <Button variant="outline" touch onClick={() => void load()}>
+              <RefreshCw className="h-4 w-4" aria-hidden /> Try again
+            </Button>
           ) : products.length === 0 ? (
             <Empty
               icon={<Package className="h-5 w-5" />}
@@ -520,7 +527,13 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
     currency: product?.currency ?? workspaceCurrency, tax: ((product?.tax_rate_bp ?? 0) / 100).toString(), track: product?.track_stock ?? false,
     onHand: String(product?.stock_on_hand ?? 0), reorder: String(product?.reorder_point ?? 0), active: product?.active ?? true,
     barcode: product?.barcode ?? "", posCategory: product?.pos_category ?? "", quickKey: product?.pos_quick_key ?? false, gift: product?.is_gift_card ?? false,
+    supplier: product?.preferred_supplier_id ?? "",
   });
+  const [suppliers, setSuppliers] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    // Without access to purchasing the picker is simply not shown.
+    void api<{ suppliers: Array<{ id: string; name: string }> }>("/api/suppliers").then((r) => setSuppliers(r.suppliers)).catch(() => undefined);
+  }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -535,6 +548,7 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
         unit_price_minor: toMinor(form.price, form.currency), cost_minor: toMinor(form.cost, form.currency), currency: form.currency.toUpperCase(),
         tax_rate_bp: Math.round((Number(form.tax) || 0) * 100), track_stock: form.gift ? false : form.track, reorder_point: Math.max(0, Math.trunc(Number(form.reorder) || 0)), active: form.active,
         barcode: form.barcode.trim() || null, pos_category: form.posCategory.trim() || null, pos_quick_key: form.quickKey, is_gift_card: form.gift,
+        ...(suppliers.length > 0 ? { preferred_supplier_id: form.supplier || null } : {}),
       };
       if (!product) body.stock_on_hand = Math.max(0, Math.trunc(Number(form.onHand) || 0));
       const r = await api<{ product: Product }>(product ? `/api/products/${product.id}` : "/api/products", { method: product ? "PATCH" : "POST", body: JSON.stringify(body) });
@@ -624,6 +638,14 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
               <Field label="Reorder point" hint="Warn when available stock drops to this">
                 <Input type="number" inputMode="numeric" min={0} step={1} value={form.reorder} onChange={(e) => set("reorder", e.target.value)} />
               </Field>
+              {suppliers.length > 0 && (
+                <Field label="Preferred supplier" hint="Used when you reorder low stock">
+                  <Select value={form.supplier} onChange={(e) => set("supplier", e.target.value)}>
+                    <option value="">None</option>
+                    {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </Select>
+                </Field>
+              )}
             </div>
           )}
         </fieldset>
@@ -695,7 +717,7 @@ function StockDialog({ product, locations, onClose, onSaved }: { product: Produc
           <Field label="Movement">
             <Select data-autofocus value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
               <option value="receive">Receive (stock in)</option>
-              <option value="consume">Consume (stock out)</option>
+              <option value="consume">Use or remove (stock out)</option>
               <option value="adjust">Correct count (+/−)</option>
             </Select>
           </Field>

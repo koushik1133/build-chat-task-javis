@@ -112,7 +112,7 @@ export function PortalApp({ token }: { token: string }) {
         )}
       </header>
 
-      <Tabs id="portal" tabs={tabs} value={tab} onChange={setTab} label={t("public.portal.sectionsLabel")} />
+      <Tabs id="portal" tabs={tabs} value={tab} onChange={setTab} label={t("public.portal.sectionsLabel")} className="sm:flex-wrap" />
 
       <div role="tabpanel" id={`portal-panel-${tab}`} aria-labelledby={`portal-tab-${tab}`} tabIndex={0} className="rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {tab === "overview" && <OverviewTab data={data} go={setTab} />}

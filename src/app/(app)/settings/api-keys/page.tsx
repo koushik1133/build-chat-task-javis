@@ -113,7 +113,7 @@ function ScopeGrid({ value, onChange, disabled }: { value: Set<ApiScope>; onChan
                 <tr key={a} className={cn(reserved && "text-muted-foreground")}>
                   <th scope="row" className="px-3 py-1.5 text-left font-normal">
                     {AREA_LABELS[a]}
-                    {reserved && <span className="ml-1 text-[11px]">(no v1 routes yet)</span>}
+                    {reserved && <span className="ml-1 text-[11px]">(not available yet)</span>}
                   </th>
                   <td className="px-2 py-1 text-center">
                     <Checkbox label={<span className="sr-only">Read {AREA_LABELS[a]}</span>} checked={full || value.has(r)} disabled={full} onChange={(e) => toggle(r, e.target.checked)} labelClassName="justify-center" />

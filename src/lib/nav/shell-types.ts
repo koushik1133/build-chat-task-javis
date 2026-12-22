@@ -38,6 +38,8 @@ export interface ShellFeed {
   notifications: FeedItem[];
   unread: number;
   approvals: number | null;
+  /** Changes when the workspace, role or areas this answer was made for change. The shell starts again when it does. */
+  access?: string;
 }
 export interface ShellBootstrap {
   menu: ShellMenu;

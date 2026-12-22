@@ -51,6 +51,13 @@ const KIND: Record<HistoryKind, { label: string; icon: LucideIcon; tone: Tone }>
   ticket: { label: "Support", icon: LifeBuoy, tone: "danger" },
 };
 
+/** Status words arrive as stored codes ("partially_paid"); notes and enquiries are the customer's own text. */
+function plainDetail(h: HistoryItem): string | null {
+  if (!h.detail || h.kind === "note" || h.kind === "enquiry") return h.detail;
+  const text = h.detail.replace(/_/g, " ").replace("Paid in part or full (partially paid)", "Part paid").replace("Paid in part or full (paid)", "Paid");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 const LIFECYCLE_TONE: Record<string, Tone> = { lead: "info", prospect: "warning", customer: "success", churned: "danger", donor: "violet", patient: "accent", student: "accent" };
 const btn = "inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-9";
 
@@ -212,7 +219,7 @@ export default function CustomerRecordPage() {
                         <span className="text-sm font-medium break-words">{h.title}</span>
                         <Pill tone={k.tone}>{k.label}</Pill>
                       </span>
-                      {h.detail && <span className="block break-words text-xs text-muted-foreground">{h.detail}</span>}
+                      {h.detail && <span className="block break-words text-xs text-muted-foreground">{plainDetail(h)}</span>}
                     </span>
                     <span className="shrink-0 text-end text-xs text-muted-foreground">
                       {h.amount_minor != null && h.currency && <span className="block font-medium tabular-nums text-foreground">{fmtMoney(h.amount_minor, h.currency)}</span>}

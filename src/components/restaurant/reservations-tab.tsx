@@ -24,14 +24,22 @@ interface Props {
   notify: Notify;
   onChanged: () => Promise<void>;
   onSettings: () => Promise<void>;
+  /** Opened from the "choose a till" warning. */
+  openRules?: boolean;
+  onRulesClosed?: () => void;
 }
 
-export function ReservationsTab({ settings, tables, canFloor, canSetup, notify, onChanged, onSettings }: Props) {
+export function ReservationsTab({ settings, tables, canFloor, canSetup, notify, onChanged, onSettings, openRules, onRulesClosed }: Props) {
   const tz = settings.timezone;
   const [date, setDate] = useState(() => ymdIn(new Date(Date.now() - 4 * 3_600_000), tz));
   const [rows, setRows] = useState<ReservationDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<null | "new" | "rules" | ReservationDTO>(null);
+  useEffect(() => {
+    if (!openRules || !canSetup) return;
+    setDialog("rules");
+    onRulesClosed?.();
+  }, [openRules, canSetup, onRulesClosed]);
   const load = useCallback(async () => {
     try {
       setRows((await rfetch<{ reservations: ReservationDTO[] }>(`/api/restaurant/reservations?date=${date}`)).reservations);
@@ -77,7 +85,7 @@ export function ReservationsTab({ settings, tables, canFloor, canSetup, notify, 
           {canFloor && <Button touch onClick={() => setDialog("new")}><CalendarPlus className="h-4 w-4" aria-hidden /> New reservation</Button>}
         </div>
       </div>
-      {error ? <ErrorState message={error} onRetry={() => void load()} /> : !rows ? <Loading label="Loading reservations…" /> : rows.length === 0 ? <Empty title="No reservations on this day" /> : (
+      {error ? <ErrorState message={error} onRetry={() => void load()} /> : !rows ? <Loading label="Loading reservations…" /> : rows.length === 0 ? <Empty title="No reservations on this day" text="Pick another day, or add one." action={canFloor ? <Button touch onClick={() => setDialog("new")}>New reservation</Button> : undefined} /> : (
         <>
           <p className="text-sm text-muted-foreground">{rows.filter(live).length} to come, {covers} guests expected</p>
           <ul className="space-y-2">
@@ -239,7 +247,7 @@ function RulesDialog({ payload, onClose, onSaved }: { payload: SettingsPayload; 
           <Field label="Text on the booking page" className="sm:col-span-2"><Textarea rows={2} maxLength={600} value={s.intro} onChange={(e) => set("intro", e.target.value)} /></Field>
         </section>
         <section aria-label="Services">
-          <h3 className="mb-2 font-medium">Services</h3>
+          <h3 className="mb-2 font-medium">Sittings (when guests can book)</h3>
           {s.services.map((w, i) => (
             <div key={i} className="mb-3 rounded-lg border border-border p-3">
               <div className="grid gap-3 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-end">
@@ -251,7 +259,7 @@ function RulesDialog({ payload, onClose, onSaved }: { payload: SettingsPayload; 
               <div className="mt-2 flex flex-wrap gap-x-4">{DAY.map((d, k) => <Checkbox key={d} label={d} checked={w.days.includes(k)} onChange={(e) => service(i, { days: e.target.checked ? [...w.days, k].sort() : w.days.filter((x) => x !== k) })} />)}</div>
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" touch onClick={() => set("services", [...s.services, { name: "Lunch", days: [1, 2, 3, 4, 5], start_min: 720, end_min: 840 }])}>Add service</Button>
+          <Button type="button" variant="outline" size="sm" touch onClick={() => set("services", [...s.services, { name: "Lunch", days: [1, 2, 3, 4, 5], start_min: 720, end_min: 840 }])}>Add sitting</Button>
         </section>
         <section aria-label="Turn times">
           <h3 className="mb-2 font-medium">How long parties stay</h3>
@@ -266,7 +274,7 @@ function RulesDialog({ payload, onClose, onSaved }: { payload: SettingsPayload; 
         </section>
         <section className="grid gap-4 sm:grid-cols-3" aria-label="Reservations">
           <h3 className="font-medium sm:col-span-3">Reservations</h3>
-          <Field label="Times every"><Select value={String(s.slot_minutes)} onChange={(e) => set("slot_minutes", Number(e.target.value) as 15 | 30 | 60)}><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></Select></Field>
+          <Field label="Booking times every"><Select value={String(s.slot_minutes)} onChange={(e) => set("slot_minutes", Number(e.target.value) as 15 | 30 | 60)}><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></Select></Field>
           {num("pacing_covers", "Guests arriving per time", "0 means no limit")}
           {num("min_party", "Smallest party online")}
           {num("max_party", "Biggest party online")}

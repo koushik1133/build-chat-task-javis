@@ -17,7 +17,7 @@ import type { AudienceRow } from "@/lib/marketing/audiences";
 import type { TemplateRow } from "@/lib/marketing/templates";
 import { CAMPAIGN_STATUSES, RECIPIENT_STATUSES, describeAudience, readAudienceDefinition } from "@/lib/marketing/types.shared";
 import type { AudienceDefinition, CampaignStats, MarketingSendChannel, RecipientStatus } from "@/lib/marketing/types";
-import { AudienceBuilder, CAMPAIGN_TONE, CHANNEL_LABEL, ContentEditor, ContentPreview, EligibilitySummary, Funnel, RECIPIENT_TONE, jsonFetch, useAudiencePreview, type ContentValue, type FunnelStage, type Notice } from "./shared";
+import { AudienceBuilder, CAMPAIGN_TONE, CHANNEL_LABEL, ContentEditor, ContentPreview, EligibilitySummary, Funnel, NoticeBanner, RECIPIENT_TONE, jsonFetch, useAudiencePreview, type ContentValue, type FunnelStage, type Notice } from "./shared";
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -80,7 +80,7 @@ export function CampaignsTab({ notify, selectedId, onSelect }: { notify: (tone: 
 
   return (
     <div className="space-y-4">
-      {!migrated && <ErrorState message="The marketing tables are not available yet. Apply the Phase 8 marketing migration (aws/phase8/d.sql)." />}
+      {!migrated && <ErrorState message="Marketing is not set up on this account yet. Please contact support." />}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor="campaign-status" className="sr-only">
@@ -94,11 +94,11 @@ export function CampaignsTab({ notify, selectedId, onSelect }: { notify: (tone: 
               </option>
             ))}
           </Select>
-          <Pill tone={channels.email === "live" ? "success" : "neutral"} title={channels.email === "live" ? "Email provider connected" : "Email sends are simulated until a provider is connected"}>
-            <Mail className="h-3 w-3" aria-hidden /> Email {channels.email ?? "…"}
+          <Pill tone={channels.email === "live" ? "success" : "neutral"} title={channels.email === "live" ? "Email is connected" : "Email is not connected yet, so nothing is really sent"}>
+            <Mail className="h-3 w-3" aria-hidden /> Email: {channels.email === "live" ? "connected" : channels.email ? "practice mode" : "…"}
           </Pill>
-          <Pill tone={channels.sms === "live" ? "success" : "neutral"} title={channels.sms === "live" ? "SMS provider connected" : "SMS sends are simulated until a provider is connected"}>
-            <MessageSquareText className="h-3 w-3" aria-hidden /> SMS {channels.sms ?? "…"}
+          <Pill tone={channels.sms === "live" ? "success" : "neutral"} title={channels.sms === "live" ? "Text messaging is connected" : "Text messaging is not connected yet, so nothing is really sent"}>
+            <MessageSquareText className="h-3 w-3" aria-hidden /> Text: {channels.sms === "live" ? "connected" : channels.sms ? "practice mode" : "…"}
           </Pill>
         </div>
         <div className="flex gap-2">
@@ -119,7 +119,7 @@ export function CampaignsTab({ notify, selectedId, onSelect }: { notify: (tone: 
         <Empty
           icon={<Send className="h-5 w-5" />}
           title="No campaigns yet"
-          text="Send a consent-checked email or SMS to an audience. Contacts without marketing consent are always skipped."
+          text="Send an email or text to a group of customers. Anyone who has not agreed to marketing is skipped automatically."
           action={
             <Button type="button" touch onClick={() => setShowNew(true)}>
               <Plus className="h-4 w-4" aria-hidden /> Create your first campaign
@@ -347,7 +347,7 @@ function CampaignWizard({ onClose, onDone }: { onClose: () => void; onDone: (c: 
                     {ch === "email" ? <Mail className="h-5 w-5 shrink-0" aria-hidden /> : <MessageSquareText className="h-5 w-5 shrink-0" aria-hidden />}
                     <span className="min-w-0">
                       <span className="block text-sm font-medium">{CHANNEL_LABEL[ch]}</span>
-                      <span className="block text-xs text-muted-foreground">{ch === "email" ? "Markdown body, open & click tracking, one-click unsubscribe." : "Short text with an opt-out link; needs marketing SMS consent."}</span>
+                      <span className="block text-xs text-muted-foreground">{ch === "email" ? "A formatted message. See who opened and clicked. One-click unsubscribe." : "Short text with an opt-out link; only to people who agreed to texts."}</span>
                     </span>
                   </button>
                 ))}
@@ -518,6 +518,15 @@ function CampaignDrawer({ id, initial, onClose, notify, onChanged }: { id: strin
   const [rLoading, setRLoading] = useState(false);
   const [rStatus, setRStatus] = useState<RecipientStatus | "">("");
   const [testTo, setTestTo] = useState("");
+  // The page banner is hidden behind the drawer, so results are shown here as well.
+  const [local, setLocal] = useState<Notice | null>(null);
+  const say = useCallback(
+    (tone: Notice["tone"], text: string) => {
+      setLocal({ tone, text });
+      notify(tone, text);
+    },
+    [notify]
+  );
 
   const load = useCallback(async () => {
     try {
@@ -553,7 +562,10 @@ function CampaignDrawer({ id, initial, onClose, notify, onChanged }: { id: strin
   const s = detail?.stats;
 
   async function act(action: "launch" | "pause" | "cancel" | "delete" | "test") {
+    if (action === "launch" && !(await confirmDialog({ title: c?.status === "paused" ? "Resume sending?" : "Send this campaign now?", body: "It goes to everyone in the audience who agreed to receive it. Messages that are sent cannot be taken back.", confirmLabel: c?.status === "paused" ? "Resume" : "Send now" }))) return;
+    if (action === "cancel" && !(await confirmDialog({ title: "Cancel this campaign?", body: "Anything not sent yet will not be sent. It cannot be restarted.", confirmLabel: "Cancel campaign", cancelLabel: "Keep it", tone: "danger" }))) return;
     setBusy(action);
+    setLocal(null);
     try {
       if (action === "delete") {
         if (!(await confirmDialog({ title: "Delete this campaign?", body: "Its recipient history is deleted too.", confirmLabel: "Delete", tone: "danger" }))) return;
@@ -565,16 +577,16 @@ function CampaignDrawer({ id, initial, onClose, notify, onChanged }: { id: strin
       }
       if (action === "test") {
         const d = await jsonFetch<{ to: string }>(`/api/marketing/campaigns/${id}/test-send`, { method: "POST", body: JSON.stringify(c?.channel === "sms" ? { phone: testTo } : testTo ? { email: testTo } : {}) }, "Could not send the test");
-        notify("success", `Test queued to ${d.to}. Check Settings → Outbox when providers are simulated.`);
+        say("success", `Test sent to ${d.to}. In practice mode it only appears under Settings, Outbox.`);
         return;
       }
       const d = await jsonFetch<{ campaign: CampaignRow; queued?: number; skipped_no_consent?: number }>(`/api/marketing/campaigns/${id}/${action}`, { method: "POST", body: action === "launch" ? "{}" : undefined }, `Could not ${action}`);
-      notify("success", action === "launch" ? `${d.campaign.status === "scheduled" ? "Scheduled" : "Launched"}: ${d.queued ?? 0} queued, ${d.skipped_no_consent ?? 0} skipped (no consent).` : `Campaign ${action === "pause" ? "paused" : "cancelled"}.`);
+      say("success", action === "launch" ? `${d.campaign.status === "scheduled" ? "Scheduled" : "Launched"}: ${d.queued ?? 0} queued, ${d.skipped_no_consent ?? 0} skipped (no consent).` : `Campaign ${action === "pause" ? "paused" : "cancelled"}.`);
       await load();
       await loadRecipients(null);
       onChanged();
     } catch (e) {
-      notify("error", e instanceof Error ? e.message : `Could not ${action}`);
+      say("error", e instanceof Error ? e.message : `Could not ${action}`);
     } finally {
       setBusy(null);
     }
@@ -630,7 +642,7 @@ function CampaignDrawer({ id, initial, onClose, notify, onChanged }: { id: strin
             )}
             {c.status !== "sent" && c.status !== "cancelled" && (
               <Button type="button" variant="outline" touch size="sm" disabled={busy !== null} onClick={() => act("cancel")}>
-                <Square className="h-4 w-4" aria-hidden /> Cancel
+                <Square className="h-4 w-4" aria-hidden /> Cancel campaign
               </Button>
             )}
             {c.status !== "sending" && (
@@ -646,19 +658,20 @@ function CampaignDrawer({ id, initial, onClose, notify, onChanged }: { id: strin
       {!c && !error && <SkeletonList count={3} />}
       {c && (
         <div className="space-y-5">
+          <NoticeBanner notice={local} onDismiss={() => setLocal(null)} />
           <section aria-labelledby="funnel-h">
             <h3 id="funnel-h" className="mb-2 text-sm font-medium">
-              Funnel
+              Results
             </h3>
             {s ? (
               s.total === 0 ? (
-                <p className="text-xs text-muted-foreground">{c.status === "draft" ? "Launch the campaign to start the funnel." : "No recipients were queued for this campaign."}</p>
+                <p className="text-xs text-muted-foreground">{c.status === "draft" ? "Results appear here after you send the campaign." : "No recipients were queued for this campaign."}</p>
               ) : (
                 <>
                   <Funnel title={`${c.name} funnel`} stages={funnel} />
                   {s.queued > 0 && (
                     <p className="mt-2 text-xs text-muted-foreground" aria-live="polite">
-                      {s.queued} still queued — the background sender picks them up every tick.
+                      {s.queued} still waiting to be sent. They go out a few at a time.
                     </p>
                   )}
                 </>

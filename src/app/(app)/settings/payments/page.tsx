@@ -4,10 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, CreditCard, Loader2, Plus } from "lucide-react";
 import { PageContainer } from "@/components/page-container";
 import { HoldsSection } from "@/components/payments/holds-section";
+import { LoadError } from "@/components/billing/load-error";
 import { fetchWithStepUp } from "@/components/security/step-up";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
-import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
+import { Banner, Empty, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
@@ -90,14 +91,14 @@ export default function PaymentSettingsPage() {
 
   const title = "Payments";
   const description = "Where your customers' money goes. Connect your own Stripe or Razorpay account.";
-  if (error) return <PageContainer title={title} description={description}><ErrorState message={error} onRetry={() => void load()} /></PageContainer>;
+  if (error) return <PageContainer title={title} description={description}><LoadError message={error} onRetry={() => void load()} /></PageContainer>;
   if (!accounts) return <PageContainer title={title} description={description}><Loading label="Loading payment settings…" /></PageContainer>;
 
   return (
     <PageContainer title={title} description={description} icon={<CreditCard className="h-5 w-5" aria-hidden />} actions={<Button touch disabled={!canStore} onClick={() => setModal({ kind: "connect" })}><Plus className="h-4 w-4" aria-hidden /> Connect an account</Button>}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
-      {!canStore && <Banner tone="error">Keys cannot be stored safely yet: CREDENTIAL_ENCRYPTION_KEY is not set on the server.</Banner>}
-      {caps?.simulated && <Banner tone="warn">No account is in use, so payments are simulated: no money moves.</Banner>}
+      {!canStore && <Banner tone="error">Payment accounts cannot be connected yet, because secure key storage is not set up on this installation. Ask whoever runs it to set CREDENTIAL_ENCRYPTION_KEY.</Banner>}
+      {caps?.simulated && <Banner tone="warn">Payments are in test mode because no account is in use. No money moves. Connect an account to get paid.</Banner>}
       {caps && !caps.ready && <Banner tone="warn">No account is in use, so customers cannot pay online.</Banner>}
       {caps?.mode === "test" && <Banner tone="warn">The account in use is in test mode. Anyone with a test card number can mark an invoice as paid.</Banner>}
 
@@ -125,14 +126,14 @@ export default function PaymentSettingsPage() {
                   <div className="flex flex-wrap gap-2">
                     {a.status === "ready" && !a.active && <Button size="sm" touch disabled={busy !== null} onClick={() => void act(a, { action: "activate" }, `New payments go to ${a.display_name}.`)}>{busy === a.id && spinner} Use this account</Button>}
                     {a.active && <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(a, { action: "deactivate" }, "Online payments are off.")}>Stop using</Button>}
-                    {a.status !== "disconnected" && <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(a, { action: "check" }, "The keys work.")}>Check</Button>}
+                    {a.status !== "disconnected" && <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act(a, { action: "check" }, "The keys work.")}>Test connection</Button>}
                     <Button size="sm" variant="outline" touch disabled={busy !== null || !canStore} onClick={() => setModal({ kind: "keys", account: a })}>{a.status === "disconnected" ? "Reconnect" : "Replace keys"}</Button>
                     {a.status !== "disconnected" && <Button size="sm" variant="ghost" touch disabled={busy !== null} onClick={() => setModal({ kind: "disconnect", account: a })}>Disconnect</Button>}
                   </div>
                 </div>
                 {a.status !== "disconnected" && (
                   <div className="mt-4 space-y-2 border-t border-border pt-4 text-sm">
-                    <p className="text-xs font-medium text-muted-foreground">Webhook URL</p>
+                    <p className="text-xs font-medium text-muted-foreground">Webhook URL (paste it into your provider so payments are recorded here)</p>
                     <CopyLine value={a.webhook_url} label="webhook URL" />
                     <p className="text-xs text-muted-foreground">
                       {a.last_event_at ? `Last event ${a.last_event_type ?? ""} on ${when(a.last_event_at)}.` : "No event has arrived yet."}{" "}
@@ -232,7 +233,7 @@ function SecretDialog({ modal, onClose, onDone }: { modal: Exclude<Modal, { kind
         {modal.kind === "webhook" ? (
           <Field label="Signing secret" required hint={provider === "stripe" ? "Starts with whsec_. You see it after adding the webhook URL in Stripe." : "The secret you typed when adding the webhook URL in Razorpay."}><Input {...secretProps} /></Field>
         ) : provider === "stripe" ? (
-          <Field label="Restricted key" required hint="Create a restricted key (rk_) that may read the balance and write customers, checkout sessions, payment methods, payment intents, setup intents and refunds. Reading the account is optional."><Input {...secretProps} /></Field>
+          <Field label="Restricted key" required hint="In Stripe, open Developers, then API keys, and create a restricted key (it starts with rk_). Give it read access to Balance, and write access to Customers, Checkout Sessions, Payment Methods, PaymentIntents, SetupIntents and Refunds."><Input {...secretProps} /></Field>
         ) : (
           <>
             <Field label="Key id" required><Input value={key} autoComplete="off" spellCheck={false} onChange={(e) => setKey(e.target.value)} required /></Field>

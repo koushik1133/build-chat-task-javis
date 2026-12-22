@@ -64,17 +64,17 @@ export function SourcesTab({ onNotice, onChanged }: { onNotice: (n: Notice) => v
         {google.configured ? (
           <Button asChild touch><a href="/api/reputation/oauth/start"><Link2 className="h-4 w-4" aria-hidden /> Connect Google Business Profile</a></Button>
         ) : (
-          <Button touch disabled title={google.reason ?? undefined}><Link2 className="h-4 w-4" aria-hidden /> Connect Google Business Profile</Button>
+          <Button touch disabled><Link2 className="h-4 w-4" aria-hidden /> Connect Google Business Profile</Button>
         )}
-        <Button variant="outline" touch disabled={busy !== null} onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden /> Add a source by hand</Button>
+        <Button variant="outline" touch disabled={busy !== null} onClick={() => setAdding(true)}><Plus className="h-4 w-4" aria-hidden /> Add a review site by hand</Button>
         {!sources.some((s) => s.kind === "simulated") && (
           <Button variant="ghost" touch disabled={busy !== null} onClick={() => void run("sim", async () => { const r = await post<{ source: SourceDTO }>("/api/reputation/sources", { kind: "simulated" }); await post(`/api/reputation/sources/${r.source.id}`, { action: "sync" }); return "Sample reviews added. They never show on public pages."; })}>Try with sample reviews</Button>
         )}
       </div>
-      {!google.configured && google.reason && <p className="text-sm text-muted-foreground">{google.reason}</p>}
+      {!google.configured && <p className="text-sm text-muted-foreground">Connecting Google is not switched on for this account yet. Please contact support. Until then you can add reviews by hand or import them from a file.</p>}
 
       {sources.length === 0 ? (
-        <Empty icon={<Link2 className="h-5 w-5" />} title="No sources" text="Connect an account, add a source by hand or import a CSV from the inbox." />
+        <Empty icon={<Link2 className="h-5 w-5" />} title="No review sites yet" text="Connect Google, add a site by hand, or import reviews from a spreadsheet file in the inbox." />
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Review sources">
           {sources.map((s) => (
@@ -157,7 +157,7 @@ function AddSource({ onClose, onDone }: { onClose: () => void; onDone: () => voi
     }
   }
   return (
-    <Dialog title="Add a source by hand" onClose={onClose}>
+    <Dialog title="Add a review site by hand" onClose={onClose}>
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       <div className="space-y-3">
         <Field label="Name" required><Input value={name} maxLength={120} onChange={(e) => setName(e.target.value)} placeholder="Trade directory" /></Field>

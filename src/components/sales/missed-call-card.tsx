@@ -8,6 +8,7 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Textarea } from "@/components/ui/input";
 import { DEFAULT_CLOSED_MESSAGE, DEFAULT_OPEN_MESSAGE } from "@/lib/sales/types.shared";
 import type { MissedCallSettings } from "@/lib/sales/types";
+import { OperatorDetails } from "@/components/settings/operator-details";
 import { errorText, type Notice } from "./shared";
 
 interface Data {
@@ -79,7 +80,8 @@ export function MissedCallCard({ notify, canEdit }: { notify: (n: Notice) => voi
   return (
     <section aria-labelledby="missed-calls" className="space-y-3 rounded-lg border border-border bg-card p-4">
       <h3 id="missed-calls" className="font-semibold">Missed call text back</h3>
-      <p className="text-sm text-muted-foreground">When nobody helps a caller, they get one text. Each number gets at most one in 12 hours, and people who opted out get none. Set your number&apos;s call status address to <code dir="ltr" className="break-all">/api/integrations/voice/status</code>.</p>
+      <p className="text-sm text-muted-foreground">When nobody helps a caller, they get one text. Each number gets at most one in 12 hours, and people who opted out get none.</p>
+      <div className="text-muted-foreground"><OperatorDetails>Set the phone number&apos;s call status address to <code dir="ltr" className="break-all">/api/integrations/voice/status</code>.</OperatorDetails></div>
       {!data.connected && <Banner tone="info">No phone account is connected, so texts are recorded but not sent.</Banner>}
       <form onSubmit={save} className="space-y-3">
         <Checkbox checked={s.enabled} disabled={!canEdit} onChange={(e) => setS({ ...s, enabled: e.target.checked })} label="Text callers we miss" />

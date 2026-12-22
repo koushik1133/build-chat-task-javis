@@ -20,6 +20,8 @@ import { consumeForInvoice } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { resolveCurrency } from "./workspace-currency";
 import { fmtMoney } from "./format";
+import { unpaidOnlineOrderSql } from "./dunning";
+import { tableExists } from "@/lib/table-exists";
 
 export { computeTotals } from "./items";
 export type { LineItem } from "./items";
@@ -345,6 +347,8 @@ type StatusRow = { user_id: string; status: InvoiceStatus; total_minor: string; 
 
 export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus | null> {
   let out: { next: InvoiceStatus; row: StatusRow; paid: number } | null = null as { next: InvoiceStatus; row: StatusRow; paid: number } | null;
+  // A shop order still inside its hold is not late: a declined card must not mark the shopper overdue.
+  const inHold = (await tableExists("orders")) ? `, ${unpaidOnlineOrderSql("i")} AS in_hold` : "";
   await withRetry(() =>
     transaction(async (c) => {
       out = null;
@@ -352,13 +356,14 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
       const row = (await c.query<StatusRow>(`UPDATE invoices SET updated_at = updated_at WHERE id = $1 RETURNING user_id, status, total_minor, due_at, items, quote_id, paid_minor, paid_at`, [id])).rows[0];
       if (!row) return;
       const sums = (
-        await c.query<{ paid: string | null; credited: string | null; refunded: string | null }>(
-          `SELECT (SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS paid, ${refundedSql("i")} AS refunded, ${creditedSql("i")} AS credited FROM invoices i WHERE i.id = $1`,
+        await c.query<{ paid: string | null; credited: string | null; refunded: string | null; in_hold?: boolean }>(
+          `SELECT (SELECT SUM(amount_minor - COALESCE(refunded_minor, 0)) FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded') AS paid, ${refundedSql("i")} AS refunded, ${creditedSql("i")} AS credited${inHold} FROM invoices i WHERE i.id = $1`,
           [id]
         )
       ).rows[0];
       const paid = Number(sums?.paid ?? 0);
-      const next = deriveStatus({ status: row.status, total_minor: Number(row.total_minor), paid_minor: paid, credited_minor: Number(sums?.credited ?? 0), refunded_minor: Number(sums?.refunded ?? 0), due_at: row.due_at });
+      let next = deriveStatus({ status: row.status, total_minor: Number(row.total_minor), paid_minor: paid, credited_minor: Number(sums?.credited ?? 0), refunded_minor: Number(sums?.refunded ?? 0), due_at: row.due_at });
+      if (next === "overdue" && sums?.in_hold) next = "sent";
       // `paid_at` is when money settled it: an invoice that was only credited has none.
       await c.query(
         `UPDATE invoices SET paid_minor = $2, status = $3, paid_at = CASE WHEN $4::boolean THEN COALESCE(paid_at, NOW()) ELSE paid_at END, updated_at = NOW() WHERE id = $1`,
@@ -764,6 +769,22 @@ async function afterOnlinePayment(invoiceId: string, provider: string): Promise<
  * platform's account, only checkouts opened there before workspaces had their own. Omitted: in process callers.
  */
 export type PaymentEventScope = { dataId: string; accountId: string | null } | { legacy: true };
+
+/**
+ * A void invoice that a late payment reopens: an event, stay or table deposit hold that lapsed. The same three cases
+ * `applyPaymentEvent` reopens. Any other void invoice (a cancelled shop order, one voided by hand) is closed.
+ */
+export async function lapsedHoldCanBePaid(dataId: string, invoiceId: string): Promise<boolean> {
+  const holds = [
+    { table: "orders", sql: `SELECT id FROM orders WHERE user_id = $1 AND invoice_id = $2 AND channel = 'events' AND status = 'cancelled' LIMIT 1` },
+    { table: "prop_stays", sql: `SELECT id FROM prop_stays WHERE user_id = $1 AND invoice_id = $2 AND status IN ('expired', 'cancelled') LIMIT 1` },
+    { table: "rest_reservations", sql: `SELECT id FROM rest_reservations WHERE user_id = $1 AND deposit_invoice_id = $2 AND status IN ('expired', 'cancelled') LIMIT 1` },
+  ];
+  for (const h of holds) {
+    if ((await tableExists(h.table)) && (await queryOne(h.sql, [dataId, invoiceId]))) return true;
+  }
+  return false;
+}
 
 /** Resolve the invoice for a provider event (metadata id first, then provider_ref), inside the scope of the event. */
 export async function findInvoiceForEvent(provider: string, evt: PaymentEvent, scope?: PaymentEventScope): Promise<InvoiceDTO | null> {

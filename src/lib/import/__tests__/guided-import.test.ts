@@ -133,11 +133,11 @@ describe("products: cost, price and stock", () => {
       { name: "Haircut", kind: "service", unit_price_minor: 3000 },
     ]);
     const [productSql, productParams] = query.mock.calls[0] as [string, unknown[]];
-    expect(productSql).toMatch(/INSERT INTO products \(id,user_id,sku,name,kind,unit_price_minor,cost_minor,currency,track_stock,stock_on_hand,reorder_point\)/);
+    expect(productSql).toMatch(/INSERT INTO products \(id,user_id,sku,name,kind,unit_price_minor,cost_minor,currency,track_stock,stock_on_hand,reorder_point,barcode,pos_category\)/);
     // Row 1: price 950, cost 320, tracked, 12 on hand, reorder 4.
     expect(productParams.slice(2, 11)).toEqual(["MUG-1", "Mug", "product", 950, 320, "GBP", true, 12, 4]);
-    expect(productParams.slice(13, 22)).toEqual(["E-1", "Empty shelf", "product", 0, 0, "GBP", true, 0, 0]);
-    expect(productParams.slice(24, 33)).toEqual([null, "Haircut", "service", 3000, 0, "GBP", false, 0, 0]);
+    expect(productParams.slice(15, 24)).toEqual(["E-1", "Empty shelf", "product", 0, 0, "GBP", true, 0, 0]);
+    expect(productParams.slice(28, 37)).toEqual([null, "Haircut", "service", 3000, 0, "GBP", false, 0, 0]);
 
     const [moveSql, moveParams] = query.mock.calls[1] as [string, unknown[]];
     expect(moveSql).toMatch(/INSERT INTO stock_movements/);
@@ -161,7 +161,7 @@ describe("products: cost, price and stock", () => {
     const del = query.mock.calls.find((c) => /DELETE FROM products/.test(String(c[0])));
     expect(del).toBeDefined();
     const productInsert = query.mock.calls[0] as [string, unknown[]];
-    const insertedIds = [productInsert[1][0], productInsert[1][11]];
+    const insertedIds = [productInsert[1][0], productInsert[1][13]];
     expect((del as [string, unknown[]])[1]).toEqual(["org", insertedIds]);
   });
 
@@ -169,7 +169,7 @@ describe("products: cost, price and stock", () => {
     const products: string[] = [];
     let movementFailures = 1;
     query.mockImplementation(async (sql: string, params: unknown[]) => {
-      if (/INSERT INTO products/.test(sql)) for (let i = 0; i < params.length; i += 11) products.push(String(params[i]));
+      if (/INSERT INTO products/.test(sql)) for (let i = 0; i < params.length; i += 13) products.push(String(params[i]));
       if (/DELETE FROM products/.test(sql)) {
         const gone = new Set(params[1] as string[]);
         for (let i = products.length - 1; i >= 0; i--) if (gone.has(products[i])) products.splice(i, 1);
@@ -181,5 +181,20 @@ describe("products: cost, price and stock", () => {
     const res = await runImport("org", target, ["Name", "SKU", "Stock"], [["Mug", "M1", "5"], ["Cup", "C1", "2"]], { name: "Name", sku: "SKU", stock_on_hand: "Stock" }, { recordJob: false });
     expect(res.inserted).toBe(2);
     expect(products).toHaveLength(2);
+  });
+
+  it("brings in the barcode and the till category, so the scanner works the same day", async () => {
+    const { mapping } = heuristicMapping(["Name", "Barcode", "Category"], [["Mug", "5000000000017", "Home"]], IMPORT_TARGETS.products);
+    expect(mapping).toMatchObject({ barcode: "Barcode", pos_category: "Category" });
+    expect(productPlan({ name: "Mug", barcode: " 5000000000017 ", pos_category: "Home" }, "GBP")).toMatchObject({ barcode: "5000000000017", category: "Home" });
+    expect(productPlan({ name: "Mug" }, "GBP")).toMatchObject({ barcode: null, category: null });
+  });
+
+  it("refuses a barcode that is already on a product, or on two rows of the file, before writing anything", async () => {
+    query.mockImplementation(async (sql: string) => (/SELECT barcode, name FROM products/.test(sql) ? [{ barcode: "111", name: "Old mug" }] : []));
+    await expect(IMPORT_TARGETS.products.insert("org", [{ name: "Mug", barcode: "111" }])).rejects.toThrow(/already on "Old mug"/);
+    query.mockImplementation(async () => []);
+    await expect(IMPORT_TARGETS.products.insert("org", [{ name: "Mug", barcode: "222" }, { name: "Cup", barcode: "222" }])).rejects.toThrow(/two rows/);
+    expect(query.mock.calls.some((c) => /INSERT INTO products/.test(String(c[0])))).toBe(false);
   });
 });

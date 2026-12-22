@@ -112,7 +112,7 @@ function ClaimList({ claims, onOpen, showStaff }: { claims: ClaimDTO[]; onOpen: 
               <p className="truncate text-sm font-semibold">{c.title}</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {showStaff && c.staff_name ? `${c.staff_name} · ` : ""}
-                {c.item_count} line{c.item_count === 1 ? "" : "s"} · {c.submitted_at ? `submitted ${fmtDate(c.submitted_at)}` : `created ${fmtDate(c.created_at)}`}
+                {c.item_count} item{c.item_count === 1 ? "" : "s"} · {c.submitted_at ? `submitted ${fmtDate(c.submitted_at)}` : `created ${fmtDate(c.created_at)}`}
               </p>
               <div className="mt-1.5 flex flex-wrap gap-1">
                 <StatusPill status={c.status} map={CLAIM_TONE} label={CLAIM_LABEL[c.status]} />

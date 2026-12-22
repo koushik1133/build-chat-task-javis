@@ -302,6 +302,66 @@ export async function syncBill(dataId: string, id: string, ctx: SyncContext): Pr
     const { fx, rate } = await settlementFx(dataId, ctx, p.currency, booked);
     res = add(res, await post(dataId, billPaymentEntry({ id: p.id, bill_number: b.number, date: toYmd(p.paid_at), currency: p.currency, amount_minor: Number(p.amount_minor), fx }), ctx, rate));
   }
+  if (b.status !== "void") res = add(res, await settlePurchaseFx(dataId, b.id, ctx));
+  return res;
+}
+
+/* ─── exchange differences on purchases ────────────────────────────────── */
+
+/**
+ * A foreign-currency purchase booked at more than one rate (goods received at one, billed or returned at another)
+ * leaves a base-currency remainder on payables or goods-received-not-invoiced although nothing is left on them in the
+ * purchase's own currency. That remainder is an exchange gain or loss. Each account is moved only once it is settled
+ * in the purchase currency; running this again finds nothing left to move.
+ */
+async function settlePurchaseFx(dataId: string, billId: string, ctx: SyncContext): Promise<SyncResult> {
+  const bill = await queryOne<{ id: string; number: string; currency: string; purchase_order_id: string | null }>(
+    `SELECT id, number, currency, purchase_order_id FROM supplier_bills WHERE user_id = $1 AND id = $2 AND status NOT IN ('draft', 'void')`,
+    [dataId, billId]
+  );
+  if (!bill || bill.currency.toUpperCase() === ctx.settings.base_currency) return zero();
+  let res = zero();
+  const accounts = await accountKeyMap(dataId);
+  const notes = await tableExists("supplier_debit_notes");
+  const sources: Array<{ key: "ap" | "grni"; where: string; ref: string }> = [
+    {
+      key: "ap",
+      ref: bill.id,
+      where: `(e.source_kind IN ('bill', 'fx_difference') AND e.source_id = $4)
+          OR (e.source_kind = 'bill_payment' AND e.source_id IN (SELECT id FROM bill_payments WHERE user_id = $1 AND bill_id = $4))
+          ${notes ? `OR (e.source_kind = 'debit_note' AND e.source_id IN (SELECT id FROM supplier_debit_notes WHERE user_id = $1 AND bill_id = $4))` : ""}`,
+    },
+  ];
+  if (bill.purchase_order_id) {
+    sources.push({
+      key: "grni",
+      ref: bill.purchase_order_id,
+      where: `(e.source_kind = 'stock' AND e.source_id IN (SELECT id FROM stock_movements WHERE user_id = $1 AND ref_kind = 'purchase_order' AND ref_id = $4))
+          OR (e.source_kind IN ('bill', 'fx_difference') AND e.source_id IN (SELECT id FROM supplier_bills WHERE user_id = $1 AND purchase_order_id = $4))`,
+    });
+  }
+  for (const s of sources) {
+    const account = accounts.get(s.key);
+    if (!account) continue;
+    const t = await queryOne<{ own: string | null; base: string | null; foreign_lines: string | null; moved: string | null }>(
+      `SELECT SUM(l.debit_minor - l.credit_minor) AS own, SUM(l.base_debit_minor - l.base_credit_minor) AS base,
+              COUNT(*) FILTER (WHERE l.currency <> $3) AS foreign_lines, COUNT(*) FILTER (WHERE e.source_kind = 'fx_difference') AS moved
+         FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id AND e.user_id = l.user_id
+        WHERE l.user_id = $1 AND l.account_id = $2 AND (${s.where})`,
+      [dataId, account, bill.currency.toUpperCase(), s.ref]
+    );
+    const base = Number(t?.base ?? 0);
+    if (!base || Number(t?.own ?? 0) !== 0 || Number(t?.foreign_lines ?? 0) !== 0) continue;
+    const memo = `Exchange difference on bill ${bill.number}`;
+    res = add(res, await post(dataId, {
+      source_kind: "fx_difference", source_id: bill.id, source_event_id: `${s.key}:${Number(t?.moved ?? 0) + 1}`,
+      entry_date: toYmd(new Date()), currency: bill.currency, memo,
+      lines: [
+        { account: s.key, debit: 0, credit: 0, base_debit: base < 0 ? -base : 0, base_credit: base > 0 ? base : 0, memo },
+        { account: "fx_gain_loss", debit: 0, credit: 0, base_debit: base > 0 ? base : 0, base_credit: base < 0 ? -base : 0, memo: base > 0 ? "Realised FX loss" : "Realised FX gain" },
+      ],
+    }, ctx));
+  }
   return res;
 }
 
@@ -331,7 +391,40 @@ export async function syncStockMovement(dataId: string, id: string, ctx: SyncCon
       currency = po?.currency ?? currency;
     }
   }
-  return post(dataId, stockEntry({ id: m.id, kind: m.kind, qty: Number(m.qty), unit_cost_minor: unit, currency, date: toYmd(m.created_at), ref_kind: m.kind === "receive" && m.ref_kind === "manual" && m.note === OPENING_STOCK_NOTE ? "opening" : m.ref_kind, product_name: m.name }), ctx);
+  let res = await post(dataId, stockEntry({ id: m.id, kind: m.kind, qty: Number(m.qty), unit_cost_minor: unit, currency, date: toYmd(m.created_at), ref_kind: m.kind === "receive" && m.ref_kind === "manual" && m.note === OPENING_STOCK_NOTE ? "opening" : m.ref_kind, product_name: m.name }), ctx);
+  // A delivery booked after its bill may be what settles goods-received-not-invoiced in a foreign currency.
+  if (m.kind === "receive" && m.ref_kind === "purchase_order" && m.ref_id && currency.toUpperCase() !== ctx.settings.base_currency && (await tableExists("supplier_bills"))) {
+    for (const b of await query<{ id: string }>(`SELECT id FROM supplier_bills WHERE user_id = $1 AND purchase_order_id = $2`, [dataId, m.ref_id])) {
+      res = add(res, await settlePurchaseFx(dataId, b.id, ctx));
+    }
+  }
+  return res;
+}
+
+/**
+ * Books the stock movements of these products that are not posted yet. A movement carries no cost of its own: the
+ * journal takes the product's cost when it posts it, so this has to run before anything changes that cost, or goods
+ * sold at the old cost are expensed at the new one and the inventory account drifts away from the shelf.
+ * Never throws: the change it precedes must not fail because of the books (the sweep still posts what is left).
+ */
+export async function postStockBeforeRecost(dataId: string, productIds: string[]): Promise<void> {
+  if (productIds.length === 0) return;
+  try {
+    if (!(await tableExists("ledger_settings"))) return;
+    const settings = await getLedgerSettings(dataId);
+    if (!settings.enabled) return;
+    const ctx: SyncContext = { settings, from: settings.start_date ?? "0000-01-01" };
+    const waiting = await query<{ id: string }>(
+      `SELECT m.id FROM stock_movements m
+        WHERE m.user_id = $1 AND m.product_id = ANY($2::text[]) AND m.kind IN ('receive', 'consume', 'adjust') AND m.created_at >= $3::date
+          AND NOT EXISTS (SELECT 1 FROM journal_entries e WHERE e.user_id = m.user_id AND e.source_kind = 'stock' AND e.source_id = m.id)
+        ORDER BY m.created_at ASC, m.id ASC LIMIT 2000`,
+      [dataId, productIds, ctx.from === "0000-01-01" ? "1970-01-01" : ctx.from]
+    );
+    for (const m of waiting) await syncStockMovement(dataId, m.id, ctx);
+  } catch (err) {
+    console.error("[ledger] stock could not be booked before its cost changed:", err);
+  }
 }
 
 /* ─── supplier returns ─────────────────────────────────────────────────── */
@@ -340,7 +433,10 @@ export async function syncStockMovement(dataId: string, id: string, ctx: SyncCon
 export async function syncDebitNote(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
   if (!(await tableExists("supplier_debit_notes"))) return zero();
   if (await findBySource(dataId, "debit_note", id, "issue")) return { posted: 0, skipped: 1, errors: 0 };
-  return post(dataId, await debitNoteRuleForId(dataId, id), ctx);
+  const res = await post(dataId, await debitNoteRuleForId(dataId, id), ctx);
+  if (!res.posted) return res;
+  const note = await queryOne<{ bill_id: string | null }>(`SELECT bill_id FROM supplier_debit_notes WHERE user_id = $1 AND id = $2`, [dataId, id]);
+  return note?.bill_id ? add(res, await settlePurchaseFx(dataId, note.bill_id, ctx)) : res;
 }
 
 /* ─── gift cards ───────────────────────────────────────────────────────── */

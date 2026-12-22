@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader2, Plus, ShieldCheck, Star, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Checkbox, Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -83,10 +84,10 @@ export default function SlaPoliciesPage() {
     setError(null);
     try {
       const res = await fetch("/api/helpdesk/sla", { cache: "no-store" });
-      if (!res.ok) throw new Error(`Could not load policies (${res.status})`);
+      if (!res.ok) throw new Error(`Could not load targets (${res.status})`);
       setPolicies((await res.json()).policies ?? []);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load policies");
+      setError(err instanceof Error ? err.message : "Could not load targets");
     } finally {
       setLoading(false);
     }
@@ -117,7 +118,7 @@ export default function SlaPoliciesPage() {
     setFormError(null);
     try {
       const body = toBody(editing.draft);
-      if (!body.name) throw new Error("Give the policy a name.");
+      if (!body.name) throw new Error("Give the target a name.");
       const res = await fetch(editing.id ? `/api/helpdesk/sla?id=${editing.id}` : "/api/helpdesk/sla", {
         method: editing.id ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
@@ -125,26 +126,26 @@ export default function SlaPoliciesPage() {
       });
       if (!res.ok) {
         const d = await res.json().catch(() => ({}));
-        throw new Error(d.error === "invalid_body" ? "Check the numbers: every target must be a positive whole number of minutes." : d.error || `Could not save the policy (${res.status})`);
+        throw new Error(d.error === "invalid_body" ? "Check the numbers: every target must be a positive whole number of minutes." : d.error || `Could not save the target (${res.status})`);
       }
       setEditing(null);
-      flash("success", editing.id ? "Policy updated." : "Policy created.");
+      flash("success", editing.id ? "Response target updated." : "Response target created.");
       void load();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "Could not save the policy");
+      setFormError(err instanceof Error ? err.message : "Could not save the target");
     } finally {
       setBusy(false);
     }
   }
 
   async function remove(p: SlaPolicyRow) {
-    if (!window.confirm(`Delete “${p.name}”? Tickets using it keep their current deadlines but lose the policy link.`)) return;
+    if (!(await confirmDialog({ title: `Delete “${p.name}”?`, body: "Tickets using it keep their current deadlines.", confirmLabel: "Delete", tone: "danger" }))) return;
     const res = await fetch(`/api/helpdesk/sla?id=${p.id}`, { method: "DELETE" });
     if (!res.ok) {
-      flash("error", "Could not delete the policy.");
+      flash("error", "Could not delete the target.");
       return;
     }
-    flash("success", "Policy deleted.");
+    flash("success", "Response target deleted.");
     void load();
   }
 
@@ -153,9 +154,9 @@ export default function SlaPoliciesPage() {
 
   return (
     <PageContainer
-      title="SLA policies"
-      description="Set how fast a first reply and a resolution must happen. Tickets use the default policy unless you choose another."
-      tooltip="First reply = time until someone replies publicly. Resolution = time until the ticket is marked resolved. Business-hours policies only count Monday–Friday 09:00–17:00 UTC."
+      title="Response targets"
+      description="Set how fast a first reply and a resolution must happen. Tickets use the default one unless you choose another."
+      tooltip="First reply = time until someone replies publicly. Resolution = time until the ticket is marked resolved. Business-hours targets only count Monday–Friday 09:00–17:00 UTC."
       eyebrow={
         <Link
           href="/helpdesk"
@@ -166,7 +167,7 @@ export default function SlaPoliciesPage() {
       }
       actions={
         <Button touch onClick={() => startEdit(null, { ...EMPTY, is_default: policies.length === 0 })} disabled={Boolean(editing)}>
-          <Plus className="h-4 w-4" aria-hidden /> New policy
+          <Plus className="h-4 w-4" aria-hidden /> New target
         </Button>
       }
     >
@@ -177,17 +178,17 @@ export default function SlaPoliciesPage() {
       )}
 
       {loading ? (
-        <Loading label="Loading policies…" className="rounded-xl border border-border bg-card py-12" />
+        <Loading label="Loading targets…" className="rounded-xl border border-border bg-card py-12" />
       ) : error ? (
         <ErrorState message={error} onRetry={() => void load()} />
       ) : policies.length === 0 && !editing ? (
         <Empty
           icon={<ShieldCheck className="h-5 w-5" />}
-          title="No SLA policy yet"
+          title="No response target yet"
           text="Without one, tickets have no deadlines and never escalate. Start with 1 hour to reply and 1 day to resolve."
           action={
             <Button onClick={() => startEdit(null, { ...EMPTY, name: "Standard support", is_default: true })}>
-              <Plus className="h-4 w-4" aria-hidden /> Create default policy
+              <Plus className="h-4 w-4" aria-hidden /> Create default target
             </Button>
           }
         />
@@ -249,7 +250,7 @@ export default function SlaPoliciesPage() {
           aria-labelledby="sla-form-title"
         >
           <h2 id="sla-form-title" ref={formHeading} tabIndex={-1} className="text-sm font-semibold outline-none">
-            {editing.id ? "Edit policy" : "New policy"}
+            {editing.id ? "Edit response target" : "New response target"}
           </h2>
           <Field label="Name" required>
             <Input required maxLength={100} value={d.name} onChange={(e) => setD({ name: e.target.value })} placeholder="Standard support" />
@@ -269,7 +270,7 @@ export default function SlaPoliciesPage() {
 
           <fieldset>
             <legend className="mb-2 text-xs font-medium">
-              Per-priority overrides <span className="font-normal text-muted-foreground">(minutes; blank uses the policy default)</span>
+              Different times by priority <span className="font-normal text-muted-foreground">(minutes; leave blank to use the times above)</span>
             </legend>
             <TableScroller label="Per-priority overrides">
               <table className="w-full min-w-[22rem] text-xs">
@@ -333,7 +334,7 @@ export default function SlaPoliciesPage() {
               Cancel
             </Button>
             <Button type="submit" touch disabled={busy}>
-              {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {editing.id ? "Save changes" : "Create policy"}
+              {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {editing.id ? "Save changes" : "Create target"}
             </Button>
           </div>
         </form>

@@ -1,5 +1,6 @@
 import type { AutomationDTO, AutomationRunDTO, RunContext, RunEvent, RunStatus, Step, StepKind } from "@/lib/automations/types";
 import type { Tone } from "@/components/ui/pill";
+import { eventName } from "@/components/settings/event-name";
 
 /** Client-side helpers for the automations builder (no DB imports). */
 
@@ -115,11 +116,11 @@ export function stepTitle(step: Step): string {
 export function describeTrigger(a: Pick<AutomationDTO, "trigger_type" | "trigger_config">): string {
   switch (a.trigger_type) {
     case "event":
-      return a.trigger_config.event_type ?? "any event";
+      return a.trigger_config.event_type ? eventName(a.trigger_config.event_type) : "any event";
     case "schedule":
       return a.trigger_config.schedule ? `${a.trigger_config.schedule.days} at ${a.trigger_config.schedule.time} (${a.trigger_config.schedule.timezone})` : "schedule";
     case "webhook":
-      return "inbound webhook";
+      return "a web request";
     default:
       return "manual";
   }

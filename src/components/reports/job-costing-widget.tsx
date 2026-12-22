@@ -19,7 +19,6 @@ interface JobCost {
   revenue_minor: number; expense_minor: number; time_minor: number; stock_minor: number; cost_minor: number; margin_minor: number; margin_pct: number | null;
 }
 interface Report { jobs: JobCost[]; totals: Omit<JobCost, "key" | "job_kind" | "job_id" | "label" | "currency"> & { currencies: string[] } }
-interface ProviderInfo { id: string; configured: boolean; active: boolean }
 
 type Preset = "30d" | "90d" | "ytd" | "custom";
 const PRESETS: ReadonlyArray<[Preset, string]> = [["30d", "30 days"], ["90d", "90 days"], ["ytd", "This year"], ["custom", "Custom"]];
@@ -75,7 +74,6 @@ export function useReportRange() {
 export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; compact?: boolean; onShowYear?: () => void }) {
   const workspaceCurrency = useWorkspaceCurrency();
   const [report, setReport] = useState<Report | null>(null);
-  const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -87,19 +85,15 @@ export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; comp
     setLoading(true);
     setError(null);
     try {
-      const [r, p] = await Promise.all([
-        api<{ report: Report }>(`/api/reports/job-costing?${qs}`, { signal }),
-        compact ? Promise.resolve({ providers: [] as ProviderInfo[] }) : api<{ providers: ProviderInfo[] }>("/api/export/accounting", { signal }).catch((e) => { if (isAbortError(e)) throw e; return { providers: [] as ProviderInfo[] }; }),
-      ]);
+      const r = await api<{ report: Report }>(`/api/reports/job-costing?${qs}`, { signal });
       setReport(r.report);
-      setProviders(p.providers);
     } catch (e) {
       if (isAbortError(e)) return;
       setError(e instanceof Error ? e.message : "Could not load the report.");
     } finally {
       if (!signal.aborted) setLoading(false);
     }
-  }, [qs, compact, nextSignal]);
+  }, [qs, nextSignal]);
   useEffect(() => { void load(); }, [load]);
 
   async function exportCsv(entity: "invoices" | "expenses" | "payments") {
@@ -131,7 +125,6 @@ export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; comp
   const t = report?.totals;
   const ccy = report?.totals.currencies[0] ?? workspaceCurrency;
   const mixed = (report?.totals.currencies.length ?? 0) > 1;
-  const active = providers.find((p) => p.active);
   const jobCount = report ? report.jobs.filter((j) => j.key !== "none:").length : 0;
 
   return (
@@ -147,7 +140,7 @@ export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; comp
             <Card label="Revenue" value={fmtMoney(t.revenue_minor, ccy)} sub="Paid invoices" />
             <Card label="Costs" value={fmtMoney(t.cost_minor, ccy)} sub={`Expenses ${fmtMoney(t.expense_minor, ccy)} · Time ${fmtMoney(t.time_minor, ccy)} · Stock ${fmtMoney(t.stock_minor, ccy)}`} />
             <Card label="Margin" value={fmtMoney(t.margin_minor, ccy)} tone={t.margin_minor < 0 ? "bad" : t.margin_minor > 0 ? "good" : undefined} sub={t.margin_pct === null ? "No revenue in range" : `${t.margin_pct}% of revenue`} />
-            <Card label="Jobs" value={String(jobCount)} sub={report.jobs.some((j) => j.key === "none:") ? "plus unassigned costs" : "with activity"} />
+            <Card label="Jobs" value={String(jobCount)} sub={report.jobs.some((j) => j.key === "none:") ? "plus costs with no job" : "with activity"} />
           </section>
           {report.jobs.length === 0 ? (
             <Empty icon={<BarChart3 className="h-5 w-5" />} title="Nothing in this range yet" text="Paid invoices, expenses and time logged against jobs will show up here." action={onShowYear ? <Button variant="outline" onClick={onShowYear}>Show this year</Button> : undefined} />
@@ -157,7 +150,7 @@ export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; comp
                 {report.jobs.slice(0, compact ? 8 : undefined).map((j) => (
                   <li key={j.key} className="rounded-xl border border-border bg-card p-3">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="min-w-0 truncate font-medium">{j.label}</p>
+                      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{j.label}</p>
                       <Margin j={j} />
                     </div>
                     <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
@@ -204,7 +197,7 @@ export function JobCostingWidget({ qs, compact, onShowYear }: { qs: string; comp
       {!compact && (
         <section aria-labelledby="export-heading" className="mt-8 rounded-xl border border-border bg-card p-4 sm:p-5">
           <h2 id="export-heading" className="text-sm font-semibold">Accounting export</h2>
-          <p className="mt-1 text-sm text-muted-foreground">CSV for the selected range{active ? ` · provider: ${active.id}${active.configured ? "" : " (not configured, so CSV is used)"}` : ""}.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Spreadsheet files (CSV) for the dates chosen above, to give your accountant or import elsewhere.</p>
           <div className="mt-3 flex flex-wrap gap-2">
             {(["invoices", "expenses", "payments"] as const).map((e) => (
               <Button key={e} variant="outline" touch onClick={() => void exportCsv(e)} disabled={exporting !== null} className="capitalize">

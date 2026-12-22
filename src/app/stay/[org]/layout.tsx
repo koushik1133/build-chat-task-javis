@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PropertyPublicShell } from "@/components/property/public-shell";
+import { namedBranding } from "@/components/branding/named-branding";
 import { DEFAULT_BRANDING, getBranding } from "@/lib/branding";
 import { getLayoutI18n } from "@/lib/i18n/document";
 import { resolveOrg } from "@/lib/property/store";
@@ -15,5 +16,5 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Layout({ children, params }: { children: React.ReactNode; params: Promise<{ org: string }> }) {
   const o = await resolveOrg((await params).org).catch(() => null);
   const [branding, i18n] = await Promise.all([o ? getBranding(o.dataId) : DEFAULT_BRANDING, getLayoutI18n(o?.dataId)]);
-  return <PropertyPublicShell branding={branding} i18n={i18n} subtitle={i18n.t("public.stay.title")}>{children}</PropertyPublicShell>;
+  return <PropertyPublicShell branding={namedBranding(branding, o?.name)} i18n={i18n} subtitle={i18n.t("public.stay.title")}>{children}</PropertyPublicShell>;
 }

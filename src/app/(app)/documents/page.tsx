@@ -176,11 +176,39 @@ export default function DocumentsPage() {
     return { pending };
   }, [docs]);
 
+  // Shared by the table (tablet and up) and the stacked rows on phones, so Send is never scrolled out of sight.
+  const rowActions = (d: (typeof docs)[number]) => (
+    <>
+      <Button size="sm" variant="outline" touch onClick={() => setPreview(d)} aria-label={`Preview ${d.title}`}>
+        <Eye className="h-3.5 w-3.5" aria-hidden /> View
+      </Button>
+      <Button asChild size="sm" variant="outline" touch>
+        <a href={`/api/documents/${d.id}/pdf`} target="_blank" rel="noopener" aria-label={`Download PDF for ${d.title}`}>
+          <Download className="h-3.5 w-3.5" aria-hidden /> PDF
+        </a>
+      </Button>
+      {canEdit && ["draft", "sent", "viewed"].includes(d.status) && (
+        <Button size="sm" variant="outline" touch disabled={busyId === d.id} onClick={() => setSendFor(d)} aria-label={`Send ${d.title}`}>
+          <Send className="h-3.5 w-3.5" aria-hidden /> {d.status === "draft" ? "Send" : "Resend"}
+        </Button>
+      )}
+      {canEdit && (d.status === "sent" || d.status === "viewed") && (
+        <Button size="sm" variant="ghost" touch disabled={busyId === d.id} aria-label={`Void ${d.title}`} onClick={() => setConfirmAction({ title: `Void “${d.title}”?`, description: "Signing links stop working and signers are told the document was withdrawn. This cannot be undone.", label: "Void document", run: () => void act(d.id, async () => { await api(`/api/documents/${d.id}/void`, { method: "POST", body: "{}" }); return "Document voided."; }) })}>
+          <Ban className="h-3.5 w-3.5" aria-hidden /> Void
+        </Button>
+      )}
+      {canEdit && (d.status === "draft" || d.status === "void") && (
+        <Button size="sm" variant="ghost" touch disabled={busyId === d.id} aria-label={`Delete ${d.title}`} onClick={() => setConfirmAction({ title: `Delete “${d.title}”?`, description: "The draft and its attachments are removed. This cannot be undone.", label: "Delete document", run: () => void act(d.id, async () => { await api(`/api/documents/${d.id}`, { method: "DELETE" }); return "Document deleted."; }) })}>
+          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+        </Button>
+      )}
+    </>
+  );
+
   return (
     <PageContainer
-      eyebrow="Engage"
       title="Documents"
-      description="Contracts, proposals, NDAs and forms — drafted from templates, sent for e-signature, filed automatically."
+      description="Contracts, proposals, NDAs and forms. Start from a template, send for signature, and the signed copy is filed for you."
       icon={<FileSignature className="h-5 w-5" aria-hidden />}
       actions={
         <>
@@ -230,7 +258,7 @@ export default function DocumentsPage() {
                 <option value="">All statuses</option>
                 {DOCUMENT_STATUSES.map((s) => (
                   <option key={s} value={s} className="capitalize">
-                    {s}
+                    {s.charAt(0).toUpperCase() + s.slice(1)}
                   </option>
                 ))}
               </Select>
@@ -249,15 +277,15 @@ export default function DocumentsPage() {
             ) : (
               <>
                 <TableScroller label="Documents">
-                  <table className="w-full min-w-[720px] text-sm">
+                  <table className="w-full text-sm sm:min-w-[720px]">
                     <thead className={THEAD}>
                       <tr>
                         <th scope="col" className={TH}>Title</th>
-                        <th scope="col" className={TH}>Contact</th>
+                        <th scope="col" className={`${TH} hidden sm:table-cell`}>Contact</th>
                         <th scope="col" className={TH}>Status</th>
-                        <th scope="col" className={TH}>Signers</th>
-                        <th scope="col" className={TH}>Sent</th>
-                        <th scope="col" className={`${TH} text-right`}><span className="sr-only">Actions</span></th>
+                        <th scope="col" className={`${TH} hidden sm:table-cell`}>Signers</th>
+                        <th scope="col" className={`${TH} hidden sm:table-cell`}>Sent</th>
+                        <th scope="col" className={`${TH} hidden text-right sm:table-cell`}><span className="sr-only">Actions</span></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/60">
@@ -268,12 +296,14 @@ export default function DocumentsPage() {
                               {d.title}
                             </button>
                             <div className="text-[11px] capitalize text-muted-foreground">{d.kind}{d.signing_order === "sequential" ? " · in order" : ""}</div>
+                            {d.contact_name && <div className="text-xs text-muted-foreground sm:hidden">{d.contact_name}</div>}
+                            <div className="mt-2 flex flex-wrap gap-1 sm:hidden">{rowActions(d)}</div>
                           </td>
-                          <td className="px-3 py-2 text-muted-foreground">{d.contact_name ?? "—"}</td>
+                          <td className="hidden px-3 py-2 text-muted-foreground sm:table-cell">{d.contact_name ?? "—"}</td>
                           <td className="px-3 py-2">
                             <StatusPill status={d.status} map={DOCUMENT_STATUS_TONE} />
                           </td>
-                          <td className="px-3 py-2">
+                          <td className="hidden px-3 py-2 sm:table-cell">
                             <div className="flex flex-wrap gap-1">
                               {d.signers.length === 0 ? <span className="text-xs text-muted-foreground">none</span> : d.signers.map((s) => (
                                 <Pill key={s.id} tone={SIGNER_TONE[s.status]} title={`${s.email} · ${s.status}`}>
@@ -282,33 +312,9 @@ export default function DocumentsPage() {
                               ))}
                             </div>
                           </td>
-                          <td className="px-3 py-2 text-muted-foreground">{date(d.sent_at)}{d.expires_at && (d.status === "sent" || d.status === "viewed") ? <div className="text-[11px]">due {date(d.expires_at)}</div> : null}</td>
-                          <td className="px-3 py-2">
-                            <div className="flex flex-wrap justify-end gap-1">
-                              <Button size="sm" variant="outline" touch onClick={() => setPreview(d)} aria-label={`Preview ${d.title}`}>
-                                <Eye className="h-3.5 w-3.5" aria-hidden /> View
-                              </Button>
-                              <Button asChild size="sm" variant="outline" touch>
-                                <a href={`/api/documents/${d.id}/pdf`} target="_blank" rel="noopener" aria-label={`Download PDF for ${d.title}`}>
-                                  <Download className="h-3.5 w-3.5" aria-hidden /> PDF
-                                </a>
-                              </Button>
-                              {canEdit && ["draft", "sent", "viewed"].includes(d.status) && (
-                                <Button size="sm" variant="outline" touch disabled={busyId === d.id} onClick={() => setSendFor(d)} aria-label={`Send ${d.title}`}>
-                                  <Send className="h-3.5 w-3.5" aria-hidden /> {d.status === "draft" ? "Send" : "Resend"}
-                                </Button>
-                              )}
-                              {canEdit && (d.status === "sent" || d.status === "viewed") && (
-                                <Button size="sm" variant="ghost" touch disabled={busyId === d.id} aria-label={`Void ${d.title}`} onClick={() => setConfirmAction({ title: `Void “${d.title}”?`, description: "Signing links stop working and signers are told the document was withdrawn. This cannot be undone.", label: "Void document", run: () => void act(d.id, async () => { await api(`/api/documents/${d.id}/void`, { method: "POST", body: "{}" }); return "Document voided."; }) })}>
-                                  <Ban className="h-3.5 w-3.5" aria-hidden /> Void
-                                </Button>
-                              )}
-                              {canEdit && (d.status === "draft" || d.status === "void") && (
-                                <Button size="sm" variant="ghost" touch disabled={busyId === d.id} aria-label={`Delete ${d.title}`} onClick={() => setConfirmAction({ title: `Delete “${d.title}”?`, description: "The draft and its attachments are removed. This cannot be undone.", label: "Delete document", run: () => void act(d.id, async () => { await api(`/api/documents/${d.id}`, { method: "DELETE" }); return "Document deleted."; }) })}>
-                                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                                </Button>
-                              )}
-                            </div>
+                          <td className="hidden px-3 py-2 text-muted-foreground sm:table-cell">{date(d.sent_at)}{d.expires_at && (d.status === "sent" || d.status === "viewed") ? <div className="text-[11px]">due {date(d.expires_at)}</div> : null}</td>
+                          <td className="hidden px-3 py-2 sm:table-cell">
+                            <div className="flex flex-wrap justify-end gap-1">{rowActions(d)}</div>
                           </td>
                         </tr>
                       ))}
@@ -428,7 +434,7 @@ function TemplatesTab({ templates, starters, canEdit, busy, onInstall, onEdit, o
         <Empty
           icon={<FileText className="h-6 w-6" aria-hidden />}
           title="No templates yet"
-          text="Install the starters or write your own markdown template with {{merge.fields}}."
+          text="Install the ready-made ones, or write your own with blanks that fill themselves in."
           action={canEdit && starters.length > 0 ? <Button touch disabled={busy} onClick={onInstall}>{busy ? spinner : <Plus className="h-4 w-4" aria-hidden />} Install starter templates</Button> : undefined}
         />
       ) : (
@@ -443,7 +449,7 @@ function TemplatesTab({ templates, starters, canEdit, busy, onInstall, onEdit, o
                 {t.starter_slug && <Pill tone="violet">Starter</Pill>}
               </div>
               <p className="mt-2 line-clamp-3 flex-1 text-xs text-muted-foreground">{t.body_md.replace(/[#*|]/g, "").slice(0, 200)}</p>
-              <p className="mt-2 text-[11px] text-muted-foreground">{t.fields.length} merge field{t.fields.length === 1 ? "" : "s"}</p>
+              <p className="mt-2 text-[11px] text-muted-foreground">{t.fields.length} fill-in field{t.fields.length === 1 ? "" : "s"}</p>
               <div className="mt-3 flex gap-1">
                 <Button size="sm" variant="outline" touch onClick={() => onEdit(t)} aria-label={`${canEdit ? "Edit" : "View"} ${t.name}`}>
                   {canEdit ? <Pencil className="h-3.5 w-3.5" aria-hidden /> : <Eye className="h-3.5 w-3.5" aria-hidden />} {canEdit ? "Edit" : "View"}
@@ -593,13 +599,13 @@ function CreateDocumentDialog({ templates, onClose, onCreated }: { templates: Do
   }
 
   return (
-    <Dialog title="New document" description="Pick a template and fill the merge fields, or let AI draft a body from your instructions." onClose={onClose} size="lg">
+    <Dialog title="New document" description="Pick a template and fill in the blanks, or let AI write a first draft." onClose={onClose} size="lg">
       <form onSubmit={submit} className="space-y-4">
         {error && <Banner tone="error">{error}</Banner>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Template" hint={templates.length === 0 ? "No templates yet — install the starters under Templates, or write a body below." : undefined}>
+          <Field label="Template" hint={templates.length === 0 ? "No templates yet. Install the ready-made ones under Templates, or write the text below." : undefined}>
             <Select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
-              <option value="">Blank / AI draft</option>
+              <option value="">No template (blank or AI draft)</option>
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -611,7 +617,7 @@ function CreateDocumentDialog({ templates, onClose, onCreated }: { templates: Do
             <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} placeholder={template?.name ?? "e.g. Service agreement — Acme"} />
           </Field>
         </div>
-        <Field label="Contact" hint="Fills contact.* fields and becomes the first signer">
+        <Field label="Contact" hint="Their details fill in the blanks, and they sign first.">
           <ContactPicker value={contact} onChange={setContact} />
         </Field>
 
@@ -622,7 +628,7 @@ function CreateDocumentDialog({ templates, onClose, onCreated }: { templates: Do
                 <Select value={kind} onChange={(e) => setKind(e.target.value as DocumentKind)}>
                   {DOCUMENT_KINDS.map((k) => (
                     <option key={k} value={k}>
-                      {k}
+                      {k === "nda" ? "NDA" : k.charAt(0).toUpperCase() + k.slice(1)}
                     </option>
                   ))}
                 </Select>
@@ -634,7 +640,7 @@ function CreateDocumentDialog({ templates, onClose, onCreated }: { templates: Do
             <Button type="button" size="sm" variant="outline" touch disabled={drafting} onClick={() => void draft()}>
               {drafting ? spinner : <Sparkles className="h-3.5 w-3.5" aria-hidden />} Draft with AI
             </Button>
-            <Field label="Body (markdown)" hint="Use {{contact.full_name}}, {{org.name}} or your own {{keys}}">
+            <Field label="Document text" hint="{{contact.full_name}} and {{org.name}} are filled in for you. Start a line with # for a heading.">
               <Textarea rows={10} value={body} onChange={(e) => setBody(e.target.value)} className="font-mono text-xs" />
             </Field>
           </div>
@@ -642,7 +648,7 @@ function CreateDocumentDialog({ templates, onClose, onCreated }: { templates: Do
 
         {fields.length > 0 && (
           <fieldset className="space-y-3">
-            <legend className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Merge fields</legend>
+            <legend className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Fill in the blanks</legend>
             <div className="grid gap-3 sm:grid-cols-2">
               {fields.map((f) => (
                 <Field key={f.key} label={f.label} required={f.required} hint={f.source !== "custom" ? `{{${f.key}}} · prefilled from ${f.source}` : `{{${f.key}}}`}>
@@ -833,7 +839,7 @@ function TemplateEditorDialog({ template, onClose, onSaved }: { template: Docume
   }
 
   return (
-    <Dialog title={template ? `Edit template · ${template.name}` : "New template"} description="Markdown with {{merge.fields}}. Headings, paragraphs, bullet lists, **bold** and simple tables render in the PDF." onClose={onClose} size="xl">
+    <Dialog title={template ? `Edit template · ${template.name}` : "New template"} description="Start a line with # for a heading or - for a list, and wrap words in ** for bold. Write {{contact.full_name}} where a detail should be filled in." onClose={onClose} size="xl">
       <form onSubmit={submit} className="space-y-4">
         {error && <Banner tone="error">{error}</Banner>}
         <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
@@ -844,7 +850,7 @@ function TemplateEditorDialog({ template, onClose, onSaved }: { template: Docume
             <Select value={kind} onChange={(e) => setKind(e.target.value as DocumentKind)}>
               {DOCUMENT_KINDS.map((k) => (
                 <option key={k} value={k}>
-                  {k}
+                  {k === "nda" ? "NDA" : k.charAt(0).toUpperCase() + k.slice(1)}
                 </option>
               ))}
             </Select>
@@ -868,7 +874,7 @@ function TemplateEditorDialog({ template, onClose, onSaved }: { template: Docume
             <MarkdownView body={body} />
           </div>
         ) : (
-          <Textarea rows={14} value={body} onChange={(e) => setBody(e.target.value)} className="font-mono text-xs" aria-label="Template body (markdown)" />
+          <Textarea rows={14} value={body} onChange={(e) => setBody(e.target.value)} className="font-mono text-xs" aria-label="Template text" />
         )}
 
         <fieldset className="space-y-2">

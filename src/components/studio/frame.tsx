@@ -22,6 +22,7 @@ export function StudioFrame<T extends string>({
   saving,
   onPublish,
   published,
+  stale,
   banner,
   preview,
   tabs,
@@ -39,6 +40,8 @@ export function StudioFrame<T extends string>({
   saving?: boolean;
   onPublish?: () => void;
   published: boolean;
+  /** The public site is behind what is on screen. */
+  stale?: boolean;
   banner?: React.ReactNode;
   preview: React.ReactNode;
   tabs: ReadonlyArray<TabDef<T>>;
@@ -93,7 +96,7 @@ export function StudioFrame<T extends string>({
         )}
         {onPublish && (
           <Button type="button" size="sm" touch onClick={onPublish}>
-            <Globe className="h-3.5 w-3.5" aria-hidden /> {published ? "Published" : "Publish"}
+            <Globe className="h-3.5 w-3.5" aria-hidden /> {published ? (stale ? "Publish changes" : "Published") : "Publish"}
           </Button>
         )}
         <div className="hidden sm:block">

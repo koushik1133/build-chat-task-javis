@@ -10,11 +10,12 @@ import { Pill, StatusPill } from "@/components/ui/pill";
 import { SearchField } from "@/components/ui/search-field";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useFormat } from "@/components/i18n/provider";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { api, fromMinor, minorStep, toMinor } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import type { BomCostView, BomDTO } from "@/lib/manufacturing/boms";
 import type { BomKind, CostNode } from "@/lib/manufacturing/pure";
-import { errText, SideDrawer, useProducts, type Notice, type ProductLite } from "./shared";
+import { errText, SideDrawer, useDrawerNotice, useProducts, type Notice, type ProductLite } from "./shared";
 
 interface LineDraft { component_product_id: string; qty: string; scrap_pct: string; optional: boolean }
 interface OpDraft { seq: string; name: string; work_center: string; setup_min: string; run_min_per_unit: string; rate: string }
@@ -70,11 +71,15 @@ export function BomsTab({ selectedId, onSelect, notify }: { selectedId: string |
       <div className="flex flex-wrap items-center gap-2">
         <SearchField value={q} onChange={setQ} label="Search bills of materials" placeholder="Product or name" className="w-full sm:w-64" />
         <Button className="ml-auto" touch onClick={() => { onSelect(null); setDraft(blank()); }}>
-          <Plus className="h-4 w-4" aria-hidden /> New BOM
+          <Plus className="h-4 w-4" aria-hidden /> New bill of materials
         </Button>
       </div>
       {boms.length === 0 ? (
-        <Empty title="No bills of materials" text="A bill of materials lists the components and steps to make a product. Phantom BOMs define kits sold as their components." action={<Button onClick={() => setDraft(blank())}>New BOM</Button>} />
+        <Empty
+          title={q ? "No matches" : "No bills of materials"}
+          text={q ? "Try another product or name." : "A bill of materials is the recipe for a product: the parts and steps needed to make it. Choose the Kit type for a bundle sold as its parts."}
+          action={q ? <Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button> : <Button touch onClick={() => setDraft(blank())}>New bill of materials</Button>}
+        />
       ) : (
         <TableScroller label="Bills of materials">
           <table className="w-full min-w-[560px] text-sm">
@@ -100,6 +105,7 @@ export function BomsTab({ selectedId, onSelect, notify }: { selectedId: string |
 
 function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }: { draft: Draft; setDraft: (d: Draft) => void; products: ProductLite[]; byId: Map<string, ProductLite>; onClose: () => void; onSaved: (b: BomDTO, msg: string) => void; notify: (n: Notice) => void }) {
   const [busy, setBusy] = useState(false);
+  const { banner, report } = useDrawerNotice(notify);
   const org = useFormat().currency;
   const currency = draft.currency ?? byId.get(draft.product_id)?.currency ?? org;
   const [bom, setBom] = useState<BomDTO | null>(null);
@@ -135,23 +141,28 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
       const out = draft.id
         ? await api<{ bom: BomDTO }>(`/api/manufacturing/boms/${draft.id}`, { method: "PATCH", body: JSON.stringify(body) })
         : await api<{ bom: BomDTO }>("/api/manufacturing/boms", { method: "POST", body: JSON.stringify({ ...body, product_id: draft.product_id }) });
-      onSaved(out.bom, draft.id ? "Bill of materials saved" : "Draft bill of materials created");
+      const saved = draft.id ? "Bill of materials saved" : "Draft bill of materials created";
+      onSaved(out.bom, saved);
+      report({ tone: "success", text: saved });
       await loadCost(out.bom.id);
     } catch (e) {
-      notify({ tone: "error", text: errText(e, "Could not save") });
+      report({ tone: "error", text: errText(e, "Could not save") });
     } finally {
       setBusy(false);
     }
   }
   async function action(a: "activate" | "archive" | "version") {
     if (!draft.id) return;
+    if (a === "archive" && !(await confirmDialog({ title: "Archive this bill of materials?", body: "It can no longer be edited or used for new production orders.", confirmLabel: "Archive", tone: "danger" }))) return;
     setBusy(true);
     try {
       const out = await api<{ bom: BomDTO }>(`/api/manufacturing/boms/${draft.id}/${a}`, { method: "POST", body: "{}" });
-      onSaved(out.bom, a === "activate" ? "Now the active bill of materials" : a === "archive" ? "Archived" : `Version ${out.bom.version} created`);
+      const done = a === "activate" ? "Now the active bill of materials" : a === "archive" ? "Archived" : `Version ${out.bom.version} created`;
+      onSaved(out.bom, done);
+      report({ tone: "success", text: done });
       await loadCost(out.bom.id);
     } catch (e) {
-      notify({ tone: "error", text: errText(e, "Action failed") });
+      report({ tone: "error", text: errText(e, "Action failed") });
     } finally {
       setBusy(false);
     }
@@ -160,6 +171,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
   return (
     <SideDrawer title={draft.id ? bom?.name ?? "Bill of materials" : "New bill of materials"} onClose={onClose}>
       <div className="space-y-4 text-sm">
+        {banner}
         {bom && <div className="flex flex-wrap gap-2"><StatusPill status={bom.status} map={STATUS_MAP} /><span className="text-muted-foreground">v{bom.version}</span></div>}
         <Field label="Finished product" required>
           <Select value={draft.product_id} disabled={Boolean(draft.id)} onChange={(e) => set({ product_id: e.target.value })}>
@@ -171,7 +183,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
           <Field label="Type">
             <Select value={draft.kind} disabled={readOnly} onChange={(e) => set({ kind: e.target.value === "phantom" ? "phantom" : "standard" })}>
               <option value="standard">Make</option>
-              <option value="phantom">Kit (phantom)</option>
+              <option value="phantom">Kit</option>
             </Select>
           </Field>
           <Field label="Batch output"><Input type="number" min={1} inputMode="numeric" disabled={readOnly} value={draft.output_qty} onChange={(e) => set({ output_qty: e.target.value })} /></Field>
@@ -202,7 +214,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
             <legend className="font-semibold">Operations</legend>
             {draft.ops.map((o, i) => (
               <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-md border border-border p-2 sm:grid-cols-[3.5rem_1fr_4.5rem_4.5rem_5rem_auto]">
-                <Field label="Seq"><Input type="number" inputMode="numeric" value={o.seq} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, seq: e.target.value } : x)) })} /></Field>
+                <Field label="Step"><Input type="number" inputMode="numeric" value={o.seq} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, seq: e.target.value } : x)) })} /></Field>
                 <Field label="Name"><Input value={o.name} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} /></Field>
                 <Field label="Setup min"><Input type="number" min={0} inputMode="numeric" value={o.setup_min} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, setup_min: e.target.value } : x)) })} /></Field>
                 <Field label="Min / unit"><Input type="number" min={0} step="any" inputMode="decimal" value={o.run_min_per_unit} onChange={(e) => set({ ops: draft.ops.map((x, j) => (j === i ? { ...x, run_min_per_unit: e.target.value } : x)) })} /></Field>

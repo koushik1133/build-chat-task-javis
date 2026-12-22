@@ -16,11 +16,12 @@ import type { AudienceRow } from "@/lib/marketing/audiences";
 import type { TemplateRow } from "@/lib/marketing/templates";
 import { readSteps, readTriggerConfig } from "@/lib/marketing/types.shared";
 import type { SequenceStep, SequenceTrigger } from "@/lib/marketing/types";
-import { ENROLLMENT_TONE, jsonFetch, type Notice } from "./shared";
+import { ContactPicker, type PickedContact } from "@/components/sales/contact-picker";
+import { ENROLLMENT_TONE, NoticeBanner, jsonFetch, type Notice } from "./shared";
 
 type SeqListRow = SequenceRow & { active: number; done: number; exited: number };
 
-const TRIGGER_LABEL: Record<SequenceTrigger, string> = { manual: "Manual enrollment", audience_join: "When a contact joins an audience", event: "From an automation (lead captured, …)" };
+const TRIGGER_LABEL: Record<SequenceTrigger, string> = { manual: "I add people myself", audience_join: "When someone joins an audience", event: "From an automation (for example a new lead)" };
 
 export function SequencesTab({ notify }: { notify: (tone: Notice["tone"], text: string) => void }) {
   const [rows, setRows] = useState<SeqListRow[]>([]);
@@ -47,17 +48,17 @@ export function SequencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
   async function toggle(s: SeqListRow) {
     try {
       await jsonFetch(`/api/marketing/sequences/${s.id}`, { method: "PATCH", body: JSON.stringify({ status: s.status === "active" ? "paused" : "active" }) }, "Could not update");
-      notify("success", s.status === "active" ? "Sequence paused — no steps will send." : "Sequence resumed.");
+      notify("success", s.status === "active" ? "Paused. Nothing more will be sent." : "Resumed.");
       void load();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Could not update");
     }
   }
   async function remove(s: SeqListRow) {
-    if (!(await confirmDialog({ title: `Delete sequence "${s.name}"?`, body: "Its enrollments are deleted too.", confirmLabel: "Delete", tone: "danger" }))) return;
+    if (!(await confirmDialog({ title: `Delete "${s.name}"?`, body: "The list of people on it is deleted too.", confirmLabel: "Delete", tone: "danger" }))) return;
     try {
       await jsonFetch(`/api/marketing/sequences/${s.id}`, { method: "DELETE" }, "Could not delete");
-      notify("success", "Sequence deleted.");
+      notify("success", "Deleted.");
       void load();
     } catch (e) {
       notify("error", e instanceof Error ? e.message : "Could not delete");
@@ -67,17 +68,17 @@ export function SequencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
   return (
     <div className="space-y-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-sm text-muted-foreground">Timed drips. Each step is consent-checked when it is due; contacts exit when they reply or unsubscribe.</p>
+        <p className="text-sm text-muted-foreground">Messages sent automatically on a timer. Each one goes only to people who agreed to receive it, and they stop when the person replies or unsubscribes.</p>
         <Button type="button" touch className="self-start sm:self-auto" onClick={() => setShowNew(true)}>
-          <Plus className="h-4 w-4" aria-hidden /> New sequence
+          <Plus className="h-4 w-4" aria-hidden /> New follow-up
         </Button>
       </div>
       {loading ? (
-        <SkeletonList count={3} label="Loading sequences…" />
+        <SkeletonList count={3} label="Loading follow-ups…" />
       ) : error ? (
         <ErrorState message={error} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Empty icon={<GitBranch className="h-5 w-5" />} title="No sequences yet" text="Create a welcome drip and enroll contacts manually, by audience, or from an automation." action={<Button type="button" touch onClick={() => setShowNew(true)}>Create a sequence</Button>} />
+        <Empty icon={<GitBranch className="h-5 w-5" />} title="No follow-ups yet" text="For example, a welcome series: one message now and another two days later." action={<Button type="button" touch onClick={() => setShowNew(true)}>Create a sequence</Button>} />
       ) : (
         <ul className="space-y-2" aria-label="Sequences">
           {rows.map((s) => {
@@ -116,7 +117,7 @@ export function SequencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
           onClose={() => setShowNew(false)}
           onSaved={() => {
             setShowNew(false);
-            notify("success", "Sequence created.");
+            notify("success", "Follow-up created.");
             void load();
           }}
         />
@@ -190,7 +191,7 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
   }
 
   return (
-    <Dialog title="New sequence" description="Steps run in order; the delay is measured from the previous step." onClose={onClose} size="lg">
+    <Dialog title="New follow-up series" description="Messages are sent in order. Each wait is counted from the message before it." onClose={onClose} size="lg">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -202,7 +203,7 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
           <Field label="Name" required hint='Name it "Welcome" to use the ready-made "New lead → welcome sequence" automation.'>
             <Input value={name} onChange={(e) => setName(e.target.value.slice(0, 120))} autoFocus placeholder="Welcome" />
           </Field>
-          <Field label="Trigger">
+          <Field label="Who gets it">
             <Select value={trigger} onChange={(e) => setTrigger(e.target.value as SequenceTrigger)}>
               {(Object.keys(TRIGGER_LABEL) as SequenceTrigger[]).map((t) => (
                 <option key={t} value={t}>
@@ -213,7 +214,7 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
           </Field>
         </div>
         {trigger === "audience_join" && (
-          <Field label="Audience" required hint="Contacts are enrolled by a background sweep as they match the audience.">
+          <Field label="Audience" required hint="People are added automatically as they match the audience.">
             <Select value={audienceId} onChange={(e) => setAudienceId(e.target.value)}>
               <option value="">Choose…</option>
               {audiences.map((a) => (
@@ -224,7 +225,7 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
             </Select>
           </Field>
         )}
-        {trigger === "event" && <p className="text-xs text-muted-foreground">Install the “New lead → enroll in the welcome sequence” template under Automations, or add a step calling the marketing.enroll tool to any automation.</p>}
+        {trigger === "event" && <p className="text-xs text-muted-foreground">To finish setting this up, turn on the “New lead → welcome sequence” template under Automations.</p>}
 
         <ol className="space-y-3" aria-label="Steps">
           {steps.map((st, i) => (
@@ -265,7 +266,7 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
                       <Input value={st.subject ?? ""} onChange={(e) => setStep(i, { subject: e.target.value.slice(0, 300) })} />
                     </Field>
                   )}
-                  <Field label="Message (markdown, merge fields allowed)" required>
+                  <Field label="Message" required>
                     <Textarea rows={4} value={st.body_md ?? ""} onChange={(e) => setStep(i, { body_md: e.target.value.slice(0, 20_000) })} className="font-mono text-xs" />
                   </Field>
                 </div>
@@ -287,7 +288,7 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
             Cancel
           </Button>
           <Button type="submit" touch disabled={busy}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Create sequence
+            {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Create follow-up
           </Button>
         </DialogFooter>
       </form>
@@ -297,7 +298,9 @@ function SequenceDialog({ onClose, onSaved }: { onClose: () => void; onSaved: ()
 
 function SequenceDrawer({ sequence: s, onClose, notify, onChanged }: { sequence: SeqListRow; onClose: () => void; notify: (tone: Notice["tone"], text: string) => void; onChanged: () => void }) {
   const [enrollments, setEnrollments] = useState<EnrollmentWithContact[] | null>(null);
-  const [ids, setIds] = useState("");
+  const [picked, setPicked] = useState<PickedContact | null>(null);
+  // The page banner is hidden behind the drawer, so results are shown here as well.
+  const [local, setLocal] = useState<Notice | null>(null);
   const [busy, setBusy] = useState(false);
   const steps = readSteps(s.steps);
   const cfg = readTriggerConfig(s.trigger_config);
@@ -315,17 +318,22 @@ function SequenceDrawer({ sequence: s, onClose, notify, onChanged }: { sequence:
   }, [load]);
 
   async function enrollNow() {
-    const list = ids.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
-    if (list.length === 0) return;
+    if (!picked) return;
+    const list = [picked.id];
+    const say = (tone: Notice["tone"], text: string) => {
+      setLocal({ tone, text });
+      notify(tone, text);
+    };
     setBusy(true);
+    setLocal(null);
     try {
       const d = await jsonFetch<{ created: number; existing: number; errors: Array<{ contact_id: string; reason: string }> }>(`/api/marketing/sequences/${s.id}/enroll`, { method: "POST", body: JSON.stringify({ contact_ids: list }) }, "Could not enroll");
-      notify(d.errors.length ? "info" : "success", `${d.created} enrolled, ${d.existing} already present${d.errors.length ? `, ${d.errors.length} not found` : ""}.`);
-      setIds("");
+      say(d.errors.length ? "info" : "success", d.errors.length ? "That contact could not be added." : d.created ? `${picked.full_name} was added.` : `${picked.full_name} is already on this series.`);
+      setPicked(null);
       await load();
       onChanged();
     } catch (e) {
-      notify("error", e instanceof Error ? e.message : "Could not enroll");
+      say("error", e instanceof Error ? e.message : "Could not add the contact");
     } finally {
       setBusy(false);
     }
@@ -368,24 +376,25 @@ function SequenceDrawer({ sequence: s, onClose, notify, onChanged }: { sequence:
         </section>
         <section aria-labelledby="enroll-h">
           <h3 id="enroll-h" className="mb-2 text-sm font-medium">
-            Enroll contacts
+            Add a person
           </h3>
-          <div className="flex flex-col gap-2 sm:flex-row">
-            <Input value={ids} onChange={(e) => setIds(e.target.value)} placeholder="Contact IDs, comma or space separated" aria-label="Contact IDs to enroll" autoComplete="off" spellCheck={false} />
-            <Button type="button" touch disabled={busy || !ids.trim() || s.status !== "active"} onClick={enrollNow}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <UserPlus className="h-4 w-4" aria-hidden />} Enroll
+          <NoticeBanner notice={local} onDismiss={() => setLocal(null)} />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+            <div className="min-w-0 flex-1"><ContactPicker value={picked} onChange={setPicked} /></div>
+            <Button type="button" touch disabled={busy || !picked || s.status !== "active"} onClick={enrollNow}>
+              {busy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <UserPlus className="h-4 w-4" aria-hidden />} Add
             </Button>
           </div>
-          {s.status !== "active" && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Resume the sequence to enroll contacts.</p>}
+          {s.status !== "active" && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">Resume the series to add people.</p>}
         </section>
         <section aria-labelledby="enrollments-h">
           <h3 id="enrollments-h" className="mb-2 text-sm font-medium">
-            Enrollments
+            People on this series
           </h3>
           {enrollments === null ? (
             <SkeletonList count={3} itemClassName="h-8" label="Loading enrollments…" />
           ) : enrollments.length === 0 ? (
-            <p className="text-xs text-muted-foreground">Nobody is enrolled yet.</p>
+            <p className="text-xs text-muted-foreground">Nobody has been added yet.</p>
           ) : (
             <TableScroller label="Enrollments">
               <table className="w-full text-xs">

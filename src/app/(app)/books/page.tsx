@@ -130,7 +130,7 @@ function Onboarding({ settings, onDone, notify }: { settings: LedgerSettings; on
 
   return (
     <div className="mx-auto max-w-xl rounded-xl border border-border bg-card p-5">
-      <Empty icon={<BookOpenCheck className="h-6 w-6" aria-hidden />} title="Turn on bookkeeping" text="KernelHub keeps a full general ledger from the activity you already record. You get a profit and loss, balance sheet, cash flow and bank reconciliation without a separate accounting app." />
+      <Empty className="border-0 py-4" icon={<BookOpenCheck className="h-6 w-6" aria-hidden />} title="Turn on bookkeeping" text="KernelHub keeps a full general ledger from the activity you already record. You get a profit and loss, balance sheet, cash flow and bank reconciliation without a separate accounting app." />
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
         <Field label="Base currency" hint="Reports are in this currency. It cannot change once entries exist.">
           <Input value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
@@ -141,11 +141,11 @@ function Onboarding({ settings, onDone, notify }: { settings: LedgerSettings; on
       </div>
       <label className="mt-3 flex items-center gap-2 text-sm">
         <input type="checkbox" checked={backfill} onChange={(e) => setBackfill(e.target.checked)} className="h-4 w-4" />
-        Post past activity now (backfill)
+        Also add what I have already recorded
       </label>
       {progress && (
         <p className="mt-3 text-sm text-muted-foreground" role="status" aria-live="polite">
-          Backfill: {progress.scanned} documents read, {progress.posted} entries posted{progress.phase ? ` (now: ${progress.phase.replace(/_/g, " ")})` : " (done)"}
+          Adding your history: {progress.scanned} records read, {progress.posted} entries added{progress.phase ? ` (now: ${progress.phase.replace(/_/g, " ")})` : " (done)"}
         </p>
       )}
       <div className="mt-4 flex justify-end">
@@ -221,18 +221,18 @@ function OverviewTab({ currency }: { currency: string }) {
           <Sparkline values={data.months.map((m) => m.net)} label={`Net profit for the last six months: ${data.months.map((m) => `${m.key} ${fmtMoney(m.net, currency)}`).join(", ")}`} />
         </Stat>
         <Stat label="Cash (bank and clearing)" value={fmtMoney(cash, currency)} />
-        <Stat label="Receivables" value={fmtMoney(ar, currency)} />
-        <Stat label="Payables" value={fmtMoney(ap, currency)} />
+        <Stat label="Customers owe you" value={fmtMoney(ar, currency)} />
+        <Stat label="You owe suppliers" value={fmtMoney(ap, currency)} />
       </div>
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="mb-2 flex items-center gap-2">
-          <h2 className="text-sm font-semibold">Sub-ledger tie-out</h2>
-          <Pill tone={data.tie.ok ? "success" : "warning"}>{data.tie.ok ? "Ties out" : "Variance"}</Pill>
+          <h2 className="text-sm font-semibold">Books against your invoices and bills</h2>
+          <Pill tone={data.tie.ok ? "success" : "warning"}>{data.tie.ok ? "They match" : "They differ"}</Pill>
         </div>
         {data.tie.rows.length === 0 ? <p className="text-sm text-muted-foreground">Nothing open yet.</p> : (
-          <TableScroller label="Tie-out">
+          <TableScroller label="Books against documents">
             <table className="w-full text-sm">
-              <thead className={THEAD}><tr><th className={TH}>Check</th><th className={TH}>Currency</th><th className={cn(TH, "text-right")}>Ledger</th><th className={cn(TH, "text-right")}>Documents</th><th className={cn(TH, "text-right")}>Variance</th></tr></thead>
+              <thead className={THEAD}><tr><th className={TH}>Check</th><th className={TH}>Currency</th><th className={cn(TH, "text-right")}>In the books</th><th className={cn(TH, "text-right")}>On the documents</th><th className={cn(TH, "text-right")}>Difference</th></tr></thead>
               <tbody>
                 {data.tie.rows.map((r) => (
                   <tr key={`${r.check}-${r.currency}`} className="border-t border-border">
@@ -480,7 +480,7 @@ function AccountsTab({ currency, notify }: { currency: string; notify: Notify })
                       <td className="px-3 py-2">{a.name} {a.is_system && <Pill tone="neutral" className="ml-1">system</Pill>}</td>
                       <td className="px-3 py-2 text-muted-foreground">{a.subtype.replace(/_/g, " ")}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(shown(a), currency)}</td>
-                      <td className="px-3 py-2 text-right">{!a.is_system && a.balance_minor === 0 && <Button variant="ghost" size="sm" onClick={() => archive(a)}>Archive</Button>}</td>
+                      <td className="px-3 py-2 text-right">{!a.is_system && a.balance_minor === 0 && <Button variant="ghost" size="sm" touch onClick={() => archive(a)} aria-label={`Archive ${a.code} ${a.name}`}>Archive</Button>}</td>
                     </tr>
                   ))}
                 </tbody>

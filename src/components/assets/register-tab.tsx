@@ -16,7 +16,7 @@ import { fmtMoney } from "@/lib/money/format";
 import { minorToText } from "@/lib/money/minor";
 import { previousPeriodKey, type DepreciationRow } from "@/lib/assets/pure";
 import type { AssetDTO, MaintenanceDTO } from "@/lib/assets/assets";
-import { errText, SideDrawer, type Notice } from "@/components/manufacturing/shared";
+import { errText, SideDrawer, useDrawerNotice, type Notice } from "@/components/manufacturing/shared";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const STATUS_MAP = { in_service: "success", maintenance: "warning", disposed: "neutral" } as const;
@@ -42,11 +42,12 @@ export function RegisterTab({ selected, onSelect, notify }: { selected: string |
 
   async function runDepreciation() {
     const period = previousPeriodKey();
-    if (!(await confirmDialog({ title: `Post depreciation for ${period}?`, body: "Each asset gets one entry per month; running again posts nothing new.", confirmLabel: "Post" }))) return;
+    const month = new Date(`${period}-15T12:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    if (!(await confirmDialog({ title: `Record depreciation for ${month}?`, body: "This writes down the value of each asset for that month. Running it again for the same month changes nothing.", confirmLabel: "Record depreciation" }))) return;
     setRunning(true);
     try {
       const out = await api<{ posted: unknown[] }>("/api/assets/depreciation", { method: "POST", body: JSON.stringify({ period_key: period }) });
-      notify({ tone: "success", text: `${out.posted.length} depreciation entr${out.posted.length === 1 ? "y" : "ies"} posted for ${period}` });
+      notify({ tone: "success", text: out.posted.length === 0 ? `Nothing new to record for ${month}` : `Depreciation recorded for ${out.posted.length} asset${out.posted.length === 1 ? "" : "s"}, ${month}` });
       await load();
     } catch (e) {
       notify({ tone: "error", text: errText(e, "Depreciation run failed") });
@@ -63,19 +64,23 @@ export function RegisterTab({ selected, onSelect, notify }: { selected: string |
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
         <SearchField value={q} onChange={setQ} label="Search assets" placeholder="Name, code, serial" className="w-full sm:w-64" />
-        <span className="text-sm text-muted-foreground">Book value {fmtMoney(total, currency)}</span>
+        <span className="text-sm text-muted-foreground">Value now {fmtMoney(total, currency)}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" touch disabled={running} onClick={() => void runDepreciation()}>{running && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Post depreciation</Button>
+          <Button variant="outline" size="sm" touch disabled={running} onClick={() => void runDepreciation()}>{running && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Record depreciation</Button>
           <Button asChild variant="outline" size="sm" touch><a href="/api/assets/labels" target="_blank" rel="noopener noreferrer"><Tags className="h-4 w-4" aria-hidden /> All labels</a></Button>
           <Button size="sm" touch onClick={() => setCreating(true)}><Plus className="h-4 w-4" aria-hidden /> New asset</Button>
         </div>
       </div>
       {assets.length === 0 ? (
-        <Empty title="No assets registered" text="Add vehicles, machines and equipment to track depreciation, custody and maintenance." action={<Button onClick={() => setCreating(true)}>New asset</Button>} />
+        <Empty
+          title={q ? "No matching assets" : "No assets yet"}
+          text={q ? "Try another name, code or serial number." : "Add vehicles, machines and equipment to track what they are worth, who has them and when they need servicing."}
+          action={q ? <Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button> : <Button touch onClick={() => setCreating(true)}>New asset</Button>}
+        />
       ) : (
         <TableScroller label="Asset register">
           <table className="w-full min-w-[720px] text-sm">
-            <thead className={THEAD}><tr><th className={TH}>Asset</th><th className={TH}>Category</th><th className={TH}>Status</th><th className={TH}>Cost</th><th className={TH}>Book value</th><th className={TH}>Custodian</th><th className={TH}>Next service</th></tr></thead>
+            <thead className={THEAD}><tr><th className={TH}>Asset</th><th className={TH}>Category</th><th className={TH}>Status</th><th className={TH}>Cost</th><th className={TH}>Value now</th><th className={TH}>Assigned to</th><th className={TH}>Next service</th></tr></thead>
             <tbody>
               {assets.map((a) => (
                 <tr key={a.id} className="border-t border-border">
@@ -122,22 +127,22 @@ function CreateAssetDialog({ onClose, onCreated }: { onClose: () => void; onCrea
         <Field label="Name" required className="sm:col-span-2"><Input value={f.name} onChange={set("name")} /></Field>
         <Field label="Category"><Input value={f.category} onChange={set("category")} placeholder="Vehicles, Machinery…" /></Field>
         <Field label="Serial number"><Input value={f.serial_number} onChange={set("serial_number")} /></Field>
-        <Field label="In service from" required><Input type="date" value={f.purchase_date} onChange={set("purchase_date")} /></Field>
-        <Field label="Cost" required><Input type="number" min={0} step="0.01" inputMode="decimal" value={f.cost} onChange={set("cost")} /></Field>
-        <Field label="Salvage value"><Input type="number" min={0} step="0.01" inputMode="decimal" value={f.salvage} onChange={set("salvage")} /></Field>
+        <Field label="In use since" required><Input type="date" value={f.purchase_date} onChange={set("purchase_date")} /></Field>
+        <Field label={`Purchase price (${workspaceCurrency})`} required><Input type="number" min={0} step={minorStep(workspaceCurrency)} inputMode="decimal" value={f.cost} onChange={set("cost")} /></Field>
+        <Field label="Resale value at the end" hint="What you expect to get for it after its useful life."><Input type="number" min={0} step={minorStep(workspaceCurrency)} inputMode="decimal" value={f.salvage} onChange={set("salvage")} /></Field>
         <Field label="Useful life (months)"><Input type="number" min={1} inputMode="numeric" value={f.life} onChange={set("life")} /></Field>
-        <Field label="Method">
+        <Field label="How value drops">
           <Select value={f.method} onChange={set("method")}>
-            <option value="straight_line">Straight line</option>
-            <option value="declining">Declining balance (double)</option>
+            <option value="straight_line">Same amount every month</option>
+            <option value="declining">Faster at first (double declining)</option>
           </Select>
         </Field>
         <Field label="Notes" className="sm:col-span-2"><Textarea rows={2} value={f.notes} onChange={set("notes")} /></Field>
       </div>
       {err && <p role="alert" className="mt-2 text-sm text-destructive">{err}</p>}
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button disabled={busy || !f.name || !f.cost} onClick={() => void save()}>{busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Save</Button>
+        <Button variant="ghost" touch onClick={onClose}>Cancel</Button>
+        <Button touch disabled={busy || !f.name || !f.cost} onClick={() => void save()}>{busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Save</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -150,13 +155,13 @@ function ScheduleChart({ rows, currency }: { rows: Array<DepreciationRow & { pos
   const bw = w / Math.max(rows.length, 1);
   return (
     <figure>
-      <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full" role="img" aria-label="Book value by month (table below)">
+      <svg viewBox={`0 0 ${w} ${h}`} className="h-36 w-full" role="img" aria-label="Value by month (table below)">
         {rows.map((r, i) => {
           const bh = (r.book_value_minor / max) * (h - 10);
           return <rect key={r.period_key} x={i * bw + 1} y={h - bh} width={Math.max(bw - 2, 1)} height={bh} className={r.posted ? "fill-primary" : "fill-primary/30"}><title>{`${r.period_key}: ${fmtMoney(r.book_value_minor, currency)}`}</title></rect>;
         })}
       </svg>
-      <figcaption className="text-xs text-muted-foreground">Book value at month end; solid bars are posted.</figcaption>
+      <figcaption className="text-xs text-muted-foreground">Value at the end of each month. Solid bars are already recorded.</figcaption>
     </figure>
   );
 }
@@ -171,6 +176,7 @@ function AssetDrawer({ idOrCode, onClose, onChanged, notify }: { idOrCode: strin
   const [mKind, setMKind] = useState("preventive");
   const [mTitle, setMTitle] = useState("");
   const [mEvery, setMEvery] = useState("");
+  const { banner, report } = useDrawerNotice(notify);
   const load = useCallback(async () => {
     try {
       const a = (await api<{ asset: AssetDTO }>(`/api/assets/${encodeURIComponent(idOrCode)}`)).asset;
@@ -192,11 +198,11 @@ function AssetDrawer({ idOrCode, onClose, onChanged, notify }: { idOrCode: strin
   async function post(path: string, body: Record<string, unknown>, ok: string) {
     try {
       await api(path, { method: "POST", body: JSON.stringify(body) });
-      notify({ tone: "success", text: ok });
+      report({ tone: "success", text: ok });
       onChanged();
       await load();
     } catch (e) {
-      notify({ tone: "error", text: errText(e, "Could not save") });
+      report({ tone: "error", text: errText(e, "Could not save") });
     }
   }
 
@@ -204,21 +210,22 @@ function AssetDrawer({ idOrCode, onClose, onChanged, notify }: { idOrCode: strin
     <SideDrawer title={asset ? `${asset.name} (${asset.code})` : "Asset"} onClose={onClose}>
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : !asset ? <Loading /> : (
         <div className="space-y-5 text-sm">
+          {banner}
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill status={asset.status} map={STATUS_MAP} />
-            <span>{fmtMoney(asset.cost_minor, asset.currency)} · {asset.useful_life_months} months · {asset.method === "declining" ? "declining balance" : "straight line"}</span>
+            <span>{fmtMoney(asset.cost_minor, asset.currency)} · {asset.useful_life_months} months useful life</span>
             <Button asChild variant="outline" size="sm" touch className="ml-auto"><a href={`/api/assets/${asset.id}/label`} target="_blank" rel="noopener noreferrer"><Printer className="h-4 w-4" aria-hidden /> Label</a></Button>
           </div>
           <section aria-label="Depreciation schedule">
             <h3 className="mb-2 font-semibold">Depreciation</h3>
-            {yearSchedule.length === 0 ? <p className="text-muted-foreground">Nothing to depreciate (salvage covers the cost).</p> : (
+            {yearSchedule.length === 0 ? <p className="text-muted-foreground">Nothing to depreciate: the resale value covers the price.</p> : (
               <>
                 <ScheduleChart rows={yearSchedule} currency={asset.currency} />
                 <details className="mt-2">
                   <summary className="cursor-pointer text-xs text-primary">Schedule table ({yearSchedule.length} months)</summary>
                   <TableScroller label="Depreciation schedule" className="mt-2 max-h-72">
                     <table className="w-full min-w-[420px] text-xs">
-                      <thead className={THEAD}><tr><th className={TH}>Month</th><th className={TH}>Depreciation</th><th className={TH}>Accumulated</th><th className={TH}>Book value</th><th className={TH}>Posted</th></tr></thead>
+                      <thead className={THEAD}><tr><th className={TH}>Month</th><th className={TH}>Depreciation</th><th className={TH}>Accumulated</th><th className={TH}>Value</th><th className={TH}>Recorded</th></tr></thead>
                       <tbody>
                         {yearSchedule.map((r) => (
                           <tr key={r.period_key} className="border-t border-border">
@@ -265,15 +272,15 @@ function AssetDrawer({ idOrCode, onClose, onChanged, notify }: { idOrCode: strin
             )}
           </section>
           {!disposed ? (
-            <section aria-label="Dispose" className="rounded-md border border-border p-3">
-              <h3 className="mb-2 font-semibold">Dispose</h3>
+            <section aria-label="Sell or scrap" className="rounded-md border border-border p-3">
+              <h3 className="mb-2 font-semibold">Sell or scrap this asset</h3>
               <div className="flex flex-wrap items-end gap-2">
-                <Field label="Proceeds"><Input type="number" min={0} step={minorStep(asset.currency)} inputMode="decimal" value={proceeds} onChange={(e) => setProceeds(e.target.value)} /></Field>
-                <Button variant="destructive" size="sm" touch onClick={async () => { if (await confirmDialog({ title: "Dispose of this asset?", body: "Depreciation stops and the register shows the gain or loss.", tone: "danger", confirmLabel: "Dispose" })) void post(`/api/assets/${asset.id}/dispose`, { proceeds_minor: toMinor(proceeds, asset.currency) }, "Asset disposed"); }}>Dispose</Button>
+                <Field label={`Amount received (${asset.currency})`}><Input type="number" min={0} step={minorStep(asset.currency)} inputMode="decimal" value={proceeds} onChange={(e) => setProceeds(e.target.value)} /></Field>
+                <Button variant="destructive" size="sm" touch onClick={async () => { if (await confirmDialog({ title: "Sell or scrap this asset?", body: "This cannot be undone. Depreciation stops and the register shows the gain or loss.", tone: "danger", confirmLabel: "Mark as gone" })) void post(`/api/assets/${asset.id}/dispose`, { proceeds_minor: toMinor(proceeds, asset.currency) }, "Asset marked as sold or scrapped"); }}>Mark as sold or scrapped</Button>
               </div>
             </section>
           ) : (
-            <p className="text-muted-foreground">Disposed {asset.disposed_at ? new Date(asset.disposed_at).toLocaleDateString() : ""} for {fmtMoney(asset.disposal_proceeds_minor ?? 0, asset.currency)} (cost {minorToText(asset.cost_minor, asset.currency)}).</p>
+            <p className="text-muted-foreground">Sold or scrapped {asset.disposed_at ? new Date(asset.disposed_at).toLocaleDateString() : ""} for {fmtMoney(asset.disposal_proceeds_minor ?? 0, asset.currency)} (cost {minorToText(asset.cost_minor, asset.currency)}).</p>
           )}
         </div>
       )}

@@ -16,7 +16,7 @@ function ApprovalsBadge() {
       href="/approvals"
       aria-label={n > 0 ? `${n} pending approval${n === 1 ? "" : "s"}` : "Approvals inbox"}
       title="Approvals"
-      className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+      className="relative flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
     >
       <CheckSquare className="h-4 w-4" aria-hidden />
       {n > 0 && (

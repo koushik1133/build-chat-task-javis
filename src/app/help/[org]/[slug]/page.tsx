@@ -12,6 +12,12 @@ import { PublicI18n } from "@/components/i18n/public-i18n";
 // path) and the chrome follows the visitor's language (?lang=, cookie,
 // Accept-Language), so this page is rendered per request; `revalidate` only
 // bounds the data cache. View counting is a client beacon (POST /api/help/view).
+/** Many articles start with their own title as a heading; the page already shows it above. */
+function withoutRepeatedTitle(body: string, title: string): string {
+  const m = /^\s*#{1,3}[ \t]+(.+?)[ \t]*(?:\r?\n|$)/.exec(body);
+  return m && m[1].trim().toLowerCase() === title.trim().toLowerCase() ? body.slice(m[0].length) : body;
+}
+
 export const revalidate = 60;
 
 type Props = { params: Promise<{ org: string; slug: string }>; searchParams: Promise<{ lang?: string }> };
@@ -59,7 +65,9 @@ export default async function HelpArticlePage({ params, searchParams }: Props) {
           <h1 className="mt-1 text-balance text-2xl font-semibold tracking-tight">{article.title}</h1>
           <p className="mt-2 text-xs text-muted-foreground">{updatedPre}<time dateTime={updatedAt}>{fmt.date(updatedAt, { dateStyle: "medium" })}</time>{updatedPost}</p>
         </header>
-        <Markdown>{article.body_md}</Markdown>
+        <div className="[&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_li]:my-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold">
+          <Markdown>{withoutRepeatedTitle(article.body_md, article.title)}</Markdown>
+        </div>
         {article.tags.length > 0 && (
           <ul aria-label={t("public.help.tags")} className="mt-8 flex flex-wrap gap-1.5">
             {article.tags.map((t) => <li key={t} className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">{t}</li>)}

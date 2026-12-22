@@ -207,7 +207,7 @@ export function BookingClient() {
             <span className="flex items-center gap-1">
               <Clock className="h-3.5 w-3.5" aria-hidden /> {tn("public.common.minutes", data.type.durationMinutes)}
             </span>
-            {data.type.priceMinor != null && <span>{fmt.money(data.type.priceMinor, data.type.currency)}</span>}
+            {data.type.priceMinor != null && <span>{data.type.priceMinor === 0 ? t("public.events.free") : fmt.money(data.type.priceMinor, data.type.currency)}</span>}
             <span>{t("public.booking.timesShownIn", { timezone: tz })}</span>
           </p>
         )}

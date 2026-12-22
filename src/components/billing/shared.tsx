@@ -61,20 +61,26 @@ export function ItemsTable({ items, currency, totals, breakdown, view }: {
         <thead className="bg-secondary/40 text-start text-xs uppercase tracking-wide text-muted-foreground">
           <tr>
             <th scope="col" className="px-3 py-2 text-start">{v.headers.description}</th>
-            <th scope="col" className="px-3 py-2 text-end">{v.headers.qty}</th>
-            <th scope="col" className="px-3 py-2 text-end">{v.headers.unit}</th>
-            <th scope="col" className="px-3 py-2 text-end">{v.headers.tax}</th>
+            <th scope="col" className="hidden px-3 py-2 text-end sm:table-cell">{v.headers.qty}</th>
+            <th scope="col" className="hidden px-3 py-2 text-end sm:table-cell">{v.headers.unit}</th>
+            <th scope="col" className="hidden px-3 py-2 text-end sm:table-cell">{v.headers.tax}</th>
             <th scope="col" className="px-3 py-2 text-end">{v.headers.amount}</th>
           </tr>
         </thead>
         <tbody>
           {v.rows.map((r, i) => (
             <tr key={i} className="border-t border-border">
-              <td className="px-3 py-2 [overflow-wrap:anywhere]">{r.description}</td>
-              <td className="px-3 py-2 text-end tabular-nums">{r.qty}</td>
-              <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{r.unit}</td>
-              <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{r.tax}</td>
-              <td className="whitespace-nowrap px-3 py-2 text-end tabular-nums">{r.amount}</td>
+              <td className="px-3 py-2 [overflow-wrap:anywhere]">
+                {r.description}
+                {/* Five columns do not fit a phone, so quantity, price and tax move under the description. */}
+                <span className="block text-xs tabular-nums text-muted-foreground sm:hidden">
+                  <bdi>{r.qty} × {r.unit}</bdi> · {v.headers.tax} <bdi>{r.tax}</bdi>
+                </span>
+              </td>
+              <td className="hidden px-3 py-2 text-end tabular-nums sm:table-cell">{r.qty}</td>
+              <td className="hidden whitespace-nowrap px-3 py-2 text-end tabular-nums sm:table-cell">{r.unit}</td>
+              <td className="hidden whitespace-nowrap px-3 py-2 text-end tabular-nums sm:table-cell">{r.tax}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-end align-top tabular-nums sm:align-middle">{r.amount}</td>
             </tr>
           ))}
           {v.empty && (
@@ -84,7 +90,9 @@ export function ItemsTable({ items, currency, totals, breakdown, view }: {
         <tfoot className="border-t border-border text-sm">
           {v.totals.map((row, i) => (
             <tr key={i} className={row.strong ? "font-semibold" : undefined}>
-              <td colSpan={4} className={cn("px-3 text-end", row.strong ? "py-2" : "py-1.5 text-muted-foreground")}>{row.label}</td>
+              {/* Two label cells: the hidden columns do not exist on a phone, so the label spans one there and four from sm up. */}
+              <td className={cn("px-3 text-end sm:hidden", row.strong ? "py-2" : "py-1.5 text-muted-foreground")}>{row.label}</td>
+              <td colSpan={4} className={cn("hidden px-3 text-end sm:table-cell", row.strong ? "py-2" : "py-1.5 text-muted-foreground")}>{row.label}</td>
               <td className={cn("whitespace-nowrap px-3 text-end tabular-nums", row.strong ? "py-2" : "py-1.5")}>{row.value}</td>
             </tr>
           ))}

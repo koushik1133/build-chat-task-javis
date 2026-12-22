@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { PaymentTooLargeError, createInvoice, getInvoice, voidInvoice, type InvoiceDTO } from "@/lib/money/invoices";
+import type { LineItem } from "@/lib/money/items";
 import { defaultLabourTax } from "@/lib/money/job-invoice";
 import { recordManualPayment, type ManualMethod } from "@/lib/money/manual-payments";
 import { fmtMinorMoney } from "@/lib/money/minor";
@@ -175,6 +176,30 @@ function whenLabel(b: Pick<BookingRow, "starts_at">, timezone: string): string {
   }
 }
 
+export interface AppointmentCharge {
+  service: string;
+  /** The booking type's currency (the price was quoted to the customer in it). */
+  currency: string | null;
+  line: LineItem;
+}
+
+/**
+ * What the customer was told this appointment costs: the service and its price, with the workspace's default tax.
+ * Null when the booking type has no price. Invoicing the appointment and invoicing the job made from it both charge
+ * this line, so the figure never depends on which button staff pressed.
+ */
+export async function appointmentCharge(dataId: string, b: Pick<BookingRow, "starts_at" | "booking_type_id">): Promise<AppointmentCharge | null> {
+  const type = b.booking_type_id ? await getBookingType(dataId, b.booking_type_id) : null;
+  const price = type?.price_minor == null ? null : Number(type.price_minor);
+  if (!type || !price || price <= 0) return null;
+  const [tax, timezone] = await Promise.all([defaultLabourTax(dataId), orgTimezone(dataId)]);
+  return {
+    service: type.name,
+    currency: type.currency ?? null,
+    line: { description: `${type.name} on ${whenLabel(b, timezone)}`.slice(0, 500), qty: 1, unit_minor: price, tax_rate_bp: tax.tax_rate_bp, ...(tax.tax_rate_id ? { tax_rate_id: tax.tax_rate_id } : {}) },
+  };
+}
+
 export async function invoiceBooking(dataId: string, bookingId: string): Promise<BookingInvoiceResult> {
   const b = await getBooking(dataId, bookingId);
   if (!b) throw new BookingInvoiceError("not_found", "Booking not found", 404);
@@ -224,16 +249,16 @@ export async function invoiceBooking(dataId: string, bookingId: string): Promise
 
   // The price is in the booking type's currency. A deposit taken in another currency cannot be credited against it,
   // and must never change what the figure means.
+  const charge = await appointmentCharge(dataId, b);
+  if (!charge) throw new BookingInvoiceError("no_price", "This appointment has no price. Give its booking type a price, or invoice it from Billing.", 422);
   const unlinked = deposits.filter((d) => d.status === "held" && !d.invoice_id);
-  const currency = type?.currency ?? unlinked[0]?.currency;
+  const currency = charge.currency ?? unlinked[0]?.currency;
   const held = unlinked.filter((d) => d.currency.toUpperCase() === currency?.toUpperCase());
-  const [tax, timezone] = await Promise.all([defaultLabourTax(dataId), orgTimezone(dataId)]);
-  const service = type?.name ?? "Appointment";
   const invoice = await createInvoice(dataId, {
     contact_id: contactId,
     currency,
-    items: [{ description: `${service} on ${whenLabel(b, timezone)}`.slice(0, 500), qty: 1, unit_minor: price as number, tax_rate_bp: tax.tax_rate_bp, ...(tax.tax_rate_id ? { tax_rate_id: tax.tax_rate_id } : {}) }],
-    notes: `${service} with ${b.name}`.slice(0, 500),
+    items: [charge.line],
+    notes: `${charge.service} with ${b.name}`.slice(0, 500),
   });
 
   if (!(await linkBookingInvoice(dataId, b.id, invoice.id, replacing))) {

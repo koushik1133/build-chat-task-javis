@@ -71,7 +71,7 @@ export default async function CourseLandingPage({ params }: Props) {
             // eslint-disable-next-line @next/next/no-img-element -- tenant-uploaded cover served by our own route
             <img src={`/api/learn/${org.slug}/${course.slug}/cover`} alt="" className="mt-6 aspect-video w-full rounded-xl object-cover" />
           )}
-          {course.description_md && <div className="mt-6"><Markdown>{course.description_md}</Markdown></div>}
+          {course.description_md && <div className="mt-6 [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_li]:my-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold"><Markdown>{course.description_md}</Markdown></div>}
           <section aria-labelledby="curriculum" className="mt-8">
             <h2 id="curriculum" className="text-lg font-semibold">{t("public.learn.curriculum")}</h2>
             <ol className="mt-3 space-y-4">
@@ -106,7 +106,7 @@ export default async function CourseLandingPage({ params }: Props) {
                       )}
                     </div>
                   )}
-                  {l.preview?.body_md && <div className="mt-3"><Markdown>{l.preview.body_md}</Markdown></div>}
+                  {l.preview?.body_md && <div className="mt-3 [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_li]:my-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold"><Markdown>{l.preview.body_md}</Markdown></div>}
                 </article>
               ))}
             </section>

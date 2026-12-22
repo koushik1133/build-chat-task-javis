@@ -151,13 +151,13 @@ export function LeaveTab({ staff, notify }: { staff: StaffDTO[]; notify: (tone: 
             Balances {year}
           </h3>
           <Button size="sm" variant="outline" touch onClick={() => setShowBalance(true)} disabled={staff.length === 0}>
-            Set allotment
+            Set leave hours
           </Button>
         </div>
         {balances === null ? (
           <SkeletonList count={3} itemClassName="h-10" label="Loading balances…" />
         ) : balances.length === 0 ? (
-          <Empty title="No allotments yet" text="Without one, paid leave is approved without a cap." className="py-6" action={staff.length > 0 ? <Button size="sm" variant="outline" touch onClick={() => setShowBalance(true)}>Set allotment</Button> : undefined} />
+          <Empty title="No leave allowances yet" text="Without one, paid leave can be approved without any limit." className="py-6" action={staff.length > 0 ? <Button size="sm" variant="outline" touch onClick={() => setShowBalance(true)}>Set leave hours</Button> : undefined} />
         ) : (
           <TableScroller label="Leave balances">
             <table className="w-full min-w-[30rem] text-sm">
@@ -295,15 +295,15 @@ function BalanceDialog({ staff, year, onClose, onSaved }: { staff: StaffDTO[]; y
     setSaving(true);
     setError(null);
     try {
-      await jsonFetch("/api/workforce/balances", { method: "PUT", body: JSON.stringify(form), fallback: "Could not save allotment" });
-      onSaved("Allotment saved.");
+      await jsonFetch("/api/workforce/balances", { method: "PUT", body: JSON.stringify(form), fallback: "Could not save the leave hours" });
+      onSaved("Leave hours saved.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not save allotment");
+      setError(err instanceof Error ? err.message : "Could not save the leave hours");
       setSaving(false);
     }
   }
   return (
-    <Dialog title="Set leave allotment" description="Hours available per year for one kind of leave." onClose={onClose} size="sm">
+    <Dialog title="Set leave hours" description="How many hours of one kind of leave someone has for the year." onClose={onClose} size="sm">
       <form onSubmit={(e) => void submit(e)} className="space-y-3">
         {error && <Banner tone="error">{error}</Banner>}
         <Field label="Who" required>

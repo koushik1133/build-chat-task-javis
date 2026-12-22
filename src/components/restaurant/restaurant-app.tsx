@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { UtensilsCrossed } from "lucide-react";
 import { PageContainer } from "@/components/page-container";
+import { Button } from "@/components/ui/button";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { FloorTab } from "./floor-tab";
@@ -30,6 +31,8 @@ function Inner() {
   const tab: Tab = TABS.find((t) => t === raw) ?? "floor";
   const setTab = (t: Tab) => router.replace(t === "floor" ? "/restaurant" : `/restaurant?tab=${t}`);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [openRules, setOpenRules] = useState(false);
+  const rulesClosed = useCallback(() => setOpenRules(false), []);
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [menu, setMenu] = useState<MenuPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -62,14 +65,21 @@ function Inner() {
   return (
     <PageContainer wide title="Restaurant" description="Tables, reservations, orders and the kitchen." icon={<UtensilsCrossed className="h-5 w-5" aria-hidden />}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
-      {settings && !settings.settings.register_id && <Banner tone="warn">Choose the till the restaurant sells on (Reservations, House rules) before taking payments.</Banner>}
+      {settings && !settings.settings.register_id && (
+        <Banner tone="warn">
+          <span className="flex flex-wrap items-center gap-2">
+            {canSetup ? "Choose which till takes restaurant payments." : "Ask the owner to choose which till takes restaurant payments."}
+            {canSetup && <Button size="sm" variant="outline" touch onClick={() => { setOpenRules(true); setTab("reservations"); }}>Choose a till</Button>}
+          </span>
+        </Banner>
+      )}
       <div className="mb-4 overflow-x-auto">
         <Tabs id="rest-tabs" label="Restaurant" value={tab} onChange={setTab} className="w-fit" tabs={[{ id: "floor", label: "Floor", count: floor?.guest_orders.length || undefined }, { id: "reservations", label: "Reservations", count: upcoming || undefined }, { id: "menu", label: "Menu" }, { id: "orders", label: "Orders", count: away || undefined }, { id: "reports", label: "Reports" }]} />
       </div>
       {error ? <ErrorState message={error} onRetry={() => void loadSettings()} /> : !settings ? <Loading label="Loading restaurant…" /> : (
         <TabPanel id="rest-tabs" value={tab}>
           {tab === "floor" && <FloorTab floor={floor} error={floorError} reload={reload} settings={settings} menu={menu} canFloor={canFloor} canSetup={canSetup} notify={setNotice} />}
-          {tab === "reservations" && <ReservationsTab settings={settings} tables={floor?.tables ?? []} canFloor={canFloor} canSetup={canSetup} notify={setNotice} onChanged={reload} onSettings={loadSettings} />}
+          {tab === "reservations" && <ReservationsTab settings={settings} tables={floor?.tables ?? []} canFloor={canFloor} canSetup={canSetup} notify={setNotice} onChanged={reload} onSettings={loadSettings} openRules={openRules} onRulesClosed={rulesClosed} />}
           {tab === "menu" && <MenuTab menu={menu} reload={loadMenu} canFloor={canFloor} canSetup={canSetup} notify={setNotice} />}
           {tab === "orders" && <OrdersTab floor={floor} reload={reload} settings={settings} menu={menu} canFloor={canFloor} canSetup={canSetup} notify={setNotice} />}
           {tab === "reports" && <ReportsTab />}

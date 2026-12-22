@@ -157,7 +157,7 @@ export function EventFormDialog({ event, onClose, onSaved }: { event: EventDTO |
           <Field label="Listing">
             <Select value={visibility} onChange={(e) => setVisibility(e.target.value)}><option value="public">Public (listed)</option><option value="unlisted">Unlisted (link only)</option></Select>
           </Field>
-          <Field label="Cart hold (minutes)" hint="Default 10"><Input type="number" min={2} max={60} value={holdMin} onChange={(e) => setHoldMin(e.target.value)} /></Field>
+          <Field label="Checkout time (minutes)" hint="How long seats are saved while someone pays. Usually 10."><Input type="number" min={2} max={60} value={holdMin} onChange={(e) => setHoldMin(e.target.value)} /></Field>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-3">

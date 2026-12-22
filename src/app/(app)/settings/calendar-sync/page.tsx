@@ -13,6 +13,7 @@ import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import type { CalendarConnectionView, CalendarProviderInfo } from "@/lib/calsync/types";
 import { timeAgo } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 type Notice = { tone: "success" | "error" | "info"; text: string };
 type CalendarOption = { id: string; name: string; primary: boolean };
@@ -148,8 +149,11 @@ function CalendarSync_() {
                     <Pill tone={p.configured ? (n ? "success" : "info") : "neutral"}>{n ? `${n} connected` : p.configured ? "Ready" : "Not configured"}</Pill>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {p.id === "simulated" ? "An in-app calendar for demos and tests. Nothing leaves the server." : p.reason ?? `Two-way sync with ${p.label}.`}
+                    {p.id === "simulated" ? "A practice calendar for trying this out. Nothing is sent anywhere." : p.configured ? `Two-way sync with ${p.label}.` : `${p.label} is not switched on for this system yet.`}
                   </p>
+                  {p.id !== "simulated" && !p.configured && p.reason && (
+                    <div className="text-muted-foreground"><OperatorDetails>{p.reason}</OperatorDetails></div>
+                  )}
                 </div>
                 <Button asChild={can} variant={n ? "outline" : "default"} size="sm" touch disabled={!can}>
                   {can ? <a href={`/api/calsync/connect/${p.id}`}>{n ? "Connect another" : "Connect"}</a> : <span>Connect</span>}

@@ -325,7 +325,7 @@ async function isShopOrderInvoice(dataId: string, invoiceId: string): Promise<bo
  * and the customer is not asked for it again. The credit is what the refund left owing: money handed back beyond the
  * invoice total (an overpayment) is not credited. Never throws: the refund already happened.
  */
-async function creditRefund(dataId: string, invoiceId: string, amount: number, reason: string | null): Promise<RefundOutcome["credit_note"]> {
+async function creditRefund(dataId: string, invoiceId: string, amount: number, reason: string | null, taxBasis?: { subtotal_minor: number; tax_minor: number }): Promise<RefundOutcome["credit_note"]> {
   try {
     const inv = await getInvoice(dataId, invoiceId);
     if (!inv || inv.status === "draft" || inv.status === "void") return null;
@@ -336,7 +336,7 @@ async function creditRefund(dataId: string, invoiceId: string, amount: number, r
     const label = `Refund on invoice ${inv.number}`;
     const whole = gross === inv.total_minor && inv.credited_minor === 0;
     const settings = await getBillingSettings(dataId);
-    const note = await createCreditNote(dataId, { invoice_id: invoiceId, ...(whole ? {} : { items: refundCreditLines(inv, gross, label, settings.prices_include_tax) }), reason: reason ?? label, issue: true });
+    const note = await createCreditNote(dataId, { invoice_id: invoiceId, ...(whole ? {} : { items: refundCreditLines(taxBasis ?? inv, gross, label, settings.prices_include_tax) }), reason: reason ?? label, issue: true });
     return { id: note.id, number: note.number, total_minor: note.total_minor };
   } catch (err) {
     console.error(`[credit-notes] credit for the refund on ${invoiceId} failed:`, err instanceof Error ? err.message : err);
@@ -375,7 +375,7 @@ export function refundCreditLines(inv: { subtotal_minor: number; tax_minor: numb
  * A refund that leaves the invoice owing is credited (a shop order always, anything else when `also_credit` is
  * true), so the customer is not asked for it again; see `creditRefund`.
  */
-export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void } = {}): Promise<RefundOutcome> {
+export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void; /** What is being given back for, when known (a shop return): sets the tax on the credit note. */ taxBasis?: { subtotal_minor: number; tax_minor: number } } = {}): Promise<RefundOutcome> {
   const inv = await getInvoice(dataId, invoiceId);
   if (!inv) throw new Error("Invoice not found");
   const payments = await listPayments(invoiceId);
@@ -460,7 +460,7 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
   await query(`UPDATE invoice_payments SET refund_ref = $2 WHERE id = $1`, [p.id, result.refundRef]);
   if (cn) await markRefunded(dataId, cn, inv.id, p.currency);
   // The credit goes in before the status is worked out: the invoice is settled by it, not left owing for a moment.
-  const credit = !cn && (body.also_credit ?? (await isShopOrderInvoice(dataId, invoiceId))) ? await creditRefund(dataId, invoiceId, body.amount_minor, body.reason ?? null) : null;
+  const credit = !cn && (body.also_credit ?? (await isShopOrderInvoice(dataId, invoiceId))) ? await creditRefund(dataId, invoiceId, body.amount_minor, body.reason ?? null, opts.taxBasis) : null;
   const status = await recomputeInvoiceStatus(invoiceId);
   await emitEvent(dataId, {
     type: "payment.refunded",

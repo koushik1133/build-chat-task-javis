@@ -54,7 +54,7 @@ export function EventDetail({ id, onBack, notify }: { id: string; onBack: () => 
     if (!d) return;
     let reason: string | undefined;
     if (action === "cancel") {
-      const ok = await confirmDialog({ title: `Cancel ${d.event.title}?`, body: `Every paid order is refunded in full through its payment provider, unpaid orders are voided, and all ${d.sales.sold} ticket holders are emailed. This cannot be undone.`, confirmLabel: "Cancel event and refund", tone: "danger" });
+      const ok = await confirmDialog({ title: `Cancel ${d.event.title}?`, body: d.sales.sold > 0 ? `Every paid order is refunded in full through its payment provider, unpaid orders are voided, and ${d.sales.sold === 1 ? "the ticket holder is" : `all ${d.sales.sold} ticket holders are`} emailed. This cannot be undone.` : "No tickets have been sold, so nobody is charged or refunded. This cannot be undone.", confirmLabel: d.sales.sold > 0 ? "Cancel event and refund" : "Cancel event", cancelLabel: "Keep event", tone: "danger" });
       if (!ok) return;
       reason = window.prompt("Reason shown to attendees (optional)")?.slice(0, 500) || undefined;
     }
@@ -87,7 +87,7 @@ export function EventDetail({ id, onBack, notify }: { id: string; onBack: () => 
           {(e.status === "draft" || e.status === "published") && <Button variant="outline" touch onClick={() => setEditing(true)}><Pencil className="h-4 w-4" aria-hidden /> Edit</Button>}
           {e.status === "draft" && <Button touch disabled={busy} onClick={() => void setStatus("publish")}>Publish</Button>}
           {e.status === "published" && d.sales.sold === 0 && d.sales.held === 0 && <Button variant="outline" touch disabled={busy} onClick={() => void setStatus("unpublish")}>Unpublish</Button>}
-          {(e.status === "draft" || e.status === "published") && <Button variant="destructive" touch disabled={busy} onClick={() => void setStatus("cancel")}>Cancel event</Button>}
+          {(e.status === "draft" || e.status === "published") && <Button variant="outline" touch disabled={busy} className="text-destructive" onClick={() => void setStatus("cancel")}>Cancel event</Button>}
         </div>
       </div>
       <Tabs id="ev-tabs" label="Event" value={tab} onChange={setTab} className="w-fit max-w-full overflow-x-auto" tabs={[{ id: "overview", label: "Sales" }, { id: "tickets", label: "Ticket types" }, { id: "attendees", label: "Attendees" }, { id: "checkin", label: "Check-in" }, { id: "messages", label: "Messages" }]} />

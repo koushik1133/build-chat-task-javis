@@ -108,6 +108,7 @@ export function AnalyticsTab() {
           </div>
           <section aria-labelledby="lessons-h" className="rounded-lg border border-border bg-card p-4">
             <h3 id="lessons-h" className="text-sm font-medium">Completions by lesson</h3>
+            {data.lessons.length === 0 && <p className="mt-2 text-sm text-muted-foreground">This course has no lessons yet.</p>}
             <ol className="mt-3 space-y-1.5">
               {data.lessons.map((l) => (
                 <li key={l.lesson_id} className="grid grid-cols-[minmax(0,12rem)_minmax(0,1fr)_3rem] items-center gap-2 text-sm">

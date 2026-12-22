@@ -27,6 +27,8 @@ const ACTION_STYLES: Record<string, string> = {
   restore: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
 };
 
+const words = (s: string) => (s.charAt(0).toUpperCase() + s.slice(1)).replace(/_/g, " ");
+
 function fmt(v: unknown): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "string") return v.length > 120 ? `${v.slice(0, 117)}…` : v;
@@ -171,8 +173,8 @@ export default function AuditSettingsPage() {
                       ACTION_STYLES[e.action] ?? "bg-secondary text-secondary-foreground")}>
                       {e.action}
                     </span>
-                    <span className="font-medium">{e.entity}</span>
-                    {e.entity_id && <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{e.entity_id}</code>}
+                    <span className="font-medium">{words(e.entity)}</span>
+                    {e.entity_id && <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs" title={e.entity_id}>{e.entity_id.slice(0, 8)}</code>}
                     <span className="ml-auto text-xs text-muted-foreground" title={new Date(e.created_at).toLocaleString()}>
                       {timeAgo(e.created_at)}
                     </span>
@@ -185,7 +187,7 @@ export default function AuditSettingsPage() {
                       <tbody>
                         {diffKeys.map((k) => (
                           <tr key={k} className="border-t border-border/60">
-                            <td className="py-1 pr-3 align-top font-mono text-muted-foreground">{k}</td>
+                            <td className="py-1 pr-3 align-top text-muted-foreground">{words(k)}</td>
                             <td className="py-1 pr-3 align-top text-red-700 line-through dark:text-red-400">{fmt(e.diff?.[k]?.[0])}</td>
                             <td className="py-1 align-top text-emerald-700 dark:text-emerald-400">{fmt(e.diff?.[k]?.[1])}</td>
                           </tr>

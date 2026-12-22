@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
@@ -102,7 +103,7 @@ export function PayDialog({ tab, bill, settings, onClose, onPaid }: { tab: TabDT
     <Dialog title={`Pay ${bill.label}`} description={quote ? `Total ${money(quote.totals.total_minor)}` : undefined} onClose={onClose} size="lg">
       <div className="space-y-4">
         {error && <Banner tone="error">{error}</Banner>}
-        {quote && !quote.session_open && <Banner tone="warn">Open a cash session on this till first (Point of sale).</Banner>}
+        {quote && !quote.session_open && <Banner tone="warn">This till is closed. <Link href="/pos" className="font-medium underline underline-offset-4">Open it in Point of sale</Link> before taking payment.</Banner>}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Till"><Select value={registerId} onChange={(e) => setRegisterId(e.target.value)}>{settings.registers.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>
           <Field label="Discount (%)"><Input inputMode="decimal" value={discount} onChange={(e) => setDiscount(e.target.value.replace(/[^\d.]/g, ""))} /></Field>
@@ -146,7 +147,7 @@ export function PayDialog({ tab, bill, settings, onClose, onPaid }: { tab: TabDT
         {(needApproval || (quote?.approvals.length ?? 0) > 0) && <ApprovalFields staffId={approval.staff_id} pin={approval.pin} onChange={setApproval} />}
       </div>
       <DialogFooter>
-        <Button variant="outline" touch onClick={onClose}>Back</Button>
+        <Button variant="outline" touch onClick={onClose}>Cancel</Button>
         <Button touch disabled={busy || !quote || !quote.session_open || remaining > 0} onClick={() => void pay()}>{busy ? "Paying…" : "Complete payment"}</Button>
       </DialogFooter>
     </Dialog>

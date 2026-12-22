@@ -90,7 +90,7 @@ export function FloorTab({ floor, error, reload, settings, menu, canFloor, canSe
                   <span className="tabular-nums">{fmtMinorMoney(o.total_minor, o.currency)}</span>
                   {canFloor && (
                     <span className="flex gap-2">
-                      <Button size="sm" variant="outline" touch onClick={() => void run(() => rfetch(`/api/restaurant/guest-orders/${o.id}`, { json: { action: "reject" } }))}>Decline</Button>
+                      <Button size="sm" variant="outline" touch onClick={async () => { if (await confirmDialog({ title: "Decline this order?", body: "It will not be sent to the kitchen.", confirmLabel: "Decline order", tone: "danger" })) void run(() => rfetch(`/api/restaurant/guest-orders/${o.id}`, { json: { action: "reject" } })); }}>Decline</Button>
                       <Button size="sm" touch onClick={() => void run(() => rfetch(`/api/restaurant/guest-orders/${o.id}`, { json: { action: "accept" } }))}>Accept</Button>
                     </span>
                   )}
@@ -116,7 +116,7 @@ export function FloorTab({ floor, error, reload, settings, menu, canFloor, canSe
                       <span className="flex w-full items-center justify-between gap-1"><span className="truncate font-semibold" dir="auto">{t.name}</span><span className="shrink-0 text-xs text-muted-foreground">{t.seats} seats</span></span>
                       <Pill tone={TABLE_TONE[t.status]}>{TABLE_LABEL[t.status]}</Pill>
                       <span className="text-xs text-muted-foreground">
-                        {tab ? <>{tab.covers} guests · {minutesSince(tab.opened_at, now)} min<span className="block tabular-nums text-foreground">{fmtMinorMoney(tab.unpaid_minor, tab.currency)}</span></> : t.status === "cleaning" ? "Press when clean" : t.next ? <>{timeIn(t.next.starts_at, floor.timezone)} <bdi>{t.next.name}</bdi> ({t.next.party})</> : "No reservation"}
+                        {tab ? <>{tab.covers} guests · {minutesSince(tab.opened_at, now)} min<span className="block tabular-nums text-foreground">{fmtMinorMoney(tab.unpaid_minor, tab.currency)}</span></> : t.status === "cleaning" ? "Tap when cleaned" : t.next ? <>{timeIn(t.next.starts_at, floor.timezone)} <bdi>{t.next.name}</bdi> ({t.next.party})</> : "No reservation"}
                       </span>
                     </button>
                   </li>
@@ -279,8 +279,8 @@ function FloorSetup({ floor, settings, notify, onChanged, onClose }: { floor: Fl
   return (
     <Dialog title="Set up floor" onClose={onClose} size="lg">
       <div className="space-y-4">
-        <SetupList {...common} entity="areas" title="Areas" noun="area" describe={(r) => (r.active === false ? "hidden" : "")} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Order", type: "number", initial: 0, min: 0 }, { name: "active", label: "In use", type: "bool", initial: true }]} />
-        <SetupList {...common} entity="tables" title="Tables" noun="table" describe={(r) => `${String(r.seats)} seats${r.online === false ? ", not online" : ""}${r.active === false ? ", hidden" : ""}`} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "area_id", label: "Area", type: "select", options: areas }, { name: "seats", label: "Seats", type: "number", initial: 2, min: 1 }, { name: "min_party", label: "Smallest party", type: "number", initial: 1, min: 1 }, { name: "sort", label: "Order", type: "number", initial: 0, min: 0 }, { name: "online", label: "Bookable online", type: "bool", initial: true }, { name: "active", label: "In use", type: "bool", initial: true }]} />
+        <SetupList {...common} entity="areas" title="Areas" noun="area" describe={(r) => (r.active === false ? "hidden" : "")} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }, { name: "active", label: "In use", type: "bool", initial: true }]} />
+        <SetupList {...common} entity="tables" title="Tables" noun="table" describe={(r) => `${String(r.seats)} seats${r.online === false ? ", not online" : ""}${r.active === false ? ", hidden" : ""}`} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "area_id", label: "Area", type: "select", options: areas }, { name: "seats", label: "Seats", type: "number", initial: 2, min: 1 }, { name: "min_party", label: "Smallest party", type: "number", initial: 1, min: 1 }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }, { name: "online", label: "Bookable online", type: "bool", initial: true }, { name: "active", label: "In use", type: "bool", initial: true }]} />
         <SetupList {...common} entity="combos" title="Joined tables" noun="set" text="Tables you push together for bigger parties. Reservations can use them as one." describe={(r) => `${String(r.seats)} seats: ${(r.table_ids as string[]).map((id) => tables.find((t) => t.id === id)?.label ?? "?").join(" + ")}`} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "seats", label: "Seats together", type: "number", initial: 4, min: 1 }, { name: "min_party", label: "Smallest party", type: "number", initial: 3, min: 1 }, { name: "table_ids", label: "Tables", type: "multi", options: tables }, { name: "online", label: "Bookable online", type: "bool", initial: true }, { name: "active", label: "In use", type: "bool", initial: true }]} />
       </div>
     </Dialog>

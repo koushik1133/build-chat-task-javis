@@ -59,7 +59,7 @@ export function DonorsTab({ notify }: { notify: Notify }) {
   }, [reload]);
 
   async function importLegacy() {
-    const ok = await confirmDialog({ title: "Import legacy donors?", body: "Donors from the Non-profit records pack become contacts, with their recorded total kept as legacy giving. Running it again replaces, never adds." });
+    const ok = await confirmDialog({ title: "Import your earlier donor records?", body: "Donors kept in the Non-profit records list become contacts, with their recorded total kept as earlier giving. Running it again replaces that total, it never adds to it.", confirmLabel: "Import" });
     if (!ok) return;
     setImporting(true);
     try {
@@ -80,7 +80,7 @@ export function DonorsTab({ notify }: { notify: Notify }) {
         <div className="min-w-0 overflow-x-auto"><Tabs id="fund-seg" label="Donor segment" tabs={tabs} value={segment} onChange={setSegment} /></div>
         <div className="flex items-center gap-2">
           <SearchField value={q} onChange={setQ} label="Search donors" placeholder="Name or email" className="min-w-0 flex-1 lg:w-64 lg:flex-none" />
-          <Button variant="outline" touch onClick={() => void importLegacy()} disabled={importing}>{importing ? spinner : <Upload className="h-4 w-4" aria-hidden />} Import legacy</Button>
+          <Button variant="outline" touch onClick={() => void importLegacy()} disabled={importing}>{importing ? spinner : <Upload className="h-4 w-4" aria-hidden />} Import old records</Button>
         </div>
       </div>
       <TabPanel id="fund-seg" value={segment}>

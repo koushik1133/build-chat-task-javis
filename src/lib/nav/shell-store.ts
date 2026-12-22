@@ -41,6 +41,8 @@ const seq: Record<Slice, number> = { menu: 0, favorites: 0, chats: 0, feed: 0 };
 let boot: "none" | "pending" | "done" = "none";
 let feedPending: Promise<void> | null = null;
 let feedAskedAt = 0;
+/** What the server last said this person may see. Null until the first answer. */
+let access: string | null = null;
 const listeners = new Set<() => void>();
 
 export const getShell = () => state;
@@ -64,7 +66,25 @@ export function forgetShell(): void {
   epoch += 1;
   boot = "none";
   feedPending = null;
+  access = null;
   set(EMPTY_SHELL);
+}
+
+/**
+ * Access was taken away or changed, or this sign-in ended. Nothing on screen can be trusted, so it is dropped and the
+ * page is loaded again: the server then shows what this person may see now, or the sign-in page.
+ */
+function startAgain() {
+  forgetShell();
+  window.location?.reload();
+}
+
+/** Note what an answer was made for; true when that is no longer what the screen was built from. */
+function accessChanged(feed: ShellFeed | null | undefined): boolean {
+  if (!feed?.access) return false;
+  if (access !== null && access !== feed.access) return true;
+  access = feed.access;
+  return false;
 }
 
 /** The status says whether to forget what is on screen (signed out, refused) or keep it (a passing failure). */
@@ -91,6 +111,7 @@ export async function startShell(viewer: string, workspace: string): Promise<voi
     epoch += 1;
     boot = "none";
     feedPending = null;
+    access = null;
     state = EMPTY_SHELL;
     set({ orgs });
   }
@@ -109,6 +130,7 @@ export async function startShell(viewer: string, workspace: string): Promise<voi
   }
   boot = "done";
   const d = res.data;
+  if (accessChanged(d.feed)) return startAgain();
   const patch: Partial<ShellState> = { orgs: d.orgs ?? [], activeOrgId: d.activeOrgId ?? null };
   if (seq.menu === before.menu) patch.menu = d.menu ?? null;
   if (seq.favorites === before.favorites) patch.favorites = d.favorites ?? [];
@@ -145,7 +167,10 @@ export function refreshFeed(force = false): Promise<void> {
   feedAskedAt = Date.now();
   const run = getJson<ShellFeed>("/api/notifications/feed").then((res) => {
     if (mine !== epoch || asked !== seq.feed) return;
-    if (res.ok) set({ feed: res.data });
+    if (res.ok) {
+      if (accessChanged(res.data)) startAgain();
+      else set({ feed: res.data });
+    } else if (res.status === 401 && access !== null) startAgain();
     else if (refused(res.status)) set({ feed: null });
   });
   const tracked: Promise<void> = run.finally(() => {

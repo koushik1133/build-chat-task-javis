@@ -91,7 +91,7 @@ export function DialogFooter({ children, start, className }: { children: React.R
   return (
     <div
       className={cn(
-        "sticky bottom-0 -mx-4 -mb-4 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-4 py-3 [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] sm:-mx-5 sm:px-5",
+        "sticky -bottom-4 -mx-4 -mb-4 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-card px-4 py-3 [padding-bottom:max(0.75rem,env(safe-area-inset-bottom))] sm:-mx-5 sm:px-5",
         className
       )}
     >

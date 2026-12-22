@@ -61,9 +61,9 @@ export function CampaignsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
           <Button touch disabled={busy !== null} onClick={() => void run("url", () => api("/api/reputation/settings", { method: "PUT", body: JSON.stringify({ public_review_url: url.trim() || null }) }), "Link saved.")}>{busy === "url" && spinner} Save</Button>
         </div>
       </section>
-      <div className="flex justify-end"><Button touch onClick={() => setOpen(true)}><Plus className="h-4 w-4" aria-hidden /> New campaign</Button></div>
+      <div className="flex justify-end"><Button touch onClick={() => setOpen(true)}><Plus className="h-4 w-4" aria-hidden /> New review request</Button></div>
       {items.length === 0 ? (
-        <Empty icon={<Send className="h-5 w-5" />} title="No campaigns" text="Ask for a review after a job, a visit, an order or a paid invoice. Only customers who agreed to marketing get a message, and not more often than you allow." />
+        <Empty icon={<Send className="h-5 w-5" />} title="No review requests yet" text="Ask for a review after a job, a visit, an order or a paid invoice. Only customers who agreed to marketing get a message, and not more often than you allow." />
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Campaigns">
           {items.map((c) => (
@@ -71,7 +71,7 @@ export function CampaignsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
               <div className="min-w-0">
                 <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{c.name} <Pill tone={c.active ? "success" : "neutral"}>{c.active ? "On" : "Off"}</Pill></p>
                 <p className="mt-0.5 text-sm text-muted-foreground">{TRIGGERS[c.trigger_event]} · {c.delay_hours} h later by {c.channel === "sms" ? "text" : "email"} · at most every {c.frequency_cap_days} days</p>
-                <p className="mt-0.5 text-sm text-muted-foreground">{c.sent ?? 0} sent · {c.clicked ?? 0} opened the public link · {c.feedback ?? 0} private · {c.skipped ?? 0} not sent</p>
+                <p className="mt-0.5 text-sm text-muted-foreground">{c.sent ?? 0} sent · {c.clicked ?? 0} opened the public link · {c.feedback ?? 0} sent a private message · {c.skipped ?? 0} not sent</p>
               </div>
               <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void run(c.id, () => api(`/api/reputation/campaigns/${c.id}`, { method: "PATCH", body: JSON.stringify({ active: !c.active }) }), c.active ? "Campaign is off." : "Campaign is on.")}>{c.active ? "Turn off" : "Turn on"}</Button>
             </li>
@@ -99,7 +99,7 @@ function NewDialog({ onClose, onDone }: { onClose: () => void; onDone: () => voi
     }
   }
   return (
-    <Dialog title="New campaign" onClose={onClose}>
+    <Dialog title="New review request" onClose={onClose}>
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       <div className="space-y-3">
         <Field label="Name" required><Input value={f.name} maxLength={120} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>

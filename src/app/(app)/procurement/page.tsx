@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Ban, Download, FileText, Loader2, PackageCheck, Pencil, Plus, RefreshCw, Send, Undo2, PackageMinus, ShoppingCart, Truck, Wallet } from "lucide-react";
@@ -46,12 +47,10 @@ const PO_TONE: Record<PoStatus, Tone> = { draft: "neutral", sent: "info", partia
 const BILL_TONE: Record<BillStatus, Tone> = { draft: "neutral", open: "info", partially_paid: "warning", paid: "success", void: "danger" };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
+const statusText = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+
 function StatusPill({ status, tone }: { status: string; tone: Tone }) {
-  return (
-    <Pill tone={tone} className="capitalize">
-      {status.replace(/_/g, " ")}
-    </Pill>
-  );
+  return <Pill tone={tone}>{statusText(status)}</Pill>;
 }
 
 export default function ProcurementPage() {
@@ -266,7 +265,7 @@ function ProcurementInner() {
             </Button>
           ) : tab === "reorder" ? (
             <Button touch onClick={() => onCreateReorderPos()} disabled={!reorder || reorder.groups.every((g) => !g.supplier_id) || busyId === "reorder"}>
-              {busyId === "reorder" ? spinner : <ShoppingCart className="h-4 w-4" aria-hidden />} Create POs
+              {busyId === "reorder" ? spinner : <ShoppingCart className="h-4 w-4" aria-hidden />} Create purchase orders
             </Button>
           ) : (
             <Button touch onClick={() => setEditingPo("new")} disabled={activeSuppliers.length === 0 && !loading}>
@@ -283,10 +282,11 @@ function ProcurementInner() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "orders", label: "Purchase orders", count: openOrders },
+            // Counts are things waiting on you: orders not yet fully received, and overdue bills.
+            { id: "orders", label: "Purchase orders", count: openOrders || undefined },
             { id: "suppliers", label: "Suppliers", count: activeSuppliers.length },
-            { id: "bills", label: "Bills", count: overdueBills },
-            { id: "aging", label: "AP aging" },
+            { id: "bills", label: "Bills", count: overdueBills || undefined },
+            { id: "aging", label: "What you owe" },
             { id: "reorder", label: "Reorder", count: reorder?.suggestions.length ?? 0 },
           ]}
         />
@@ -318,7 +318,7 @@ function ProcurementInner() {
               <Select value={poStatus} onChange={(e) => setPoStatus(e.target.value)}>
                 <option value="">All statuses</option>
                 {(["draft", "sent", "partially_received", "received", "cancelled"] as PoStatus[]).map((s) => (
-                  <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
+                  <option key={s} value={s}>{statusText(s)}</option>
                 ))}
               </Select>
             </Field>
@@ -393,7 +393,7 @@ function ProcurementInner() {
 
       {tab === "aging" && (
         <TabPanel id="procurement" value="aging">
-          {loading && !aging ? <SkeletonList count={4} itemClassName="h-14" label="Loading aging…" /> : aging ? <AgingTable aging={aging} /> : null}
+          {loading && !aging ? <SkeletonList count={4} itemClassName="h-14" label="Loading what you owe…" /> : aging ? <AgingTable aging={aging} /> : null}
         </TabPanel>
       )}
 
@@ -474,7 +474,7 @@ function PoActions({ po, busy, onEdit, onSend, onReceive, onReturn, onCloseShort
     <div className="flex flex-wrap items-center justify-end gap-1">
       {busy && spinner}
       {po.status === "draft" && (
-        <Button size="sm" touch onClick={() => onSend(po)} disabled={busy || po.items.length === 0}>
+        <Button size="sm" touch onClick={() => onSend(po)} disabled={busy || po.items.length === 0} title={po.items.length === 0 ? "Add at least one line to this order before sending it" : undefined}>
           <Send className="h-3.5 w-3.5" aria-hidden /> Send
         </Button>
       )}
@@ -646,7 +646,7 @@ function PurchaseOrderDialog({ po, suppliers, onClose, onSaved }: { po: Purchase
             <Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} disabled={readOnly} />
           </Field>
           {!readOnly && (
-            <Field label="Add from pricebook" hint="Linked lines update stock and cost when received." className="sm:col-span-2">
+            <Field label="Add from your products" hint="Linked lines update stock and cost when received." className="sm:col-span-2">
               <Select value={pick} onChange={(e) => addProduct(e.target.value)}>
                 <option value="">Pick a product…</option>
                 {products.map((p) => (
@@ -1080,7 +1080,7 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
 
 function AgingTable({ aging }: { aging: Aging }) {
   const workspaceCurrency = useWorkspaceCurrency();
-  if (aging.rows.length === 0) return <Empty icon={<Wallet className="h-5 w-5" />} title="Nothing outstanding" text="No open supplier bills — your payables are clear." />;
+  if (aging.rows.length === 0) return <Empty icon={<Wallet className="h-5 w-5" />} title="Nothing outstanding" text="You have no unpaid supplier bills." />;
   const cur = aging.currencies[0] ?? workspaceCurrency;
   const mixed = aging.currencies.length > 1;
   return (
@@ -1096,7 +1096,7 @@ function AgingTable({ aging }: { aging: Aging }) {
       {mixed && (
         <Banner tone="warn">Bills are in more than one currency ({aging.currencies.join(", ")}); the totals above add them without conversion.</Banner>
       )}
-      <TableScroller label="Aging by supplier">
+      <TableScroller label="Unpaid bills by supplier and age">
         <table className="w-full min-w-[44rem] text-sm">
           <thead className={THEAD}>
             <tr>
@@ -1142,10 +1142,10 @@ function ReorderPanel({ groups, busy, onCreate }: { groups: ReorderGroup[]; busy
             </div>
             {g.supplier_id ? (
               <Button size="sm" touch onClick={() => onCreate(g.lines.map((l) => l.product_id))} disabled={busy}>
-                {busy ? spinner : <ShoppingCart className="h-3.5 w-3.5" aria-hidden />} Create PO
+                {busy ? spinner : <ShoppingCart className="h-3.5 w-3.5" aria-hidden />} Create purchase order
               </Button>
             ) : (
-              <Pill tone="warning">Set a preferred supplier on these products in Inventory</Pill>
+              <Button asChild size="sm" variant="outline" touch><Link href="/inventory">Set a preferred supplier in Inventory</Link></Button>
             )}
           </header>
           <ul className="divide-y divide-border text-sm">

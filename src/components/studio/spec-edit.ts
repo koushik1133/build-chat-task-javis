@@ -345,7 +345,7 @@ export interface Finding {
 }
 
 /** What the guided start shows the owner it found. */
-export function foundSummary(data: BusinessData): { found: Finding[]; missing: Array<{ label: string; href: string }> } {
+export function foundSummary(data: BusinessData): { found: Finding[]; missing: Array<{ label: string; href?: string }> } {
   const found: Finding[] = [];
   const add = (label: string, value: string | null | undefined) => value && found.push({ label, value });
   const names = (xs: Array<{ name?: string; title?: string }>) => {
@@ -374,9 +374,9 @@ export function foundSummary(data: BusinessData): { found: Finding[]; missing: A
   add("Brand colour", data.brand.primary);
   add("Logo", data.brand.logoUrl ? "Yes" : null);
 
-  const missing: Array<{ label: string; href: string }> = [];
-  if (!data.description) missing.push({ label: "A short description of the business", href: "/settings" });
-  if (!data.contact.email) missing.push({ label: "A contact email", href: "/settings" });
+  const missing: Array<{ label: string; href?: string }> = [];
+  if (!data.description) missing.push({ label: "A short description of the business (you can write it in the editor after creating the site)" });
+  if (!data.contact.email) missing.push({ label: "A contact email", href: "/settings/branding" });
   if (!data.brand.logoUrl) missing.push({ label: "Your logo", href: "/settings/branding" });
   if (!data.services.length && !data.menus.length && !data.products.length && !data.courses.length && !data.events.length && !data.plans.length) {
     missing.push({ label: "Something you offer (services, products, a menu or events)", href: "/calendar" });

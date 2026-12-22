@@ -66,7 +66,7 @@ export default async function EventPage({ params }: Props) {
               </dd>
             </div>
           </dl>
-          {e.description_md && <div className="prose prose-sm mt-6 max-w-prose dark:prose-invert" dangerouslySetInnerHTML={{ __html: renderMarkdown(e.description_md) }} />}
+          {e.description_md && <div className="mt-6 max-w-prose space-y-3 text-sm leading-relaxed [&_a]:underline [&_a]:underline-offset-4 [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_li]:my-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold" dangerouslySetInnerHTML={{ __html: renderMarkdown(e.description_md) }} />}
           {e.agenda.length > 0 && (
             <section className="mt-8" aria-labelledby="agenda-h">
               <h2 id="agenda-h" className="text-lg font-semibold">{t("public.events.agenda")}</h2>

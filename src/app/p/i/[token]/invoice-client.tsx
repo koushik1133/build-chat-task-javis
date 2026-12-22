@@ -57,7 +57,7 @@ export function InvoiceClient({ token }: { token: string }) {
   return (
     <PublicShell business={inv.business} title={t("public.invoice.titleNumbered", { number: inv.number })}>
       <div className="mb-4 flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-        <StatusPill status={shownStatus(inv)} />
+        {shownStatus(inv) !== "sent" && shownStatus(inv) !== "viewed" && <StatusPill status={shownStatus(inv)} />}
         {inv.contact_name && <span>{t("public.invoice.billedTo", { name: inv.contact_name })}</span>}
         {inv.due_at && <span>{t("public.invoice.due", { date: docDate(inv.due_at, i18n) })}</span>}
       </div>

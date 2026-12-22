@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Flame, Minus, Plus, Receipt, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CloseButton, Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
+import { Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
@@ -20,7 +20,7 @@ import { PayDialog } from "./pay-dialog";
 import { errText, label, rfetch, type MenuPayload, type Notify, type SettingsPayload } from "./shared";
 
 const ITEM_TONE: Record<string, Tone> = { held: "neutral", fired: "warning", ready: "success", served: "info", void: "danger" };
-const ITEM_LABEL: Record<string, string> = { held: "Waiting", fired: "In kitchen", ready: "Ready", served: "Served", void: "Taken off" };
+const ITEM_LABEL: Record<string, string> = { held: "Waiting", fired: "In kitchen", ready: "Ready", served: "Served", void: "Removed" };
 
 interface Props {
   tabId: string;
@@ -115,19 +115,16 @@ export function TabDrawer({ tabId, floor, menu, settings, canFloor, onClose, onC
         labelledBy="rest-tab-title"
         onClose={onClose}
         header={
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <h2 id="rest-tab-title" className="truncate text-lg font-semibold" dir="auto">{title}</h2>
-              {tab && <p className="text-xs text-muted-foreground">{tab.number} · {label(tab.status)}{tab.kind === "dine_in" ? ` · ${tab.covers} guests` : ""}</p>}
-            </div>
-            <CloseButton onClick={onClose} />
+          <div className="min-w-0">
+            <h2 id="rest-tab-title" className="truncate text-lg font-semibold" dir="auto">{title}</h2>
+            {tab && <p className="text-xs text-muted-foreground">{tab.number} · {label(tab.status)}{tab.kind === "dine_in" ? ` · ${tab.covers} guests` : ""}</p>}
           </div>
         }
         footer={
           tab && open && canFloor ? (
             <div className="flex flex-wrap gap-2">
               <Button touch disabled={busy || !menu} onClick={() => setDialog("order")}><Plus className="h-4 w-4" aria-hidden /> Add items</Button>
-              {held && <Button variant="outline" touch disabled={busy} onClick={() => void act({ action: "fire" })}><Flame className="h-4 w-4" aria-hidden /> Fire next course</Button>}
+              {held && <Button variant="outline" touch disabled={busy} onClick={() => void act({ action: "fire" })}><Flame className="h-4 w-4" aria-hidden /> Send next course</Button>}
               {live.length > 0 && <Button variant="outline" touch disabled={busy} onClick={() => void payWhole()}><Receipt className="h-4 w-4" aria-hidden /> Pay</Button>}
             </div>
           ) : undefined
@@ -148,7 +145,7 @@ export function TabDrawer({ tabId, floor, menu, settings, canFloor, onClose, onC
               <div className="flex flex-wrap gap-2">
                 {tab.kind === "dine_in" && <Button size="sm" variant="outline" touch disabled={busy} onClick={() => setDialog("move")}>Move or merge</Button>}
                 {live.length > 0 && <Button size="sm" variant="outline" touch disabled={busy} onClick={() => setDialog("split")}>Split bill</Button>}
-                {tab.kind === "dine_in" && live.length > 0 && !tab.bill_at && <Button size="sm" variant="outline" touch disabled={busy} onClick={() => void act({ action: "bill" })}>Bill asked for</Button>}
+                {tab.kind === "dine_in" && live.length > 0 && !tab.bill_at && <Button size="sm" variant="outline" touch disabled={busy} onClick={() => void act({ action: "bill" })}>Mark bill requested</Button>}
                 {live.filter((i) => i.source !== "fee").length === 0 && <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => void act({ action: "cancel" }).then((t) => t && onClose())}>Cancel tab</Button>}
               </div>
             )}
@@ -166,7 +163,7 @@ export function TabDrawer({ tabId, floor, menu, settings, canFloor, onClose, onC
                       <div className="flex shrink-0 items-center gap-2">
                         <Pill tone={ITEM_TONE[i.status]}>{ITEM_LABEL[i.status]}</Pill>
                         <span className="tabular-nums">{money(i.total_minor)}</span>
-                        {open && canFloor && i.status !== "void" && <Button variant="ghost" size="sm" touch aria-label={`Take off ${i.name}`} onClick={() => setVoiding(i)}><Trash2 className="h-4 w-4" aria-hidden /></Button>}
+                        {open && canFloor && i.status !== "void" && <Button variant="ghost" size="sm" touch aria-label={`Remove ${i.name}`} onClick={() => setVoiding(i)}><Trash2 className="h-4 w-4" aria-hidden /></Button>}
                       </div>
                     </li>
                   ))}
@@ -358,7 +355,7 @@ function VoidDialog({ item, problem, onClose, onVoid }: { item: TabItemDTO; prob
   const [approval, setApproval] = useState({ staff_id: "", pin: "" });
   const [busy, setBusy] = useState(false);
   return (
-    <Dialog title={`Take off ${item.name}`} onClose={onClose}>
+    <Dialog title={`Remove ${item.name}`} onClose={onClose}>
       <div className="space-y-4">
         {problem && <Banner tone="error">{problem}</Banner>}
         {item.qty > 1 && <Field label="How many"><Input type="number" min={1} max={item.qty} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>}
@@ -372,7 +369,7 @@ function VoidDialog({ item, problem, onClose, onVoid }: { item: TabItemDTO; prob
       </div>
       <DialogFooter>
         <Button variant="outline" touch onClick={onClose}>Keep</Button>
-        <Button variant="destructive" touch disabled={busy || (sent && !reason.trim())} onClick={() => { setBusy(true); void onVoid({ qty: Math.min(Math.max(Number(qty) || 1, 1), item.qty), ...(reason.trim() ? { reason: reason.trim() } : {}), ...(approval.staff_id && approval.pin.length >= 4 ? { approval } : {}) }).finally(() => setBusy(false)); }}>Take off</Button>
+        <Button variant="destructive" touch disabled={busy || (sent && !reason.trim())} onClick={() => { setBusy(true); void onVoid({ qty: Math.min(Math.max(Number(qty) || 1, 1), item.qty), ...(reason.trim() ? { reason: reason.trim() } : {}), ...(approval.staff_id && approval.pin.length >= 4 ? { approval } : {}) }).finally(() => setBusy(false)); }}>Remove item</Button>
       </DialogFooter>
     </Dialog>
   );

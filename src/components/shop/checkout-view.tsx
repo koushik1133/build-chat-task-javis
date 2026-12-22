@@ -112,6 +112,7 @@ export function CheckoutView() {
       <>
         <ShopNav org={org} title={shop.name} units={0} current="checkout" />
         <div className={cn(SHOP_WIDTH, "py-8")}>
+          <h1 className="sr-only">{t("public.shop.checkout.title")}</h1>
           <Empty
             title={t("public.shop.cart.emptyTitle")}
             text={t("public.shop.checkout.emptyText")}

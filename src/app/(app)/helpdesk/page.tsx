@@ -53,6 +53,9 @@ async function readError(res: Response, fallback: string): Promise<string> {
   return d && (d.detail?.formErrors?.[0] || d.detail || d.error) ? String(d.detail?.formErrors?.[0] ?? d.error ?? fallback) : `${fallback} (${res.status})`;
 }
 
+const SOURCE_NAMES: Record<string, string> = { manual: "added by hand", portal: "customer portal", widget: "website chat", email: "email", chat: "chat" };
+const sourceName = (source: string) => SOURCE_NAMES[source] ?? source.replace(/_/g, " ");
+
 export default function HelpdeskPage() {
   return (
     <Suspense
@@ -178,13 +181,13 @@ function HelpdeskInner() {
       wide
       title="Helpdesk"
       description="Every support request in one queue, with response targets, replies and a path straight into your knowledge base."
-      tooltip="Tickets arrive from the client portal, your website widget, email and chat channels, or you can log them by hand. Each one gets a first-reply and resolution deadline from your SLA policy."
+      tooltip="Tickets arrive from the client portal, your website widget, email and chat channels, or you can log them by hand. Each one gets a first-reply and resolution deadline from your response targets."
       className="pb-24"
       actions={
         <>
           <Button asChild variant="outline" touch>
             <Link href="/helpdesk/sla">
-              <Settings2 className="h-4 w-4" aria-hidden /> SLA policies
+              <Settings2 className="h-4 w-4" aria-hidden /> Response targets
             </Link>
           </Button>
           <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh tickets">
@@ -224,7 +227,7 @@ function HelpdeskInner() {
 
       {breached > 0 && (
         <Banner tone="error">
-          {breached} ticket{breached === 1 ? " has" : "s have"} missed a response target. They are listed first.
+          {breached === 1 ? "1 ticket has missed a response target. It is listed first." : `${breached} tickets have missed a response target. They are listed first.`}
         </Banner>
       )}
 
@@ -237,8 +240,8 @@ function HelpdeskInner() {
           ) : tickets.length === 0 ? (
             <Empty
               icon={<Inbox className="h-5 w-5" />}
-              title={filtered ? "No tickets match" : "No tickets yet"}
-              text={filtered ? "Try a different search or clear the filters." : "Log one by hand, or share your portal link and website widget so customers can reach you."}
+              title={filtered ? "No tickets match" : filter === "all" ? "No tickets yet" : filter === "active" ? "Nothing waiting on you" : `No ${filter} tickets`}
+              text={filtered ? "Try a different search or clear the filters." : filter === "all" ? "Log one by hand, or share your portal link and website widget so customers can reach you." : filter === "active" ? "Open and pending tickets show here. Resolved ones are under All." : "Tickets show here when they reach this status."}
               action={
                 filtered ? (
                   <Button
@@ -317,7 +320,7 @@ const TicketListItem = memo(function TicketListItem({ ticket: t, active, now, on
               {t.subject}
             </p>
             <p className="mt-0.5 truncate text-xs text-muted-foreground">
-              {t.requester_name || t.requester_email || "No requester"} · {t.source} · {timeAgo(t.updated_at)}
+              {t.requester_name || t.requester_email || "No requester"} · {sourceName(t.source)} · {timeAgo(t.updated_at)}
             </p>
           </div>
           <StatusPill status={t.priority} map={PRIORITY_TONE} className="shrink-0" />
@@ -496,7 +499,7 @@ function TicketPane({
                 <span className="truncate">{ticket.requester_email}</span>
               </span>
             )}
-            <span>via {ticket.source}</span>
+            <span>via {sourceName(ticket.source)}</span>
             <span>opened {timeAgo(ticket.created_at)}</span>
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -535,9 +538,9 @@ function TicketPane({
             ))}
           </Select>
         </Field>
-        <Field label="SLA policy">
+        <Field label="Response target">
           <Select value={ticket.sla_policy_id ?? ""} disabled={saving === "policy"} onChange={(e) => void patch({ sla_policy_id: e.target.value || null }, "policy")}>
-            <option value="">No SLA</option>
+            <option value="">No deadline</option>
             {policies.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -702,9 +705,9 @@ function NewTicketDialog({ policies, onClose, onCreated }: { policies: SlaPolicy
               ))}
             </Select>
           </Field>
-          <Field label="SLA policy">
+          <Field label="Response target">
             <Select value={policyId} onChange={(e) => setPolicyId(e.target.value)}>
-              <option value="">{policies.length ? "Default policy" : "No policies yet"}</option>
+              <option value="">{policies.length ? "Default target" : "None set up yet"}</option>
               {policies.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}

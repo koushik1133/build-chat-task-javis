@@ -201,7 +201,7 @@ export default function PlanPage() {
     >
       <div className="space-y-6">
         {!data.enforced && (
-          <Banner tone="info">Enforcement is off on this deployment: nothing is blocked. Usage is still measured so you can see where you would stand.</Banner>
+          <Banner tone="info">Plan limits are not being applied yet, so nothing is blocked. Usage is still counted so you can see where you stand.</Banner>
         )}
         {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
         {sub.status === "past_due" && <Banner tone="error">Your last payment did not go through. Update your payment to avoid moving to Free.</Banner>}

@@ -8,6 +8,12 @@ import { getPublicT } from "@/lib/i18n/public-server";
 import { PublicI18n } from "@/components/i18n/public-i18n";
 
 // Rendering mode: dynamic (search params + per-org data).
+/** The stored excerpt often begins with the title again; show only what follows it. */
+function excerptAfterTitle(excerpt: string | null | undefined, title: string): string {
+  const text = (excerpt ?? "").trim();
+  return text.toLowerCase().startsWith(title.trim().toLowerCase()) ? text.slice(title.trim().length).replace(/^[\s:.\-–—]+/, "") : text;
+}
+
 export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ org: string }>; searchParams: Promise<{ q?: string; category?: string; lang?: string }> };
@@ -115,7 +121,7 @@ export default async function HelpCenterPage({ params, searchParams }: Props) {
               <li key={a.id}>
                 <Link href={`/help/${org.slug}/${a.slug}`} className="block px-5 py-4 transition-colors hover:bg-secondary/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring motion-reduce:transition-none">
                   <p className="text-sm font-medium">{a.title}</p>
-                  {a.excerpt && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{a.excerpt}</p>}
+                  {excerptAfterTitle(a.excerpt, a.title) && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{excerptAfterTitle(a.excerpt, a.title)}</p>}
                   {a.category && <p className="mt-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">{categories.find((c) => c.slug === a.category)?.name ?? a.category}</p>}
                 </Link>
               </li>

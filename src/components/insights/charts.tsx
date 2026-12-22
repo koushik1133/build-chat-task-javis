@@ -210,9 +210,6 @@ export function CashflowChart({ points, currency, className }: { points: Cashflo
             </text>
           </g>
         ))}
-        <text x={12} y={padT + innerH / 2} fontSize={FONT} fill="var(--viz-ink)" textAnchor="middle" transform={`rotate(-90 12 ${padT + innerH / 2})`}>
-          {currency}
-        </text>
         <text x={padL + innerW / 2} y={H - 4} fontSize={FONT} fill="var(--viz-ink)" textAnchor="middle">
           Week starting
         </text>

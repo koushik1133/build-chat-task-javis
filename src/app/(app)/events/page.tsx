@@ -83,7 +83,12 @@ function EventList({ onOpen, notify }: { onOpen: (id: string) => void; notify: (
       ) : !rows ? (
         <Loading label="Loading events…" />
       ) : rows.length === 0 ? (
-        <Empty icon={<CalendarDays className="h-5 w-5" aria-hidden />} title={filter === "upcoming" ? "No upcoming events" : "No events here"} text="Create an event, add ticket types, then publish it to start selling." action={<Button touch onClick={() => setCreating(true)}>Create an event</Button>} />
+        <Empty
+          icon={<CalendarDays className="h-5 w-5" aria-hidden />}
+          title={dq.trim() ? "No events match" : filter === "upcoming" ? "No upcoming events" : filter === "draft" ? "No drafts" : filter === "past" ? "No past events" : "No events yet"}
+          text={dq.trim() ? "Try a different title, or look under All." : filter === "draft" ? "Events you have not published yet are kept here." : filter === "past" ? "Events show here once they have ended or been cancelled." : "Create an event, add ticket types, then publish it to start selling."}
+          action={filter === "past" || dq.trim() ? undefined : <Button touch onClick={() => setCreating(true)}>Create an event</Button>}
+        />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {rows.map((e) => {

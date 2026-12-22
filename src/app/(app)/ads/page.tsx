@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/page-container";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 
 type PlatformId = "meta_ads" | "google_ads";
@@ -116,12 +117,12 @@ export default function AdsPage() {
 
       if (data.failed?.length) {
         setError(
-          `${data.failed.length} account(s) failed to sync: ${data.failed
+          `${data.failed.length} account(s) could not be updated: ${data.failed
             .map((f: { platform: string; error: string }) => `${PLATFORM_LABEL[f.platform as PlatformId] ?? f.platform} — ${f.error}`)
             .join("; ")}`
         );
       } else {
-        setNotice(`Synced ${data.synced} account(s), ${fmtInt(data.rows)} rows.`);
+        setNotice(`Numbers updated for ${data.synced} account${data.synced === 1 ? "" : "s"}.`);
       }
       await Promise.all([loadAccounts(), loadReport()]);
     } catch (err) {
@@ -133,7 +134,7 @@ export default function AdsPage() {
 
   async function disconnect(account: AdAccount) {
     const label = account.account_name || account.account_id;
-    if (!confirm(`Disconnect ${label}? Its stored performance data will be removed.`)) return;
+    if (!(await confirmDialog({ title: `Disconnect ${label}?`, body: "The performance history saved from this account is removed.", confirmLabel: "Disconnect", tone: "danger" }))) return;
     try {
       const res = await fetch(`/api/ads/accounts?id=${encodeURIComponent(account.id)}`, {
         method: "DELETE",
@@ -187,35 +188,35 @@ export default function AdsPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={syncNow} disabled={syncing || accounts.length === 0}>
+          <Button variant="outline" onClick={syncNow} disabled={syncing || accounts.length === 0} title={accounts.length === 0 ? "Connect an ad account first" : "Fetch the latest numbers from your ad accounts"}>
             {syncing
               ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />
               : <RefreshCw className="mr-2 h-4 w-4" aria-hidden />}
-            {syncing ? "Syncing…" : "Sync now"}
+            {syncing ? "Updating…" : "Update numbers"}
           </Button>
           <Button onClick={() => setShowConnect(true)}>
-            <Plus className="mr-2 h-4 w-4" aria-hidden /> Connect
+            <Plus className="mr-2 h-4 w-4" aria-hidden /> Connect account
           </Button>
         </div>
       </div>
 
       {!encryptionReady && (
         <Banner tone="warn">
-          Credential encryption is not configured, so new ad accounts cannot be connected.
-          Set <code className="font-mono">CREDENTIAL_ENCRYPTION_KEY</code> in your environment.
+          Ad accounts cannot be connected yet because secure storage for passwords is not set up on
+          this account. Please contact support.
         </Banner>
       )}
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {notice && <Banner tone="ok" onDismiss={() => setNotice(null)}>{notice}</Banner>}
 
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
+      {accounts.length > 0 && <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-3 xl:grid-cols-6">
         <Tile label="Spend" value={fmtMoney(totals?.spend ?? 0)} icon={DollarSign} loading={loading} />
-        <Tile label="Impressions" value={fmtInt(totals?.impressions ?? 0)} icon={Eye} loading={loading} />
+        <Tile label="Times shown" value={fmtInt(totals?.impressions ?? 0)} icon={Eye} loading={loading} />
         <Tile label="Clicks" value={fmtInt(totals?.clicks ?? 0)} icon={MousePointerClick} loading={loading} />
-        <Tile label="CTR" value={fmtPct(totals?.ctr ?? 0)} icon={TrendingUp} loading={loading} />
-        <Tile label="Conversions" value={fmtInt(totals?.conversions ?? 0)} icon={Target} loading={loading} />
-        <Tile label="ROAS" value={`${(totals?.roas ?? 0).toFixed(2)}×`} icon={TrendingUp} loading={loading} />
-      </div>
+        <Tile label="Click rate" value={fmtPct(totals?.ctr ?? 0)} icon={TrendingUp} loading={loading} />
+        <Tile label="Sales and leads" value={fmtInt(totals?.conversions ?? 0)} icon={Target} loading={loading} />
+        <Tile label="Return on spend" value={`${(totals?.roas ?? 0).toFixed(2)}×`} icon={TrendingUp} loading={loading} />
+      </div>}
 
       {!loading && accounts.length === 0 && (
         <div className="rounded-xl border border-dashed border-border p-10 text-center">
@@ -235,7 +236,7 @@ export default function AdsPage() {
         <div className="rounded-xl border border-dashed border-border p-10 text-center">
           <h2 className="font-semibold">No data for this range</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Run a sync to pull the last {days} days from your connected accounts.
+            Press Update numbers to fetch the last {days} days from your ad accounts.
           </p>
         </div>
       )}
@@ -272,12 +273,12 @@ export default function AdsPage() {
                 <tr className="border-b border-border">
                   <th scope="col" className="px-5 py-3">Campaign</th>
                   <th scope="col" className="px-3 py-3 text-right">Spend</th>
-                  <th scope="col" className="px-3 py-3 text-right">Impr.</th>
+                  <th scope="col" className="px-3 py-3 text-right">Shown</th>
                   <th scope="col" className="px-3 py-3 text-right">Clicks</th>
-                  <th scope="col" className="px-3 py-3 text-right">CTR</th>
-                  <th scope="col" className="px-3 py-3 text-right">CPC</th>
-                  <th scope="col" className="px-3 py-3 text-right">Conv.</th>
-                  <th scope="col" className="px-5 py-3 text-right">ROAS</th>
+                  <th scope="col" className="px-3 py-3 text-right">Click rate</th>
+                  <th scope="col" className="px-3 py-3 text-right">Cost per click</th>
+                  <th scope="col" className="px-3 py-3 text-right">Results</th>
+                  <th scope="col" className="px-5 py-3 text-right">Return</th>
                 </tr>
               </thead>
               <tbody>
@@ -320,8 +321,8 @@ export default function AdsPage() {
                   <p className="mt-1 break-all text-xs text-muted-foreground">
                     {a.account_id}
                     {a.last_synced_at
-                      ? ` • last synced ${new Date(a.last_synced_at).toLocaleString()}`
-                      : " • never synced"}
+                      ? ` • last updated ${new Date(a.last_synced_at).toLocaleString()}`
+                      : " • not updated yet"}
                   </p>
                   {a.last_sync_error && (
                     <p className="mt-1 flex items-start gap-1 text-xs text-red-600 dark:text-red-400">

@@ -165,9 +165,13 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
                       <ul className="space-y-1 text-xs">
                         {missing.map((m) => (
                           <li key={m.label}>
-                            <Link href={m.href} className="underline underline-offset-2">
-                              {m.label}
-                            </Link>
+                            {m.href ? (
+                              <Link href={m.href} className="underline underline-offset-2">
+                                {m.label}
+                              </Link>
+                            ) : (
+                              m.label
+                            )}
                           </li>
                         ))}
                       </ul>
@@ -224,7 +228,7 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
               </Button>
             </section>
 
-            <div className="sticky bottom-0 -mx-4 border-t border-border bg-background px-4 py-3 sm:mx-0 sm:rounded-xl sm:border">
+            <div className="sticky -bottom-5 z-10 -mx-4 border-t border-border bg-background px-4 py-3 sm:-bottom-7 sm:mx-0 sm:rounded-t-xl sm:border sm:border-b-0 lg:-bottom-8">
               {error && (
                 <Banner tone="error" className="mb-2" onDismiss={() => setError("")}>
                   {error}

@@ -3,10 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   BarChart2, Bot, Calendar, CheckCircle2, Edit2, Image as ImageIcon,
-  Lightbulb, Link2, Loader2, Plus, RefreshCw, Send, Settings, Share2,
-  Sparkles, Trash2, TrendingUp, Users, Zap, X,
+  Link2, Loader2, Plus, RefreshCw, Send, Settings, Share2,
+  Sparkles, Trash2, TrendingUp, Users, Zap,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { Dialog, DialogFooter } from "@/components/ui/dialog";
+import { Banner } from "@/components/ui/feedback";
 import { PostCard, type SocialPost } from "@/components/social/post-card";
 import { PlatformBadge, ALL_PLATFORMS } from "@/components/social/platform-badge";
 import { ContentCalendar } from "@/components/social/content-calendar";
@@ -70,6 +73,8 @@ export default function SocialPage() {
   const [loadingPublish, setLoadingPublish]   = useState(false);
   const [savingBrand, setSavingBrand]         = useState(false);
   const [savingAccount, setSavingAccount]     = useState(false);
+  const [loaded, setLoaded]                   = useState(false);
+  const [notice, setNotice]                   = useState<{ tone: "success" | "error" | "info"; text: string } | null>(null);
 
   // Generate form
   const [showGenerate, setShowGenerate] = useState(false);
@@ -131,8 +136,10 @@ export default function SocialPage() {
       setCalPosts(allPosts.filter((p: SocialPost) => p.scheduled_at));
       // The .catch above yields {} which is truthy; only accept a real payload.
       setAnalytics(analyticsRes?.summary ? analyticsRes : null);
+      if (!postsRes.posts || !accRes.accounts) setNotice({ tone: "error", text: "Some of your social media information could not be loaded. Refresh the page to try again." });
     } finally {
       setLoadingPosts(false);
+      setLoaded(true);
     }
   }, []);
 
@@ -156,7 +163,7 @@ export default function SocialPage() {
   // ─── Actions ─────────────────────────────────────────────────────────────────
 
   async function handleGenerate() {
-    if (!brand) { alert("Please complete Brand Setup first."); setTab("brand"); return; }
+    if (!brand) { setNotice({ tone: "info", text: "Fill in your brand profile first, so posts can be written for your business." }); setShowGenerate(false); setTab("brand"); return; }
     setLoadingGenerate(true);
     setShowGenerate(false);
     try {
@@ -176,8 +183,9 @@ export default function SocialPage() {
         setPosts(prev => [...data.posts, ...prev]);
         setCalPosts(prev => [...data.posts.filter((p: SocialPost) => p.scheduled_at), ...prev]);
         setTab("posts");
+        setNotice({ tone: "success", text: `${data.posts.length} draft posts written. Approve the ones you like.` });
       } else {
-        alert(data.error ?? "Generation failed.");
+        setNotice({ tone: "error", text: data.error ?? "The posts could not be written. Please try again." });
       }
     } finally {
       setLoadingGenerate(false);
@@ -200,34 +208,43 @@ export default function SocialPage() {
         const filtered = prev.filter(p => p.id !== postId);
         return data.post.scheduled_at ? [...filtered, data.post] : filtered;
       });
+      setNotice({ tone: "success", text: `Approved and scheduled for ${new Date(scheduledAt).toLocaleString()}. Open the post to change the time.` });
+    } else {
+      setNotice({ tone: "error", text: data.error ?? "The post could not be approved." });
     }
   }
 
   async function handleDelete(postId: string) {
-    await fetch(`/api/social/posts/${postId}`, { method: "DELETE" });
+    if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", tone: "danger" }))) return;
+    const res = await fetch(`/api/social/posts/${postId}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) { setNotice({ tone: "error", text: "The post could not be deleted." }); return; }
     setPosts(prev => prev.filter(p => p.id !== postId));
     setCalPosts(prev => prev.filter(p => p.id !== postId));
   }
 
   async function handlePublish() {
+    if (!(await confirmDialog({ title: "Publish due posts now?", body: "Scheduled posts whose time has arrived are posted publicly.", confirmLabel: "Publish" }))) return;
     setLoadingPublish(true);
+    setNotice(null);
+    // Server messages can name settings only the operator can change.
+    const friendly = (text: string) => /API_KEY|UPLOAD_POST/.test(text) ? "Publishing to social networks is not switched on for this account yet. Please contact support." : text;
     try {
       const res = await fetch("/api/social/publish", { method: "POST" });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        alert(data?.error ?? "Publishing failed. Please try again.");
+        setNotice({ tone: "error", text: friendly(data?.error ?? "Publishing failed. Please try again.") });
         return;
       }
       if (typeof data?.failed === "number" && data.failed > 0) {
         const errors: { error?: string }[] = Array.isArray(data.errors) ? data.errors : [];
         const lines = errors.map(e => e?.error).filter(Boolean);
-        alert([data.message ?? "Some posts failed to publish.", ...lines].join("\n"));
+        setNotice({ tone: "error", text: friendly([data.message ?? "Some posts failed to publish.", ...lines].join(" ")) });
       } else {
-        alert(data?.message ?? "Done!");
+        setNotice({ tone: "success", text: data?.message ?? "Done." });
       }
       await fetchAll();
     } catch {
-      alert("Network error while publishing. Please check your connection and try again.");
+      setNotice({ tone: "error", text: "Network error while publishing. Please check your connection and try again." });
     } finally {
       setLoadingPublish(false);
     }
@@ -245,10 +262,11 @@ export default function SocialPage() {
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.brand) {
-        alert(data?.error ?? "Could not save your brand profile.");
+        setNotice({ tone: "error", text: data?.error ?? "Could not save your brand profile." });
         return;
       }
       setBrand(data.brand);
+      setNotice({ tone: "success", text: "Brand profile saved." });
       setTab("overview");
     } finally {
       setSavingBrand(false);
@@ -270,6 +288,9 @@ export default function SocialPage() {
         setShowAddAccount(false);
         setAccForm({ platform: "instagram", handle: "", display_name: "" });
         requestNavRefresh();
+      } else {
+        setNotice({ tone: "error", text: data.error ?? "The account could not be added." });
+        setShowAddAccount(false);
       }
     } finally {
       setSavingAccount(false);
@@ -277,7 +298,9 @@ export default function SocialPage() {
   }
 
   async function handleDisconnect(id: string) {
-    await fetch(`/api/social/accounts?id=${id}`, { method: "DELETE" });
+    if (!(await confirmDialog({ title: "Remove this account?", body: "You can add it again later.", confirmLabel: "Remove", tone: "danger" }))) return;
+    const res = await fetch(`/api/social/accounts?id=${id}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) { setNotice({ tone: "error", text: "The account could not be removed." }); return; }
     setAccounts(a => a.filter(acc => acc.id !== id));
     requestNavRefresh();
   }
@@ -310,6 +333,10 @@ export default function SocialPage() {
           return data.post.scheduled_at ? [...f, data.post] : f;
         });
         setEditPost(null);
+        setNotice({ tone: "success", text: "Post saved." });
+      } else {
+        setNotice({ tone: "error", text: data.error ?? "The post could not be saved." });
+        setEditPost(null);
       }
     } finally {
       setSavingEdit(false);
@@ -330,7 +357,7 @@ export default function SocialPage() {
     { id: "calendar",  label: "Calendar",  icon: <Calendar className="h-3.5 w-3.5" /> },
     { id: "analytics", label: "Analytics", icon: <BarChart2 className="h-3.5 w-3.5" /> },
     { id: "accounts",  label: "Accounts",  icon: <Link2 className="h-3.5 w-3.5" /> },
-    { id: "brand",     label: "Brand Setup",icon: <Settings className="h-3.5 w-3.5" /> },
+    { id: "brand",     label: "Brand",      icon: <Settings className="h-3.5 w-3.5" /> },
   ];
 
   // ─── Render ───────────────────────────────────────────────────────────────────
@@ -344,44 +371,49 @@ export default function SocialPage() {
           <div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
               <Share2 className="h-5 w-5 text-primary" />
-              AI Social Media Employee
+              Social media
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Your autonomous social media team — researches, creates, schedules, and publishes every day.
+              Let AI draft your posts. You approve them, then schedule and publish.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Button variant="outline" size="sm" onClick={() => setShowGenerate(true)} disabled={loadingGenerate}>
               {loadingGenerate ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              {loadingGenerate ? "Generating…" : "Generate Content"}
+              {loadingGenerate ? "Writing posts…" : "Generate posts"}
             </Button>
-            <Button size="sm" onClick={handlePublish} disabled={loadingPublish || scheduledCount === 0}>
+            <Button size="sm" onClick={handlePublish} disabled={loadingPublish || scheduledCount === 0} title={scheduledCount === 0 ? "Approve a post first. Only scheduled posts can be published." : undefined}>
               {loadingPublish ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-              Publish Now
+              Publish due posts
             </Button>
           </div>
         </div>
 
+        {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
+
         {/* ── No brand setup banner ── */}
-        {!brand && (
+        {loaded && !brand && (
           <div className="rounded-xl border border-dashed border-primary/40 bg-primary/5 p-5 flex flex-col sm:flex-row sm:items-center gap-4">
             <div className="flex-1">
-              <p className="text-sm font-medium">Get started — Set up your brand profile</p>
+              <p className="text-sm font-medium">First, tell us about your business</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Tell the AI about your business, tone, and audience so it can generate on-brand content automatically.
+                Your name, what you sell and the tone you like, so the drafts sound like you.
               </p>
             </div>
             <Button size="sm" onClick={() => setTab("brand")}>
-              <Settings className="h-3.5 w-3.5" /> Set up Brand
+              <Settings className="h-3.5 w-3.5" /> Set up brand
             </Button>
           </div>
         )}
 
         {/* ── Tabs ── */}
-        <div className="flex gap-1 overflow-x-auto border-b border-border pb-0 -mb-6">
+        <div role="tablist" aria-label="Social media sections" className="flex gap-1 overflow-x-auto border-b border-border pb-0 -mb-6">
           {tabs.map(t => (
             <button
               key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.id}
               onClick={() => setTab(t.id)}
               className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 transition-colors ${
                 tab === t.id
@@ -403,7 +435,7 @@ export default function SocialPage() {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 {[
                   { label: "Total Posts",   value: posts.length,   icon: <ImageIcon className="h-4 w-4" />, color: "text-primary" },
-                  { label: "In Queue",      value: draftCount,     icon: <Edit2 className="h-4 w-4" />,     color: "text-yellow-600" },
+                  { label: "Drafts to approve", value: draftCount,     icon: <Edit2 className="h-4 w-4" />,     color: "text-yellow-600" },
                   { label: "Scheduled",     value: scheduledCount, icon: <Calendar className="h-4 w-4" />, color: "text-blue-600" },
                   { label: "Published",     value: publishedCount, icon: <CheckCircle2 className="h-4 w-4" />, color: "text-green-600" },
                 ].map(stat => (
@@ -415,43 +447,24 @@ export default function SocialPage() {
                 ))}
               </div>
 
-              {/* AI Pipeline */}
+              {/* How it works */}
               <div className="rounded-xl border border-border bg-card p-5">
-                <h2 className="text-sm font-semibold mb-4 flex items-center gap-2">
+                <h2 className="text-sm font-semibold mb-3 flex items-center gap-2">
                   <Bot className="h-4 w-4 text-primary" />
-                  AI Content Pipeline
+                  How it works
                 </h2>
-                <div className="flex flex-wrap items-center gap-2">
-                  {[
-                    { icon: <TrendingUp className="h-3.5 w-3.5" />, label: "Research Trends" },
-                    { icon: <Lightbulb className="h-3.5 w-3.5" />, label: "Generate Ideas" },
-                    { icon: <Edit2 className="h-3.5 w-3.5" />,    label: "Write Captions" },
-                    { icon: <ImageIcon className="h-3.5 w-3.5" />,label: "Create Images" },
-                    { icon: <Zap className="h-3.5 w-3.5" />,      label: "Add Hashtags" },
-                    { icon: <Calendar className="h-3.5 w-3.5" />, label: "Schedule" },
-                    { icon: <Send className="h-3.5 w-3.5" />,     label: "Publish" },
-                    { icon: <BarChart2 className="h-3.5 w-3.5" />,label: "Analyze" },
-                  ].map((step, i, arr) => (
-                    <div key={step.label} className="flex items-center gap-2">
-                      <div className="flex items-center gap-1.5 rounded-lg bg-primary/5 border border-primary/20 px-2.5 py-1.5 text-xs text-primary">
-                        {step.icon}{step.label}
-                      </div>
-                      {i < arr.length - 1 && (
-                        <span className="text-muted-foreground text-sm">→</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-                <p className="text-xs text-muted-foreground mt-3">
-                  Click <strong>Generate Content</strong> above to run the full AI pipeline for your brand.
-                </p>
+                <ol className="list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
+                  <li>Press <strong className="text-foreground">Generate posts</strong> to get drafts written for your business.</li>
+                  <li>Read each draft, change anything you like, then approve it to give it a date.</li>
+                  <li>When the date arrives, publish it.</li>
+                </ol>
               </div>
 
               {/* Connected accounts */}
               {accounts.length > 0 && (
                 <div className="rounded-xl border border-border bg-card p-5">
                   <h2 className="text-sm font-semibold mb-3 flex items-center gap-2">
-                    <Users className="h-4 w-4 text-primary" /> Connected Accounts
+                    <Users className="h-4 w-4 text-primary" /> Your accounts
                   </h2>
                   <div className="flex flex-wrap gap-2">
                     {accounts.map(acc => (
@@ -505,7 +518,7 @@ export default function SocialPage() {
                     <RefreshCw className={`h-3.5 w-3.5 ${loadingPosts ? "animate-spin" : ""}`} />
                   </Button>
                   <Button size="sm" onClick={() => setShowGenerate(true)}>
-                    <Plus className="h-3.5 w-3.5" /> Generate More
+                    <Plus className="h-3.5 w-3.5" /> Generate more
                   </Button>
                 </div>
               </div>
@@ -518,9 +531,9 @@ export default function SocialPage() {
                 <div className="rounded-xl border border-dashed border-border p-12 text-center">
                   <ImageIcon className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
                   <p className="text-sm font-medium mb-1">No posts yet</p>
-                  <p className="text-xs text-muted-foreground mb-4">Generate your first batch of AI content to get started.</p>
+                  <p className="text-xs text-muted-foreground mb-4">Generate your first batch of drafts to get started.</p>
                   <Button size="sm" onClick={() => setShowGenerate(true)}>
-                    <Sparkles className="h-3.5 w-3.5" /> Generate Content
+                    <Sparkles className="h-3.5 w-3.5" /> Generate posts
                   </Button>
                 </div>
               ) : (
@@ -544,7 +557,7 @@ export default function SocialPage() {
           {tab === "calendar" && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">{calPosts.length} scheduled posts this month</p>
+                <p className="text-sm text-muted-foreground">{calPosts.length} scheduled post{calPosts.length === 1 ? "" : "s"}</p>
                 <Button size="sm" variant="outline" onClick={() => setTab("posts")}>
                   <Calendar className="h-3.5 w-3.5" /> Manage Posts
                 </Button>
@@ -557,16 +570,20 @@ export default function SocialPage() {
           )}
 
           {/* ════════════════════════════════════════ ANALYTICS TAB */}
+          {tab === "analytics" && !analytics && loaded && (
+            <Banner tone="error">The numbers could not be loaded. Refresh the page to try again.</Banner>
+          )}
           {tab === "analytics" && analytics && (
             <div className="space-y-5">
+              <Banner tone="warn">Sample numbers only. Views and engagement below are made up to show the layout; live results from the social networks are not connected yet.</Banner>
               {/* Summary stats */}
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
                 {[
                   { label: "Total Posts",      value: analytics.summary.total_posts,      icon: <ImageIcon className="h-4 w-4" /> },
                   { label: "Published",        value: analytics.summary.published,         icon: <CheckCircle2 className="h-4 w-4" /> },
-                  { label: "Impressions",      value: analytics.summary.total_impressions.toLocaleString(), icon: <TrendingUp className="h-4 w-4" /> },
-                  { label: "Engagements",      value: analytics.summary.total_engagements.toLocaleString(), icon: <Zap className="h-4 w-4" /> },
-                  { label: "Avg. Eng. Rate",   value: `${analytics.summary.avg_engagement_rate}%`, icon: <BarChart2 className="h-4 w-4" /> },
+                  { label: "Views (sample)",      value: analytics.summary.total_impressions.toLocaleString(), icon: <TrendingUp className="h-4 w-4" /> },
+                  { label: "Reactions (sample)", value: analytics.summary.total_engagements.toLocaleString(), icon: <Zap className="h-4 w-4" /> },
+                  { label: "Reaction rate (sample)", value: `${analytics.summary.avg_engagement_rate}%`, icon: <BarChart2 className="h-4 w-4" /> },
                 ].map(stat => (
                   <div key={stat.label} className="rounded-xl border border-border bg-card p-4">
                     <div className="text-primary mb-2">{stat.icon}</div>
@@ -589,7 +606,7 @@ export default function SocialPage() {
                         <div key={p.platform}>
                           <div className="flex items-center justify-between mb-1">
                             <PlatformBadge platform={p.platform} />
-                            <span className="text-xs text-muted-foreground">{p.impressions.toLocaleString()} impressions • {p.posts} posts</span>
+                            <span className="text-xs text-muted-foreground">{p.impressions.toLocaleString()} sample views • {p.posts} posts</span>
                           </div>
                           <div className="h-2 rounded-full bg-secondary overflow-hidden">
                             <div
@@ -603,10 +620,6 @@ export default function SocialPage() {
                   </div>
                 </div>
               )}
-
-              <div className="rounded-xl border border-dashed border-border p-4 text-center text-xs text-muted-foreground">
-                📊 Analytics are simulated in V1. Connect real platform APIs in V2 for live data.
-              </div>
             </div>
           )}
 
@@ -614,19 +627,19 @@ export default function SocialPage() {
           {tab === "accounts" && (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <p className="text-sm text-muted-foreground">{accounts.length} connected accounts</p>
+                <p className="text-sm text-muted-foreground">{accounts.length} account{accounts.length === 1 ? "" : "s"}</p>
                 <Button size="sm" onClick={() => setShowAddAccount(true)}>
-                  <Plus className="h-3.5 w-3.5" /> Connect Account
+                  <Plus className="h-3.5 w-3.5" /> Add account
                 </Button>
               </div>
 
               {accounts.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border p-12 text-center">
                   <Link2 className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-                  <p className="text-sm font-medium mb-1">No accounts connected</p>
-                  <p className="text-xs text-muted-foreground mb-4">Connect your social accounts so posts can be published automatically.</p>
+                  <p className="text-sm font-medium mb-1">No accounts yet</p>
+                  <p className="text-xs text-muted-foreground mb-4">Add the accounts you post to. Publishing also needs a publishing profile under Settings, Integrations.</p>
                   <Button size="sm" onClick={() => setShowAddAccount(true)}>
-                    <Plus className="h-3.5 w-3.5" /> Connect First Account
+                    <Plus className="h-3.5 w-3.5" /> Add your first account
                   </Button>
                 </div>
               ) : (
@@ -642,9 +655,9 @@ export default function SocialPage() {
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400 rounded-full px-2 py-0.5">
-                          Connected
+                          Added
                         </span>
-                        <button aria-label="Delete" onClick={() => handleDisconnect(acc.id)} className="p-1.5 rounded hover:bg-secondary text-muted-foreground hover:text-destructive transition-colors">
+                        <button type="button" aria-label={`Remove @${acc.handle}`} onClick={() => handleDisconnect(acc.id)} className="p-1.5 rounded hover:bg-secondary text-muted-foreground hover:text-destructive transition-colors">
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -655,15 +668,15 @@ export default function SocialPage() {
 
               {/* Platform status */}
               <div className="rounded-xl border border-border bg-card p-5">
-                <h2 className="text-sm font-semibold mb-3">Platform API Status</h2>
+                <h2 className="text-sm font-semibold mb-3">Which networks can be published to</h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   {ALL_CHANNELS.map(c => ({
                     platform: c.id,
-                    note: c.capabilities.publishable ? "Publishing supported" : "Publishing not supported yet",
+                    note: c.capabilities.publishable ? "Can publish" : "Not yet",
                   })).map(p => (
                     <div key={p.platform} className="flex items-center justify-between rounded-lg border border-border/60 px-3 py-2">
                       <PlatformBadge platform={p.platform} />
-                      <span className="text-[9px] text-muted-foreground">{p.note}</span>
+                      <span className="text-xs text-muted-foreground">{p.note}</span>
                     </div>
                   ))}
                 </div>
@@ -677,7 +690,7 @@ export default function SocialPage() {
               <div>
                 <h2 className="text-sm font-semibold mb-1">Brand Profile</h2>
                 <p className="text-xs text-muted-foreground">
-                  This profile is fed to the AI on every content generation. The more detail you add, the better the results.
+                  The AI reads this every time it writes posts. The more you tell it, the better the drafts.
                 </p>
               </div>
 
@@ -691,8 +704,9 @@ export default function SocialPage() {
                     { key: "brand_colors", label: "Brand Colors", placeholder: "#6366f1, #0ea5e9" },
                   ].map(field => (
                     <div key={field.key}>
-                      <label className="text-xs font-medium text-muted-foreground mb-1 block">{field.label}</label>
+                      <label htmlFor={`brand-${field.key}`} className="text-xs font-medium text-muted-foreground mb-1 block">{field.label}</label>
                       <input
+                        id={`brand-${field.key}`}
                         value={(brandForm as Record<string,string>)[field.key] ?? ""}
                         onChange={e => setBrandForm(f => ({ ...f, [field.key]: e.target.value }))}
                         placeholder={field.placeholder}
@@ -704,7 +718,7 @@ export default function SocialPage() {
 
                 <div>
                   <label className="text-xs font-medium text-muted-foreground mb-1 block">Products / Services</label>
-                  <textarea
+                  <textarea aria-label="Products or services"
                     value={brandForm.products}
                     onChange={e => setBrandForm(f => ({ ...f, products: e.target.value }))}
                     placeholder="Describe your main products or services…"
@@ -716,7 +730,7 @@ export default function SocialPage() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="text-xs font-medium text-muted-foreground mb-1 block">Brand Tone</label>
-                    <select
+                    <select aria-label="Brand tone"
                       value={brandForm.tone}
                       onChange={e => setBrandForm(f => ({ ...f, tone: e.target.value }))}
                       className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
@@ -726,7 +740,7 @@ export default function SocialPage() {
                   </div>
                   <div>
                     <label className="text-xs font-medium text-muted-foreground mb-1 block">Posting Frequency</label>
-                    <select
+                    <select aria-label="Posting frequency"
                       value={brandForm.posting_frequency}
                       onChange={e => setBrandForm(f => ({ ...f, posting_frequency: e.target.value }))}
                       className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
@@ -749,13 +763,8 @@ export default function SocialPage() {
 
       {/* ════════════════════════════════════════ GENERATE MODAL */}
       {showGenerate && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowGenerate(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-lg shadow-2xl space-y-5" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold flex items-center gap-2"><Sparkles className="h-4 w-4 text-primary" /> Generate AI Content</h2>
-              <button aria-label="Close" onClick={() => setShowGenerate(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
-            </div>
-
+        <Dialog title="Generate posts" onClose={() => setShowGenerate(false)}>
+          <div className="space-y-5">
             {/* Platform selection */}
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-2 block">Platforms</label>
@@ -828,29 +837,24 @@ export default function SocialPage() {
               />
             </div>
 
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setShowGenerate(false)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={handleGenerate}
-                disabled={genPlatforms.length === 0 || genTypes.length === 0 || loadingGenerate}>
-                <Sparkles className="h-3.5 w-3.5" /> Generate {genCount} Posts
-              </Button>
-            </div>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" touch onClick={() => setShowGenerate(false)}>Cancel</Button>
+            <Button touch onClick={handleGenerate}
+              disabled={genPlatforms.length === 0 || genTypes.length === 0 || loadingGenerate}>
+              <Sparkles className="h-3.5 w-3.5" aria-hidden /> Generate {genCount} posts
+            </Button>
+          </DialogFooter>
+        </Dialog>
       )}
 
       {/* ════════════════════════════════════════ ADD ACCOUNT MODAL */}
       {showAddAccount && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setShowAddAccount(false)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-sm shadow-2xl space-y-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold">Connect Account</h2>
-              <button aria-label="Close" onClick={() => setShowAddAccount(false)}><X className="h-4 w-4 text-muted-foreground" /></button>
-            </div>
-
+        <Dialog title="Add account" size="sm" onClose={() => setShowAddAccount(false)}>
+          <div className="space-y-4">
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-1 block">Platform</label>
-              <select
+              <select aria-label="Network"
                 value={accForm.platform}
                 onChange={e => setAccForm(f => ({ ...f, platform: e.target.value }))}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none"
@@ -860,7 +864,7 @@ export default function SocialPage() {
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-1 block">Handle / Username</label>
-              <input
+              <input aria-label="Username"
                 value={accForm.handle}
                 onChange={e => setAccForm(f => ({ ...f, handle: e.target.value }))}
                 placeholder="yourbrand"
@@ -869,7 +873,7 @@ export default function SocialPage() {
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-1 block">Display Name</label>
-              <input
+              <input aria-label="Display name"
                 value={accForm.display_name}
                 onChange={e => setAccForm(f => ({ ...f, display_name: e.target.value }))}
                 placeholder="Your Brand Name"
@@ -877,26 +881,21 @@ export default function SocialPage() {
               />
             </div>
 
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setShowAddAccount(false)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={handleAddAccount} disabled={savingAccount || !accForm.handle.trim()}>
-                {savingAccount ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Link2 className="h-3.5 w-3.5" />}
-                Connect
-              </Button>
-            </div>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" touch onClick={() => setShowAddAccount(false)}>Cancel</Button>
+            <Button touch onClick={handleAddAccount} disabled={savingAccount || !accForm.handle.trim()}>
+              {savingAccount ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Link2 className="h-3.5 w-3.5" aria-hidden />}
+              Add account
+            </Button>
+          </DialogFooter>
+        </Dialog>
       )}
 
       {/* ════════════════════════════════════════ EDIT POST MODAL */}
       {editPost && (
-        <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4" onClick={() => setEditPost(null)}>
-          <div className="bg-card border border-border rounded-xl p-6 w-full max-w-xl shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h2 className="font-semibold">Edit Post</h2>
-              <button aria-label="Close" onClick={() => setEditPost(null)}><X className="h-4 w-4 text-muted-foreground" /></button>
-            </div>
-
+        <Dialog title="Edit post" size="lg" onClose={() => setEditPost(null)}>
+          <div className="space-y-4">
             <div className="flex items-center gap-2">
               <PlatformBadge platform={editPost.platform} size="md" />
               <span className="text-xs text-muted-foreground capitalize">{editPost.content_type}</span>
@@ -932,14 +931,14 @@ export default function SocialPage() {
               />
             </div>
 
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" className="flex-1" onClick={() => setEditPost(null)}>Cancel</Button>
-              <Button size="sm" className="flex-1" onClick={saveEdit} disabled={savingEdit}>
-                {savingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save Changes"}
-              </Button>
-            </div>
           </div>
-        </div>
+          <DialogFooter>
+            <Button variant="outline" touch onClick={() => setEditPost(null)}>Cancel</Button>
+            <Button touch onClick={saveEdit} disabled={savingEdit}>
+              {savingEdit ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-label="Saving" /> : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </Dialog>
       )}
     </div>
   );

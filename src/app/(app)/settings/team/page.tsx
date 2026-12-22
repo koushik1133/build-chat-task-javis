@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { PageContainer } from "@/components/page-container";
 import { ROLES, canManageRole, type Role } from "@/lib/auth/roles";
 import { RoleAccessEditor } from "@/components/team/role-access-editor";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 
 interface Member { id: string; userId: string | null; email: string | null; role: Role; isOwner: boolean; isSelf: boolean; joinedAt: string }
@@ -14,6 +15,8 @@ interface Invite { id: string; email: string | null; role: Role; createdAt: stri
 interface TeamData { orgId: string; role: Role; members: Member[]; invites: Invite[] }
 
 const ASSIGNABLE: Role[] = ROLES.filter((r) => r !== "owner");
+// The same names the "What each role can see" editor below uses.
+const ROLE_NAME: Record<Role, string> = { owner: "Owner", admin: "Admin", manager: "Manager", member: "Staff member", viewer: "Viewer" };
 
 export default function TeamSettingsPage() {
   const [data, setData] = useState<TeamData | null>(null);
@@ -44,6 +47,7 @@ export default function TeamSettingsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const confirm = useConfirm();
   const myRole: Role = data?.role ?? "viewer";
   const canEdit = myRole === "owner" || myRole === "admin";
 
@@ -88,7 +92,9 @@ export default function TeamSettingsPage() {
   }
 
   async function remove(id: string, label: string, pending: boolean) {
-    const ok = window.confirm(pending ? `Revoke the invite for ${label}?` : `Remove ${label} from this workspace?`);
+    const ok = await confirm(pending
+      ? { title: `Revoke the invite for ${label}?`, body: "The link stops working straight away.", confirmLabel: "Revoke invite", tone: "danger" }
+      : { title: `Remove ${label}?`, body: "They lose access to this workspace straight away.", confirmLabel: "Remove", tone: "danger" });
     if (!ok) return;
     setError(null);
     const res = await fetch(`/api/team/${id}`, { method: "DELETE" });
@@ -121,7 +127,7 @@ export default function TeamSettingsPage() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Users className="h-4 w-4" aria-hidden />
-          {data ? `${data.members.length} member${data.members.length === 1 ? "" : "s"} · your role: ${data.role}` : "Workspace members"}
+          {data ? `${data.members.length} member${data.members.length === 1 ? "" : "s"} · your role: ${ROLE_NAME[data.role]}` : "Workspace members"}
         </div>
         <Button variant="outline" onClick={() => void load()} disabled={loading} aria-label="Refresh team">
           {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <RefreshCw className="mr-2 h-4 w-4" aria-hidden />}
@@ -158,7 +164,7 @@ export default function TeamSettingsPage() {
                 className="mt-1 h-9 w-full rounded-lg border border-border bg-background px-3 text-sm text-foreground sm:w-40"
               >
                 {ASSIGNABLE.filter((r) => canManageRole(myRole, r)).map((r) => (
-                  <option key={r} value={r}>{r}</option>
+                  <option key={r} value={r}>{ROLE_NAME[r]}</option>
                 ))}
               </select>
             </label>
@@ -197,13 +203,13 @@ export default function TeamSettingsPage() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">
                       {m.email ?? (m.isSelf ? "You" : "Member")}
-                      {m.isSelf && <span className="ml-2 text-xs text-muted-foreground">(you)</span>}
+                      {m.isSelf && m.email && <span className="ms-2 text-xs text-muted-foreground">(you)</span>}
                     </p>
                     <p className="text-xs text-muted-foreground">Joined {new Date(m.joinedAt).toLocaleDateString()}</p>
                   </div>
                   <div className="flex items-center gap-2">
                     {m.isOwner ? (
-                      <span className="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">owner</span>
+                      <span className="rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary">Owner</span>
                     ) : (
                       <select
                         value={m.role}
@@ -213,7 +219,7 @@ export default function TeamSettingsPage() {
                         aria-label={`Role for ${m.email ?? "member"}`}
                       >
                         {ASSIGNABLE.map((r) => (
-                          <option key={r} value={r} disabled={!canManageRole(myRole, r)}>{r}</option>
+                          <option key={r} value={r} disabled={!canManageRole(myRole, r)}>{ROLE_NAME[r]}</option>
                         ))}
                       </select>
                     )}
@@ -239,7 +245,7 @@ export default function TeamSettingsPage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{inv.email ?? "Invite"}</p>
                   <p className="text-xs text-muted-foreground">
-                    {inv.role} · sent {new Date(inv.createdAt).toLocaleDateString()}
+                    {ROLE_NAME[inv.role]} · sent {new Date(inv.createdAt).toLocaleDateString()}
                     {inv.expired && <span className="ml-2 text-destructive">expired</span>}
                   </p>
                 </div>

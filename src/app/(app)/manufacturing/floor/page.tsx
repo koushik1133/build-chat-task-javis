@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Factory, Play, RefreshCw, Square } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeft, Factory, Play, RefreshCw, Square } from "lucide-react";
 import { PageContainer } from "@/components/page-container";
 import { Button } from "@/components/ui/button";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -38,7 +39,8 @@ export default function FloorPage() {
   }, [load]);
 
   return (
-    <PageContainer title="Shop floor" description="Your operations today. Tap start, then stop with the good and scrapped counts." icon={<Factory className="h-5 w-5" aria-hidden />}
+    <PageContainer title="Shop floor" description="Your work today. Tap Start, then Stop and enter how many came out good or scrapped." icon={<Factory className="h-5 w-5" aria-hidden />}
+      eyebrow={<Link href="/manufacturing" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden />Back to Manufacturing</Link>}
       actions={
         <div className="flex gap-2">
           {staffId && <Button variant="outline" touch aria-pressed={all} onClick={() => setAll((v) => !v)}>{all ? "Mine only" : "Everyone"}</Button>}

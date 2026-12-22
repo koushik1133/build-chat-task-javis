@@ -1,5 +1,7 @@
 "use client";
 
+import { useCanEdit } from "@/components/billing/use-can-edit";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useEffect, useState } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +14,7 @@ import type { Exemption } from "./types";
 interface C { id: string; full_name: string }
 
 export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChanged: () => void }) {
+  const canEdit = useCanEdit("billing");
   const [contacts, setContacts] = useState<C[]>([]);
   const [f, setF] = useState({ contact_id: "", jurisdiction: "CA", certificate_ref: "", expires_at: "" });
   const [error, setError] = useState<string | null>(null);
@@ -35,7 +38,8 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
       setBusy(false);
     }
   }
-  async function remove(id: string) {
+  async function remove(id: string, name: string) {
+    if (!(await confirmDialog({ title: `Delete the certificate for ${name}?`, body: "Sales to them are taxed again.", confirmLabel: "Delete certificate", tone: "danger" }))) return;
     try {
       await api(`/api/tax/exemptions?id=${encodeURIComponent(id)}`, { method: "DELETE" });
       onChanged();
@@ -47,7 +51,7 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">US exemption certificates: sales to a contact in the listed state are not taxed while the certificate is unexpired.</p>
-      <form onSubmit={add} className="grid gap-3 sm:grid-cols-5 sm:items-end">
+      {canEdit && <form onSubmit={add} className="grid gap-3 sm:grid-cols-5 sm:items-end">
         <Field label="Contact" required>
           <Select required value={f.contact_id} onChange={(e) => setF({ ...f, contact_id: e.target.value })}>
             <option value="">Select</option>
@@ -63,7 +67,7 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
         <Field label="Certificate ref"><Input maxLength={120} value={f.certificate_ref} onChange={(e) => setF({ ...f, certificate_ref: e.target.value })} /></Field>
         <Field label="Expires"><Input type="date" value={f.expires_at} onChange={(e) => setF({ ...f, expires_at: e.target.value })} /></Field>
         <Button type="submit" touch disabled={busy || !f.contact_id}>Add certificate</Button>
-      </form>
+      </form>}
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {rows.length === 0 ? <Empty title="No certificates" text="Add one to exempt a customer in a state." /> : (
         <TableScroller label="Exemption certificates">
@@ -76,7 +80,7 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
                   <td className="px-3 py-2">{r.jurisdiction}</td>
                   <td className="px-3 py-2">{r.certificate_ref ?? ""}</td>
                   <td className="px-3 py-2">{r.expires_at ? r.expires_at.slice(0, 10) : "Never"}</td>
-                  <td className="px-3 py-2"><Button type="button" size="icon" variant="ghost" aria-label={`Delete certificate for ${r.contact_name ?? "contact"}`} onClick={() => void remove(r.id)}><Trash2 className="h-4 w-4" aria-hidden /></Button></td>
+                  <td className="px-3 py-2">{canEdit && <Button type="button" size="icon" variant="ghost" touch aria-label={`Delete certificate for ${r.contact_name ?? "contact"}`} onClick={() => void remove(r.id, r.contact_name ?? "this contact")}><Trash2 className="h-4 w-4" aria-hidden /></Button>}</td>
                 </tr>
               ))}
             </tbody>

@@ -9,6 +9,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { dispatchNotificationRefresh } from "@/components/notification-bell";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 type Integrations = {
   slack_connected: boolean;
@@ -447,9 +448,10 @@ export default function ConnectionsPage() {
           </div>
           {data?.publishing_available === false && (
             <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 mb-4 text-xs text-amber-800 dark:text-amber-200">
-              Publishing is not enabled on this deployment yet. An administrator must set
-              <code className="bg-white/50 dark:bg-black/20 px-1 rounded ml-1">UPLOAD_POST_API_KEY</code>.
-              You can still save your profile name now.
+              Publishing is not switched on for this system yet. You can still save your profile name now.
+              <OperatorDetails>
+                Set <code className="bg-white/50 dark:bg-black/20 px-1 rounded">UPLOAD_POST_API_KEY</code> in the server environment.
+              </OperatorDetails>
             </div>
           )}
           <Field label="Publishing Profile Name">

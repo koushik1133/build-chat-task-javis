@@ -39,6 +39,10 @@ interface Detail {
  * Move, Done, No-show, Cancel, Create job and Invoice. Every action is a labelled button that works with a keyboard or
  * a finger (no hover needed).
  */
+const SOURCE_LABELS: Record<string, string> = { manual: "Added by your team", public: "Online booking", agent: "AI receptionist", portal: "Customer portal" };
+/** Where a booking came from, in words. */
+export const sourceLabel = (source: string) => SOURCE_LABELS[source] ?? source;
+
 export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { bookingId: string; canEdit: boolean; onClose: () => void; onChanged: (message?: string) => void }) {
   const headingId = useId();
   const confirm = useConfirm();
@@ -280,7 +284,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
               <dt className="text-muted-foreground">Notes</dt>
               <dd className="whitespace-pre-wrap">{b.notes ? <bdi>{b.notes}</bdi> : <span className="text-muted-foreground">None</span>}</dd>
               <dt className="text-muted-foreground">Booked via</dt>
-              <dd className="capitalize">{b.source}</dd>
+              <dd>{sourceLabel(b.source)}</dd>
               {x.price_minor != null && x.price_minor > 0 && (
                 <>
                   <dt className="text-muted-foreground">Price</dt>

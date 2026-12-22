@@ -105,8 +105,8 @@ export function EligibilitySummary({ preview, loading, channel, className }: { p
           <span>
             <strong className="tabular-nums">{preview.count}</strong> contact{preview.count === 1 ? "" : "s"}
           </span>
-          <Pill tone={preview.eligible > 0 ? "success" : "warning"} title={`Contacts with a current marketing_${channel} consent grant, an address on this channel and no opt-out`}>
-            {preview.eligible} eligible for {channel}
+          <Pill tone={preview.eligible > 0 ? "success" : "warning"} title="People who agreed to receive this, have an address for it and have not opted out">
+            {preview.eligible} can receive {channel === "sms" ? "texts" : "email"}
           </Pill>
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground motion-reduce:animate-none" aria-hidden />}
         </>
@@ -139,7 +139,7 @@ export function AudienceBuilder({ value, onChange, channel }: { value: AudienceD
   return (
     <div className="space-y-4">
       <fieldset>
-        <legend className="mb-1 block text-xs font-medium">Lifecycle</legend>
+        <legend className="mb-1 block text-xs font-medium">Customer stage</legend>
         <div className="flex flex-wrap gap-1.5">
           {LIFECYCLES.map((l) => {
             const on = def.lifecycle?.includes(l) ?? false;
@@ -156,7 +156,7 @@ export function AudienceBuilder({ value, onChange, channel }: { value: AudienceD
             );
           })}
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">None selected = any lifecycle.</p>
+        <p className="mt-1 text-xs text-muted-foreground">Select none to include every stage.</p>
       </fieldset>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Tags (comma separated)" hint="Contact must carry every tag.">
@@ -175,17 +175,17 @@ export function AudienceBuilder({ value, onChange, channel }: { value: AudienceD
         <Field label="Active in the last (days)" hint="Based on last contact / last update.">
           <Input type="number" min={1} max={3650} value={def.last_activity_days ?? ""} onChange={(e) => set({ last_activity_days: e.target.value ? Math.max(1, Math.min(3650, Number(e.target.value))) : undefined })} />
         </Field>
-        <Field label="Consent on file" hint="Filter to contacts with a current grant.">
+        <Field label="Agreed to marketing">
           <Select value={def.consent_purpose ?? ""} onChange={(e) => set({ consent_purpose: (e.target.value || undefined) as AudienceDefinition["consent_purpose"] })}>
-            <option value="">Any (consent is still checked at send time)</option>
-            <option value="marketing_email">Marketing email granted</option>
-            <option value="marketing_sms">Marketing SMS granted</option>
+            <option value="">Anyone (we still check before sending)</option>
+            <option value="marketing_email">Agreed to email</option>
+            <option value="marketing_sms">Agreed to texts</option>
           </Select>
         </Field>
-        <Field label="Linked record type (slug)" hint="Optional: contacts with a record of this type.">
+        <Field label="Has a record of type" hint="Optional. For example: deal.">
           <Input value={def.record_type ?? ""} onChange={(e) => set({ record_type: e.target.value.slice(0, 80) })} placeholder="deal" />
         </Field>
-        <Field label="…in stage">
+        <Field label="…at this stage">
           <Input value={def.stage ?? ""} onChange={(e) => set({ stage: e.target.value.slice(0, 80) })} placeholder="won" disabled={!def.record_type} />
         </Field>
       </div>
@@ -281,12 +281,12 @@ export function ContentEditor({
           <Field label="Subject" required>
             <Input value={value.subject} onChange={(e) => onChange({ ...value, subject: e.target.value.slice(0, 300) })} placeholder="{{first_name}}, a quick update from {{org_name}}" />
           </Field>
-          <Field label="Preheader" hint="Preview text shown next to the subject in inboxes.">
+          <Field label="Preview line" hint="Shown next to the subject in the inbox.">
             <Input value={value.preheader} onChange={(e) => onChange({ ...value, preheader: e.target.value.slice(0, 300) })} />
           </Field>
         </div>
       )}
-      <Field label={channel === "sms" ? "Message" : "Body (markdown)"} required hint={channel === "sms" ? "Keep it short; an opt-out link is appended automatically." : "Headings, lists, **bold** and [links](https://…) are supported. An unsubscribe link is added if you leave {{unsubscribe_url}} out."}>
+      <Field label="Message" required hint={channel === "sms" ? "Keep it short; an opt-out link is appended automatically." : "For bold text write **like this**, for a link write [words](https://…). An unsubscribe link is added for you."}>
         <Textarea ref={bodyRef} rows={compact ? 6 : 10} value={value.body_md} onChange={(e) => onChange({ ...value, body_md: e.target.value.slice(0, 50_000) })} className="font-mono text-xs" />
       </Field>
       <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Insert merge field">

@@ -520,7 +520,7 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
 }
 
 /** Refund up to `amount_minor` (default: everything refundable) across the linked invoice's payments via the existing refund path. */
-export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void } = {}): Promise<number> {
+export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void; taxBasis?: { subtotal_minor: number; tax_minor: number } } = {}): Promise<number> {
   if (!order.invoice_id) throw new Error("Order has no invoice to refund");
   const inv = await getInvoice(dataId, order.invoice_id);
   if (!inv) throw new Error("Invoice not found");
@@ -533,7 +533,7 @@ export async function refundOrder(dataId: string, order: OrderDTO, opts: { amoun
     const refundable = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
     if (refundable <= 0) continue;
     const amount = Math.min(refundable, remaining);
-    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent });
+    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent, taxBasis: opts.taxBasis });
     remaining -= amount;
     done += amount;
   }

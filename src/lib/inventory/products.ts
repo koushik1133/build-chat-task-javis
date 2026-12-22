@@ -298,7 +298,11 @@ export async function updateProduct(dataId: string, id: string, patch: ProductPa
   if (patch.kind !== undefined) push("kind", patch.kind);
   if (patch.unit !== undefined) push("unit", patch.unit);
   if (patch.unit_price_minor !== undefined) push("unit_price_minor", patch.unit_price_minor);
-  if (patch.cost_minor !== undefined) push("cost_minor", patch.cost_minor);
+  if (patch.cost_minor !== undefined) {
+    // What already moved is booked at the old cost first (see postStockBeforeRecost).
+    if (patch.cost_minor !== existing.cost_minor) await (await import("@/lib/ledger/posting")).postStockBeforeRecost(dataId, [id]);
+    push("cost_minor", patch.cost_minor);
+  }
   if (patch.currency !== undefined) push("currency", patch.currency);
   const giftNow = patch.is_gift_card ?? existing.is_gift_card;
   if (patch.tax_rate_bp !== undefined && !(patch.is_gift_card === true) ) push("tax_rate_bp", giftNow ? 0 : patch.tax_rate_bp);

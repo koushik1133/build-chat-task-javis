@@ -126,7 +126,7 @@ export function CreditsSection() {
             <Coins className="h-4 w-4" aria-hidden /> AI credits
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Every model call is debited (provider cost × {view?.markup ?? 1.5}); agent outcomes are priced per agent. 1,000 credits = $1.
+            Each AI request uses credits, charged at {view?.markup ?? 1.5} times what the AI provider costs; some agents charge per result instead. 1,000 credits = $1.
           </p>
         </div>
         <Button variant="outline" size="sm" touch onClick={() => void load()} disabled={loading} aria-label="Refresh credits">

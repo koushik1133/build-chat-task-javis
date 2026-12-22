@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Link2, Loader2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -102,7 +103,7 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
     setNotice(null);
     try {
       await api("/api/spend/reimbursements", { method: "POST", body: JSON.stringify({ claim_ids: [...picked], method }) });
-      setNotice({ tone: "success", text: "Payout batch created. Download the CSV for your bank, then mark it paid." });
+      setNotice({ tone: "success", text: "Payment to staff prepared. Download the CSV for your bank, then mark it paid." });
       await load();
       onChanged();
     } catch (e) {
@@ -112,12 +113,14 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
     }
   }
 
-  async function markPaid(id: string) {
+  async function markPaid(id: string, total: string) {
+    // It closes the claims in it and cannot be taken back here.
+    if (!(await confirmDialog({ title: `Mark ${total} as paid?`, body: "Do this once the money has left your account. The claims in this payment are then closed as paid.", confirmLabel: "Mark paid" }))) return;
     setBusy(id);
     setNotice(null);
     try {
       await api(`/api/spend/reimbursements/${id}`, { method: "POST", body: JSON.stringify({ action: "mark_paid" }) });
-      setNotice({ tone: "success", text: "Batch marked paid. The claimants' claims are now paid." });
+      setNotice({ tone: "success", text: "Marked paid. The claims in it are now closed as paid." });
       await load();
       onChanged();
     } catch (e) {
@@ -183,7 +186,7 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
               </Field>
               <Button type="button" touch disabled={picked.size === 0 || busy === "batch"} onClick={() => void batch()}>
                 {busy === "batch" && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
-                Create payout ({picked.size}) · {fmtMoney(pickedTotal, currency)}
+                Prepare payment ({picked.size}) · {fmtMoney(pickedTotal, currency)}
               </Button>
             </div>
           </>
@@ -192,12 +195,12 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
 
       <section aria-labelledby="batches-h">
         <h3 id="batches-h" className="mb-2 text-sm font-semibold">
-          Payout batches
+          Payments to staff
         </h3>
         {batches.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No batches yet.</p>
+          <p className="text-sm text-muted-foreground">None yet.</p>
         ) : (
-          <TableScroller label="Payout batches">
+          <TableScroller label="Payments to staff">
             <table className="w-full min-w-[560px] text-sm">
               <thead className={THEAD}>
                 <tr>
@@ -227,7 +230,7 @@ function PayTab({ onOpen, version, onChanged }: { onOpen: (id: string) => void; 
                           <Download className="h-3.5 w-3.5" aria-hidden /> CSV
                         </a>
                         {b.status === "scheduled" && (
-                          <Button type="button" size="sm" disabled={busy === b.id} onClick={() => void markPaid(b.id)}>
+                          <Button type="button" size="sm" disabled={busy === b.id} onClick={() => void markPaid(b.id, fmtMoney(b.total_minor, b.currency))}>
                             Mark paid
                           </Button>
                         )}

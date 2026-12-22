@@ -33,11 +33,11 @@ export function PosReports() {
     <PageContainer
       wide
       title="POS reports"
-      description="Cash sessions, Z reports and in-store sales by tender, cashier and hour."
+      description="Till sessions, end-of-day reports, and in-store sales by payment method, cashier and hour."
       icon={<BarChart3 className="h-5 w-5" aria-hidden="true" />}
       eyebrow={<Link href="/pos" className="inline-flex min-h-11 items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back to the till</Link>}
     >
-      <Tabs id="pos-reports" label="POS reports" value={tab} onChange={setTab} tabs={[{ id: "sessions", label: "Sessions" }, { id: "summary", label: "Sales" }, { id: "staff", label: "Staff PINs" }]} className="mb-4" />
+      <Tabs id="pos-reports" label="POS reports" value={tab} onChange={setTab} tabs={[{ id: "sessions", label: "Till sessions" }, { id: "summary", label: "Sales" }, { id: "staff", label: "Staff PINs" }]} className="mb-4" />
       <TabPanel id="pos-reports" value="sessions">{tab === "sessions" && <Sessions registers={registers} />}</TabPanel>
       <TabPanel id="pos-reports" value="summary">{tab === "summary" && <Summary currency={currency} />}</TabPanel>
       <TabPanel id="pos-reports" value="staff">{tab === "staff" && <StaffPins />}</TabPanel>
@@ -66,13 +66,13 @@ function Sessions({ registers }: { registers: RegisterDTO[] }) {
   };
   if (error) return <ErrorState message={error} onRetry={load} />;
   if (!rows) return <Loading label="Loading sessions…" />;
-  if (rows.length === 0) return <Empty title="No sessions yet" text="Open a session on a register to start selling." />;
+  if (rows.length === 0) return <Empty title="No till sessions yet" text="Open the till to start selling." action={<Button asChild variant="outline" touch><Link href="/pos">Go to the till</Link></Button>} />;
   return (
     <>
       <TableScroller label="Cash sessions">
         <table className="w-full min-w-[640px] text-sm">
           <thead className={THEAD}>
-            <tr><th className={TH}>Register</th><th className={TH}>Opened</th><th className={TH}>Closed</th><th className={`${TH} text-right`}>Float</th><th className={`${TH} text-right`}>Expected</th><th className={`${TH} text-right`}>Variance</th><th className={TH}>Status</th><th className={TH}><span className="sr-only">Report</span></th></tr>
+            <tr><th className={TH}>Register</th><th className={TH}>Opened</th><th className={TH}>Closed</th><th className={`${TH} text-right`}>Opening cash</th><th className={`${TH} text-right`}>Expected</th><th className={`${TH} text-right`}>Over or short</th><th className={TH}>Status</th><th className={TH}><span className="sr-only">Report</span></th></tr>
           </thead>
           <tbody className="divide-y divide-border">
             {rows.map((s) => {
@@ -128,7 +128,7 @@ function Summary({ currency }: { currency: string }) {
         <label className="flex flex-col text-sm" htmlFor="pos-from">From<Input id="pos-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="h-11" /></label>
         <label className="flex flex-col text-sm" htmlFor="pos-to">To<Input id="pos-to" type="date" value={to} onChange={(e) => setTo(e.target.value)} className="h-11" /></label>
       </div>
-      {error ? <ErrorState message={error} onRetry={load} /> : !data ? <Loading label="Loading sales…" /> : data.count === 0 ? <Empty title="No sales in this period" /> : (
+      {error ? <ErrorState message={error} onRetry={load} /> : !data ? <Loading label="Loading sales…" /> : data.count === 0 ? <Empty title="No sales in this period" text="Choose other dates, or make a sale at the till." /> : (
         <>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[["Sales", String(data.count)], ["Gross", m(data.gross_minor)], ["Refunded", m(data.refunded_minor)], ["Net", m(data.net_minor)], ["Average sale", m(data.average_minor)], ["Tax", m(data.tax_minor)], ["Discounts", m(data.discount_minor)], ["Tips", m(data.tip_minor)]].map(([k, v]) => (
@@ -137,7 +137,7 @@ function Summary({ currency }: { currency: string }) {
           </dl>
           <div className="grid gap-4 lg:grid-cols-2">
             <section aria-labelledby="pos-by-tender" className="rounded-lg border border-border p-3">
-              <h2 id="pos-by-tender" className="mb-2 font-medium">By tender</h2>
+              <h2 id="pos-by-tender" className="mb-2 font-medium">By payment method</h2>
               <ul className="space-y-1 text-sm">{data.by_tender.map((t) => <li key={t.method} className="flex justify-between"><span>{METHOD_LABEL[t.method] ?? t.method} ({t.count})</span><span className="tabular-nums">{m(t.amount_minor)}</span></li>)}</ul>
             </section>
             <section aria-labelledby="pos-by-staff" className="rounded-lg border border-border p-3">
@@ -188,15 +188,15 @@ function StaffPins() {
     <div className="space-y-3">
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {notice && <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}
-      <p className="text-sm text-muted-foreground">PINs are 4 to 6 digits and stored hashed. Five wrong tries lock a PIN for 15 minutes. Managers approve big discounts, price changes, voids and refunds.</p>
+      <p className="text-sm text-muted-foreground">PINs are 4 to 6 digits and are stored securely. Five wrong tries lock a PIN for 15 minutes. Turn on Manager for people who can approve big discounts, price changes, voids and refunds.</p>
       <ul className="divide-y divide-border rounded-lg border border-border">
         {rows.map((s) => (
           <li key={s.id} className="flex flex-wrap items-center gap-2 p-3">
             <span className="min-w-40 flex-1 font-medium">{s.name}<span className="ml-2 text-xs text-muted-foreground">{s.has_pin ? "PIN set" : "No PIN"}</span></span>
-            <Input aria-label={`New PIN for ${s.name}`} inputMode="numeric" autoComplete="off" maxLength={6} className="h-11 w-28" value={pins[s.id] ?? ""} onChange={(e) => setPins((p) => ({ ...p, [s.id]: e.target.value.replace(/\D/g, "") }))} />
+            <Input aria-label={`New PIN for ${s.name}`} inputMode="numeric" autoComplete="off" maxLength={6} placeholder="New PIN" className="h-11 w-28" value={pins[s.id] ?? ""} onChange={(e) => setPins((p) => ({ ...p, [s.id]: e.target.value.replace(/\D/g, "") }))} />
             <Button type="button" size="sm" touch disabled={(pins[s.id] ?? "").length < 4} onClick={() => void save(s, { pin: pins[s.id] })}>Set PIN</Button>
             {s.has_pin && <Button type="button" size="sm" variant="ghost" touch onClick={() => void save(s, { pin: null })}>Clear</Button>}
-            <Button type="button" size="sm" variant={s.manager ? "default" : "outline"} touch aria-pressed={s.manager} onClick={() => void save(s, { manager: !s.manager })}>Manager</Button>
+            <Button type="button" size="sm" variant={s.manager ? "default" : "outline"} touch aria-pressed={s.manager} onClick={() => void save(s, { manager: !s.manager })}>{s.manager ? "Manager: on" : "Manager: off"}</Button>
           </li>
         ))}
       </ul>

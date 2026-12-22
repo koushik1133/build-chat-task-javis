@@ -10,6 +10,8 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { SearchField } from "@/components/ui/search-field";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useDebouncedValue } from "@/components/ui/hooks";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 import type { LoyaltyProgram, Tier } from "@/lib/engagement/pure";
 import type { AccountDTO } from "@/lib/engagement/loyalty";
 import { apiJson, errMsg } from "./shared";
@@ -17,6 +19,7 @@ import { apiJson, errMsg } from "./shared";
 type Account = AccountDTO & { full_name: string | null; email: string | null };
 
 function ProgramForm() {
+  const currency = useWorkspaceCurrency();
   const [p, setP] = useState<LoyaltyProgram | null>(null);
   const [stats, setStats] = useState<{ accounts: number; outstanding_points: number } | null>(null);
   const [msg, setMsg] = useState<{ tone: "success" | "error"; text: string } | null>(null);
@@ -40,30 +43,31 @@ function ProgramForm() {
     <form onSubmit={save} className="space-y-4 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">Program settings</h2>
-        {stats && <p className="text-xs text-muted-foreground">{stats.accounts} members · {stats.outstanding_points.toLocaleString()} points outstanding</p>}
+        {stats && <p className="text-xs text-muted-foreground">{stats.accounts} members · {stats.outstanding_points.toLocaleString()} points not yet used</p>}
       </div>
       {msg && <Banner tone={msg.tone}>{msg.text}</Banner>}
       <Checkbox checked={p.enabled} onChange={(e) => setP({ ...p, enabled: e.target.checked })} label="Enable rewards (customers earn points on paid invoices and orders)" />
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label="Points earned" hint="Per spend amount below."><Input type="number" min={1} value={p.earn_points} onChange={num("earn_points")} inputMode="numeric" /></Field>
-        <Field label="Per (minor units)" hint="100 = per 1.00 of currency."><Input type="number" min={1} value={p.per_minor} onChange={num("per_minor")} inputMode="numeric" /></Field>
-        <Field label="Point value (minor units)" hint="What one point is worth at checkout."><Input type="number" min={1} value={p.redeem_value_minor_per_point} onChange={num("redeem_value_minor_per_point")} inputMode="numeric" /></Field>
-        <Field label="Minimum to redeem (points)"><Input type="number" min={0} value={p.min_redeem_points} onChange={num("min_redeem_points")} inputMode="numeric" /></Field>
+        <Field label="Points earned" hint="For each amount spent, set next to this."><Input type="number" min={1} value={p.earn_points} onChange={num("earn_points")} inputMode="numeric" /></Field>
+        <Field label={`For every (${currency}) spent`}><Input key={currency} type="number" min={minorStep(currency)} step={minorStep(currency)} defaultValue={minorToMajor(p.per_minor, currency)} onChange={(e) => setP({ ...p, per_minor: inputMinor(e.target.value, currency) })} inputMode="decimal" /></Field>
+        <Field label={`One point is worth (${currency})`} hint="Taken off at checkout."><Input key={currency} type="number" min={minorStep(currency)} step={minorStep(currency)} defaultValue={minorToMajor(p.redeem_value_minor_per_point, currency)} onChange={(e) => setP({ ...p, redeem_value_minor_per_point: inputMinor(e.target.value, currency) })} inputMode="decimal" /></Field>
+        <Field label="Fewest points that can be used"><Input type="number" min={0} value={p.min_redeem_points} onChange={num("min_redeem_points")} inputMode="numeric" /></Field>
         <Field label="Max share of order (%)" hint="Points can pay for at most this much of a subtotal."><Input type="number" min={1} max={100} value={p.max_redeem_pct_bp / 100} onChange={(e) => setP({ ...p, max_redeem_pct_bp: Math.round((Number(e.target.value) || 0) * 100) })} inputMode="numeric" /></Field>
         <Field label="Points expire after (months)" hint="Leave empty for no expiry."><Input type="number" min={1} value={p.expiry_months ?? ""} onChange={(e) => setP({ ...p, expiry_months: e.target.value ? Number(e.target.value) : null })} inputMode="numeric" /></Field>
       </div>
       <fieldset className="space-y-2">
-        <legend className="text-xs font-medium">Tiers (by lifetime points)</legend>
+        <legend className="text-xs font-medium">Levels (by points earned over time)</legend>
+        {p.tiers.length > 0 && <div aria-hidden className="hidden gap-2 text-xs text-muted-foreground sm:grid sm:grid-cols-[1fr_8rem_6rem_2fr_5rem]"><span>Level name</span><span>Points needed</span><span>Points x</span><span>Perks</span><span /></div>}
         {p.tiers.map((t, i) => (
-          <div key={i} className="grid gap-2 sm:grid-cols-[1fr_8rem_6rem_2fr_auto]">
-            <Input aria-label={`Tier ${i + 1} name`} value={t.name} onChange={(e) => setTier(i, { name: e.target.value })} maxLength={40} />
-            <Input aria-label={`Tier ${i + 1} minimum points`} type="number" min={0} value={t.min_points} onChange={(e) => setTier(i, { min_points: Number(e.target.value) || 0 })} inputMode="numeric" />
-            <Input aria-label={`Tier ${i + 1} earn multiplier`} type="number" min={1} max={10} step="0.25" value={t.multiplier} onChange={(e) => setTier(i, { multiplier: Number(e.target.value) || 1 })} />
-            <Input aria-label={`Tier ${i + 1} perks`} value={t.perks ?? ""} onChange={(e) => setTier(i, { perks: e.target.value })} maxLength={300} placeholder="Perks shown to members" />
+          <div key={i} className="grid gap-2 sm:grid-cols-[1fr_8rem_6rem_2fr_5rem]">
+            <Input aria-label={`Level ${i + 1} name`} value={t.name} onChange={(e) => setTier(i, { name: e.target.value })} maxLength={40} />
+            <Input aria-label={`Level ${i + 1} points needed`} type="number" min={0} value={t.min_points} onChange={(e) => setTier(i, { min_points: Number(e.target.value) || 0 })} inputMode="numeric" />
+            <Input aria-label={`Level ${i + 1} points multiplier`} type="number" min={1} max={10} step="0.25" value={t.multiplier} onChange={(e) => setTier(i, { multiplier: Number(e.target.value) || 1 })} />
+            <Input aria-label={`Level ${i + 1} perks`} value={t.perks ?? ""} onChange={(e) => setTier(i, { perks: e.target.value })} maxLength={300} placeholder="Perks shown to members" />
             <Button type="button" variant="ghost" size="sm" touch onClick={() => setP({ ...p, tiers: p.tiers.filter((_, j) => j !== i) })}>Remove</Button>
           </div>
         ))}
-        {p.tiers.length < 8 && <Button type="button" variant="outline" size="sm" touch onClick={() => setP({ ...p, tiers: [...p.tiers, { name: "Silver", min_points: 1000, multiplier: 1.25 }] })}><Plus className="mr-1 h-4 w-4" aria-hidden />Add tier</Button>}
+        {p.tiers.length < 8 && <Button type="button" variant="outline" size="sm" touch onClick={() => setP({ ...p, tiers: [...p.tiers, { name: "Silver", min_points: 1000, multiplier: 1.25 }] })}><Plus className="mr-1 h-4 w-4" aria-hidden />Add level</Button>}
       </fieldset>
       <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Save program"}</Button>
     </form>
@@ -80,7 +84,7 @@ function AdjustDialog({ account, onClose, onDone }: { account: Account; onClose:
     try { await apiJson("/api/engagement/loyalty/accounts", { method: "POST", json: { contact_id: account.contact_id, points: Number(points), note } }); onDone(); onClose(); } catch (e2) { setErr(errMsg(e2)); } finally { setBusy(false); }
   }
   return (
-    <Dialog title={`Adjust points: ${account.full_name ?? account.email ?? "Contact"}`} description={`Current balance ${account.balance.toLocaleString()} points.`} size="sm" onClose={onClose}>
+    <Dialog title={`Add or remove points: ${account.full_name ?? account.email ?? "Contact"}`} description={`Current balance ${account.balance.toLocaleString()} points.`} size="sm" onClose={onClose}>
       <form onSubmit={go} className="space-y-3">
         {err && <Banner tone="error">{err}</Banner>}
         <Field label="Points (negative to remove)" required><Input type="number" value={points} onChange={(e) => setPoints(e.target.value)} required inputMode="numeric" /></Field>
@@ -108,9 +112,9 @@ export function LoyaltyTab() {
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 id="loy-accts" className="text-sm font-semibold">Members</h2><SearchField value={q} onChange={setQ} label="Search members" placeholder="Name or email" /></div>
         {err ? <ErrorState message={err} onRetry={() => void load()} /> : !accounts ? <Loading label="Loading members…" /> : accounts.length === 0 ? <Empty title="No members yet" text="Members appear when a customer earns their first points." /> : (
           <TableScroller label="Loyalty members">
-            <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Member</th><th className={TH}>Tier</th><th className={TH}>Balance</th><th className={TH}>Lifetime</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
+            <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Member</th><th className={TH}>Level</th><th className={TH}>Points now</th><th className={TH}>Earned in total</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
               <tbody className="divide-y divide-border">{accounts.map((a) => (
-                <tr key={a.id}><td className="px-3 py-2"><div className="font-medium">{a.full_name ?? "Contact"}</div><div className="text-xs text-muted-foreground">{a.email}</div></td><td className="px-3 py-2">{a.tier ?? "-"}</td><td className="px-3 py-2 tabular-nums">{a.balance.toLocaleString()}</td><td className="px-3 py-2 tabular-nums">{a.lifetime_points.toLocaleString()}</td><td className="px-3 py-2 text-right"><Button size="sm" variant="outline" touch onClick={() => setAdjust(a)}>Adjust</Button></td></tr>
+                <tr key={a.id}><td className="px-3 py-2"><div className="font-medium">{a.full_name ?? "Contact"}</div><div className="text-xs text-muted-foreground">{a.email}</div></td><td className="px-3 py-2">{a.tier ?? "-"}</td><td className="px-3 py-2 tabular-nums">{a.balance.toLocaleString()}</td><td className="px-3 py-2 tabular-nums">{a.lifetime_points.toLocaleString()}</td><td className="px-3 py-2 text-right"><Button size="sm" variant="outline" touch onClick={() => setAdjust(a)}>Add or remove points</Button></td></tr>
               ))}</tbody></table>
           </TableScroller>
         )}

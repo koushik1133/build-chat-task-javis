@@ -57,7 +57,7 @@ export function HireTab({ notify }: { notify: Notify }) {
     <div className="space-y-8">
       <section aria-labelledby="hb-h">
         <div className="mb-2 flex items-center justify-between gap-2"><h2 id="hb-h" className="font-semibold">Bookings</h2><Button size="sm" touch disabled={items.data.items.length === 0} onClick={() => setDialog("book")}><Plus className="h-4 w-4" aria-hidden /> New booking</Button></div>
-        {bookings.data.bookings.length === 0 ? <Empty title="No bookings yet" text="Reserve a vehicle or a piece of equipment for a customer." /> : (
+        {bookings.data.bookings.length === 0 ? <Empty title="No bookings yet" text={items.data.items.length === 0 ? "Add a vehicle or piece of equipment below first. Then you can book it for a customer." : "Reserve a vehicle or a piece of equipment for a customer."} /> : (
           <TableScroller label="Hire bookings">
             <table className="w-full min-w-[720px] text-sm">
               <thead className={THEAD}><tr><th className={TH}>Booking</th><th className={TH}>Item</th><th className={TH}>From</th><th className={TH}>To</th><th className={TH}>Price</th><th className={TH}>Status</th></tr></thead>

@@ -74,7 +74,7 @@ export function MenuTab({ menu, reload, canFloor, canSetup, notify }: { menu: Me
     { name: "price_minor", label: "Menu price", type: "money", optional: true, hint: "Empty uses the product price" },
     { name: "happy_price_minor", label: "Happy hour price", type: "money", optional: true },
     { name: "course", label: "Course", type: "number", initial: 1, min: 1, max: MAX_COURSE },
-    { name: "sort", label: "Order", type: "number", initial: 0, min: 0 },
+    { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 },
     { name: "description", label: "Description", type: "textarea" },
     { name: "group_ids", label: "Options", type: "multi", options: groups },
     { name: "allergens", label: "Allergens", type: "multi", options: ALLERGENS.map((a) => ({ id: a, label: label(a) })) },
@@ -86,7 +86,9 @@ export function MenuTab({ menu, reload, canFloor, canSetup, notify }: { menu: Me
 
   return (
     <div className="space-y-6">
-      {menu.menus.length === 0 && <Empty title="No menu yet" text="Add a menu, a section, then items linked to your products." />}
+      {menu.menus.length === 0 && (canSetup
+        ? <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">To build your menu: add a menu (for example Lunch) below, add a section to it (for example Mains), then add items linked to your products.</p>
+        : <Empty title="No menu yet" text="Ask the owner to set up the menu." />)}
       {menu.menus.map((m) => (
         <section key={m.id} aria-label={m.name}>
           <h2 className="mb-2 flex items-center gap-2 font-semibold"><span dir="auto">{m.name}</span> <Pill tone={m.open_now ? "success" : "neutral"}>{m.open_now ? "Serving now" : "Not now"}</Pill></h2>
@@ -102,7 +104,7 @@ export function MenuTab({ menu, reload, canFloor, canSetup, notify }: { menu: Me
                         <p className="text-xs text-muted-foreground">Course {i.course}{i.dietary.length > 0 ? ` · ${i.dietary.map(label).join(", ")}` : ""}{i.allergens.length > 0 ? ` · Contains ${i.allergens.join(", ")}` : ""}</p>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        {canFloor && <Button size="sm" variant={i.sold_out ? "default" : "outline"} touch disabled={busy === i.id} aria-pressed={i.sold_out} onClick={() => void soldOut(i)}>{i.sold_out ? "Back in stock" : "Sold out"}</Button>}
+                        {canFloor && <Button size="sm" variant={i.sold_out ? "default" : "outline"} touch disabled={busy === i.id} aria-pressed={i.sold_out} onClick={() => void soldOut(i)}>{i.sold_out ? "Back in stock" : "Mark sold out"}</Button>}
                         {canSetup && <Button size="sm" variant="ghost" touch aria-label={`Edit ${i.name}`} onClick={() => void openItem(i)}><Pencil className="h-4 w-4" aria-hidden /></Button>}
                         {canSetup && <Button size="sm" variant="ghost" touch aria-label={`Remove ${i.name}`} onClick={() => void removeItem(i)}><Trash2 className="h-4 w-4" aria-hidden /></Button>}
                       </div>
@@ -116,9 +118,9 @@ export function MenuTab({ menu, reload, canFloor, canSetup, notify }: { menu: Me
       ))}
       {canSetup && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <SetupList {...common} entity="menus" title="Menus" noun="menu" describe={window} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Order", type: "number", initial: 0, min: 0 }, { name: "start_min", label: "From", type: "time", initial: 0 }, { name: "end_min", label: "Until", type: "time", initial: 0, hint: "Same as From means all day" }, { name: "days", label: "Days", type: "days" }, { name: "qr", label: "Show to guests by table code", type: "bool", initial: true }, { name: "active", label: "In use", type: "bool", initial: true }]} />
-          <SetupList {...common} entity="sections" title="Sections" noun="section" describe={(r) => menu.menus.find((m) => m.id === r.menu_id)?.name ?? ""} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "menu_id", label: "Menu", type: "select", required: true, options: menu.menus.map((m) => ({ id: m.id, label: m.name })) }, { name: "sort", label: "Order", type: "number", initial: 0, min: 0 }]} />
-          <SetupList {...common} entity="modifier-groups" title="Options" noun="options group" describe={(r) => `${r.required ? "required" : "optional"}, ${(r.options as unknown[]).length} choices`} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Order", type: "number", initial: 0, min: 0 }, { name: "required", label: "Guests must choose", type: "bool", initial: false }, { name: "min_choices", label: "At least", type: "number", initial: 0, min: 0 }, { name: "max_choices", label: "At most", type: "number", initial: 1, min: 0, hint: "0 means no limit" }, { name: "options", label: "Choices", type: "options" }]} />
+          <SetupList {...common} entity="menus" title="Menus" noun="menu" describe={window} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }, { name: "start_min", label: "From", type: "time", initial: 0 }, { name: "end_min", label: "Until", type: "time", initial: 0, hint: "Same as From means all day" }, { name: "days", label: "Days", type: "days" }, { name: "qr", label: "Show to guests by table code", type: "bool", initial: true }, { name: "active", label: "In use", type: "bool", initial: true }]} />
+          <SetupList {...common} entity="sections" title="Sections" noun="section" describe={(r) => menu.menus.find((m) => m.id === r.menu_id)?.name ?? ""} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "menu_id", label: "Menu", type: "select", required: true, options: menu.menus.map((m) => ({ id: m.id, label: m.name })) }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }]} />
+          <SetupList {...common} entity="modifier-groups" title="Options" noun="option group" describe={(r) => `${r.required ? "required" : "optional"}, ${(r.options as unknown[]).length} choices`} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }, { name: "required", label: "Guests must choose", type: "bool", initial: false }, { name: "min_choices", label: "At least", type: "number", initial: 0, min: 0 }, { name: "max_choices", label: "At most", type: "number", initial: 1, min: 0, hint: "0 means no limit" }, { name: "options", label: "Choices", type: "options" }]} />
           <SetupList {...common} entity="happy-hours" title="Happy hours" noun="happy hour" text="An item's own happy hour price wins; otherwise the percentage applies to the chosen sections (none chosen means all)." describe={(r) => `${window(r)}${Number(r.percent_off) > 0 ? `, ${String(r.percent_off)}% off` : ""}`} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "percent_off", label: "Percent off", type: "number", initial: 0, min: 0, max: 100 }, { name: "start_min", label: "From", type: "time", initial: 960 }, { name: "end_min", label: "Until", type: "time", initial: 1080 }, { name: "days", label: "Days", type: "days" }, { name: "section_ids", label: "Sections", type: "multi", options: sections }, { name: "active", label: "In use", type: "bool", initial: true }]} />
         </div>
       )}

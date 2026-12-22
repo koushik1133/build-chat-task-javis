@@ -13,6 +13,9 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { PageContainer } from "@/components/page-container";
 import { api } from "@/components/finance/shared";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { inputMinor, minorStep, minorToText } from "@/lib/money/minor";
 import type { SeatRow, SessionRow, SessionView, WaitlistRow } from "@/lib/scheduling/classes";
 import type { ResourceDTO } from "@/lib/scheduling/resources";
 import type { TypeConfig } from "@/lib/scheduling/availability";
@@ -29,6 +32,7 @@ interface BookingType {
   name: string;
   slug: string;
   duration_minutes: number;
+  currency?: string | null;
 }
 interface Staff {
   id: string;
@@ -383,7 +387,10 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
             <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act("complete", () => api(`/api/scheduling/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ action: "complete" }) }))}>
               Mark completed
             </Button>
-            <Button size="sm" variant="destructive" touch disabled={busy !== null} onClick={() => void act("cancel", () => api(`/api/scheduling/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ action: "cancel" }) }))}>
+            <Button size="sm" variant="destructive" touch disabled={busy !== null} onClick={async () => {
+              if (await confirmDialog({ title: "Cancel this class?", body: "Everyone booked into this session loses their seat. This cannot be undone.", confirmLabel: "Cancel class", cancelLabel: "Keep class", tone: "danger" }))
+                await act("cancel", () => api(`/api/scheduling/sessions/${s.id}`, { method: "PATCH", body: JSON.stringify({ action: "cancel" }) }));
+            }}>
               Cancel session
             </Button>
           </div>
@@ -520,6 +527,7 @@ function ResourcesTab({ resources, onChanged, onNotice }: { resources: ResourceD
   }
 
   async function deactivate(r: ResourceDTO) {
+    if (!(await confirmDialog({ title: `Stop using ${r.name}?`, body: "It will no longer be offered for new classes or bookings.", confirmLabel: "Deactivate", tone: "danger" }))) return;
     try {
       await api(`/api/scheduling/resources/${r.id}`, { method: "PATCH", body: JSON.stringify({ active: false }) });
       await onChanged();
@@ -561,7 +569,7 @@ function ResourcesTab({ resources, onChanged, onNotice }: { resources: ResourceD
               <div>
                 <p className="font-medium">{r.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  {r.kind} · holds {r.capacity}
+                  {RESOURCE_KINDS.find((k) => k.id === r.kind)?.label ?? r.kind} · holds {r.capacity}
                   {r.location_id ? " · has stock location" : ""}
                 </p>
               </div>
@@ -582,6 +590,10 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
   const [typeId, setTypeId] = useState(types[0]?.id ?? "");
   const [cfg, setCfg] = useState<TypeConfig | null>(null);
   const [busy, setBusy] = useState(false);
+  const workspaceCurrency = useWorkspaceCurrency();
+  const feeCurrency = types.find((t) => t.id === typeId)?.currency || workspaceCurrency;
+  // What is typed in the fee box; null shows the saved amount.
+  const [feeText, setFeeText] = useState<string | null>(null);
 
   useEffect(() => {
     if (!typeId && types[0]) setTypeId(types[0].id);
@@ -589,6 +601,7 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
   useEffect(() => {
     if (!typeId) return;
     setCfg(null);
+    setFeeText(null);
     api<{ config: TypeConfig }>(`/api/scheduling/booking-types/${typeId}/config`)
       .then((r) => setCfg(r.config))
       .catch(() => setCfg(null));
@@ -634,7 +647,7 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
         <Loading label="Loading rules…" />
       ) : (
         <>
-          <Field label="Who takes these bookings" hint="Round robin picks whoever has the fewest bookings in the last 30 days. Collective needs everyone free.">
+          <Field label="Who takes these bookings" hint="Taking turns gives each booking to whoever has had the fewest in the last 30 days. Everyone together only offers times when all of them are free.">
             <Select value={cfg.staffMode} onChange={(e) => setCfg({ ...cfg, staffMode: e.target.value as TypeConfig["staffMode"] })}>
               {STAFF_MODES_LABEL.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -643,8 +656,9 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
               ))}
             </Select>
           </Field>
-          <fieldset className="space-y-1">
-            <legend className="mb-1 text-xs font-medium">Qualified staff</legend>
+          <fieldset>
+            <legend className="mb-1 text-xs font-medium">Who can take it</legend>
+            <div className="flex flex-wrap gap-x-5 gap-y-1">
             {staff.length === 0 && <p className="text-xs text-muted-foreground">No staff profiles yet.</p>}
             {staff.map((s) => (
               <Checkbox
@@ -654,28 +668,42 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
                 onChange={(e) => setCfg({ ...cfg, staffIds: e.target.checked ? [...cfg.staffIds, s.id] : cfg.staffIds.filter((x) => x !== s.id) })}
               />
             ))}
+            </div>
           </fieldset>
-          <fieldset className="space-y-1">
-            <legend className="mb-1 text-xs font-medium">Required resources</legend>
+          <fieldset>
+            <legend className="mb-1 text-xs font-medium">Rooms and equipment it needs</legend>
             {resources.length === 0 && <p className="text-xs text-muted-foreground">No resources yet.</p>}
+            <div className="flex flex-wrap gap-x-5 gap-y-1">
             {resources.map((r) => (
               <Checkbox
                 key={r.id}
-                label={`${r.name} (${r.kind})`}
+                label={`${r.name} (${(RESOURCE_KINDS.find((k) => k.id === r.kind)?.label ?? r.kind).toLowerCase()})`}
                 checked={cfg.resources.some((x) => x.resource_id === r.id)}
                 onChange={(e) => setCfg({ ...cfg, resources: e.target.checked ? [...cfg.resources, { resource_id: r.id, required: true }] : cfg.resources.filter((x) => x.resource_id !== r.id) })}
               />
             ))}
+            </div>
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Seats per slot" hint="1 = private appointment; more = group.">
               <Input type="number" min={1} max={1000} value={cfg.capacity} onChange={(e) => setCfg({ ...cfg, capacity: Math.max(1, Number(e.target.value) || 1) })} />
             </Field>
-            <Field label="No-show fee (minor units)" hint="Invoiced when a class attendee is marked no-show.">
-              <Input type="number" min={0} value={cfg.noShowFeeMinor ?? ""} onChange={(e) => setCfg({ ...cfg, noShowFeeMinor: e.target.value === "" ? null : Math.max(0, Number(e.target.value) || 0) })} />
+            <Field label={`No-show fee (${feeCurrency})`} hint="Invoiced when someone books a class and does not turn up. Leave empty for no fee.">
+              <Input
+                type="number"
+                min={0}
+                step={minorStep(feeCurrency)}
+                value={feeText ?? (cfg.noShowFeeMinor == null ? "" : minorToText(cfg.noShowFeeMinor, feeCurrency))}
+                onChange={(e) => {
+                  setFeeText(e.target.value);
+                  setCfg({ ...cfg, noShowFeeMinor: e.target.value === "" ? null : Math.max(0, inputMinor(e.target.value, feeCurrency)) });
+                }}
+              />
             </Field>
           </div>
-          <Checkbox label="Classes need a session pack credit to book" checked={cfg.requiresPayment} onChange={(e) => setCfg({ ...cfg, requiresPayment: e.target.checked })} />
+          <div>
+            <Checkbox label="Classes need a session pack credit to book" checked={cfg.requiresPayment} onChange={(e) => setCfg({ ...cfg, requiresPayment: e.target.checked })} />
+          </div>
           <Button size="sm" touch onClick={() => void save()} disabled={busy}>
             {busy ? "Saving…" : "Save rules"}
           </Button>

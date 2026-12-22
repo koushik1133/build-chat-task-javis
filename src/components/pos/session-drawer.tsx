@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useId, useState } from "react";
-import { Drawer, CloseButton } from "@/components/ui/dialog";
+import { Drawer } from "@/components/ui/dialog";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Banner, Loading } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
@@ -19,7 +20,7 @@ interface Movement {
   created_at: string;
 }
 
-const KIND_LABEL: Record<string, string> = { pay_in: "Pay in", pay_out: "Pay out", drop: "Safe drop" };
+const KIND_LABEL: Record<string, string> = { pay_in: "Pay in", pay_out: "Pay out", drop: "Move to safe" };
 
 interface Manager {
   id: string;
@@ -98,6 +99,9 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
 
   const close = async () => {
     if (countedMinor === null) return setError("Count the drawer first");
+    const difference = report ? countedMinor - report.cash.expected_cash_minor : 0;
+    const summary = difference === 0 ? "The count matches what is expected." : `The drawer is ${m(Math.abs(difference))} ${difference < 0 ? "short" : "over"}.`;
+    if (!(await confirmDialog({ title: "Close the till?", body: `You counted ${m(countedMinor)}. ${summary} Closing ends this session and cannot be undone.`, confirmLabel: "Close till" }))) return;
     setBusy(true);
     try {
       const r = await posFetch<{ report: SessionReport }>(`/api/pos/sessions/${sessionId}/close`, { json: { counted_cash_minor: countedMinor, ...(fromCount > 0 ? { denominations: Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0)) } : {}) } });
@@ -113,33 +117,28 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
     <Drawer
       labelledBy={headingId}
       onClose={onClose}
-      header={
-        <div className="flex items-center justify-between gap-2">
-          <h2 id={headingId} className="text-lg font-semibold">Cash drawer</h2>
-          <CloseButton onClick={onClose} />
-        </div>
-      }
+      header={<h2 id={headingId} className="text-lg font-semibold">Cash drawer</h2>}
     >
-      <div className="space-y-5 p-4">
+      <div className="space-y-5">
         {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
         {!report ? (
-          <Loading label="Loading session…" />
+          <Loading label="Loading the drawer…" />
         ) : (
           <>
             <section aria-label="Drawer position" className="rounded-lg border border-border p-3 text-sm">
               <dl className="grid grid-cols-2 gap-y-1">
-                <dt className="text-muted-foreground">Opening float</dt><dd className="text-right tabular-nums">{m(report.cash.opening_float_minor)}</dd>
+                <dt className="text-muted-foreground">Opening cash</dt><dd className="text-right tabular-nums">{m(report.cash.opening_float_minor)}</dd>
                 <dt className="text-muted-foreground">Cash sales</dt><dd className="text-right tabular-nums">{m(report.cash.cash_sales_minor)}</dd>
                 <dt className="text-muted-foreground">Cash refunds</dt><dd className="text-right tabular-nums">-{m(report.cash.cash_refunds_minor)}</dd>
                 <dt className="text-muted-foreground">Pay-ins</dt><dd className="text-right tabular-nums">{m(report.cash.pay_ins_minor)}</dd>
                 <dt className="text-muted-foreground">Pay-outs</dt><dd className="text-right tabular-nums">-{m(report.cash.pay_outs_minor)}</dd>
-                <dt className="text-muted-foreground">Drops</dt><dd className="text-right tabular-nums">-{m(report.cash.drops_minor)}</dd>
+                <dt className="text-muted-foreground">Moved to safe</dt><dd className="text-right tabular-nums">-{m(report.cash.drops_minor)}</dd>
                 <dt className="font-semibold">Expected in drawer</dt><dd className="text-right font-semibold tabular-nums">{m(report.cash.expected_cash_minor)}</dd>
               </dl>
             </section>
 
             <section aria-labelledby={`${headingId}-x`} className="space-y-2">
-              <h3 id={`${headingId}-x`} className="font-medium">X report</h3>
+              <h3 id={`${headingId}-x`} className="font-medium">So far this session (X report)</h3>
               <p className="text-sm text-muted-foreground">{report.sales.count} sales · {m(report.sales.gross_minor)} gross · {m(report.refunds.amount_minor)} refunded · {m(report.sales.tax_minor)} tax</p>
               <ul className="text-sm">
                 {report.tenders.map((t) => (
@@ -154,7 +153,7 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
                 <Select aria-label="Movement type" value={kind} onChange={(e) => setKind(e.target.value)} className="h-12">
                   <option value="pay_out">Pay out</option>
                   <option value="pay_in">Pay in</option>
-                  <option value="drop">Safe drop</option>
+                  <option value="drop">Move to safe</option>
                 </Select>
                 <Input aria-label="Amount" inputMode="decimal" placeholder={minorPlaceholder(currency)} value={amount} onChange={(e) => setAmount(e.target.value)} className="h-12" />
                 <Input aria-label="Reason" placeholder="Reason" value={reason} onChange={(e) => setReason(e.target.value)} className="col-span-2 h-12" />
@@ -180,8 +179,8 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
             </section>
 
             <section aria-labelledby={`${headingId}-close`} className="space-y-2">
-              <h3 id={`${headingId}-close`} className="font-medium">Close session</h3>
-              <p className="text-xs text-muted-foreground">Count by denomination, or type the total.</p>
+              <h3 id={`${headingId}-close`} className="font-medium">Close the till</h3>
+              <p className="text-xs text-muted-foreground">Enter how many of each note and coin you have, or type the total.</p>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {denominationsFor(currency).map((d) => (
                   <label key={d} className="flex items-center justify-between gap-2 text-sm" htmlFor={`${headingId}-d${d}`}>
@@ -194,10 +193,10 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
               <Input id={`${headingId}-counted`} inputMode="decimal" value={counted} onChange={(e) => setCounted(e.target.value)} placeholder={fromCount > 0 ? minorToText(fromCount, currency) : minorPlaceholder(currency)} className="h-12" />
               {countedMinor !== null && (
                 <p className="text-sm" aria-live="polite">
-                  Variance <strong className={countedMinor - report.cash.expected_cash_minor < 0 ? "text-destructive" : ""}>{m(countedMinor - report.cash.expected_cash_minor)}</strong>
+                  Over or short <strong className={countedMinor - report.cash.expected_cash_minor < 0 ? "text-destructive" : ""}>{m(countedMinor - report.cash.expected_cash_minor)}</strong>
                 </p>
               )}
-              <Button type="button" variant="destructive" className="h-12 w-full" disabled={busy || countedMinor === null} onClick={() => void close()}>Close and print Z report</Button>
+              <Button type="button" variant="destructive" className="h-12 w-full" disabled={busy || countedMinor === null} onClick={() => void close()}>Close till and show Z report</Button>
             </section>
           </>
         )}

@@ -227,8 +227,10 @@ export function DonateForm({ org, campaign, page }: { org: string; campaign: Pub
       )}
 
       <Field label={t("public.give.form.message")}><Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={500} /></Field>
-      <Checkbox checked={marketing} onChange={(e) => setMarketing(e.target.checked)} label={t("public.give.form.marketing")} />
-      {freq !== "none" && <Checkbox checked={terms} onChange={(e) => setTerms(e.target.checked)} label={t(freq === "month" ? "public.give.form.termsMonth" : "public.give.form.termsYear", { amount: money(breakdown.total_minor, c.currency) })} />}
+      <div className="flex flex-col items-start gap-2">
+        <Checkbox checked={marketing} onChange={(e) => setMarketing(e.target.checked)} label={t("public.give.form.marketing")} />
+        {freq !== "none" && <Checkbox checked={terms} onChange={(e) => setTerms(e.target.checked)} label={t(freq === "month" ? "public.give.form.termsMonth" : "public.give.form.termsYear", { amount: money(breakdown.total_minor, c.currency) })} />}
+      </div>
 
       {freq !== "none" && c.payment.needs_phone && <Field label={t("public.give.phoneRegular")} required><Input type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" maxLength={40} required /></Field>}
       {c.payment.simulated ? (

@@ -113,11 +113,11 @@ export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Name" required><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={120} /></Field>
             <Field label="Type"><Select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as RuleKind })}>{RULE_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</Select></Field>
-            {draft.kind === "flat" && <Field label="Price"><Input inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} /></Field>}
-            {draft.kind === "free_over" && <Field label="Free when subtotal is at least"><Input inputMode="decimal" value={draft.threshold} onChange={(e) => setDraft({ ...draft, threshold: e.target.value })} /></Field>}
-            {draft.kind === "weight_tiers" && <Field label="Tiers (grams:price, ...)" hint="Example: 500:4.00, 2000:7.00"><Input value={draft.tiers} onChange={(e) => setDraft({ ...draft, tiers: e.target.value })} /></Field>}
+            {draft.kind === "flat" && <Field label={`Price (${currency})`}><Input inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} /></Field>}
+            {draft.kind === "free_over" && <Field label={`Free when the order is at least (${currency})`}><Input inputMode="decimal" value={draft.threshold} onChange={(e) => setDraft({ ...draft, threshold: e.target.value })} /></Field>}
+            {draft.kind === "weight_tiers" && <Field label={`Price by weight (grams:price in ${currency})`} hint="Each pair is a weight limit and its price, separated by commas. Example: 500:4.00, 2000:7.00"><Input value={draft.tiers} onChange={(e) => setDraft({ ...draft, tiers: e.target.value })} /></Field>}
             {draft.kind === "carrier_calculated" && <Field label="Markup %" hint="Added on top of the carrier rate."><Input inputMode="decimal" value={draft.markup} onChange={(e) => setDraft({ ...draft, markup: e.target.value })} /></Field>}
-            <Field label="Countries" hint="Comma separated, e.g. US, CA. Empty = everywhere."><Input value={draft.countries} onChange={(e) => setDraft({ ...draft, countries: e.target.value })} /></Field>
+            <Field label="Countries" hint="Two-letter codes separated by commas, e.g. US, CA. Leave empty for everywhere."><Input value={draft.countries} onChange={(e) => setDraft({ ...draft, countries: e.target.value })} /></Field>
             <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={draft.active} onChange={(e) => setDraft({ ...draft, active: e.target.checked })} className="h-4 w-4 accent-primary" />Active</label>
           </div>
           <div className="flex gap-2"><Button type="button" touch onClick={() => void save()} disabled={busy || !draft.name.trim()} aria-busy={busy || undefined}>{busy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : null}Save rule</Button><Button type="button" variant="outline" touch onClick={() => setDraft(null)}>Cancel</Button></div>
@@ -131,13 +131,13 @@ export function RulesTab({ notify }: { notify: (n: Notice) => void }) {
           <Field label="Weight (g)"><Input inputMode="numeric" value={sample.weight} onChange={(e) => setSample({ ...sample, weight: e.target.value })} /></Field>
         </div>
         <ul className="mt-3 space-y-1 text-sm" aria-live="polite">
-          {preview.length === 0 ? <li className="text-muted-foreground">No option would be offered.</li> : preview.map((o) => <li key={o.id} className="flex justify-between gap-3"><span>{o.label}</span><span className="tabular-nums">{o.needs_carrier ? "live carrier rate" : fmtMoney(o.price_minor, "USD")}</span></li>)}
+          {preview.length === 0 ? <li className="text-muted-foreground">No option would be offered.</li> : preview.map((o) => <li key={o.id} className="flex justify-between gap-3"><span>{o.label}</span><span className="tabular-nums">{o.needs_carrier ? "live carrier rate" : fmtMoney(o.price_minor, currency)}</span></li>)}
         </ul>
       </section>
       {settings && (
         <section className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2" aria-label="Returns and tax">
-          <Field label="Return window (days)" hint="From delivery."><Input inputMode="numeric" defaultValue={settings.return_window_days} onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v !== settings.return_window_days) void saveSettings({ return_window_days: v }); }} /></Field>
-          <Field label="Tax on shipping (basis points)" hint="0 = untaxed; 2000 = 20%."><Input inputMode="numeric" defaultValue={settings.shipping_tax_bp} onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v !== settings.shipping_tax_bp) void saveSettings({ shipping_tax_bp: v }); }} /></Field>
+          <Field label="Return window (days)" hint="How long after delivery a customer can ask to return."><Input inputMode="numeric" defaultValue={settings.return_window_days} onBlur={(e) => { const v = Number(e.target.value); if (Number.isInteger(v) && v !== settings.return_window_days) void saveSettings({ return_window_days: v }); }} /></Field>
+          <Field label="Tax on shipping (%)" hint="0 means shipping is not taxed."><Input inputMode="decimal" defaultValue={settings.shipping_tax_bp / 100} onBlur={(e) => { const v = Math.round(Number(e.target.value) * 100); if (Number.isInteger(v) && v >= 0 && v !== settings.shipping_tax_bp) void saveSettings({ shipping_tax_bp: v }); }} /></Field>
         </section>
       )}
     </div>

@@ -40,11 +40,11 @@ export function SlaBadge({
   const health: SlaHealth = breached && !satisfiedAt ? "breached" : slaHealth(dueAt, satisfiedAt, now);
   const Icon = health === "breached" ? AlertTriangle : health === "met" ? CheckCircle2 : Clock;
   const text =
-    health === "met" ? "met" : health === "breached" ? `breached ${formatCountdown(dueAt, now).replace("-", "")} ago` : `due in ${formatCountdown(dueAt, now)}`;
+    health === "met" ? "met" : health === "breached" ? `${formatCountdown(dueAt, now).replace("-", "")} overdue` : `due in ${formatCountdown(dueAt, now)}`;
   const title =
     health === "met"
       ? `${label} target met`
-      : `${label} target ${health === "breached" ? "breached" : "due"} ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(dueAt))}`;
+      : `${label} target ${health === "breached" ? "missed, was due" : "due"} ${new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(dueAt))}`;
   return (
     <span
       title={title}

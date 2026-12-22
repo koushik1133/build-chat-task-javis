@@ -31,7 +31,7 @@ export function TableScroller({ label, children, className }: { label: string; c
         role="region"
         aria-label={label}
         tabIndex={overflowing ? 0 : undefined}
-        className="scrollbar-thin overflow-x-auto overscroll-x-contain rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="scrollbar-thin relative overflow-x-auto overscroll-x-contain rounded-lg border border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {children}
       </div>

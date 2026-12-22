@@ -15,13 +15,16 @@ import type { SurveyDTO, SurveyResults } from "@/lib/engagement/surveys";
 import { apiJson, errMsg } from "./shared";
 
 const TRIGGERS = [
-  { v: "", l: "Manual / link only" },
+  { v: "", l: "Only when I share the link" },
   { v: "order.fulfilled", l: "Order fulfilled" },
   { v: "shipment.delivered", l: "Shipment delivered" },
   { v: "invoice.paid", l: "Invoice paid" },
   { v: "ticket.resolved", l: "Ticket resolved" },
   { v: "booking.completed", l: "Booking completed (2h after end)" },
 ];
+
+const KIND_LABEL: Record<string, string> = { nps: "Recommend score", csat: "Satisfaction", custom: "Custom" };
+const triggerLabel = (v: string) => TRIGGERS.find((t) => t.v === v)?.l ?? v;
 
 /** Inline SVG sparkline with a table fallback for screen readers. */
 function Trend({ points, label }: { points: Array<{ week: string; value: number | null }>; label: string }) {
@@ -59,7 +62,7 @@ function Results({ id }: { id: string }) {
   }, [id]);
   useEffect(() => { void load(); }, [load]);
   async function publish(responseId: string) {
-    try { await apiJson("/api/engagement/responses", { method: "PATCH", json: { id: responseId, action: "publish" } }); setNote("Published as a testimonial."); await load(); } catch (e) { setNote(errMsg(e)); }
+    try { await apiJson("/api/engagement/responses", { method: "PATCH", json: { id: responseId, action: "publish" } }); setNote("Added to your testimonials."); await load(); } catch (e) { setNote(errMsg(e)); }
   }
   if (err) return <ErrorState message={err} onRetry={() => void load()} />;
   if (!r) return <Loading label="Loading results…" />;
@@ -70,7 +73,7 @@ function Results({ id }: { id: string }) {
     <div className="space-y-4">
       {note && <Banner tone="info" onDismiss={() => setNote(null)}>{note}</Banner>}
       <div className="grid gap-3 sm:grid-cols-3">
-        <div className="rounded-lg border border-border bg-card p-3"><p className="text-xs text-muted-foreground">{r.survey.kind === "nps" ? "Net Promoter Score" : r.survey.kind === "csat" ? "CSAT (% 4-5)" : "Average"}</p><p className="text-3xl font-semibold tabular-nums">{headline ?? "-"}</p></div>
+        <div className="rounded-lg border border-border bg-card p-3"><p className="text-xs text-muted-foreground">{r.survey.kind === "nps" ? "Recommend score (-100 to 100)" : r.survey.kind === "csat" ? "Satisfied (% who gave 4 or 5)" : "Average"}</p><p className="text-3xl font-semibold tabular-nums">{headline ?? "-"}</p></div>
         <div className="rounded-lg border border-border bg-card p-3"><p className="text-xs text-muted-foreground">Responses</p><p className="text-3xl font-semibold tabular-nums">{r.responses}</p></div>
         <div className="rounded-lg border border-border bg-card p-3"><p className="text-xs text-muted-foreground">Response rate</p><p className="text-3xl font-semibold tabular-nums">{r.response_rate === null ? "-" : `${r.response_rate}%`}</p></div>
       </div>
@@ -119,7 +122,7 @@ function Results({ id }: { id: string }) {
                   <p className="mt-0.5 text-xs text-muted-foreground">{c.contact_name ?? "Anonymous"} · score {c.score ?? "-"} · {new Date(c.created_at).toLocaleDateString()}</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {c.testimonial_id ? <Pill tone="success">Testimonial</Pill> : c.public ? <Button size="sm" variant="outline" touch onClick={() => void publish(c.id)}><Star className="mr-1 h-4 w-4" aria-hidden />Publish</Button> : <Pill tone="neutral" title="The customer did not tick the public-display box">Private</Pill>}
+                  {c.testimonial_id ? <Pill tone="success">Testimonial</Pill> : c.public ? <Button size="sm" variant="outline" touch onClick={() => void publish(c.id)}><Star className="mr-1 h-4 w-4" aria-hidden />Use as testimonial</Button> : <Pill tone="neutral" title="The customer did not tick the public-display box">Private</Pill>}
                 </div>
               </li>
             ))}
@@ -158,7 +161,7 @@ function Editor({ survey, onClose, onSaved }: { survey: SurveyDTO | null; onClos
         {err && <Banner tone="error">{err}</Banner>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required /></Field>
-          <Field label="Type"><Select value={kind} onChange={(e) => { const k = e.target.value as SurveyKind; setKind(k); if (!survey) setQuestions(defaultQuestions(k)); }}><option value="nps">NPS (0-10)</option><option value="csat">CSAT (1-5)</option><option value="custom">Custom</option></Select></Field>
+          <Field label="Type"><Select value={kind} onChange={(e) => { const k = e.target.value as SurveyKind; setKind(k); if (!survey) setQuestions(defaultQuestions(k)); }}><option value="nps">Would you recommend us? (0-10)</option><option value="csat">How satisfied? (1-5)</option><option value="custom">Custom</option></Select></Field>
           <Field label="Send after"><Select value={trigger} onChange={(e) => setTrigger(e.target.value)}>{TRIGGERS.map((t) => <option key={t.v} value={t.v}>{t.l}</option>)}</Select></Field>
           <Field label="Delay (hours)"><Input type="number" min={0} max={1440} value={delay} onChange={(e) => setDelay(e.target.value)} inputMode="numeric" /></Field>
           <Field label="Channel" hint="SMS is only sent to contacts who consented to SMS marketing."><Select value={channel} onChange={(e) => setChannel(e.target.value as typeof channel)}><option value="email">Email</option><option value="sms">SMS</option><option value="link">Link only</option></Select></Field>
@@ -167,7 +170,7 @@ function Editor({ survey, onClose, onSaved }: { survey: SurveyDTO | null; onClos
           {questions.map((q, i) => (
             <div key={q.id} className="grid gap-2 sm:grid-cols-[1fr_9rem_auto]">
               <Input aria-label={`Question ${i + 1} text`} value={q.label} onChange={(e) => setQuestions((qs) => qs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} maxLength={300} />
-              <Select aria-label={`Question ${i + 1} type`} value={q.type} onChange={(e) => setQuestions((qs) => qs.map((x, j) => (j === i ? { ...x, type: e.target.value as Question["type"] } : x)))}><option value="nps">NPS 0-10</option><option value="rating">Rating 1-5</option><option value="text">Free text</option></Select>
+              <Select aria-label={`Question ${i + 1} type`} value={q.type} onChange={(e) => setQuestions((qs) => qs.map((x, j) => (j === i ? { ...x, type: e.target.value as Question["type"] } : x)))}><option value="nps">Score 0-10</option><option value="rating">Rating 1-5</option><option value="text">Free text</option></Select>
               <Button type="button" variant="ghost" size="sm" touch disabled={questions.length <= 1} onClick={() => setQuestions((qs) => qs.filter((_, j) => j !== i))}>Remove</Button>
             </div>
           ))}
@@ -200,15 +203,15 @@ export function FeedbackTab() {
         <p className="text-sm text-muted-foreground">Ask customers how they did after an order, invoice, booking or support ticket.</p>
         <Button touch onClick={() => setEditing("new")}><Plus className="mr-1 h-4 w-4" aria-hidden />New survey</Button>
       </div>
-      {surveys.length === 0 ? <Empty title="No surveys yet" text="Create an NPS or CSAT survey to start collecting feedback." /> : (
+      {surveys.length === 0 ? <Empty title="No surveys yet" text="Ask one short question after a sale and see what customers think." action={<Button touch onClick={() => setEditing("new")}>New survey</Button>} /> : (
         <TableScroller label="Surveys">
-          <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Name</th><th className={TH}>Type</th><th className={TH}>Trigger</th><th className={TH}>Status</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
+          <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Name</th><th className={TH}>Type</th><th className={TH}>Sent</th><th className={TH}>Status</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody className="divide-y divide-border">
               {surveys.map((s) => (
                 <tr key={s.id} className={selected === s.id ? "bg-accent/30" : ""}>
                   <td className="px-3 py-2 font-medium">{s.name}</td>
-                  <td className="px-3 py-2 uppercase">{s.kind}</td>
-                  <td className="px-3 py-2">{s.trigger_event ? `${s.trigger_event} +${s.delay_hours}h` : "Manual"}</td>
+                  <td className="px-3 py-2">{KIND_LABEL[s.kind] ?? s.kind}</td>
+                  <td className="px-3 py-2">{s.trigger_event ? `${triggerLabel(s.trigger_event)}, ${s.delay_hours}h later` : "By link"}</td>
                   <td className="px-3 py-2"><Pill tone={s.active ? "success" : "neutral"}>{s.active ? "Active" : "Paused"}</Pill></td>
                   <td className="space-x-1 px-3 py-2 text-right"><Button size="sm" variant="outline" touch aria-pressed={selected === s.id} onClick={() => setSelected(s.id)}>Results</Button><Button size="sm" variant="ghost" touch onClick={() => setEditing(s)}>Edit</Button></td>
                 </tr>

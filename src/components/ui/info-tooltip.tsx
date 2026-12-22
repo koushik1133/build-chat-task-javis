@@ -61,7 +61,7 @@ export function InfoTooltip({ text, children }: { text: string; children?: React
           e.stopPropagation();
           show();
         }}
-        className="inline-flex cursor-help rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="relative inline-flex cursor-help rounded-full after:absolute after:-inset-2.5 after:content-[''] text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <HelpCircle className="h-4 w-4" aria-hidden />
       </span>

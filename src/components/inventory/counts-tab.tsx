@@ -42,6 +42,7 @@ export function CountsTab({ locations, onChanged, onNotice }: { locations: Locat
           <Plus className="h-4 w-4" aria-hidden /> Start a count
         </Button>
       </div>
+      {locations.length === 0 && <Banner tone="info">Add a location on the Locations tab first. A count is taken for one location at a time.</Banner>}
       {error && (
         <Banner tone="error" onDismiss={() => setError(null)}>
           {error}

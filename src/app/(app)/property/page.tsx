@@ -62,10 +62,10 @@ function Inner() {
     <PageContainer wide title="Property" description="Homes, leases, rent, repairs, nightly stays, and vehicle and equipment hire." icon={<KeyRound className="h-5 w-5" aria-hidden />}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <dl className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Occupied, last 30 days" value={o ? `${o.occupancy_pct}%` : "—"} hint={o ? `${o.units} units` : undefined} />
+        <Stat label="Occupied, last 30 days" value={o ? `${o.occupancy_pct}%` : "—"} hint={o ? `${o.units} unit${o.units === 1 ? "" : "s"}` : undefined} />
         <Stat label="Revenue, last 30 days" value={sums(o?.revenue.map((r) => ({ currency: r.currency, amount: r.amount_minor })))} />
         <Stat label="Behind on rent" value={sums(o?.arrears.filter((a) => a.total_minor > 0).map((a) => ({ currency: a.currency, amount: a.total_minor })))} warn={Boolean(o?.arrears.some((a) => a.total_minor > 0))} />
-        <Stat label="To do" value={o ? String(o.new_applications + o.open_repairs) : "—"} hint={o ? `${o.new_applications} applications, ${o.open_repairs} repairs${o.awaiting_approval ? `, ${o.awaiting_approval} to approve` : ""}` : undefined} />
+        <Stat label="To do" value={o ? String(o.new_applications + o.open_repairs) : "—"} hint={o ? `${o.new_applications} application${o.new_applications === 1 ? "" : "s"}, ${o.open_repairs} repair${o.open_repairs === 1 ? "" : "s"}${o.awaiting_approval ? `, ${o.awaiting_approval} to approve` : ""}` : undefined} />
       </dl>
       <div className="mb-4 overflow-x-auto">
         <Tabs id="property-tabs" label="Property" value={tab} onChange={(t: Tab) => router.replace(t === "portfolio" ? "/property" : `/property?tab=${t}`)} className="w-fit" tabs={TABS} />

@@ -308,15 +308,35 @@ export async function refundableMinor(order: OrderDTO, dataId: string): Promise<
   return { paid: pays.reduce((s, p) => s + Number(p.amount_minor), 0), refunded: pays.reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0) };
 }
 
-/** Suggested refund: returned lines at paid prices plus their share of tax. */
-export function suggestedRefund(order: OrderDTO, lines: ReturnLine[]): number {
+/**
+ * What was paid for the returned lines, and the tax inside it: their discounted share, each at its own tax rate. Shops
+ * whose prices already include tax get the price back and no more.
+ */
+export function returnedValue(order: OrderDTO, lines: ReturnLine[]): { total_minor: number; tax_minor: number } {
+  const value = (i: { qty: number; unit_minor: number }) => Math.round(i.qty * i.unit_minor);
   const listGoods = returnLinesValue(order.items, lines);
   // Voucher / points lines are negative: refund the returned goods at their discounted share, never at list price.
-  const positive = order.items.reduce((s, i) => (i.unit_minor > 0 ? s + Math.round(i.qty * i.unit_minor) : s), 0);
-  const discounts = order.items.reduce((s, i) => (i.unit_minor < 0 ? s + Math.round(i.qty * i.unit_minor) : s), 0);
+  const positive = order.items.reduce((s, i) => (i.unit_minor > 0 ? s + value(i) : s), 0);
+  const discounts = order.items.reduce((s, i) => (i.unit_minor < 0 ? s + value(i) : s), 0);
   const goods = positive > 0 && discounts < 0 ? Math.round((listGoods * Math.max(0, positive + discounts)) / positive) : listGoods;
-  const share = order.subtotal_minor > 0 ? order.tax_minor / order.subtotal_minor : 0;
-  return Math.round(goods * (1 + share));
+  // Tax on the goods alone: the order's breakdown never holds the tax on shipping.
+  const goodsTax = order.tax_breakdown?.length ? order.tax_breakdown.reduce((s, b) => s + b.tax_minor, 0) : order.tax_minor;
+  // Weighted by each line's own rate; when no line states one (tax worked out by destination) by price alone.
+  const rated = order.items.reduce((s, i) => (i.unit_minor > 0 ? s + value(i) * (i.tax_rate_bp ?? 0) : s), 0);
+  const back = lines.reduce((s, l) => {
+    const match = order.items.find((o) => (l.product_id && o.product_id === l.product_id) || (!l.product_id && o.description === l.description));
+    return match && match.unit_minor > 0 ? s + Math.round(Math.min(l.qty, match.qty) * match.unit_minor) * (match.tax_rate_bp ?? 0) : s;
+  }, 0);
+  const tax = Math.round(goodsTax * (rated > 0 ? back / rated : positive > 0 ? listGoods / positive : 0));
+  // Prices that include tax: the lines already add up to the tax-free subtotal plus the tax.
+  const net = positive + discounts;
+  const inclusive = goodsTax > 0 && Math.abs(net - order.subtotal_minor - goodsTax) < Math.abs(net - order.subtotal_minor);
+  return inclusive ? { total_minor: goods, tax_minor: Math.min(tax, goods) } : { total_minor: goods + tax, tax_minor: tax };
+}
+
+/** Suggested refund: the returned lines as they were paid for, tax included. */
+export function suggestedRefund(order: OrderDTO, lines: ReturnLine[]): number {
+  return returnedValue(order, lines).total_minor;
 }
 
 export async function refundReturn(dataId: string, id: string, opts: { amount_minor?: number; resolution?: ReturnResolution; actorId?: string | null; onSent?: () => void } = {}): Promise<{ ret: ReturnDTO; refunded_minor: number }> {
@@ -324,7 +344,8 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
   if (ret.status === "refunded") return { ret, refunded_minor: ret.refund_minor };
   if (ret.status !== "received") throw new ShippingError("conflict", `Return is ${ret.status}; mark it received before refunding`, 409);
   const resolution = opts.resolution ?? ret.resolution;
-  const requested = opts.amount_minor ?? suggestedRefund(order, ret.items);
+  const value = returnedValue(order, ret.items);
+  const requested = opts.amount_minor ?? value.total_minor;
   const { paid, refunded } = await refundableMinor(order, dataId);
   const amount = resolution === "exchange" ? 0 : cappedRefund(requested, paid, refunded + (await storeCreditGiven(dataId, order.id)));
   if (resolution === "refund") {
@@ -332,7 +353,9 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
     // The conditional move first: a double click must not refund twice.
     if (!(await move(dataId, id, ["received"], "refunded", { refund_minor: amount, resolution }))) throw new ShippingError("conflict", "Return changed; reload and try again", 409);
     try {
-      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}`, onSent: opts.onSent });
+      // The credit note takes its tax from the goods that came back, not the order's average rate.
+      const taxBasis = value.total_minor > 0 ? { subtotal_minor: value.total_minor - value.tax_minor, tax_minor: value.tax_minor } : undefined;
+      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}`, onSent: opts.onSent, taxBasis });
       if (done !== amount) await query(`UPDATE return_requests SET refund_minor = $3 WHERE id = $1 AND user_id = $2`, [id, dataId, done]);
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);

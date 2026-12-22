@@ -36,7 +36,7 @@ function Inner() {
     router.replace(`/assets${sp.toString() ? `?${sp}` : ""}`);
   };
   return (
-    <PageContainer wide title="Assets" description="Equipment register, depreciation, maintenance and labels." icon={<HardDrive className="h-5 w-5" aria-hidden />}>
+    <PageContainer wide title="Assets" description="Your equipment and vehicles: what they are worth, servicing and labels." icon={<HardDrive className="h-5 w-5" aria-hidden />}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <Tabs id="asset-tabs" label="Asset sections" value={tab} onChange={(t) => go({ tab: t === "register" ? null : t, asset: null })} className="mb-4 w-fit" tabs={[{ id: "register", label: "Register" }, { id: "maintenance", label: "Maintenance" }]} />
       <TabPanel id="asset-tabs" value={tab}>

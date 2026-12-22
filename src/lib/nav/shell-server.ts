@@ -71,6 +71,11 @@ async function pendingApprovals(scope: Scope): Promise<number | null> {
   return countApprovals(scope.dataId, "pending");
 }
 
+/** Whose data, in which role, with which areas: one short string the browser can compare. */
+export function accessStamp(scope: Scope): string {
+  return `${scope.dataId}:${scope.role}:${AREAS.map((a) => (scope.can(a, true) ? 2 : scope.can(a) ? 1 : 0)).join("")}`;
+}
+
 export async function loadShellFeed(scope: Scope): Promise<ShellFeed> {
   const [personal, inApp, approvals] = await Promise.all([
     loadPersonalNotifications(scope.userId),
@@ -80,7 +85,7 @@ export async function loadShellFeed(scope: Scope): Promise<ShellFeed> {
   const notifications: FeedItem[] = [...inApp.notifications.map((n) => ({ ...n, source: "outbox" as const })), ...personal.notifications].sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
   );
-  return { notifications, unread: personal.unread + inApp.unread, approvals };
+  return { notifications, unread: personal.unread + inApp.unread, approvals, access: accessStamp(scope) };
 }
 
 export async function loadShellFavorites(scope: Scope) {

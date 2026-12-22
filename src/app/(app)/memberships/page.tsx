@@ -32,6 +32,10 @@ type Tab = "plans" | "members" | "revenue";
 type Notice = { tone: "success" | "error"; text: string };
 type PlanRow = PlanDTO & { members: number };
 
+const STATUS_NAMES: Partial<Record<SubStatus, string>> = { incomplete: "Payment not finished", trialing: "Free trial", past_due: "Payment overdue" };
+const statusName = (s: SubStatus) => STATUS_NAMES[s] ?? s.replace(/_/g, " ");
+/** "2026-07" as "Jul". */
+const monthName = (ym: string) => new Date(`${ym}-01T12:00:00Z`).toLocaleDateString(undefined, { month: "short", timeZone: "UTC" });
 const STATUS_TONE: Record<SubStatus, Tone> = { incomplete: "warning", trialing: "info", active: "success", past_due: "danger", paused: "warning", cancelled: "neutral", expired: "neutral" };
 const CHARGE_TONE: Record<string, Tone> = { pending: "warning", paid: "success", failed: "danger", void: "neutral" };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
@@ -362,7 +366,7 @@ function MembersTab({ notify, caps }: { notify: (n: Notice) => void; caps: Payme
                         <p className="truncate text-xs text-muted-foreground">{s.contact_email}</p>
                       </td>
                       <td className="px-3 py-2">{s.plan_name}{s.quantity > 1 ? ` x${s.quantity}` : ""}</td>
-                      <td className="px-3 py-2"><StatusPill status={s.status} map={STATUS_TONE} label={s.status.replace("_", " ")} />{s.cancel_at_period_end && <span className="ml-1 text-xs text-muted-foreground">ending</span>}</td>
+                      <td className="px-3 py-2"><StatusPill status={s.status} map={STATUS_TONE} label={statusName(s.status)} />{s.cancel_at_period_end && <span className="ml-1 text-xs text-muted-foreground">ending</span>}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{s.next_charge_at ? fmtDate(s.next_charge_at) : "—"}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(s.amount_minor * s.quantity, s.currency)}</td>
                     </tr>
@@ -452,7 +456,7 @@ function MemberDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
       header={
         <div className="min-w-0">
           <h2 id="mem-drawer-title" className="truncate text-base font-semibold">{s?.contact_name ?? s?.contact_email ?? "Member"}</h2>
-          {s && <p className="text-xs text-muted-foreground">{s.plan_name} · <StatusPill status={s.status} map={STATUS_TONE} label={s.status.replace("_", " ")} /></p>}
+          {s && <p className="text-xs text-muted-foreground">{s.plan_name} · <StatusPill status={s.status} map={STATUS_TONE} label={statusName(s.status)} /></p>}
         </div>
       }
     >
@@ -560,9 +564,9 @@ function RevenueTab() {
   const cur = m.primary_currency;
   const maxN = Math.max(1, ...m.new_by_month.map((x) => x.count));
   const tiles: Array<{ label: string; value: string; hint?: string }> = [
-    { label: "MRR", value: cur ? fmtMoney(m.mrr_minor[cur] ?? 0, cur) : "—", hint: Object.keys(m.mrr_minor).length > 1 ? "Largest currency shown" : undefined },
-    { label: "Active members", value: String(m.active_members), hint: m.past_due > 0 ? `${m.past_due} past due` : undefined },
-    { label: "Churn (30 days)", value: `${m.churn_pct}%`, hint: `${m.churned_30d} ended` },
+    { label: "Monthly recurring revenue", value: cur ? fmtMoney(m.mrr_minor[cur] ?? 0, cur) : "—", hint: Object.keys(m.mrr_minor).length > 1 ? "Largest currency shown" : undefined },
+    { label: "Active members", value: String(m.active_members), hint: m.past_due > 0 ? `${m.past_due} with payment overdue` : undefined },
+    { label: "Members lost (30 days)", value: `${m.churn_pct}%`, hint: `${m.churned_30d} ended` },
     { label: "Trial conversion", value: m.trial_conversion_pct === null ? "—" : `${m.trial_conversion_pct}%`, hint: m.trialing > 0 ? `${m.trialing} in trial` : undefined },
   ];
   return (
@@ -578,21 +582,21 @@ function RevenueTab() {
       </dl>
       <section className="rounded-lg border border-border bg-card p-4" aria-labelledby="mem-new">
         <h3 id="mem-new" className="mb-3 text-sm font-semibold">New members per month</h3>
-        <svg viewBox="0 0 300 80" className="h-24 w-full" role="img" aria-label={`New members per month: ${m.new_by_month.map((x) => `${x.month} ${x.count}`).join(", ")}`}>
+        <svg viewBox="0 0 300 80" className="h-24 w-full" role="img" aria-label={`New members per month: ${m.new_by_month.map((x) => `${monthName(x.month)} ${x.count}`).join(", ")}`}>
           {m.new_by_month.map((x, i) => {
             const h = Math.max(2, (x.count / maxN) * 60);
             return (
               <g key={x.month}>
                 <rect x={i * 50 + 8} y={64 - h} width={34} height={h} rx={3} className="fill-primary" />
                 <text x={i * 50 + 25} y={64 - h - 3} textAnchor="middle" className="fill-foreground text-[10px] font-semibold">{x.count}</text>
-                <text x={i * 50 + 25} y={77} textAnchor="middle" className="fill-muted-foreground text-[10px]">{x.month.slice(5)}</text>
+                <text x={i * 50 + 25} y={77} textAnchor="middle" className="fill-muted-foreground text-[10px]">{monthName(x.month)}</text>
               </g>
             );
           })}
         </svg>
         <details className="mt-2 text-xs text-muted-foreground">
           <summary className="min-h-11 cursor-pointer py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Show as table</summary>
-          <table className="mt-1"><caption className="sr-only">New members per month</caption><thead><tr><th scope="col" className="pr-4 text-left font-medium">Month</th><th scope="col" className="text-right font-medium">New members</th></tr></thead><tbody>{m.new_by_month.map((x) => <tr key={x.month}><th scope="row" className="pr-4 text-left font-normal">{x.month}</th><td className="text-right tabular-nums">{x.count}</td></tr>)}</tbody></table>
+          <table className="mt-1"><caption className="sr-only">New members per month</caption><thead><tr><th scope="col" className="pr-4 text-left font-medium">Month</th><th scope="col" className="text-right font-medium">New members</th></tr></thead><tbody>{m.new_by_month.map((x) => <tr key={x.month}><th scope="row" className="pr-4 text-left font-normal">{monthName(x.month)} {x.month.slice(0, 4)}</th><td className="text-right tabular-nums">{x.count}</td></tr>)}</tbody></table>
         </details>
       </section>
     </div>

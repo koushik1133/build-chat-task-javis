@@ -98,7 +98,7 @@ export function CourseBuilder({ courseId }: { courseId: string }) {
       }
     >
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Pill tone={isPublished ? "success" : c.status === "archived" ? "neutral" : "warning"}>{c.status}</Pill>
+        <Pill tone={isPublished ? "success" : c.status === "archived" ? "neutral" : "warning"} className="capitalize">{c.status}</Pill>
         <span className="text-xs text-muted-foreground">/{c.slug}</span>
       </div>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
@@ -333,15 +333,19 @@ function SettingsCard({ course, onSave }: { course: CourseDTO; onSave: (b: Recor
         </Field>
         <Field label="Level"><Input value={level} onChange={(e) => setLevel(e.target.value)} maxLength={40} placeholder="e.g. Beginner" /></Field>
         {visibility !== "internal" && plans.length > 0 && (
-          <fieldset className="space-y-1">
-            <legend className="text-sm font-medium">Included with membership plans</legend>
+          <fieldset>
+            <legend className="mb-1 text-sm font-medium">Included with membership plans</legend>
+            <div className="flex flex-col items-start gap-1">
             {plans.filter((p) => p.active || planIds.includes(p.id)).map((p) => (
               <Checkbox key={p.id} label={p.name} checked={planIds.includes(p.id)} onChange={(e) => setPlanIds(e.target.checked ? [...planIds, p.id] : planIds.filter((x) => x !== p.id))} />
             ))}
+            </div>
           </fieldset>
         )}
-        {visibility === "public" && <Checkbox checked={selfEnroll} onChange={(e) => setSelfEnroll(e.target.checked)} label="Free courses: let people enrol themselves" />}
-        <Checkbox checked={cert} onChange={(e) => setCert(e.target.checked)} label="Issue a certificate on completion" />
+        <div className="flex flex-col items-start gap-1">
+          {visibility === "public" && <Checkbox checked={selfEnroll} onChange={(e) => setSelfEnroll(e.target.checked)} label="Free courses: let people enrol themselves" />}
+          <Checkbox checked={cert} onChange={(e) => setCert(e.target.checked)} label="Issue a certificate on completion" />
+        </div>
         {cert && <Field label="Certificate title" hint="Defaults to the course title"><Input value={certTitle} onChange={(e) => setCertTitle(e.target.value)} maxLength={160} /></Field>}
         <Field label="Cover image" hint={course.cover_attachment_id ? "A cover is set. Upload another to replace it." : "PNG, JPG or WebP"} error={coverErr}>
           <Input type="file" accept="image/png,image/jpeg,image/webp" onChange={(e) => void cover(e.target.files?.[0])} />

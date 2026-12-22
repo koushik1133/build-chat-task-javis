@@ -57,7 +57,7 @@ interface Product {
   name: string;
 }
 
-export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClose: () => void; onChanged: () => void }) {
+export function JobDrawer({ jobId, timezone, onClose, onChanged }: { jobId: string; /** The board's time zone, so both show the same clock. */ timezone?: string; onClose: () => void; onChanged: () => void }) {
   const headingId = useId();
   const [d, setD] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -198,7 +198,7 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
               {notice.text}
             </Banner>
           )}
-          <dl className="grid grid-cols-[110px_1fr] gap-x-3 gap-y-1">
+          <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 [&>dd]:[overflow-wrap:anywhere]">
             <dt className="text-muted-foreground">Customer</dt>
             <dd>
               {changingCustomer ? (
@@ -230,7 +230,7 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
             <dt className="text-muted-foreground">Site</dt>
             <dd>{job.address_text || "—"}</dd>
             <dt className="text-muted-foreground">Scheduled</dt>
-            <dd>{job.scheduled_start ? `${new Date(job.scheduled_start).toLocaleString()} – ${job.scheduled_end ? new Date(job.scheduled_end).toLocaleTimeString() : ""}` : "Not scheduled"}</dd>
+            <dd>{job.scheduled_start ? `${new Date(job.scheduled_start).toLocaleString([], { dateStyle: "medium", timeStyle: "short", timeZone: timezone })}${job.scheduled_end ? ` – ${new Date(job.scheduled_end).toLocaleTimeString([], { timeStyle: "short", timeZone: timezone })}` : ""}${timezone ? ` (${timezone})` : ""}` : "Not scheduled"}</dd>
             <dt className="text-muted-foreground">Priority</dt>
             <dd className="capitalize">{job.priority}</dd>
             <dt className="text-muted-foreground">Labour</dt>
@@ -401,7 +401,7 @@ export function JobDrawer({ jobId, onClose, onChanged }: { jobId: string; onClos
             <ol className="space-y-1 border-l border-border pl-3">
               {d.events.map((e) => (
                 <li key={e.id} className="text-xs">
-                  <span className="text-muted-foreground">{new Date(e.created_at).toLocaleString()}</span> · <span className="font-medium">{e.kind}</span>
+                  <span className="text-muted-foreground">{new Date(e.created_at).toLocaleString([], { dateStyle: "medium", timeStyle: "short", timeZone: timezone })}</span> · <span className="font-medium">{(e.kind.charAt(0).toUpperCase() + e.kind.slice(1)).replace(/_/g, " ")}</span>
                   {e.note ? ` · ${e.note}` : ""}
                 </li>
               ))}

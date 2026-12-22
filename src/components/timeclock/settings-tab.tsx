@@ -65,8 +65,10 @@ export function SettingsTab({ notify }: { notify: Notify }) {
     <form onSubmit={(e) => void save(e)} className="max-w-2xl space-y-6">
       <section className="space-y-3">
         <h2 className="text-sm font-semibold">Clocking in</h2>
-        <Checkbox label="Ask for the PIN on crew links too" checked={s.crew_pin_required} onChange={(e) => set({ crew_pin_required: e.target.checked })} />
-        <Checkbox label="Breaks are paid (new breaks only)" checked={s.paid_breaks} onChange={(e) => set({ paid_breaks: e.target.checked })} />
+        <div className="flex flex-col items-start gap-1.5">
+          <Checkbox label="Ask for the PIN on crew links too" checked={s.crew_pin_required} onChange={(e) => set({ crew_pin_required: e.target.checked })} />
+          <Checkbox label="Breaks are paid (new breaks only)" checked={s.paid_breaks} onChange={(e) => set({ paid_breaks: e.target.checked })} />
+        </div>
         <Field label="Longest shift (hours)" hint="Someone still clocked in after this is flagged to you. Their hours are never filled in for them."><Input type="number" min={4} max={24} value={s.max_shift_hours} onChange={(e) => set({ max_shift_hours: Number(e.target.value) })} /></Field>
       </section>
       <section className="space-y-3">

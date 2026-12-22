@@ -175,7 +175,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
           }}
           className={cn(
             "flex items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors relative",
-            inHeader ? "h-9 w-9" : "h-7 w-7"
+            inHeader ? "h-10 w-10 sm:h-9 sm:w-9" : "h-7 w-7"
           )}
           title="Notifications"
           aria-label="Notifications"

@@ -7,6 +7,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
+import { eventName } from "@/components/settings/event-name";
 import { Pill } from "@/components/ui/pill";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
@@ -137,7 +138,7 @@ export default function ChatAppsPage() {
                 <Pill tone={i.last_status === "ok" ? "success" : i.last_status === "error" ? "danger" : "neutral"}>{i.last_status ?? "not used yet"}</Pill>
               </div>
               {i.last_error && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">{i.last_error}</p>}
-              <p className="mt-2 text-xs text-muted-foreground">{i.events.length ? `Events: ${i.events.slice(0, 6).join(", ")}${i.events.length > 6 ? ` +${i.events.length - 6} more` : ""}` : "No events selected, so nothing is sent."}</p>
+              <p className="mt-2 text-xs text-muted-foreground">{i.events.length ? `Events: ${i.events.slice(0, 6).map(eventName).join(", ")}${i.events.length > 6 ? ` +${i.events.length - 6} more` : ""}` : "No events selected, so nothing is sent."}</p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Checkbox label="Enabled" checked={i.enabled} disabled={!canEdit || busy !== null} onChange={(e) => void patch(i, { enabled: e.target.checked })} />
                 <Button size="sm" variant="outline" touch disabled={!canEdit || busy !== null} onClick={() => void test(i)}>
@@ -183,7 +184,7 @@ function AddDialog({ providers, eventTypes, onClose, onSaved }: { providers: Arr
   const [filter, setFilter] = useState("");
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const shown = useMemo(() => eventTypes.filter((t) => t.includes(filter.trim().toLowerCase())), [eventTypes, filter]);
+  const shown = useMemo(() => eventTypes.filter((t) => eventName(t).toLowerCase().includes(filter.trim().toLowerCase())), [eventTypes, filter]);
 
   async function save() {
     setSaving(true);
@@ -219,10 +220,10 @@ function AddDialog({ providers, eventTypes, onClose, onSaved }: { providers: Arr
         <Field label="Channel label (optional)"><Input value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} placeholder="#sales" /></Field>
         <fieldset>
           <legend className="mb-1 text-xs font-medium">Events ({events.length} selected)</legend>
-          <Input aria-label="Filter events" placeholder="Filter…" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2" />
-          <div className="max-h-48 overflow-y-auto rounded-md border border-border p-2">
+          <Input aria-label="Filter events" placeholder="Search events…" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2" />
+          <div className="grid max-h-48 gap-x-4 gap-y-1 overflow-y-auto rounded-md border border-border p-2 sm:grid-cols-2">
             {shown.map((t) => (
-              <Checkbox key={t} label={t} checked={events.includes(t)} onChange={(e) => setEvents((cur) => (e.target.checked ? [...cur, t] : cur.filter((x) => x !== t)))} />
+              <Checkbox key={t} label={eventName(t)} checked={events.includes(t)} onChange={(e) => setEvents((cur) => (e.target.checked ? [...cur, t] : cur.filter((x) => x !== t)))} />
             ))}
             {shown.length === 0 && <p className="text-xs text-muted-foreground">No matching events.</p>}
           </div>

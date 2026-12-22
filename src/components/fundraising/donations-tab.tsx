@@ -207,7 +207,7 @@ function RecordGiftDialog({ campaigns, onClose, onSaved }: { campaigns: Campaign
               {OFFLINE.map((m) => <option key={m} value={m}>{label(m)}</option>)}
             </Select>
           </Field>
-          <Field label="Donor tax ID" hint="PAN for 80G receipts (optional)"><Input value={taxId} onChange={(e) => setTaxId(e.target.value)} maxLength={40} /></Field>
+          <Field label="Donor tax ID" hint={(campaign?.currency ?? currency).toUpperCase() === "INR" ? "PAN for 80G receipts (optional)" : "Optional. Printed on the receipt."}><Input value={taxId} onChange={(e) => setTaxId(e.target.value)} maxLength={40} /></Field>
         </div>
         <Field label="Note"><Textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={2} maxLength={1000} /></Field>
         <DialogFooter>

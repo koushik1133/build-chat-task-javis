@@ -27,7 +27,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
-export function CreditNoteList({ notes, busyId, onIssue, onDelete }: { notes: CreditNote[]; busyId: string | null; onIssue: (n: CreditNote) => void; onDelete: (n: CreditNote) => void }) {
+export function CreditNoteList({ notes, busyId, canEdit = true, onIssue, onDelete }: { notes: CreditNote[]; busyId: string | null; canEdit?: boolean; onIssue: (n: CreditNote) => void; onDelete: (n: CreditNote) => void }) {
   if (notes.length === 0) {
     return <Empty icon={<FileMinus className="h-5 w-5" />} title="No credit notes" text="Use “Credit note” on an invoice to credit part or all of it." />;
   }
@@ -43,7 +43,7 @@ export function CreditNoteList({ notes, busyId, onIssue, onDelete }: { notes: Cr
                   <span className="font-mono text-sm">{n.number}</span>
                   <StatusPill status={n.status} />
                 </div>
-                <p className="mt-0.5 truncate text-sm text-muted-foreground">
+                <p className="mt-0.5 text-sm text-muted-foreground [overflow-wrap:anywhere]">
                   {n.contact_name ?? "No contact"}{n.invoice_number ? ` · against ${n.invoice_number}` : ""} · {fmtDate(n.issued_at ?? n.created_at)}{n.reason ? ` · ${n.reason}` : ""}
                 </p>
               </div>
@@ -51,7 +51,7 @@ export function CreditNoteList({ notes, busyId, onIssue, onDelete }: { notes: Cr
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-1 hidden font-medium tabular-nums lg:inline">−{fmtMoney(n.total_minor, n.currency)}</span>
-              {n.status === "draft" && (
+              {canEdit && n.status === "draft" && (
                 <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onIssue(n)}>Issue</Button>
               )}
               <Button asChild size="sm" variant="outline" touch>
@@ -59,7 +59,7 @@ export function CreditNoteList({ notes, busyId, onIssue, onDelete }: { notes: Cr
                   <FileDown className="h-3.5 w-3.5" aria-hidden /> PDF
                 </a>
               </Button>
-              {n.status === "draft" && (
+              {canEdit && n.status === "draft" && (
                 <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(n)} aria-label={`Delete draft ${n.number}`}>Delete</Button>
               )}
               {busy && <span role="status" className="inline-flex items-center">{spinner}<span className="sr-only">Working…</span></span>}

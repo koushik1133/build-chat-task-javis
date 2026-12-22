@@ -207,7 +207,7 @@ export function LearnerPlayer({ apiBase, backHref, backLabel }: { apiBase: strin
               <h2 ref={headingRef} tabIndex={-1} className="mt-1 text-xl font-semibold focus:outline-none">{lesson.title}</h2>
               {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mt-3">{notice.text}</Banner>}
               {lesson.video && <VideoFrame video={lesson.video} title={lesson.title} />}
-              {lesson.body_md && <div className="mt-4"><Markdown>{lesson.body_md}</Markdown></div>}
+              {lesson.body_md && <div className="mt-4 [&_ul]:list-disc [&_ul]:ps-5 [&_ol]:list-decimal [&_ol]:ps-5 [&_li]:my-1 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:text-base [&_h2]:font-semibold [&_h3]:font-semibold"><Markdown>{lesson.body_md}</Markdown></div>}
               {lesson.file && (
                 <Button asChild variant="outline" className="mt-4" touch>
                   <a href={`${apiBase}/file?lesson=${encodeURIComponent(lesson.id)}`}><FileText className="h-4 w-4" aria-hidden /> {t("public.learn.player.downloadFile", { file: lesson.file.file_name })}</a>

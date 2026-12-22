@@ -75,7 +75,7 @@ export function InboxTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
           {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} of 5</option>)}
         </Select>
         <div className="flex flex-wrap gap-2 sm:ms-auto">
-          <Button variant="outline" touch onClick={() => setDialog("import")}><Upload className="h-4 w-4" aria-hidden /> Import CSV</Button>
+          <Button variant="outline" touch onClick={() => setDialog("import")}><Upload className="h-4 w-4" aria-hidden /> Import file</Button>
           <Button touch onClick={() => setDialog("add")}><Plus className="h-4 w-4" aria-hidden /> Add review</Button>
         </div>
       </div>
@@ -85,7 +85,13 @@ export function InboxTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
       ) : !reviews ? (
         <Loading label="Loading reviews…" className="rounded-xl border border-border bg-card" />
       ) : reviews.length === 0 ? (
-        <Empty icon={<Star className="h-5 w-5" />} title="Nothing here" text="Connect a source, import a CSV or add a review by hand." />
+        dq.trim() || rating ? (
+          <Empty icon={<Star className="h-5 w-5" />} title="No matching reviews" action={<Button variant="outline" touch onClick={() => { setQ(""); setRating(""); }}>Clear search and rating</Button>} />
+        ) : view === "unreplied" ? (
+          <Empty icon={<Star className="h-5 w-5" />} title="No reviews waiting for a reply" text="New reviews appear here. To see older ones choose All reviews. To bring some in, connect a site under Sources or add one by hand." />
+        ) : (
+          <Empty icon={<Star className="h-5 w-5" />} title="No reviews here" text="Connect a site under Sources, import a file or add a review by hand." />
+        )
       ) : (
         <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Reviews">
           {reviews.map((r) => (

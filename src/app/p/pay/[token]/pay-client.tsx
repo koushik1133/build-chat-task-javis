@@ -72,7 +72,7 @@ export function PayClient({ token, returned }: { token: string; returned: string
 
   return (
     <PublicShell business={info.invoice.business} title={t("public.pay.titleNumbered", { number: info.invoice.number })}>
-      <div className="mb-4 flex items-center gap-3 text-sm text-muted-foreground"><StatusPill status={info.invoice.status} /></div>
+      {info.invoice.status !== "sent" && info.invoice.status !== "viewed" && <div className="mb-4 flex items-center gap-3 text-sm text-muted-foreground"><StatusPill status={info.invoice.status} /></div>}
       <div className="rounded-lg border border-border p-5" aria-live="polite" aria-busy={busy || undefined}>
         <p className="text-sm text-muted-foreground">{t("public.doc.amountDue")}</p>
         <p className="text-3xl font-semibold tabular-nums">{docMoney(info.outstanding_minor, info.invoice.currency, tag)}</p>

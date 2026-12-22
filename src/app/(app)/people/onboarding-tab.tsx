@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ClipboardList, Plus } from "lucide-react";
+import { ClipboardList, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
+import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -182,23 +182,25 @@ function StartDialog({ people, templates, onClose, onDone }: { people: Directory
   );
 }
 
-/** Tasks as lines: "Title | assignee | offset days" (assignee: staff, manager, it, hr). */
-function parseTasks(text: string): Array<{ title: string; assignee: TaskAssignee; due_offset_days: number }> {
-  return text
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const [title, who, off] = l.split("|").map((x) => x.trim());
-      const assignee = (TASK_ASSIGNEES as readonly string[]).includes((who ?? "").toLowerCase()) ? ((who ?? "").toLowerCase() as TaskAssignee) : "manager";
-      return { title: title.slice(0, 200), assignee, due_offset_days: Math.max(-365, Math.min(365, Number(off) || 0)) };
-    });
+type TaskRow = { title: string; who: TaskAssignee; days: string };
+const STARTER_TASKS: TaskRow[] = [
+  { title: "Prepare laptop", who: "it", days: "-2" },
+  { title: "Welcome lunch", who: "manager", days: "0" },
+  { title: "Sign policies", who: "staff", days: "1" },
+];
+
+/** Rows of the editor as the tasks to save; rows without a title are left out. */
+function toTasks(rows: TaskRow[]): Array<{ title: string; assignee: TaskAssignee; due_offset_days: number }> {
+  return rows
+    .filter((r) => r.title.trim())
+    .map((r) => ({ title: r.title.trim().slice(0, 200), assignee: r.who, due_offset_days: Math.max(-365, Math.min(365, Math.round(Number(r.days) || 0))) }));
 }
 
 function TemplateDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState("onboarding");
-  const [tasks, setTasks] = useState("Prepare laptop | it | -2\nWelcome lunch | manager | 0\nSign policies | staff | 1");
+  const [tasks, setTasks] = useState<TaskRow[]>(STARTER_TASKS);
+  const setTask = (i: number, patch: Partial<TaskRow>) => setTasks((rows) => rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const [isDefault, setIsDefault] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -207,7 +209,7 @@ function TemplateDialog({ onClose, onDone }: { onClose: () => void; onDone: () =
     setBusy(true);
     setError(null);
     try {
-      await api("/api/people/checklist-templates", { method: "POST", body: JSON.stringify({ name: name.trim(), kind, tasks: parseTasks(tasks), is_default: isDefault }) });
+      await api("/api/people/checklist-templates", { method: "POST", body: JSON.stringify({ name: name.trim(), kind, tasks: toTasks(tasks), is_default: isDefault }) });
       onDone();
     } catch (err) {
       setError(errText(err, "Could not save the template"));
@@ -223,13 +225,27 @@ function TemplateDialog({ onClose, onDone }: { onClose: () => void; onDone: () =
           <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={120} /></Field>
           <Field label="Kind"><Select value={kind} onChange={(e) => setKind(e.target.value)}><option value="onboarding">Onboarding</option><option value="offboarding">Offboarding</option></Select></Field>
         </div>
-        <Field label="Tasks" hint="One per line: title | assignee (staff, manager, it, hr) | days from the start date (negative = before).">
-          <Textarea value={tasks} onChange={(e) => setTasks(e.target.value)} rows={8} />
-        </Field>
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium">Tasks</legend>
+          <p className="text-xs text-muted-foreground">Due is counted in days from the start date (or last day). Use a minus number for before it.</p>
+          {tasks.map((row, i) => (
+            <div key={i} className="grid grid-cols-[minmax(0,1fr)_6rem_2.75rem] items-end gap-2 rounded-md border border-border p-2 sm:grid-cols-[minmax(0,1fr)_10rem_6rem_2.75rem]">
+              <Field label="Task" className="col-span-3 sm:col-span-1"><Input value={row.title} onChange={(e) => setTask(i, { title: e.target.value })} maxLength={200} /></Field>
+              <Field label="Who does it">
+                <Select value={row.who} onChange={(e) => setTask(i, { who: e.target.value as TaskAssignee })}>
+                  {TASK_ASSIGNEES.map((a) => <option key={a} value={a}>{ASSIGNEE_LABELS[a]}</option>)}
+                </Select>
+              </Field>
+              <Field label="Due (days)"><Input type="number" min={-365} max={365} value={row.days} onChange={(e) => setTask(i, { days: e.target.value })} /></Field>
+              <Button type="button" variant="ghost" size="icon" touch aria-label={`Remove task ${i + 1}`} onClick={() => setTasks((rows) => rows.filter((_, j) => j !== i))}><Trash2 className="h-4 w-4" aria-hidden /></Button>
+            </div>
+          ))}
+          <Button type="button" variant="outline" size="sm" touch onClick={() => setTasks((rows) => [...rows, { title: "", who: "manager", days: "0" }])}><Plus className="h-4 w-4" aria-hidden /> Add task</Button>
+        </fieldset>
         <Checkbox label="Use as the default for this kind" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} />
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button type="submit" touch disabled={busy || !name.trim()}>Save template</Button>
+          <Button type="submit" touch disabled={busy || !name.trim() || toTasks(tasks).length === 0}>Save template</Button>
         </DialogFooter>
       </form>
     </Dialog>

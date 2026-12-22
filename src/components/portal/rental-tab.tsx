@@ -153,7 +153,7 @@ function InspectionItem({ n, busy, onSign }: { n: PortalInspection; busy: boolea
       {n.tenant_signed_at ? <p className="mt-2 text-muted-foreground">{t("public.portal.rental.signedOn", { date: f.dateOnly(n.tenant_signed_at.slice(0, 10)) })}</p> : (
         <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); onSign(name.trim()); }}>
           <Field label={t("public.portal.rental.signName")} required><Input required maxLength={200} autoComplete="name" dir="auto" value={name} onChange={(e) => setName(e.target.value)} /></Field>
-          <Checkbox required label={t("public.portal.rental.signConfirm")} checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+          <div><Checkbox required label={t("public.portal.rental.signConfirm")} checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /></div>
           <Button type="submit" size="sm" touch disabled={busy || !agreed || !name.trim()}>{t("public.portal.rental.sign")}</Button>
         </form>
       )}

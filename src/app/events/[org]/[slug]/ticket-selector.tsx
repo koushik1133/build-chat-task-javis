@@ -54,16 +54,17 @@ const STATE_LABEL: Record<Exclude<PublicTicketType["state"], "on_sale">, Message
 /** Suggested amount as input text: "12.50", or "1200" for currencies without minor units. */
 const amountInput = (minor: number, currency: string) => minorToMajor(minor, currency).toFixed(minorDigitsFor(currency));
 
-function useCountdown(until: string | null): number {
-  const [left, setLeft] = useState(0);
+/** Seconds left until `until`, or null until it has been worked out for that time (0 means expired). */
+function useCountdown(until: string | null): number | null {
+  const [state, setState] = useState<{ until: string; left: number } | null>(null);
   useEffect(() => {
     if (!until) return;
-    const tick = () => setLeft(Math.max(0, Math.floor((new Date(until).getTime() - Date.now()) / 1000)));
+    const tick = () => setState({ until, left: Math.max(0, Math.floor((new Date(until).getTime() - Date.now()) / 1000)) });
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
   }, [until]);
-  return left;
+  return until && state?.until === until ? state.left : null;
 }
 
 export function TicketSelector({ org, slug, initial }: { org: string; slug: string; initial: PublicEvent }) {
@@ -219,7 +220,7 @@ export function TicketSelector({ org, slug, initial }: { org: string; slug: stri
   );
 }
 
-function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onError, error }: { base: string; hold: HoldResp; left: number; questions: Question[]; refundPolicy: string | null; onCancel: () => void; onError: (e: string | null) => void; error: string | null }) {
+function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onError, error }: { base: string; hold: HoldResp; left: number | null; questions: Question[]; refundPolicy: string | null; onCancel: () => void; onError: (e: string | null) => void; error: string | null }) {
   const t = useT();
   const locale = useLocale();
   const { money } = useFormat();
@@ -231,8 +232,8 @@ function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onE
   const [others, setOthers] = useState(false);
   const [seats, setSeats] = useState<Record<string, Seat[]>>(() => Object.fromEntries(hold.lines.map((l) => [l.ticket_type_id, Array.from({ length: l.qty }, () => ({ name: "", email: "", answers: {} }))])));
   const [busy, setBusy] = useState(false);
-  const mm = String(Math.floor(left / 60));
-  const ss = String(left % 60).padStart(2, "0");
+  const mm = String(Math.floor((left ?? 0) / 60));
+  const ss = String((left ?? 0) % 60).padStart(2, "0");
 
   const setSeat = (typeId: string, i: number, patch: Partial<Seat>) => setSeats((s) => ({ ...s, [typeId]: s[typeId].map((x, j) => (j === i ? { ...x, ...patch, answers: { ...x.answers, ...(patch.answers ?? {}) } } : x)) }));
 
@@ -260,7 +261,7 @@ function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onE
     <form onSubmit={submit} className="space-y-3 rounded-lg border border-border bg-card p-4">
       <div className="flex items-center justify-between gap-2">
         <h2 className="font-semibold">{t("public.events.checkout")}</h2>
-        <p className="inline-flex items-center gap-1 text-sm tabular-nums" aria-live="polite"><Timer className="h-4 w-4" aria-hidden /> <span className="sr-only">{t("public.events.seatsHeldFor")}</span>{mm}:{ss}</p>
+        <p className={left === null ? "invisible" : "inline-flex items-center gap-1 text-sm tabular-nums"} role="timer"><Timer className="h-4 w-4" aria-hidden /> <span className="sr-only">{t("public.events.seatsHeldFor")}</span>{mm}:{ss}</p>
       </div>
       {error && <Banner tone="error">{error}</Banner>}
       <ul className="text-sm">
@@ -307,7 +308,7 @@ function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onE
 
 function QuestionInput({ q, value, onChange }: { q: Question; value: string | boolean | undefined; onChange: (v: string | boolean) => void }) {
   const t = useT();
-  if (q.type === "checkbox") return <Checkbox checked={value === true} onChange={(e) => onChange(e.target.checked)} required={q.required} label={q.label} />;
+  if (q.type === "checkbox") return <div><Checkbox checked={value === true} onChange={(e) => onChange(e.target.checked)} required={q.required} label={q.label} /></div>;
   if (q.type === "select")
     return (
       <Field label={q.label} required={q.required}>

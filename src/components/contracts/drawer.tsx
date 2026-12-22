@@ -293,10 +293,10 @@ function Summary({ detail, members, me }: { detail: ContractDetail; members: Ret
   return (
     <div className="space-y-4">
       <dl>
-        <Row label="Counterparty"><span className="capitalize">{c.counterparty_kind}</span> · {c.counterparty_name ?? "—"}{c.counterparty_email ? <span className="block text-xs font-normal text-muted-foreground">{c.counterparty_email}</span> : null}</Row>
+        <Row label="With"><span className="capitalize">{c.counterparty_kind}</span> · {c.counterparty_name ?? "—"}{c.counterparty_email ? <span className="block text-xs font-normal text-muted-foreground">{c.counterparty_email}</span> : null}</Row>
         <Row label="Owner">{memberLabel(members, c.owner_user_id, me)}</Row>
         <Row label="Value">{fmtMoney(c.value_minor, c.currency)}</Row>
-        <Row label="Term">{c.start_date ? fmtDate(c.start_date) : "—"} – {c.end_date ? fmtDate(c.end_date) : "open-ended"}</Row>
+        <Row label="Term">{c.start_date || c.end_date ? `${c.start_date ? fmtDate(c.start_date) : "Start not set"} – ${c.end_date ? fmtDate(c.end_date) : "no end date"}` : "No dates set"}</Row>
         <Row label="Renewal">{c.auto_renew ? `Auto-renews for ${c.renewal_term_months ?? 12} months` : "Manual"}{c.renewal_count ? ` · renewed ${c.renewal_count}×` : ""}</Row>
         <Row label="Notice deadline">{c.notice_deadline ? `${fmtDate(c.notice_deadline)} (${c.notice_period_days} days)` : "—"}</Row>
         <Row label="Governing law">{c.governing_law ?? "—"}</Row>

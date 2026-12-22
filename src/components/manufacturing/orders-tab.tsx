@@ -16,7 +16,7 @@ import { fmtMoney } from "@/lib/money/format";
 import { PRODUCTION_STATUS_LABELS, type ProductionStatus } from "@/lib/manufacturing/pure";
 import type { AvailabilityReport } from "@/lib/manufacturing/production";
 import type { ProductionOrderView, VarianceView } from "@/lib/manufacturing/visibility";
-import { errText, ProgressBar, SideDrawer, STATUS_TONE, useProducts, type Notice } from "./shared";
+import { errText, ProgressBar, SideDrawer, STATUS_TONE, useDrawerNotice, useProducts, type Notice } from "./shared";
 
 const BOARD: ProductionStatus[] = ["draft", "released", "in_progress", "completed"];
 
@@ -57,7 +57,11 @@ export function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string
         </Button>
       </div>
       {orders.length === 0 ? (
-        <Empty title="No production orders yet" text="Create a bill of materials for a product, then plan a production order to build it." action={<Button onClick={() => setCreating(true)}>New order</Button>} />
+        q ? (
+          <Empty title="No matching orders" text="Try another number or product name." action={<Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button>} />
+        ) : (
+          <Empty title="No production orders yet" text="Create a bill of materials for a product, then plan a production order to build it." action={<Button touch onClick={() => setCreating(true)}>New order</Button>} />
+        )
       ) : view === "board" ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {BOARD.map((s) => {
@@ -182,6 +186,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
   const [scrap, setScrap] = useState("0");
   const [minutes, setMinutes] = useState("");
   const [seq, setSeq] = useState("");
+  const { banner, report } = useDrawerNotice(notify);
   const load = useCallback(async () => {
     try {
       const r = await api<{ production_order: ProductionOrderView }>(`/api/manufacturing/orders/${id}`);
@@ -202,11 +207,11 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
     setBusy(action);
     try {
       await api(`/api/manufacturing/orders/${id}/${action}`, { method: "POST", body: JSON.stringify(body) });
-      if (ok) notify({ tone: "success", text: ok });
+      if (ok) report({ tone: "success", text: ok });
       onChanged();
       await load();
     } catch (e) {
-      notify({ tone: "error", text: errText(e, `Could not ${action}`) });
+      report({ tone: "error", text: errText(e, "That did not work") });
     } finally {
       setBusy(null);
     }
@@ -218,6 +223,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
     <SideDrawer title={o ? `${o.number} · ${o.product_name ?? ""}` : "Production order"} onClose={onClose}>
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : !o ? <Loading /> : (
         <div className="space-y-5 text-sm">
+          {banner}
           <div className="flex flex-wrap items-center gap-2">
             <StatusPill status={o.status} map={STATUS_TONE} />
             <span className="tabular-nums">{o.qty_completed}/{o.qty_planned} made{o.qty_scrapped ? `, ${o.qty_scrapped} scrapped` : ""}</span>
@@ -267,11 +273,11 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
           <div className="flex flex-wrap gap-2">
             {o.status === "draft" && (
               <>
-                <Button touch disabled={busy !== null} onClick={() => void act("release", {}, "Released; components reserved")}>Release</Button>
+                <Button touch disabled={busy !== null} onClick={() => void act("release", {}, "Released; components reserved")}>Release to shop floor</Button>
                 {avail && !avail.ok && <Button variant="outline" touch disabled={busy !== null} onClick={() => void act("release", { allow_shortage: true }, "Released with shortages")}>Release anyway</Button>}
               </>
             )}
-            {(o.status === "released" || o.status === "in_progress") && <Button variant="outline" touch disabled={busy !== null} onClick={() => void act("issue", {}, "Materials issued")}>Issue all materials</Button>}
+            {(o.status === "released" || o.status === "in_progress") && <Button variant="outline" touch disabled={busy !== null} onClick={async () => { if (await confirmDialog({ title: "Issue all materials?", body: "The components for this order are taken out of stock now.", confirmLabel: "Issue materials" })) void act("issue", {}, "Materials issued"); }}>Issue all materials</Button>}
             {o.status !== "completed" && o.status !== "cancelled" && (
               <Button variant="ghost" touch disabled={busy !== null} onClick={async () => { if (await confirmDialog({ title: "Cancel this order?", body: "Reservations are released. Materials already issued stay consumed.", tone: "danger", confirmLabel: "Cancel order" })) void act("cancel", {}, "Order cancelled"); }}>Cancel order</Button>
             )}
@@ -300,7 +306,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
                   <Field label="Scrapped"><Input type="number" min={0} inputMode="numeric" value={scrap} onChange={(e) => setScrap(e.target.value)} /></Field>
                   <div className="flex items-end gap-2">
                     <Button size="sm" touch disabled={busy !== null} onClick={() => void act("complete", { qty_good: Math.trunc(Number(good || remaining)), qty_scrap: Math.trunc(Number(scrap) || 0) }, "Output received into stock").then(() => setGood(""))}>Receive</Button>
-                    <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={() => void act("complete", { qty_good: Math.trunc(Number(good) || 0), qty_scrap: Math.trunc(Number(scrap) || 0), close: true }, "Order closed")}>Close</Button>
+                    <Button size="sm" variant="outline" touch disabled={busy !== null} onClick={async () => { if (await confirmDialog({ title: "Finish this order?", body: "Any units entered here are recorded and the order is closed, even if fewer were made than planned.", confirmLabel: "Finish order" })) void act("complete", { qty_good: Math.trunc(Number(good) || 0), qty_scrap: Math.trunc(Number(scrap) || 0), close: true }, "Order closed"); }}>Finish order</Button>
                   </div>
                 </div>
               </section>

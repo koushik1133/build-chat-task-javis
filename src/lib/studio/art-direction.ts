@@ -178,7 +178,7 @@ const KEYWORDS: Array<[ArtDirectionId, RegExp]> = [
   ["retail", /\b(shop|store|retail\w*|boutique|florist\w*)\b/],
 ];
 
-const BY_TYPE: Partial<Record<string, ArtDirectionId>> = { retail: "retail", restaurant: "restaurant", salon: "salon", fitness: "fitness", trades: "trades", events: "events" };
+const BY_TYPE: Partial<Record<string, ArtDirectionId>> = { retail: "retail", restaurant: "restaurant", salon: "salon", fitness: "fitness", trades: "trades", events: "events", school: "education", nonprofit: "nonprofit" };
 
 export function detectArtDirection(data: Pick<BusinessData, "businessType" | "industry" | "name" | "description" | "menus" | "campaigns" | "stays" | "homes" | "courses">): ArtDirectionId {
   const chosen = data.businessType ? BY_TYPE[data.businessType] : undefined;

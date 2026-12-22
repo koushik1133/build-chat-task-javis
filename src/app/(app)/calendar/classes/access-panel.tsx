@@ -100,9 +100,11 @@ export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n
           <legend className="mb-1 text-xs font-medium">Which plans count</legend>
           {plans.length === 0 && <p className="text-xs text-muted-foreground">{plansFailed ? `The plans could not be loaded (seeing them needs billing access).${planIds.length > 0 ? " The plans already chosen are kept." : ""}` : "No plans yet. Create one under Memberships."}</p>}
           {planIds.length === 0 && plans.length > 0 && <p className="text-xs text-muted-foreground">None ticked: members of any plan count.</p>}
-          {plans.map((p) => (
-            <Checkbox key={p.id} label={p.name} checked={planIds.includes(p.id)} onChange={(e) => setPlanIds(e.target.checked ? [...planIds, p.id] : planIds.filter((x) => x !== p.id))} />
-          ))}
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
+            {plans.map((p) => (
+              <Checkbox key={p.id} label={p.name} checked={planIds.includes(p.id)} onChange={(e) => setPlanIds(e.target.checked ? [...planIds, p.id] : planIds.filter((x) => x !== p.id))} />
+            ))}
+          </div>
         </fieldset>
       )}
       {mode === "members_discount" && (

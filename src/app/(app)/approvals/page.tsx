@@ -10,6 +10,7 @@ import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import { timeAgo } from "@/lib/utils";
+import { eventName } from "@/components/settings/event-name";
 
 type ApprovalStatus = "pending" | "approved" | "rejected";
 
@@ -45,15 +46,15 @@ function prettyInput(raw: string | null): string {
 
 /** Parse the editor text into the object shape `PATCH /api/approvals/[id]` accepts for `edited_input`. */
 function parseEdited(text: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
-  if (!text.trim()) return { ok: false, error: "Payload cannot be empty. Use {} for no input." };
+  if (!text.trim()) return { ok: false, error: "The details cannot be empty. Use {} if there is nothing to send." };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    return { ok: false, error: `Not valid JSON: ${err instanceof Error ? err.message.replace(/^JSON\.parse: /, "") : "syntax error"}` };
+    return { ok: false, error: `There is a typing mistake here: ${err instanceof Error ? err.message.replace(/^JSON\.parse: /, "") : "syntax error"}` };
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { ok: false, error: 'Payload must be a JSON object, like { "field": "value" }.' };
+    return { ok: false, error: 'Keep the same shape, like { "field": "value" }.' };
   }
   return { ok: true, value: parsed as Record<string, unknown> };
 }
@@ -142,8 +143,8 @@ export default function ApprovalsPage() {
     <PageContainer
       wide
       title="Approvals"
-      description="Everything an agent or copilot wants to do that needs your OK. Approve to let it run, edit the payload first if needed, or reject to stop it."
-      tooltip="Agents pause here before sending, moving or writing anything. If you change the proposed payload before approving, the agent runs your version and remembers the correction."
+      description="Things your AI wants to do that need your OK. Approve to let it happen, change the details first, or reject it."
+      tooltip="Agents pause here before sending, moving or changing anything. If you edit the details before approving, the agent uses your version and remembers it."
       className="pb-24"
       actions={
         <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh approvals">
@@ -232,7 +233,7 @@ const ApprovalRow = memo(function ApprovalRow({ item, busy, onDecide }: { item: 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <code className="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium [overflow-wrap:anywhere]">{item.tool_name}</code>
+            <span className="rounded bg-secondary px-1.5 py-0.5 text-xs font-medium [overflow-wrap:anywhere]" title={item.tool_name}>{eventName(item.tool_name)}</span>
             <StatusPill status={item.status} map={STATUS_TONE} />
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
               <Bot className="h-3 w-3" aria-hidden />
@@ -260,7 +261,7 @@ const ApprovalRow = memo(function ApprovalRow({ item, busy, onDecide }: { item: 
                 className="inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-8"
               >
                 {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
-                {open ? "Hide payload" : "Show payload"}
+                {open ? "Hide details" : "Show details"}
               </button>
               {pending && !editing && (
                 <button
@@ -269,7 +270,7 @@ const ApprovalRow = memo(function ApprovalRow({ item, busy, onDecide }: { item: 
                   disabled={busy}
                   className="inline-flex min-h-11 items-center gap-1 rounded-md px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:min-h-8"
                 >
-                  <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit payload
+                  <Pencil className="h-3.5 w-3.5" aria-hidden /> Edit details
                 </button>
               )}
               {editing && changed && (
@@ -284,7 +285,7 @@ const ApprovalRow = memo(function ApprovalRow({ item, busy, onDecide }: { item: 
             <pre
               id={inputId}
               tabIndex={0}
-              aria-label={`Proposed input for ${item.tool_name}`}
+              aria-label={`Proposed details for ${eventName(item.tool_name)}`}
               className="mt-2 max-h-72 overflow-auto rounded-lg border border-border/60 bg-secondary/40 p-3 text-xs leading-relaxed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               {original || "{}"}
@@ -294,7 +295,7 @@ const ApprovalRow = memo(function ApprovalRow({ item, busy, onDecide }: { item: 
           {editing && (
             <div className="mt-2">
               <label htmlFor={inputId} className="mb-1 block text-xs font-medium">
-                Payload for {item.tool_name}
+                Details for: {eventName(item.tool_name)}
               </label>
               <Textarea
                 id={inputId}
@@ -314,7 +315,7 @@ const ApprovalRow = memo(function ApprovalRow({ item, busy, onDecide }: { item: 
                 className="font-mono text-xs leading-relaxed sm:text-xs"
               />
               <p id={hintId} className="mt-1 text-xs text-muted-foreground">
-                Must be a JSON object. It is checked against the tool&apos;s schema when you approve, and the agent learns from your change.
+                Keep the same format. It is checked when you approve, and the agent learns from your change.
               </p>
               <div className="min-h-5" aria-live="polite">
                 {fieldError && (

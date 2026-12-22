@@ -117,10 +117,10 @@ export function RepositoryTab({ notify, initialOpenId }: { notify: Notify; initi
               {CONTRACT_TYPES.map((t) => <option key={t} value={t}>{CONTRACT_TYPE_LABELS[t]}</option>)}
             </Select>
           </Field>
-          <Field label="Counterparty">
+          <Field label="With">
             <Select value={filters.counterparty_kind ?? ""} onChange={(e) => set("counterparty_kind", (e.target.value || null) as ContractFilters["counterparty_kind"])}>
               <option value="">Any</option>
-              {COUNTERPARTY_KINDS.map((k) => <option key={k} value={k} className="capitalize">{k}</option>)}
+              {COUNTERPARTY_KINDS.map((k) => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}
             </Select>
           </Field>
           <Field label="Owner">
@@ -144,7 +144,7 @@ export function RepositoryTab({ notify, initialOpenId }: { notify: Notify; initi
           </Field>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <SearchField value={q} onChange={setQ} label="Search contracts" placeholder="Number, title, counterparty" className="min-w-0 flex-1 xl:w-64 xl:flex-none" />
+          <SearchField value={q} onChange={setQ} label="Search contracts" placeholder="Number, title or name" className="min-w-0 flex-1 xl:w-64 xl:flex-none" />
           <Button type="button" variant="outline" size="icon" touch aria-label="Refresh contracts" onClick={() => void reload()} disabled={list.loading}>
             <RefreshCw className={cn("h-4 w-4", list.loading && "animate-spin motion-reduce:animate-none")} aria-hidden />
           </Button>
@@ -184,7 +184,7 @@ export function RepositoryTab({ notify, initialOpenId }: { notify: Notify; initi
               <thead className={THEAD}>
                 <tr>
                   <th className={TH}>Contract</th>
-                  <th className={TH}>Counterparty</th>
+                  <th className={TH}>With</th>
                   <th className={TH}>Type</th>
                   <th className={TH}>Status</th>
                   <th className={TH}>Term</th>
@@ -203,7 +203,7 @@ export function RepositoryTab({ notify, initialOpenId }: { notify: Notify; initi
                     <td className="px-3 py-2"><span className="block truncate">{c.counterparty_name ?? "—"}</span><span className="text-xs capitalize text-muted-foreground">{c.counterparty_kind}</span></td>
                     <td className="px-3 py-2">{CONTRACT_TYPE_LABELS[c.contract_type]}</td>
                     <td className="px-3 py-2"><ContractStatusPill status={c.status} />{c.auto_renew && <Pill tone="info" className="ms-1">auto-renews</Pill>}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{c.start_date ? fmtDate(c.start_date) : "—"} – {c.end_date ? fmtDate(c.end_date) : "open"}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{c.start_date || c.end_date ? `${c.start_date ? fmtDate(c.start_date) : "Start not set"} – ${c.end_date ? fmtDate(c.end_date) : "no end date"}` : "No dates"}</td>
                     <td className="px-3 py-2 text-end tabular-nums">{fmtMoney(c.value_minor, c.currency)}</td>
                   </tr>
                 ))}
@@ -406,7 +406,7 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
           <>
             <Field label="Title" required><Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} /></Field>
             <div className="grid gap-3 sm:grid-cols-3">
-              <Field label="Counterparty kind">
+              <Field label="Who is it with?">
                 <Select value={kind} onChange={(e) => { setKind(e.target.value as typeof kind); setCpId(""); }}>{COUNTERPARTY_KINDS.map((k) => <option key={k} value={k}>{k[0].toUpperCase() + k.slice(1)}</option>)}</Select>
               </Field>
               <Field label="Existing record" hint="Or type a name">
@@ -421,7 +421,7 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
             </div>
             {!cpId && (
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Counterparty name" required><Input value={cpName} onChange={(e) => setCpName(e.target.value)} required maxLength={200} /></Field>
+                <Field label="Their name" required><Input value={cpName} onChange={(e) => setCpName(e.target.value)} required maxLength={200} /></Field>
                 <Field label="Signer email"><Input type="email" value={cpEmail} onChange={(e) => setCpEmail(e.target.value)} maxLength={320} /></Field>
               </div>
             )}
@@ -436,9 +436,9 @@ function NewContractDialog({ onClose, onCreated }: { onClose: () => void; onCrea
               <Field label="Renewal term (months)"><Input type="number" min={1} max={120} value={renewal} onChange={(e) => setRenewal(e.target.value)} /></Field>
               <Field label="Governing law"><Input value={law} onChange={(e) => setLaw(e.target.value)} maxLength={120} /></Field>
             </div>
-            <div className="flex flex-wrap items-end gap-4">
+            <Field label="Tags" hint="Comma separated"><Input value={tags} onChange={(e) => setTags(e.target.value)} maxLength={400} /></Field>
+            <div>
               <Checkbox checked={autoRenew} onChange={(e) => setAutoRenew(e.target.checked)} label="Renews automatically" />
-              <Field label="Tags" hint="Comma separated" className="min-w-[12rem] flex-1"><Input value={tags} onChange={(e) => setTags(e.target.value)} maxLength={400} /></Field>
             </div>
           </>
         ) : null}

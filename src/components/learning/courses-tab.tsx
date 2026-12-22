@@ -80,7 +80,7 @@ export function CoursesTab({ notify }: { notify: Notify }) {
         <div className="flex flex-wrap gap-2">
           {orgSlug && (
             <Button variant="outline" touch onClick={() => void copyCatalog()} aria-label="Copy the public course catalog link">
-              {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Copied" : "Catalog link"}
+              {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Link copied" : "Copy catalog link"}
             </Button>
           )}
           <Button touch onClick={() => setCreating(true)}><Plus className="h-4 w-4" aria-hidden /> New course</Button>
@@ -94,7 +94,7 @@ export function CoursesTab({ notify }: { notify: Notify }) {
             <li key={c.id} className="flex flex-col rounded-lg border border-border bg-card p-4">
               <div className="flex items-start justify-between gap-2">
                 <h3 className="min-w-0 font-semibold"><Link href={`/learning/${c.id}`} className="rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{c.title}</Link></h3>
-                <Pill tone={STATUS_TONE[c.status]}>{c.status}</Pill>
+                <Pill tone={STATUS_TONE[c.status]} className="capitalize">{c.status}</Pill>
               </div>
               {c.summary && <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{c.summary}</p>}
               <p className="mt-2 text-xs text-muted-foreground">
@@ -102,7 +102,7 @@ export function CoursesTab({ notify }: { notify: Notify }) {
               </p>
               <p className="mt-1 text-xs text-muted-foreground">{c.enrolled} learner{c.enrolled === 1 ? "" : "s"} · {c.completed} completed</p>
               <div className="mt-auto pt-3">
-                <Button asChild size="sm" variant="outline" touch><Link href={`/learning/${c.id}`}>Open builder</Link></Button>
+                <Button asChild size="sm" variant="outline" touch><Link href={`/learning/${c.id}`}>Edit course</Link></Button>
               </div>
             </li>
           ))}

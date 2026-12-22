@@ -237,3 +237,40 @@ describe("leaving the signed-in screens", () => {
     expect(store.getShell().chats.map((c) => c.id)).toEqual(["c2"]);
   });
 });
+
+describe("when access is taken away", () => {
+  const stamped = (access: string) => ({ ...feed(["n1"]), access });
+  let reloads: number;
+  beforeEach(() => {
+    reloads = 0;
+    Object.assign(win, { location: { reload: () => { reloads += 1; } } });
+    answer = (url) => (url === "/api/nav/bootstrap" ? { ...boot(), feed: stamped("w1:member:22") } : stamped("w1:member:22"));
+  });
+
+  it("keeps everything while the access stays the same", async () => {
+    await store.startShell("u1", "w1");
+    await store.refreshFeed(true);
+    expect([reloads, store.getShell().chats.length, store.getShell().menu?.can.crm]).toEqual([0, 1, true]);
+  });
+
+  it("drops the menu and chat titles and loads the page again after a removal or a role change", async () => {
+    await store.startShell("u1", "w1");
+    answer = () => stamped("u1:owner:22");
+    await store.refreshFeed(true);
+    expect([reloads, store.getShell().chats, store.getShell().menu, store.getShell().favorites, store.getShell().feed]).toEqual([1, [], null, [], null]);
+  });
+
+  it("loads the page again when the sign-in has ended, so the server can send the person to sign in", async () => {
+    await store.startShell("u1", "w1");
+    answer = () => 401;
+    await store.refreshFeed(true);
+    expect([reloads, store.getShell().chats]).toEqual([1, []]);
+  });
+
+  it("does not loop when the sign-in was never confirmed on this page", async () => {
+    answer = () => 401;
+    await store.startShell("u1", "w1");
+    await store.refreshFeed(true);
+    expect(reloads).toBe(0);
+  });
+});

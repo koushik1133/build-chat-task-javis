@@ -60,7 +60,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
       ) : error ? (
         <ErrorState message={error} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Empty icon={<Users className="h-5 w-5" />} title="No audiences yet" text="Build one from lifecycle, tags, activity and consent filters." action={<Button type="button" touch onClick={() => setEditing("new")}>Create an audience</Button>} />
+        <Empty icon={<Users className="h-5 w-5" />} title="No audiences yet" text="An audience is a saved group of customers, for example everyone tagged VIP." action={<Button type="button" touch onClick={() => setEditing("new")}>Create an audience</Button>} />
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2" aria-label="Audiences">
           {rows.map((a) => (
@@ -128,7 +128,7 @@ function AudienceDialog({ audience, onClose, onSaved }: { audience: AudienceRow 
   }
 
   return (
-    <Dialog title={audience ? "Edit audience" : "New audience"} description="Every filter is combined with AND." onClose={onClose} size="lg">
+    <Dialog title={audience ? "Edit audience" : "New audience"} description="People must match every filter you set." onClose={onClose} size="lg">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -140,7 +140,7 @@ function AudienceDialog({ audience, onClose, onSaved }: { audience: AudienceRow 
           <Field label="Name" required>
             <Input value={name} onChange={(e) => setName(e.target.value.slice(0, 120))} autoFocus placeholder="Active customers" />
           </Field>
-          <Field label="Count eligibility for">
+          <Field label="Check who can receive">
             <Select value={channel} onChange={(e) => setChannel(e.target.value as MarketingSendChannel)}>
               <option value="email">Email</option>
               <option value="sms">SMS</option>

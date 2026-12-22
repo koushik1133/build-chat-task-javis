@@ -63,7 +63,7 @@ export function ReceiptsTab({ notify }: { notify: Notify }) {
     setBusy("annual");
     try {
       const r = await api<{ issued: number; existing: number }>("/api/fundraising/receipts", { method: "POST", body: JSON.stringify({ action: "annual", year: Number(year) }) });
-      notify({ tone: "success", text: `${r.issued} annual receipt${r.issued === 1 ? "" : "s"} issued${r.existing ? `, ${r.existing} already existed` : ""}.` });
+      notify({ tone: "success", text: r.issued === 0 ? (r.existing ? `Nothing new to issue for ${year}: ${r.existing} already existed.` : `No donors need an annual receipt for ${year}.`) : `${r.issued} annual receipt${r.issued === 1 ? "" : "s"} issued${r.existing ? `, ${r.existing} already existed` : ""}.` });
       void reload();
     } catch (e) {
       notify({ tone: "error", text: e instanceof Error ? e.message : "Could not issue annual receipts" });
@@ -295,8 +295,8 @@ export function SettingsTab({ notify }: { notify: Notify }) {
           <Field label="Authorised signatory"><Input value={s.signatory_name ?? ""} onChange={(e) => set("signatory_name", e.target.value)} maxLength={120} /></Field>
         </div>
         <Field label="Address"><Textarea value={s.address ?? ""} onChange={(e) => set("address", e.target.value)} rows={2} maxLength={500} /></Field>
-        <Field label="Custom legal text" hint="Leave blank to use the wording below."><Textarea value={s.legal_text ?? ""} onChange={(e) => set("legal_text", e.target.value)} rows={3} maxLength={3000} /></Field>
-        <p className="rounded-md bg-secondary/40 p-3 text-xs text-muted-foreground">{preview}</p>
+        <Field label="Custom legal text" hint="Leave blank to use the standard wording."><Textarea value={s.legal_text ?? ""} onChange={(e) => set("legal_text", e.target.value)} rows={3} maxLength={3000} /></Field>
+        {preview && <p className="rounded-md bg-secondary/40 p-3 text-xs text-muted-foreground"><span className="font-medium text-foreground">On receipts now: </span>{preview}</p>}
         <div className="flex flex-wrap gap-x-6 gap-y-1">
           <Checkbox checked={s.per_gift_receipts} onChange={(e) => set("per_gift_receipts", e.target.checked)} label="Receipt every gift" />
           <Checkbox checked={s.annual_receipts} onChange={(e) => set("annual_receipts", e.target.checked)} label="Send annual summaries" />

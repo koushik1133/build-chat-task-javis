@@ -16,8 +16,8 @@ import { findDefaultLocationId } from "@/lib/inventory/locations";
 import { createTimeEntry } from "@/lib/finance/time";
 import { entityExists, uploadAttachment, listAttachments } from "@/lib/attachments/store";
 import { getBranding } from "@/lib/branding";
-import { getBookingExtras, orgTimezone, upsertBookingContact } from "@/lib/calendar/booking";
-import { linkBookingDeposits } from "@/lib/calendar/booking-invoice";
+import { getBooking, getBookingExtras, orgTimezone, upsertBookingContact } from "@/lib/calendar/booking";
+import { appointmentCharge, linkBookingDeposits, linkBookingInvoice } from "@/lib/calendar/booking-invoice";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { localMidnightUtc, addDays } from "@/lib/workforce/pure";
 import { releaseAllocations, resourceConflicts, setAllocations, staffConflicts, type StaffConflict } from "./availability";
@@ -713,7 +713,8 @@ export interface JobBillingResult {
  * 1. A live (not void) invoice already on the job is returned as it is.
  * 2. A job made from an appointment that is already invoiced, or from an accepted quote, uses that invoice instead of a
  *    second one.
- * 3. Otherwise labour (customer rate, not pay rate) and parts are priced, with the workspace tax setup.
+ * 3. A job made from an appointment with a price charges that price, plus parts.
+ *    Otherwise labour (customer rate, not pay rate) and parts are priced, with the workspace tax setup.
  * 4. A voided earlier invoice is replaced: the new one takes over the job's link.
  * Never silent: when nothing can be billed the result says why.
  */
@@ -755,6 +756,10 @@ export async function billJob(dataId: string, id: string, actor: string | null =
     notes.push(fromQuote.reason);
   }
 
+  // The price the customer booked at, when this visit is still a live appointment with one.
+  const visit = !invoice && job.booking_id ? await getBooking(dataId, job.booking_id) : null;
+  const booked = visit && visit.status !== "cancelled" && visit.status !== "no_show" ? await appointmentCharge(dataId, visit) : null;
+
   if (!invoice) {
     const parts = parseParts(job.parts);
     const [rate, labourTax, products, fallbackCurrency] = await Promise.all([
@@ -772,12 +777,26 @@ export async function billJob(dataId: string, id: string, actor: string | null =
       products: new Map([...products].map(([k, p]) => [k, { id: p.id, name: p.name, unit_price_minor: Number(p.unit_price_minor) || 0, tax_rate_bp: Number(p.tax_rate_bp) || 0, currency: p.currency }])),
       labourTax,
       fallbackCurrency,
+      booked,
     });
     notes.push(...bill.notes);
     if (bill.lines.length === 0) return { invoice: null, source: null, notes, reason: bill.emptyReason };
     invoice = await createInvoice(dataId, { contact_id: job.contact_id, currency: bill.currency, items: bill.lines, notes: `Job ${job.number}: ${job.title}` });
     created = true;
     labourBilled = bill.labourBilled;
+    if (booked && job.booking_id) {
+      source = "appointment";
+      // The appointment takes this invoice too. If staff invoiced it from the calendar in the same moment, theirs stands.
+      if (!(await linkBookingInvoice(dataId, job.booking_id, invoice.id, apptId))) {
+        const theirs = (await getBookingExtras(dataId, [job.booking_id])).get(job.booking_id)?.invoice_id ?? null;
+        const won = theirs && theirs !== invoice.id ? await getInvoice(dataId, theirs) : null;
+        if (won && won.status !== "void") {
+          await voidInvoice(dataId, invoice.id).catch(() => undefined);
+          invoice = won;
+          created = false;
+        }
+      }
+    }
     if (!job.contact_id) notes.push("This job has no customer, so the invoice has none either. Add the customer to the invoice in Billing before sending it.");
   }
 
@@ -897,7 +916,8 @@ async function runCompletion(dataId: string, id: string, actor: string | null, o
     try {
       const billed = await billJob(dataId, id, actor);
       invoice = billed.invoice;
-      invoiceNotes.push(...billed.notes);
+      // The reason is often one of the notes too (labour left off): say it once.
+      invoiceNotes.push(...billed.notes.filter((n) => n !== billed.reason));
       if (!billed.invoice && billed.reason) invoiceNotes.unshift(`No invoice was raised. ${billed.reason}`);
     } catch (err) {
       const why = err instanceof Error ? err.message : "error";

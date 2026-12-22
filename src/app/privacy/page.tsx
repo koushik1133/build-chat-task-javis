@@ -14,7 +14,7 @@ export default function PrivacyPolicy() {
         </Button>
         <h1 className="text-4xl font-bold mb-8">Privacy Policy</h1>
         <div className="prose prose-invert max-w-none text-muted-foreground space-y-6">
-          <p>Last Updated: {new Date().toLocaleDateString()}</p>
+          <p>Last updated: September 20, 2026</p>
           
           <h2 className="text-xl font-semibold text-foreground mt-8">1. Information We Collect</h2>
           <p>

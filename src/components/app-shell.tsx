@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { CopilotDrawer } from "@/components/copilot-drawer";
 import { HelpMenu } from "@/components/help-menu";
 import { SearchButton } from "@/components/search-button";
+import { PageAccess } from "@/components/page-access";
 import { GlobalShortcuts } from "@/components/global-shortcuts";
 import { BUSINESS_TYPE_EVENT, CHATS_CHANGED_EVENT, FAVORITES_CHANGED_EVENT, forgetShell, refreshChats, refreshFavorites, refreshMenu, startShell } from "@/lib/nav/shell-store";
 
@@ -95,19 +96,19 @@ export function AppShell({
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="relative z-[35] flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-3 sm:px-4">
+        <header className="relative z-[35] flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-card px-3 sm:px-4">
           <button
             type="button"
             aria-label="Open navigation"
             aria-expanded={mobileOpen}
             onClick={() => setMobileOpen(v => !v)}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground lg:hidden"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-9 sm:w-9 lg:hidden"
           >
             {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
           <span className="min-w-0 truncate text-sm font-semibold tracking-tight lg:hidden">{KERNELHUB_NAME}</span>
           <SearchButton className="ms-auto shrink-0 lg:ms-0 lg:w-80" />
-          <div className="flex shrink-0 items-center gap-2 lg:ms-auto">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2 lg:ms-auto">
             <CopilotDrawer />
             <GlobalNotificationBell />
             <HelpMenu />
@@ -115,7 +116,7 @@ export function AppShell({
         </header>
 
         <main className={cn("min-h-0 min-w-0 flex-1 overflow-hidden bg-background")}>
-          {children}
+          <PageAccess pathname={pathname}>{children}</PageAccess>
         </main>
         <GlobalShortcuts />
         <ProductTour />
