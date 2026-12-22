@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Loader2, Users } from "lucide-react";
 import { useLocale, useT } from "@/components/i18n/provider";
 import { fmtMinorMoney } from "@/lib/money/minor";
-import { ACCESS_TEXT, accessLine, type PublicAccessInfo } from "./access-text";
+import { ACCESS_TEXT, accessLine, memberSeatQuestion, type PublicAccessInfo } from "./access-text";
 
 interface PublicSession {
   id: string;
@@ -231,8 +231,9 @@ function SeatForm({ org, session, onCancel, onDone }: { org: string; session: Pu
 
 function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onClaimed: () => void }) {
   const t = useT();
+  const locale = useLocale();
   const [offer, setOffer] = useState<Offer | null>(null);
-  const [state, setState] = useState<"loading" | "open" | "expired" | "invalid" | "claimed" | "error">("loading");
+  const [state, setState] = useState<"loading" | "open" | "expired" | "invalid" | "claimed" | "notMember" | "error">("loading");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -253,7 +254,12 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
       if (res.status === 201) {
         setState("claimed");
         onClaimed();
-      } else setState(res.status === 410 ? "expired" : res.status === 404 ? "invalid" : "error");
+      } else {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        setState(data.error === "members_only" ? "notMember" : res.status === 410 ? "expired" : res.status === 404 ? "invalid" : "error");
+      }
+    } catch {
+      setState("error");
     } finally {
       setBusy(false);
     }
@@ -274,6 +280,7 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
         </>
       )}
       {state === "claimed" && <p role="status" className="mt-1 text-sm">{t("public.classes.claimed")}</p>}
+      {state === "notMember" && <p role="status" className="mt-1 text-sm">{(ACCESS_TEXT[locale] ?? ACCESS_TEXT.en).notMember}</p>}
       {state === "expired" && <p role="status" className="mt-1 text-sm">{t("public.classes.offerExpired")}</p>}
       {(state === "invalid" || state === "error") && <p role="status" className="mt-1 text-sm">{state === "invalid" ? t("public.classes.offerInvalid") : t("public.classes.failed")}</p>}
     </section>
@@ -286,9 +293,10 @@ interface Confirmation {
   className: string;
   startsAt: string;
   timezone: string;
+  access?: PublicAccessInfo["mode"];
 }
 
-type ConfirmState = "loading" | "open" | "seat" | "seatCredit" | "credit" | "noCredit" | "notMember" | "full" | "duplicate" | "expired" | "invalid" | "error";
+type ConfirmState = "loading" | "open" | "seat" | "seatCredit" | "credit" | "member" | "noCredit" | "notMember" | "full" | "duplicate" | "expired" | "invalid" | "error";
 
 /** The link from a booking email: shows what it does and only acts on a press, so link scanners do nothing. */
 function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; onConfirmed: () => void }) {
@@ -315,10 +323,10 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
     setBusy(true);
     try {
       const res = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { usedCredit: boolean }; credit?: { applied: boolean }; cancelPath?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { usedCredit: boolean }; credit?: { applied: boolean }; member?: { covered: boolean }; cancelPath?: string };
       if (res.ok) {
         setCancelPath(data.cancelPath ?? null);
-        setState(data.credit ? "credit" : data.seat?.usedCredit ? "seatCredit" : "seat");
+        setState(data.member ? "member" : data.credit ? "credit" : data.seat?.usedCredit ? "seatCredit" : "seat");
         onConfirmed();
       } else if (data.error === "members_only") setState("notMember");
       else if (data.error === "payment_required") setState("noCredit");
@@ -337,6 +345,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
     seat: t("public.classes.confirmed"),
     seatCredit: `${t("public.classes.confirmed")} ${t("public.classes.usedCredit")}`,
     credit: t("public.classes.usedCredit"),
+    member: (ACCESS_TEXT[locale] ?? ACCESS_TEXT.en).covered,
     noCredit: t("public.classes.noCredit"),
     notMember: (ACCESS_TEXT[locale] ?? ACCESS_TEXT.en).notMember,
     full: t("public.classes.confirmFull"),
@@ -352,7 +361,11 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
         {t("public.classes.confirmTitle")}
       </h2>
       {view && (state === "open" || state === "noCredit" || state === "notMember" || state === "full") && (
-        <p className="mt-1 text-sm">{t(view.kind === "seat" ? "public.classes.confirmSeatBody" : "public.classes.confirmCreditBody", { name: view.name, className: view.className, when })}</p>
+        <p className="mt-1 text-sm">
+          {view.kind === "seat"
+            ? memberSeatQuestion(view.access, locale, { name: view.name, className: view.className, when }) ?? t("public.classes.confirmSeatBody", { name: view.name, className: view.className, when })
+            : t("public.classes.confirmCreditBody", { name: view.name, className: view.className, when })}
+        </p>
       )}
       {message[state] && (
         <p role="status" className="mt-1 text-sm">

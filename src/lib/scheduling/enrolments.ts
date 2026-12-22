@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
 import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
-import { upsertBookingContact } from "@/lib/calendar/booking";
+import { staffContact } from "./staff-contact";
 import { zonedToUtc } from "@/lib/calendar/slots";
 import { ClassError, bookSeat, cancelSeat, getSession, type SessionRow } from "./classes";
 import { parseYmd } from "./recurrence";
@@ -172,9 +172,7 @@ export async function enrol(dataId: string, input: EnrolInput, actor: string, no
     who = { id: c.id, name: c.full_name?.trim() || c.email || "Student", email: c.email?.trim().toLowerCase() || null, phone: c.phone };
   } else {
     const c = input.contact as NonNullable<EnrolInput["contact"]>;
-    const up = await upsertBookingContact(dataId, { name: c.name, email: c.email, phone: c.phone ?? null });
-    if (!up) throw new EnrolmentError("contact_failed", "The customer could not be saved", 500);
-    who = { id: up.id, name: c.name, email: c.email, phone: c.phone ?? null };
+    who = { id: await staffContact(dataId, c), name: c.name, email: c.email, phone: c.phone ?? null };
   }
   const fromAt = input.from_date ? dayStart(input.from_date, rec.timezone) : null;
   const toAt = input.to_date ? dayAfter(input.to_date, rec.timezone) : null;
@@ -198,6 +196,8 @@ export async function enrol(dataId: string, input: EnrolInput, actor: string, no
   row = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' ORDER BY created_at ASC, id ASC LIMIT 1`, [dataId, rec.id, who.id]);
   if (!row) throw new EnrolmentError("not_found", "The enrolment could not be saved", 500);
   if (insertedId && row.id !== insertedId) await query(`UPDATE class_enrolments SET status = 'ended', ended_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, insertedId]).catch(() => undefined);
+  // New dates on an enrolment that already existed: give back the seats that fall outside them.
+  if (!insertedId) await releaseSeats(dataId, row.id, now, (startsAt) => (fromAt !== null && startsAt < fromAt) || (toAt !== null && startsAt >= toAt), "Enrolment dates changed");
   const seating = await seatOne(dataId, row, now);
   return { enrolment: toDto(row, await upcomingSeats(dataId, row.id, now)), ...seating };
 }
@@ -237,6 +237,41 @@ function isUndefinedTable(err: unknown): boolean {
 }
 
 /**
+ * Give back the enrolment's seats in the sessions still to come that `drop` picks. The claim goes with the seat, so
+ * enrolling the same customer again seats them again. A claim left with no seat (a seating that was interrupted)
+ * goes too, or that session could never be filled.
+ */
+async function releaseSeats(dataId: string, enrolmentId: string, now: Date, drop: (startsAt: Date) => boolean, reason: string): Promise<{ removed: number; kept: number }> {
+  const claims = await query<{ claim_id: string; seat_id: string | null; seat_status: string | null; starts_at: string | Date }>(
+    `SELECT es.id AS claim_id, es.seat_id, b.status AS seat_status, s.starts_at FROM class_enrolment_seats es JOIN class_sessions s ON s.id = es.session_id AND s.user_id = es.user_id
+       LEFT JOIN class_bookings b ON b.id = es.seat_id AND b.user_id = es.user_id WHERE es.user_id = $1 AND es.enrolment_id = $2 LIMIT 1000`,
+    [dataId, enrolmentId]
+  );
+  let removed = 0;
+  let kept = 0;
+  for (const c of claims) {
+    const startsAt = new Date(c.starts_at);
+    if (startsAt.getTime() <= now.getTime()) {
+      if (c.seat_id) kept += 1;
+      continue;
+    }
+    if (!drop(startsAt)) continue;
+    try {
+      // A seat someone already cancelled by hand is not "released" a second time.
+      if (c.seat_id && c.seat_status !== "cancelled") {
+        const seat = await cancelSeat(dataId, c.seat_id, reason, { actor: "staff", now });
+        if (seat?.status !== "cancelled") continue;
+        removed += 1;
+      }
+      await query(`DELETE FROM class_enrolment_seats WHERE user_id = $1 AND id = $2`, [dataId, c.claim_id]).catch(() => undefined);
+    } catch (err) {
+      console.error("[enrolments] could not remove a seat:", err);
+    }
+  }
+  return { removed, kept };
+}
+
+/**
  * End an enrolment. Seats in sessions that have not started are cancelled (and offered to the waitlist); seats in
  * sessions that already started or ended are left as they are, with their attendance.
  */
@@ -247,28 +282,7 @@ export async function unenrol(dataId: string, id: string, actor: string, now: Da
     if (!existing) throw new EnrolmentError("not_found", "Enrolment not found", 404);
     return { enrolment: toDto(existing), removed: 0, kept: 0 };
   }
-  const seats = await query<{ seat_id: string; starts_at: string | Date }>(
-    `SELECT es.seat_id, s.starts_at FROM class_enrolment_seats es JOIN class_sessions s ON s.id = es.session_id AND s.user_id = es.user_id WHERE es.user_id = $1 AND es.enrolment_id = $2 AND es.seat_id IS NOT NULL LIMIT 1000`,
-    [dataId, id]
-  );
-  let removed = 0;
-  let kept = 0;
-  for (const s of seats) {
-    if (new Date(s.starts_at).getTime() <= now.getTime()) {
-      kept += 1;
-      continue;
-    }
-    try {
-      const seat = await cancelSeat(dataId, s.seat_id, "Unenrolled", { actor: "staff", now });
-      if (seat?.status === "cancelled") {
-        removed += 1;
-        // The claim goes with the seat, so enrolling the same customer again seats them again.
-        await query(`DELETE FROM class_enrolment_seats WHERE user_id = $1 AND enrolment_id = $2 AND seat_id = $3`, [dataId, id, s.seat_id]).catch(() => undefined);
-      }
-    } catch (err) {
-      console.error("[enrolments] could not remove a seat:", err);
-    }
-  }
+  const { removed, kept } = await releaseSeats(dataId, id, now, () => true, "Unenrolled");
   void emitEvent(dataId, { type: "class.unenrolled", entity: "class_enrolment", entityId: id, data: { by: actor, removed, kept } }).catch(() => undefined);
   return { enrolment: toDto(ended[0]), removed, kept };
 }

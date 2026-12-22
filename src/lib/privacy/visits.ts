@@ -15,13 +15,14 @@ async function rows(table: string, sql: string, params: unknown[]): Promise<Arra
 
 export async function exportVisitsSubject(dataId: string, contactId: string | null, email: string | null): Promise<Record<string, unknown>> {
   const p = [dataId, contactId, email];
-  const [classes, waitlist, tickets, orders] = await Promise.all([
+  const [classes, waitlist, tickets, orders, enrolments] = await Promise.all([
     rows("class_bookings", `SELECT id, name, email, phone, status, source, checked_in_at, created_at FROM class_bookings WHERE ${match()} ORDER BY created_at DESC LIMIT 500`, p),
     rows("waitlist_entries", `SELECT id, name, email, phone, status, window_from, window_to, created_at FROM waitlist_entries WHERE ${match()} ORDER BY created_at DESC LIMIT 500`, p),
     rows("event_tickets", `SELECT id, code, holder_name, holder_email, answers, status, price_minor, currency, created_at FROM event_tickets WHERE ${match("holder_email")} ORDER BY created_at DESC LIMIT 500`, p),
     rows("orders", `SELECT id, number, status, customer_name, customer_email, customer_phone, shipping_address, total_minor, currency, created_at FROM orders WHERE ${match("customer_email")} ORDER BY created_at DESC LIMIT 500`, p),
+    rows("class_enrolments", `SELECT id, name, email, phone, status, from_at, to_at, note, created_at FROM class_enrolments WHERE ${match()} ORDER BY created_at DESC LIMIT 500`, p),
   ]);
-  return { class_bookings: classes, waitlist_entries: waitlist, event_tickets: tickets, orders };
+  return { class_bookings: classes, waitlist_entries: waitlist, event_tickets: tickets, orders, class_enrolments: enrolments };
 }
 
 /** Any failure propagates, so an erasure is never reported as done when it is not. */
@@ -34,6 +35,8 @@ export async function eraseVisitsSubject(dataId: string, contactId: string | nul
   const p = [dataId, contactId, email];
   // The person's ways in (cancel links, offers, unconfirmed requests) go with the details.
   await run("class_bookings", `UPDATE class_bookings SET name = $4, email = NULL, phone = NULL, contact_id = NULL, cancel_token_hash = NULL, updated_at = NOW() WHERE ${match()}`, [...p, label]);
+  // Ended as well as anonymised, so the daily seating does not book them into more sessions.
+  await run("class_enrolments", `UPDATE class_enrolments SET name = $4, email = NULL, phone = NULL, note = NULL, contact_id = '', status = 'ended', ended_at = COALESCE(ended_at, NOW()), updated_at = NOW() WHERE ${match()}`, [...p, label]);
   await run("waitlist_entries", `DELETE FROM waitlist_entries WHERE ${match()}`, p);
   await run("event_tickets", `UPDATE event_tickets SET holder_name = $4, holder_email = '', answers = NULL, contact_id = NULL, updated_at = NOW() WHERE ${match("holder_email")}`, [...p, label]);
   if (await tableExists("shipments")) await run("shipments", `UPDATE shipments SET to_address = NULL, updated_at = NOW() WHERE user_id = $1 AND order_id IN (SELECT id FROM orders WHERE ${match("customer_email")})`, p);

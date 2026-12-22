@@ -1,3 +1,5 @@
+import { withStorageShim } from "@/lib/studio/safety";
+
 // Script injected into the iframe srcDoc when Edit Mode is on.
 // Click any text element to edit; on blur, posts the full HTML back to the parent.
 
@@ -79,7 +81,7 @@ export const INLINE_EDIT_SCRIPT = `
       var clone = document.documentElement.cloneNode(true);
       
       // Remove all KernelHub scripts and elements
-      ['#jarvis-builder-engine', '#jarvis-edit-script', '#jarvis-edit-style', '#jarvis-edit-toast'].forEach(function(selector) {
+      ['#jarvis-storage-shim', '#jarvis-builder-engine', '#jarvis-edit-script', '#jarvis-edit-style', '#jarvis-edit-toast'].forEach(function(selector) {
         var el = clone.querySelector(selector);
         if (el) el.remove();
       });
@@ -110,8 +112,9 @@ export const INLINE_EDIT_SCRIPT = `
 
 export function injectEditScript(html: string): string {
   if (!html) return html;
-  if (/<\/body>/i.test(html)) {
-    return html.replace(/<\/body>/i, `${INLINE_EDIT_SCRIPT}</body>`);
+  const page = withStorageShim(html);
+  if (/<\/body>/i.test(page)) {
+    return page.replace(/<\/body>/i, `${INLINE_EDIT_SCRIPT}</body>`);
   }
-  return html + INLINE_EDIT_SCRIPT;
+  return page + INLINE_EDIT_SCRIPT;
 }

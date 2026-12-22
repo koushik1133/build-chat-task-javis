@@ -193,6 +193,18 @@ async function startSubscription(dataId: string, plan: PlanDTO, contactId: strin
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$13,$9,$10,FALSE,NULL,$11,0,0,$12)`,
     [id, dataId, plan.id, contactId, trial ? "trialing" : "incomplete", quantity, iso(begin), trialEnd ? iso(trialEnd) : null, iso(periodEnd), trialEnd ? iso(trialEnd) : null, provider, hashToken(token), iso(periodStart)]
   );
+  if (staff) {
+    // Two people adding the same customer at once both pass the check above. Before anything is billed, only
+    // the earlier row goes on; the other takes itself back.
+    const earliest = await queryOne<{ id: string }>(
+      `SELECT id FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND status IN ('incomplete', 'trialing', 'active', 'past_due', 'paused') ORDER BY created_at ASC, id ASC LIMIT 1`,
+      [dataId, plan.id, contactId]
+    );
+    if (earliest && earliest.id !== id) {
+      await query(`DELETE FROM customer_subscriptions WHERE user_id = $1 AND id = $2`, [dataId, id]);
+      throw new MembershipError("already_member", "This customer is already a member of this plan", 409);
+    }
+  }
   const sub = await getSubRow(dataId, id);
   if (!sub) throw new Error("Subscription vanished after insert");
 

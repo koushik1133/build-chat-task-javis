@@ -10,6 +10,8 @@ import { convertMinor, type FxRateLike } from "@/lib/money/fx";
  *   - till sales (`pos_sales` have no invoice; only completed sales count, net of refunds),
  *   - donations (`fund_donations` are not invoices either).
  * A till sale that was somehow also settled through an invoice is counted once, as the invoice payment.
+ * Spending a gift card or store credit brings in no money (it was counted when it was bought, if it was), so that
+ * part of an invoice payment or a till sale is left out.
  */
 
 export type IncomeSource = "invoices" | "pos" | "donations";
@@ -57,7 +59,7 @@ async function invoiceIncome(dataId: string, w: IncomeWindows): Promise<IncomeRo
   const sql = (net: string) =>
     `SELECT p.currency, ${buckets("p.created_at", net)}
        FROM invoice_payments p JOIN invoices i ON i.id = p.invoice_id
-      WHERE i.user_id = $1 AND p.status = 'succeeded' AND p.created_at >= $3 AND p.created_at < $4
+      WHERE i.user_id = $1 AND p.status = 'succeeded' AND COALESCE(p.provider, '') <> 'gift_card' AND p.created_at >= $3 AND p.created_at < $4
       GROUP BY p.currency`;
   const rows = await query<Raw>(sql("(p.amount_minor - COALESCE(p.refunded_minor, 0))"), params(dataId, w)).catch(() => query<Raw>(sql("p.amount_minor"), params(dataId, w)));
   return rows.map(toRow("invoices"));
@@ -66,10 +68,17 @@ async function invoiceIncome(dataId: string, w: IncomeWindows): Promise<IncomeRo
 async function posIncome(dataId: string, w: IncomeWindows): Promise<IncomeRow[]> {
   if (!(await tableExists("pos_sales"))) return [];
   const ts = "COALESCE(s.completed_at, s.created_at)";
-  const rows = await query<Raw>(
-    `SELECT s.currency, ${buckets(ts, "GREATEST(0, s.total_minor - COALESCE(s.refunded_minor, 0))")}
+  const select = `SELECT s.currency, ${buckets(ts, "GREATEST(0, s.total_minor - COALESCE(s.refunded_minor, 0) - COALESCE(g.stored_minor, 0))")}
        FROM pos_sales s
-      WHERE s.user_id = $1 AND s.status IN ('completed', 'partially_refunded', 'refunded') AND ${ts} >= $3 AND ${ts} < $4
+       LEFT JOIN (
+         SELECT sale_id, SUM(amount_minor - COALESCE(refunded_minor, 0)) AS stored_minor
+           FROM pos_payments
+          WHERE user_id = $1 AND method IN ('gift_card', 'store_credit') AND status <> 'voided'
+          GROUP BY sale_id
+       ) g ON g.sale_id = s.id
+      WHERE s.user_id = $1 AND s.status IN ('completed', 'partially_refunded', 'refunded') AND ${ts} >= $3 AND ${ts} < $4`;
+  const rows = await query<Raw>(
+    `${select}
         AND NOT EXISTS (
           SELECT 1 FROM orders o JOIN invoice_payments ip ON ip.invoice_id = o.invoice_id AND ip.status = 'succeeded'
            WHERE o.id = s.order_id AND o.user_id = s.user_id AND o.invoice_id IS NOT NULL
@@ -78,11 +87,7 @@ async function posIncome(dataId: string, w: IncomeWindows): Promise<IncomeRow[]>
     params(dataId, w)
   ).catch(async () => {
     // A workspace without the orders/invoice_payments tables still has till sales to show.
-    return query<Raw>(
-      `SELECT s.currency, ${buckets(ts, "GREATEST(0, s.total_minor - COALESCE(s.refunded_minor, 0))")}
-         FROM pos_sales s WHERE s.user_id = $1 AND s.status IN ('completed', 'partially_refunded', 'refunded') AND ${ts} >= $3 AND ${ts} < $4 GROUP BY s.currency`,
-      params(dataId, w)
-    );
+    return query<Raw>(`${select} GROUP BY s.currency`, params(dataId, w));
   });
   return rows.map(toRow("pos"));
 }

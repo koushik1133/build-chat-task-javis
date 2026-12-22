@@ -7,7 +7,8 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Banner } from "@/components/ui/feedback";
-import { ContactPicker, type PickedContact } from "@/components/sales/contact-picker";
+import { addedText } from "./added-text";
+import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
 import { api } from "@/components/finance/shared";
 import { fmtMoney } from "@/lib/money/format";
 import type { PlanDTO } from "@/lib/memberships/plans";
@@ -17,7 +18,11 @@ import type { PaymentCapabilities } from "@/lib/payments/resolve";
 type Payment = "invoice" | "cash" | "pay_link";
 
 const every = (interval: string, count: number) => (count === 1 ? interval : `${count} ${interval}s`);
-const today = () => new Date().toISOString().slice(0, 10);
+// The date on this person's clock, not the UTC one.
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
 
 /**
  * Staff add a member: pick or type the customer, the plan, the start date and how they pay. The membership is made
@@ -26,7 +31,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 export function AddMemberDialog({ plans, caps, onClose, onAdded }: { plans: PlanDTO[]; caps: PaymentCapabilities | null; onClose: () => void; onAdded: (text: string) => void }) {
   const live = plans.filter((p) => p.active);
   const [mode, setMode] = useState<"existing" | "new">("existing");
-  const [contact, setContact] = useState<PickedContact | null>(null);
+  const [contact, setContact] = useState<PickedCustomer | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -68,8 +73,7 @@ export function AddMemberDialog({ plans, caps, onClose, onAdded }: { plans: Plan
       };
       const r = await api<{ subscription: SubscriptionDTO | null; pay_url: string | null }>("/api/memberships/subscriptions", { method: "POST", body: JSON.stringify(body) });
       const who = r.subscription?.contact_name ?? (mode === "new" ? name.trim() : contact?.full_name) ?? "The customer";
-      const text =
-        payment === "cash" ? `${who} is now a member of ${plan.name}. The payment was recorded.` : payment === "invoice" ? `${who} is now a member of ${plan.name}. An invoice was emailed to them.` : `${who} will become a member of ${plan.name} once they pay. A pay link was emailed to them.`;
+      const text = addedText({ who, plan: plan.name, payment, owes, emailed: Boolean(r.subscription ? r.subscription.contact_email : mode === "new" ? email.trim() : contact?.email) });
       if (r.pay_url) {
         setDone({ payUrl: r.pay_url, text });
       } else {
@@ -99,7 +103,7 @@ export function AddMemberDialog({ plans, caps, onClose, onAdded }: { plans: Plan
           <Banner tone="success">{done.text}</Banner>
           {done.payUrl && (
             <div>
-              <p className="mb-1 text-xs font-medium">Pay link (also emailed, if they have an address)</p>
+              <p className="mb-1 text-xs font-medium">Pay link</p>
               <div className="flex gap-2">
                 <Input readOnly value={done.payUrl} aria-label="Pay link" onFocus={(e) => e.currentTarget.select()} dir="ltr" />
                 <Button type="button" variant="outline" touch onClick={() => void copy(done.payUrl as string)}>
@@ -132,7 +136,7 @@ export function AddMemberDialog({ plans, caps, onClose, onAdded }: { plans: Plan
           </div>
           {mode === "existing" ? (
             <div>
-              <ContactPicker value={contact} onChange={setContact} />
+              <Field label="Find customer"><CustomerPicker value={contact} onChange={setContact} emptyText="No customer matches. Check the spelling, or choose New customer." /></Field>
               {emailMissing && <p className="mt-1 text-xs text-muted-foreground">This customer has no email address, so nothing can be emailed to them. Mark the payment as paid, or add their email to the contact first.</p>}
             </div>
           ) : (

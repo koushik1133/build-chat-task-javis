@@ -2,12 +2,12 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireScope } from "@/lib/auth/scope";
 import { recordAudit } from "@/lib/audit";
-import { upsertBookingContact } from "@/lib/calendar/booking";
 import { parseBody } from "@/lib/money/http";
 import { PaymentsNotSetUpError } from "@/lib/payments/errors";
 import { emailInvoicePayLink } from "@/lib/memberships/pay-link-email";
 import { schedulingError } from "@/lib/scheduling/http";
-import { PackInputSchema, PAYMENT_METHODS, PackError, createPack, getPackView, listPackViews, recordPackPayment, withoutMoney } from "@/lib/scheduling/packs";
+import { staffContact } from "@/lib/scheduling/staff-contact";
+import { PackInputSchema, PAYMENT_METHODS, createPack, getPackView, listPackViews, recordPackPayment, withoutMoney } from "@/lib/scheduling/packs";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,13 +45,7 @@ export async function POST(req: NextRequest) {
     if (!body.ok) return body.res;
     const { payment, reference, contact, ...rest } = body.data;
     if ((rest.price_minor ?? 0) > 0 && !scope.can("billing", true)) return NextResponse.json({ error: "forbidden", detail: "Selling a pack needs billing access" }, { status: 403 });
-    let contactId = rest.contact_id;
-    if (!contactId) {
-      const c = contact as NonNullable<typeof contact>;
-      const up = await upsertBookingContact(scope.dataId, { name: c.name, email: c.email, phone: c.phone ?? null });
-      if (!up) throw new PackError("The customer could not be saved", 500);
-      contactId = up.id;
-    }
+    const contactId = rest.contact_id ?? (await staffContact(scope.dataId, contact as NonNullable<typeof contact>));
     const pack = await createPack(scope.dataId, { ...rest, contact_id: contactId });
     void recordAudit(scope, { action: "session_pack.sold", entity: "session_pack", entityId: pack.id, after: { sessions: pack.total, invoice_id: pack.invoice_id, payment }, req });
     let view = (await getPackView(scope.dataId, pack.id)) ?? pack;
@@ -68,7 +62,13 @@ export async function POST(req: NextRequest) {
         warning = err instanceof PaymentsNotSetUpError ? "The pack was created, but online payment is not set up, so no pay link was sent. Record the payment instead." : "The pack was created, but the pay link could not be made.";
       }
     } else if (payment !== "none") {
-      view = await recordPackPayment(scope.dataId, pack.id, { method: payment, reference: reference ?? null });
+      // The pack and its invoice exist by now: an error here must not look like nothing was sold, or it gets sold twice.
+      try {
+        view = await recordPackPayment(scope.dataId, pack.id, { method: payment, reference: reference ?? null });
+      } catch (err) {
+        console.error("[packs] payment not recorded:", err);
+        warning = "The pack was created, but the payment could not be recorded. Use Record payment on it in the list.";
+      }
     }
     return NextResponse.json({ pack: view, pay_url: payUrl, emailed, warning }, { status: 201 });
   } catch (err) {

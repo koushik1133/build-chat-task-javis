@@ -87,5 +87,7 @@ export const momentsZh: MomentsTranslations = {
   "email.classBooked.creditOffer": "\n\n有预付课时？用于本次课程：{url}",
   "email.classConfirm.subject": "请确认您的座位：{class}，{when}",
   "email.classConfirm.body": "{name}，您好：\n\n您在 {class}（{when}）的座位尚未预订。请在这里确认：{url}\n\n确认后将使用您账户中的一次预付课时。链接仅可使用一次，{expires} 失效。{shopLine}\n\n如果这不是您的请求，请忽略此邮件，不会进行任何预订。\n",
+  "email.classConfirm.membersOnlyBody": "{name}，您好：\n\n您在 {when} 的 {class} 名额尚未预订。请在此确认：{url}\n\n此课程仅限会员：确认时会核对此电子邮件地址是否有有效的会员资格。链接仅可使用一次，有效期至 {expires}。{shopLine}\n\n如果这不是您本人的操作，请忽略此邮件，不会有任何预订。\n",
+  "email.classConfirm.membersFreeBody": "{name}，您好：\n\n您在 {when} 的 {class} 名额尚未预订。请在此确认：{url}\n\n会员免费；非会员确认后将使用您账户中的一次预付课时。链接仅可使用一次，有效期至 {expires}。{shopLine}\n\n如果这不是您本人的操作，请忽略此邮件，不会有任何预订。\n",
   "email.classConfirm.shopLine": "\n\n没有预付课时了？在这里购买课包：{url}",
 };

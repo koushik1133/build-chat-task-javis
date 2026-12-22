@@ -25,7 +25,8 @@ export function CatalogDescription({ value, onText, onPick, id, placeholder, ...
   const inputId = id ?? auto;
   const listId = `${inputId}-list`;
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
+  // -1 = nothing highlighted: Enter keeps what was typed.
+  const [active, setActive] = useState(-1);
   const [results, setResults] = useState<CatalogProduct[]>([]);
   const [touched, setTouched] = useState(false);
   const dq = useDebouncedValue(value, 250);
@@ -43,7 +44,7 @@ export function CatalogDescription({ value, onText, onPick, id, placeholder, ...
       .then((r) => (r.ok ? r.json() : { products: [] }))
       .then((d: { products?: CatalogProduct[] }) => {
         setResults((d.products ?? []).filter((p) => p.active !== false));
-        setActive(0);
+        setActive(-1);
       })
       .catch(() => setResults([]));
     return () => ctrl.abort();
@@ -74,7 +75,7 @@ export function CatalogDescription({ value, onText, onPick, id, placeholder, ...
         aria-expanded={showList}
         aria-controls={listId}
         aria-autocomplete="list"
-        aria-activedescendant={showList ? `${listId}-${active}` : undefined}
+        aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
         aria-describedby={aria["aria-describedby"]}
         aria-invalid={aria["aria-invalid"]}
         autoComplete="off"
@@ -84,7 +85,9 @@ export function CatalogDescription({ value, onText, onPick, id, placeholder, ...
           onText(e.target.value);
           setTouched(true);
           setOpen(true);
+          setActive(-1);
         }}
+        onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
           if (!showList) return;
           if (e.key === "ArrowDown") {
@@ -92,8 +95,8 @@ export function CatalogDescription({ value, onText, onPick, id, placeholder, ...
             setActive((a) => Math.min(results.length - 1, a + 1));
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
-            setActive((a) => Math.max(0, a - 1));
-          } else if (e.key === "Enter") {
+            setActive((a) => Math.max(-1, a - 1));
+          } else if (e.key === "Enter" && results[active]) {
             e.preventDefault();
             pick(results[active]);
           } else if (e.key === "Escape") {

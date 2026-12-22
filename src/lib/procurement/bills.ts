@@ -7,9 +7,9 @@ import { createExpense } from "@/lib/finance/expenses";
 import { CurrencySchema } from "@/lib/money/items";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
-import { getPurchaseOrder, PoLinesSchema, parsePoLines, type PoLine } from "./purchase-orders";
+import { getPurchaseOrder, listReceipts, PoLinesSchema, parsePoLines, type PoLine } from "./purchase-orders";
 import { getSupplier } from "./suppliers";
-import { BILL_PAYMENT_METHODS, BILL_STATUSES, buildAging, deriveBillStatus, isBillOverdue, type AgingBucket, type AgingRow, type BillStatus } from "./pure";
+import { BILL_PAYMENT_METHODS, BILL_STATUSES, buildAging, deriveBillStatus, isBillOverdue, receivedByProduct, type AgingBucket, type AgingRow, type BillStatus } from "./pure";
 
 /**
  * Supplier bills (accounts payable) and their payments.
@@ -194,7 +194,18 @@ export async function createSupplierBill(dataId: string, input: SupplierBillInpu
   return bill;
 }
 
-/** Bill for everything on a PO (idempotent: an existing non-void bill for the PO is returned). */
+/** The lines of an order closed short, cut down to what was delivered. Lines that are not products (fees) stay. */
+export function deliveredLines(items: readonly PoLine[], received: ReadonlyMap<string, number>): PoLine[] {
+  const left = new Map(received);
+  return items.flatMap((it) => {
+    if (!it.product_id) return [it];
+    const qty = Math.min(it.qty, left.get(it.product_id) ?? 0);
+    left.set(it.product_id, (left.get(it.product_id) ?? 0) - qty);
+    return qty > 0 ? [{ ...it, qty }] : [];
+  });
+}
+
+/** Bill for everything on a PO, or for what arrived when it was closed short (idempotent: an existing non-void bill for the PO is returned). */
 export async function createBillFromPO(dataId: string, poId: string, opts: { supplier_ref?: string | null; due_at?: string | null } = {}): Promise<SupplierBillDTO> {
   const existing = await queryOne<JoinedRow>(`${SELECT} WHERE b.user_id = $1 AND b.purchase_order_id = $2 AND b.status <> 'void' ORDER BY b.created_at DESC LIMIT 1`, [dataId, poId]);
   if (existing) return toDTO(existing);
@@ -202,12 +213,14 @@ export async function createBillFromPO(dataId: string, poId: string, opts: { sup
   if (!po) throw new Error("Purchase order not found");
   if (po.status === "cancelled") throw new Error("Purchase order is cancelled");
   if (po.items.length === 0) throw new Error("Purchase order has no line items");
+  const items = po.closed_short_at ? deliveredLines(po.items, receivedByProduct((await listReceipts(dataId, po.id)).map((r) => r.lines))) : po.items;
+  if (items.length === 0) throw new Error("Nothing was delivered on this purchase order, so there is nothing to bill");
   const bill = await createSupplierBill(dataId, {
     supplier_id: po.supplier_id,
     purchase_order_id: po.id,
     supplier_ref: opts.supplier_ref ?? null,
     currency: po.currency,
-    items: po.items,
+    items,
     due_at: opts.due_at ?? null,
     notes: po.notes,
     status: "open",

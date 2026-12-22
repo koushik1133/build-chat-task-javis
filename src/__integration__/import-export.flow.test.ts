@@ -88,18 +88,18 @@ describeDb("import/export flow", () => {
     expect(rows[1].notes).toContain("HYPERLINK"); // stored verbatim; neutralised on export
     expect(rows[2].email).toBeNull();
 
-    // Re-import: everyone with an email already exists → skipped; the email-less row has no dedupe key and is inserted again.
+    // Re-import: everyone with an email already exists, and the row without one is known by name and phone.
     const again = await api<ImportResult>(run.POST, "/api/import/run", { json: { csv: CSV, target: "crm_contacts", mapping }, expect: 200 });
-    expect(again.body.inserted).toBe(1);
-    expect(again.body.skipped).toBe(4);
-    expect(await sql(`SELECT id FROM crm_contacts WHERE user_id = $1`, [org.dataId])).toHaveLength(4);
+    expect(again.body.inserted).toBe(0);
+    expect(again.body.skipped).toBe(5);
+    expect(await sql(`SELECT id FROM crm_contacts WHERE user_id = $1`, [org.dataId])).toHaveLength(3);
     expect(await sql(`SELECT id FROM crm_contacts WHERE user_id = $1 AND LOWER(email) = 'alice@import.test'`, [org.dataId])).toHaveLength(1);
 
     const jobs = await import("@/app/api/import/jobs/route");
     const j = await api<{ jobs: Array<{ id: string; target: string; inserted: number; skipped: number; dry_run?: boolean }> }>(jobs.GET, "/api/import/jobs", { expect: 200 });
     expect(j.body.jobs.length).toBeGreaterThanOrEqual(3);
     expect(j.body.jobs.map((x) => x.id)).toContain(r.body.jobId);
-    const audit = await waitForRows<{ action: string; entity: string; entity_id: string }>(`SELECT action, entity, entity_id FROM audit_log WHERE user_id = $1 AND action = 'import'`, [org.dataId], 2);
+    const audit = await waitForRows<{ action: string; entity: string; entity_id: string }>(`SELECT action, entity, entity_id FROM audit_log WHERE user_id = $1 AND action = 'import'`, [org.dataId], 1); // the second run added nothing, so only the first is audited
     expect(audit.map((a) => a.entity_id)).toContain(r.body.jobId);
     expect(audit.every((a) => a.entity === "crm_contacts")).toBe(true);
   });
@@ -109,9 +109,9 @@ describeDb("import/export flow", () => {
     const csv = await call(exp.GET, req(`/api/export/contacts`, { query: { format: "csv" } }), { entity: "contacts" }, 200);
     expect(csv.res.headers.get("content-type")).toContain("text/csv");
     expect(csv.res.headers.get("content-disposition")).toMatch(/attachment; filename="contacts.*\.csv"/);
-    expect(Number(csv.res.headers.get("x-row-count"))).toBe(4);
+    expect(Number(csv.res.headers.get("x-row-count"))).toBe(3);
     const lines = csv.text.replace(/^﻿/, "").trim().split(/\r?\n/);
-    expect(lines).toHaveLength(5);
+    expect(lines).toHaveLength(4);
     expect(lines[0].split(",")).toEqual(expect.arrayContaining(["id", "full_name", "email", "tags", "notes"]));
     expect(csv.text).toContain("'=HYPERLINK");
     expect(csv.text).not.toMatch(/(^|,)=HYPERLINK/m);
@@ -120,7 +120,7 @@ describeDb("import/export flow", () => {
 
     const json = await call(exp.GET, req(`/api/export/contacts`, { query: { format: "json" } }), { entity: "contacts" }, 200);
     const envelope = JSON.parse(json.text) as { entity: string; count: number; rows: Array<{ full_name: string; tags: unknown; notes: string | null }> };
-    expect(envelope.count).toBe(4);
+    expect(envelope.count).toBe(3);
     expect(envelope.rows.find((r) => r.full_name === "Alice Importer")?.tags).toEqual(["vip", "newsletter"]);
     expect(envelope.rows.find((r) => r.full_name === "Bob Builder")?.notes).toBe('=HYPERLINK("http://evil.test")'); // JSON is not a spreadsheet; raw value kept
 

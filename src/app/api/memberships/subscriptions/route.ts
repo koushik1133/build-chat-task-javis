@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { recordAudit } from "@/lib/audit";
 import { parseBody } from "@/lib/money/http";
+import { planGate } from "@/lib/plans/http";
 import { memberErrorResponse } from "@/lib/memberships/http";
 import { SUB_STATUSES, type SubStatus } from "@/lib/memberships/pure";
 import { AddMemberSchema, addMember } from "@/lib/memberships/subscriptions";
@@ -41,6 +42,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const scope = await requireScope({ area: "billing", edit: true });
+    const gate = await planGate(scope, { feature: "memberships" });
+    if (gate) return gate;
     const body = await parseBody(req, AddMemberSchema);
     if (!body.ok) return body.res;
     const out = await addMember(scope.dataId, body.data);

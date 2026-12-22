@@ -9,11 +9,11 @@ import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { ContactPicker, type PickedContact } from "@/components/sales/contact-picker";
+import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
 import { api } from "@/components/finance/shared";
 import { useFormat } from "@/components/i18n/provider";
 import { fmtMoney } from "@/lib/money/format";
-import { inputMinor } from "@/lib/money/minor";
+import { parseMinor } from "@/lib/money/minor";
 import type { PackView } from "@/lib/scheduling/packs";
 import { withTax } from "@/lib/scheduling/pack-price";
 
@@ -222,7 +222,7 @@ function SellForm({ types, rates, onNotice, onSold }: { types: BookingType[]; ra
   const currency = useFormat().currency;
   const group = useId();
   const [mode, setMode] = useState<"existing" | "new">("existing");
-  const [contact, setContact] = useState<PickedContact | null>(null);
+  const [contact, setContact] = useState<PickedCustomer | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [sessions, setSessions] = useState("10");
@@ -238,7 +238,10 @@ function SellForm({ types, rates, onNotice, onSold }: { types: BookingType[]; ra
   const defaultRate = rates.find((r) => r.is_default)?.id ?? "";
   const chosen = taxId === null ? defaultRate : taxId;
   const rate = rates.find((r) => r.id === chosen) ?? null;
-  const priceMinor = price.trim() ? inputMinor(price, currency) : 0;
+  // Text that is not an amount ("$120", "about 50") must not quietly become a free pack whose sessions work at once.
+  const parsed = price.trim() ? parseMinor(price, currency) : 0;
+  const badPrice = parsed === null;
+  const priceMinor = parsed ?? 0;
   const totals = useMemo(() => withTax(priceMinor, rate?.rate_bp ?? 0), [priceMinor, rate]);
   const sold = priceMinor > 0;
   const customerOk = mode === "existing" ? Boolean(contact) : name.trim().length > 0 && /.+@.+\..+/.test(email.trim());
@@ -285,7 +288,7 @@ function SellForm({ types, rates, onNotice, onSold }: { types: BookingType[]; ra
             <label className={choice}><input type="radio" name={`${group}-who`} checked={mode === "new"} onChange={() => setMode("new")} /> New customer</label>
           </div>
           {mode === "existing" ? (
-            <ContactPicker value={contact} onChange={setContact} />
+            <Field label="Find customer"><CustomerPicker value={contact} onChange={setContact} emptyText="No customer matches. Check the spelling, or choose New customer." /></Field>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
               <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" /></Field>
@@ -299,7 +302,7 @@ function SellForm({ types, rates, onNotice, onSold }: { types: BookingType[]; ra
             <option value="">Any class</option>
             {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </Select></Field>
-          <Field label="Price" hint={`Leave empty to give the sessions for free. In ${currency}.`}><Input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
+          <Field label="Price" hint={`Leave empty to give the sessions for free. In ${currency}.`} error={badPrice ? "Enter a number, for example 120 or 120.50." : undefined}><Input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} /></Field>
           <Field label="Expires after (days)" hint="Leave empty for no expiry."><Input type="number" min={1} max={3650} value={days} onChange={(e) => setDays(e.target.value)} /></Field>
         </div>
       </div>
@@ -327,7 +330,7 @@ function SellForm({ types, rates, onNotice, onSold }: { types: BookingType[]; ra
           </fieldset>
         </div>
       )}
-      <Button type="submit" size="sm" touch disabled={busy || !customerOk}>
+      <Button type="submit" size="sm" touch disabled={busy || !customerOk || badPrice}>
         {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {sold ? "Sell pack" : "Grant pack"}
       </Button>
     </form>

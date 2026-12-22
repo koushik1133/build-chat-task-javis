@@ -1,8 +1,9 @@
 import { query, queryOne } from "@/lib/dsql";
+import { ledgerHints } from "@/lib/manufacturing/ledger-hooks";
 import { parseItems } from "@/lib/money/items";
 import { getSystemState, setSystemState } from "@/lib/system/state";
 import { tableExists } from "@/lib/table-exists";
-import { restockSoldGoods } from "./restock";
+import { netConsumed, restockSoldGoods } from "./restock";
 import { consumeForInvoice, isInsufficientStock, type StockOp } from "./stock";
 
 /**
@@ -64,6 +65,39 @@ export async function issueStockForInvoice(dataId: string, invoiceId: string): P
     }
     throw err;
   }
+}
+
+/**
+ * The lines of an issued invoice were changed: stock follows them. Units no longer on the invoice go back to where
+ * they left from, and added ones are taken. Safe to call any number of times.
+ */
+export async function reconcileStockForEditedInvoice(dataId: string, invoiceId: string): Promise<void> {
+  const inv = await queryOne<InvoiceStockRow>(`SELECT id, status, items, quote_id FROM invoices WHERE id = $1 AND user_id = $2`, [invoiceId, dataId]);
+  if (!inv || !(ISSUED_STATES as readonly string[]).includes(inv.status)) return;
+  if (await belongsToOrder(dataId, invoiceId)) return;
+  const moved = await query<{ product_id: string; location_id: string | null; kind: string; qty: number | string }>(
+    `SELECT product_id, location_id, kind, qty FROM stock_movements WHERE user_id = $1 AND ref_id = $2 AND ((ref_kind = 'invoice' AND kind = 'consume') OR (ref_kind = 'return' AND kind = 'receive'))`,
+    [dataId, invoiceId]
+  );
+  const taken = netConsumed(moved);
+  if (taken.length > 0) {
+    // What the lines now ask for, a kit counted as its components, less what a field job took off the van for it.
+    const excess = new Map<string, number>();
+    for (const t of taken) excess.set(t.product_id, (excess.get(t.product_id) ?? 0) + t.qty);
+    for (const it of (await ledgerHints(dataId, parseItems(inv.items))).items) {
+      if (it.product_id && excess.has(it.product_id)) excess.set(it.product_id, (excess.get(it.product_id) as number) - Math.max(0, Math.ceil(Number(it.qty) || 0)));
+    }
+    const onJob = await query<{ product_id: string; qty: number | string }>(
+      `SELECT product_id, qty FROM stock_movements WHERE user_id = $1 AND ref_kind = 'service_job' AND kind = 'consume' AND ref_id IN (SELECT id FROM service_jobs WHERE user_id = $1 AND invoice_id = $2)`,
+      [dataId, invoiceId]
+    ).catch(() => [] as Array<{ product_id: string; qty: number | string }>);
+    for (const r of onJob) if (excess.has(r.product_id)) excess.set(r.product_id, (excess.get(r.product_id) as number) + Number(r.qty));
+    const lines = [...taken.reduce((m, t) => m.set(t.product_id, 0), new Map<string, number>()).keys()]
+      .map((product_id) => ({ product_id, qty: Math.min(excess.get(product_id) ?? 0, taken.filter((t) => t.product_id === product_id).reduce((s, t) => s + t.qty, 0)) }))
+      .filter((l) => l.qty > 0);
+    if (lines.length > 0) await restockSoldGoods(dataId, { invoiceId, lines, ref: { kind: "return", id: invoiceId }, note: "Invoice edited: goods returned to stock" });
+  }
+  await issueStockForInvoice(dataId, invoiceId);
 }
 
 /**

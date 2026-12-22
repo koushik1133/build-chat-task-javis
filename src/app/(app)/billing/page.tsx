@@ -766,11 +766,13 @@ function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invo
         onSaved(`Created ${r.quote?.number ?? r.invoice?.number ?? kind}.`);
         return;
       }
-      // An edit sends what changed; the lines always go with it, so tax is worked out again for the customer the document now has.
+      // An edit sends what changed. The lines go only when they, the customer or the currency changed, because sending them
+      // works the tax out again at today's rates: a new note or due date must not move the total of a document already sent.
       const patch: Record<string, unknown> = {};
       if ((customer?.id ?? null) !== (doc?.contact_id ?? null)) patch.contact_id = customer?.id ?? null;
       if (currency !== doc?.currency) patch.currency = currency;
-      if (!linesLocked) {
+      const linesChanged = "contact_id" in patch || "currency" in patch || JSON.stringify(clean) !== JSON.stringify(doc?.items ?? []);
+      if (!linesLocked && linesChanged) {
         if (paid > 0 && totals.total_minor < paid) throw new Error(`The new total is less than the ${fmtMoney(paid, currency)} already paid. Refund the difference first, or keep the total at ${fmtMoney(paid, currency)} or more.`);
         patch.items = clean;
       }

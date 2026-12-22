@@ -31,11 +31,17 @@ interface LeadRow {
   contact_id?: string | null;
 }
 
+/** `site_leads.id` is a uuid: the database refuses anything else outright, which just means "no such enquiry". */
+export function notAnId(err: unknown): null {
+  if (err instanceof Error && /invalid input syntax for type uuid/i.test(err.message)) return null;
+  throw err;
+}
+
 export async function loadLead(dataId: string, leadId: string): Promise<LeadRow | null> {
   // `contact_id` arrives with aws/phase15/leads.sql; until it is applied the lead still loads, just unlinked.
   const withLink = await queryOne<LeadRow>(`SELECT id, data, status, contact_id FROM site_leads WHERE id = $1 AND user_id = $2`, [leadId, dataId]).catch(() => undefined);
   if (withLink !== undefined) return withLink;
-  return queryOne<LeadRow>(`SELECT id, data, status FROM site_leads WHERE id = $1 AND user_id = $2`, [leadId, dataId]);
+  return queryOne<LeadRow>(`SELECT id, data, status FROM site_leads WHERE id = $1 AND user_id = $2`, [leadId, dataId]).catch(notAnId);
 }
 
 /**
@@ -53,7 +59,7 @@ export async function contactForLead(dataId: string, lead: LeadRow, f: LeadField
     const same = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND lower(email) = $2 ORDER BY created_at ASC LIMIT 1`, [dataId, f.email]);
     const existing = same ? await getContact(dataId, same.id) : null;
     if (existing) {
-      await linkLead(dataId, lead.id, existing.id);
+      await linkLead(dataId, lead.id, existing.id, lead.contact_id);
       return { contact: await advance(dataId, existing, wanted), created: false };
     }
   }
@@ -67,7 +73,7 @@ export async function contactForLead(dataId: string, lead: LeadRow, f: LeadField
     notes: f.message ? `Website enquiry: ${f.message}`.slice(0, 2000) : null,
     tags: ["website enquiry"],
   });
-  const won = await linkLead(dataId, lead.id, made.id);
+  const won = await linkLead(dataId, lead.id, made.id, lead.contact_id);
   if (!won) {
     // Another click linked a record first: keep theirs and drop the one this click made.
     const winner = (await loadLead(dataId, lead.id))?.contact_id;
@@ -85,11 +91,14 @@ async function advance(dataId: string, c: ContactDTO, wanted: WantedStage): Prom
   return next === c.lifecycle ? c : updateContact(dataId, c.id, { lifecycle: next });
 }
 
-/** Claim: only an enquiry not yet linked takes the link. Returns false when someone else got there first (or the column is not there yet). */
-async function linkLead(dataId: string, leadId: string, contactId: string): Promise<boolean> {
+/**
+ * Claim: only an enquiry that is not linked, or still points at the deleted record `gone`, takes the link. Returns
+ * false when someone else got there first (or the column is not there yet).
+ */
+async function linkLead(dataId: string, leadId: string, contactId: string, gone: string | null = null): Promise<boolean> {
   const row = await queryOne<{ id: string }>(
-    `UPDATE site_leads SET contact_id = $3, status = 'converted' WHERE id = $1 AND user_id = $2 AND contact_id IS NULL RETURNING id`,
-    [leadId, dataId, contactId]
+    `UPDATE site_leads SET contact_id = $3, status = 'converted' WHERE id = $1 AND user_id = $2 AND (contact_id IS NULL OR contact_id = $4) RETURNING id`,
+    [leadId, dataId, contactId, gone]
   ).catch(async () => {
     // Before the migration there is no link column: still mark the enquiry as handled.
     await query(`UPDATE site_leads SET status = 'converted' WHERE id = $1 AND user_id = $2`, [leadId, dataId]).catch(() => undefined);

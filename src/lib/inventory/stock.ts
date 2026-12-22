@@ -531,14 +531,15 @@ export async function consumeForInvoice(
   items: readonly LineItem[],
   opts: { quoteId?: string | null; reservation?: { kind: ReservationRef; id: string } | null; locationId?: string | null } = {}
 ): Promise<StockOp[]> {
+  // Less what this invoice has given back since (its lines were reduced): those units can be taken again.
   const prior = await query<StockMovementRow>(
-    `SELECT product_id, kind, qty FROM stock_movements WHERE user_id = $1 AND ref_kind = 'invoice' AND ref_id = $2 AND kind = 'consume'`,
+    `SELECT product_id, kind, qty FROM stock_movements WHERE user_id = $1 AND ref_id = $2 AND ((ref_kind = 'invoice' AND kind = 'consume') OR (ref_kind = 'return' AND kind = 'receive'))`,
     [dataId, invoiceId]
   );
   // Quantity already consumed per product for this invoice (a previous call may have stopped
   // part-way on an InsufficientStockError); never consume it twice, but do finish the rest so a retry completes the invoice.
   const priorQty = new Map<string, number>();
-  for (const r of prior) priorQty.set(r.product_id, (priorQty.get(r.product_id) ?? 0) + Number(r.qty));
+  for (const r of prior) priorQty.set(r.product_id, (priorQty.get(r.product_id) ?? 0) + (r.kind === "receive" ? -Number(r.qty) : Number(r.qty)));
   // A field-service job takes its parts off the van when it completes: the invoice it raised must not take them again.
   const onJob = await query<StockMovementRow>(
     `SELECT product_id, kind, qty FROM stock_movements WHERE user_id = $1 AND ref_kind = 'service_job' AND kind = 'consume' AND ref_id IN (SELECT id FROM service_jobs WHERE user_id = $1 AND invoice_id = $2)`,

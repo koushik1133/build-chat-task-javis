@@ -695,7 +695,7 @@ async function logLabour(dataId: string, job: JobRow, minutes: number, rate: { r
   return ids;
 }
 
-export type JobBillingSource = "existing" | "quote" | "labour_parts";
+export type JobBillingSource = "existing" | "appointment" | "quote" | "labour_parts";
 
 export interface JobBillingResult {
   invoice: InvoiceDTO | null;
@@ -711,7 +711,8 @@ export interface JobBillingResult {
  * Raise the job's invoice (idempotent). Moves a completed job to `invoiced`.
  *
  * 1. A live (not void) invoice already on the job is returned as it is.
- * 2. A job from an accepted quote uses that quote's invoice instead of a second one.
+ * 2. A job made from an appointment that is already invoiced, or from an accepted quote, uses that invoice instead of a
+ *    second one.
  * 3. Otherwise labour (customer rate, not pay rate) and parts are priced, with the workspace tax setup.
  * 4. A voided earlier invoice is replaced: the new one takes over the job's link.
  * Never silent: when nothing can be billed the result says why.
@@ -726,22 +727,24 @@ export async function billJob(dataId: string, id: string, actor: string | null =
   }
   if (job.status !== "completed" && !(job.status === "invoiced" && replacing)) throw new JobError("invalid_state", "Only completed jobs can be invoiced.", 409);
 
-  // The visit may already be invoiced as an appointment: billing the job as well would charge the customer twice.
-  if (job.booking_id) {
-    const own = (await getBookingExtras(dataId, [job.booking_id])).get(job.booking_id)?.invoice_id ?? null;
-    if (own && own !== replacing) {
-      const apt = await getInvoice(dataId, own);
-      if (apt && apt.status !== "void") throw new JobError("conflict", `The appointment for this job is already invoiced as ${apt.number}. Add the job's labour and parts to that invoice in Billing instead of raising a second one.`, 409);
-    }
-  }
-
   const notes: string[] = [];
   let invoice: InvoiceDTO | null = null;
   let created = false;
   let labourBilled = false;
   let source: JobBillingSource = "labour_parts";
 
-  const fromQuote = await quoteInvoiceForJob(dataId, job.quote_id);
+  // The visit may already be invoiced as an appointment: billing the job as well would charge the customer twice.
+  const apptId = job.booking_id ? (await getBookingExtras(dataId, [job.booking_id])).get(job.booking_id)?.invoice_id ?? null : null;
+  const appt = apptId && apptId !== replacing ? await getInvoice(dataId, apptId) : null;
+  if (appt && appt.status !== "void") {
+    const holder = await queryOne<{ number: string }>(`SELECT number FROM service_jobs WHERE user_id = $1 AND invoice_id = $2 AND id <> $3 LIMIT 1`, [dataId, appt.id, id]);
+    if (holder) throw new JobError("conflict", `Invoice ${appt.number} from this appointment is already billed on job ${holder.number}.`, 409);
+    invoice = appt;
+    source = "appointment";
+    notes.push(`Billed from the appointment's invoice ${appt.number}. Extra labour or parts are not added to it: edit it in Billing if needed.`);
+  }
+
+  const fromQuote = invoice ? ({ kind: "none" } as const) : await quoteInvoiceForJob(dataId, job.quote_id);
   if (fromQuote.kind === "invoice") {
     const holder = await queryOne<{ number: string }>(`SELECT number FROM service_jobs WHERE user_id = $1 AND invoice_id = $2 AND id <> $3 LIMIT 1`, [dataId, fromQuote.invoice.id, id]);
     if (holder) throw new JobError("conflict", `Invoice ${fromQuote.invoice.number} from quote ${fromQuote.quoteNumber} is already billed on job ${holder.number}.`, 409);
@@ -787,11 +790,14 @@ export async function billJob(dataId: string, id: string, actor: string | null =
     if (created) await voidInvoice(dataId, invoice.id).catch(() => undefined);
     const again = await requireJob(dataId, id);
     const won = again.invoice_id && again.invoice_id !== replacing ? await getInvoice(dataId, again.invoice_id) : null;
+    // Two presses at once on a quote job can each raise a draft for the quote: the one that lost is taken back.
+    if (!created && source === "quote" && won && won.id !== invoice.id && invoice.status === "draft") await voidInvoice(dataId, invoice.id).catch(() => undefined);
     if (won && won.status !== "void") return { invoice: won, source: "existing", notes: [], reason: null };
     throw new JobError("conflict", "The job changed while the invoice was being raised. Refresh and try again.", 409);
   }
-  // Time is marked billed only when this invoice really charges for it (not when labour was left off or a quote's invoice was used).
-  if (labourBilled) await query(`UPDATE time_entries SET invoice_id = $3 WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND (invoice_id IS NULL OR invoice_id = $4::text)`, [dataId, id, invoice.id, replacing]).catch(() => undefined);
+  // Time is marked billed when this invoice covers it (a labour line, or the fixed price of a quote or appointment). Labour
+  // left off a priced-by-the-hour invoice stays unbilled, so it can still be charged.
+  if (labourBilled || source !== "labour_parts") await query(`UPDATE time_entries SET invoice_id = $3 WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND (invoice_id IS NULL OR invoice_id = $4::text)`, [dataId, id, invoice.id, replacing]).catch(() => undefined);
   else if (replacing) await query(`UPDATE time_entries SET invoice_id = NULL WHERE user_id = $1 AND ref_kind = 'service_job' AND ref_id = $2 AND invoice_id = $3`, [dataId, id, replacing]).catch(() => undefined);
   // A deposit the customer paid when booking this visit comes off the invoice that bills it.
   if (created && job.booking_id) {

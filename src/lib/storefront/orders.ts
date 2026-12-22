@@ -297,6 +297,17 @@ async function setStatus(dataId: string, id: string, from: OrderStatus, to: Orde
   return rows.length > 0;
 }
 
+/** Online shop orders only: event ticket orders (they have a sales channel) settle late money themselves. */
+async function reopenCancelledOrder(dataId: string, id: string, paidAt: string, paymentRef: string | null): Promise<boolean> {
+  const rows = await withRetry(() =>
+    query<{ id: string }>(
+      `UPDATE orders SET status = 'paid', paid_at = $3, payment_ref = $4, cancelled_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'cancelled' AND channel IS NULL RETURNING id`,
+      [id, dataId, paidAt, paymentRef]
+    )
+  );
+  return rows.length > 0;
+}
+
 async function shopName(dataId: string, locale: Locale = "en"): Promise<string> {
   const sf = await getStorefront(dataId);
   if (sf.title) return sf.title;
@@ -327,10 +338,17 @@ function orderI18n(dataId: string, o: OrderDTO): Promise<I18nBundle> {
 export async function markOrderPaidForInvoice(dataId: string, invoiceId: string): Promise<OrderDTO | null> {
   if (!(await tableExists("orders"))) return null;
   const order = await getOrderByInvoice(dataId, invoiceId);
-  if (!order || order.status !== "pending_payment") return order;
+  if (!order || (order.status !== "pending_payment" && order.status !== "cancelled")) return order;
+  // A payment can land while the order is being cancelled (hold ran out, or staff pressed cancel). The invoice then
+  // refuses to be voided, so the money is in: the order comes back as paid instead of staying cancelled.
+  const invoiceIsPaid = async () => (await getInvoice(dataId, invoiceId))?.status === "paid";
+  if (order.status === "cancelled" && !(await invoiceIsPaid())) return order;
   const payments = await listPayments(invoiceId).catch(() => [] as PaymentRow[]);
   const succeeded = payments.filter((p) => p.status === "succeeded").pop();
-  const moved = await setStatus(dataId, order.id, "pending_payment", "paid", { paid_at: new Date().toISOString(), payment_ref: succeeded?.provider_ref ?? null });
+  const paidAt = new Date().toISOString();
+  const ref = succeeded?.provider_ref ?? null;
+  let moved = order.status === "pending_payment" && (await setStatus(dataId, order.id, "pending_payment", "paid", { paid_at: paidAt, payment_ref: ref }));
+  if (!moved) moved = (await invoiceIsPaid()) && (await reopenCancelledOrder(dataId, order.id, paidAt, ref));
   if (!moved) return getOrder(dataId, order.id);
   try {
     await consumeForOrder(dataId, order.id, invoiceId, order.items);
@@ -425,6 +443,10 @@ export async function unfulfillOrder(dataId: string, id: string, actorId?: strin
  */
 export async function finishUnpaidCancel(dataId: string, order: Pick<OrderDTO, "id" | "invoice_id" | "contact_id">, note = "Order cancelled"): Promise<number> {
   const id = order.id;
+  // Money that arrived between the cancellation claim and here is kept: nothing is released, restored or voided.
+  if (order.invoice_id && (await getInvoice(dataId, order.invoice_id).catch(() => null))?.status === "paid") {
+    if ((await markOrderPaidForInvoice(dataId, order.invoice_id))?.status === "paid") return 0;
+  }
   const released = (await releaseForOrder(dataId, id, note)).length;
   // Voucher uses and redeemed points go back, so abandoned checkouts cannot exhaust a capped code or strand a member's points.
   await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, id, order.contact_id)).catch(() => undefined);
@@ -476,6 +498,7 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
     const moved = await setStatus(dataId, id, "pending_payment", "cancelled", { cancelled_at: new Date().toISOString() });
     if (!moved) throw new Error("Order changed while cancelling; reload and try again");
     released = await finishUnpaidCancel(dataId, order);
+    if ((await getOrder(dataId, id))?.status === "paid") throw new Error("The payment for this order arrived while it was being cancelled, so it stays paid. Cancel it again to refund it.");
   } else {
     if (!canTransition(order.status, "refunded")) throw new Error(`Order is ${order.status_label.toLowerCase()} and cannot be cancelled`);
     refunded = await refundOrder(dataId, order, { reason: opts.reason ?? "Order cancelled" });

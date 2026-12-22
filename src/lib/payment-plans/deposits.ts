@@ -387,7 +387,8 @@ export async function returnDepositsFromInvoice(dataId: string, invoiceId: strin
     `SELECT id, amount_minor, refunded_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = '${DEPOSIT_PROVIDER}' AND status = 'succeeded'`,
     [invoiceId]
   );
-  if (pays.length === 0) return 0;
+  // No early return: a deposit linked to this invoice but not applied yet must be freed too, or the invoice that
+  // replaces this one never credits it.
   const { refundPayment } = await import("@/lib/money/credit-notes");
   let n = 0;
   for (const p of pays) {
@@ -539,19 +540,24 @@ export async function invoiceForBookingDeposit(dataId: string, bookingId: string
   if (!(await tableExists("deposits"))) return null;
   const d = await queryOne<DepositRow>(`SELECT ${COLS} FROM deposits WHERE user_id = $1 AND source_kind = 'booking' AND source_id = $2 AND status = 'held' AND invoice_id IS NULL LIMIT 1`, [dataId, bookingId]);
   if (!d) return null;
+  const b = await queryOne<{ price_minor: string | number | null; currency: string | null; name: string | null; starts_at: string | Date }>(
+    `SELECT t.price_minor, t.currency, t.name, b.starts_at FROM bookings b LEFT JOIN booking_types t ON t.id = b.booking_type_id AND t.user_id = b.user_id WHERE b.id = $1 AND b.user_id = $2`,
+    [bookingId, dataId]
+  );
+  // A price in another currency than the deposit cannot be drafted from the deposit: staff invoice the appointment.
+  if (Number(b?.price_minor ?? 0) > 0 && b?.currency && b.currency.toUpperCase() !== d.currency.toUpperCase()) return null;
   const marker = `claim:${randomUUID()}`;
   const claimed = await query<{ id: string }>(`UPDATE deposits SET invoice_id = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND invoice_id IS NULL AND status = 'held' RETURNING id`, [d.id, dataId, marker]);
   if (claimed.length === 0) return null;
   try {
     const { createInvoice } = await import("@/lib/money/invoices");
-    const b = await queryOne<{ price_minor: string | number | null; name: string | null; starts_at: string | Date }>(
-      `SELECT t.price_minor, t.name, b.starts_at FROM bookings b LEFT JOIN booking_types t ON t.id = b.booking_type_id AND t.user_id = b.user_id WHERE b.id = $1 AND b.user_id = $2`,
-      [bookingId, dataId]
-    );
+    // Taxed like any other appointment invoice (with a tax profile the invoice engine re-points the line).
+    const { defaultLabourTax } = await import("@/lib/money/job-invoice");
+    const tax = await defaultLabourTax(dataId);
     const price = Number(b?.price_minor ?? 0) || Number(d.amount_minor);
     const inv = await createInvoice(dataId, {
       contact_id: d.contact_id, currency: d.currency,
-      items: [{ description: `${b?.name ?? d.label}${b ? ` on ${new Date(b.starts_at).toISOString().slice(0, 10)}` : ""}`, qty: 1, unit_minor: price, tax_rate_bp: 0 }],
+      items: [{ description: `${b?.name ?? d.label}${b ? ` on ${new Date(b.starts_at).toISOString().slice(0, 10)}` : ""}`, qty: 1, unit_minor: price, tax_rate_bp: tax.tax_rate_bp, ...(tax.tax_rate_id ? { tax_rate_id: tax.tax_rate_id } : {}) }],
     });
     await query(`UPDATE deposits SET invoice_id = $3, updated_at = NOW() WHERE id = $1 AND invoice_id = $2`, [d.id, marker, inv.id]);
     return inv.id;

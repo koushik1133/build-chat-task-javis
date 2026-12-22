@@ -103,7 +103,8 @@ export async function ensurePersonalOrg(userId: string, email: string | null): P
   return { id, name, slug, owner_user_id: userId, settings: null };
 }
 
-async function effectivePermissions(orgId: string, role: Role): Promise<Record<Area, AreaPermission>> {
+/** What a role may do in one workspace right now, including the owner's role changes. */
+export async function effectivePermissions(orgId: string, role: Role): Promise<Record<Area, AreaPermission>> {
   if (role === "owner") return { ...DEFAULT_MATRIX.owner };
   let overrides: Array<{ area: string; can_view: boolean | null; can_edit: boolean | null }>;
   try {

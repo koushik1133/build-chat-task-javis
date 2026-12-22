@@ -16,7 +16,7 @@ import { parseBreakdown, type TaxBreakdownRow, type TaxRateLike } from "@/lib/mo
 import { getProvider } from "@/lib/payments";
 import { capabilities } from "@/lib/payments/resolve";
 import { insertOrder } from "@/lib/storefront/orders";
-import { issueTillGiftCards, mailTillGiftCards, planGiftCards, type TillGiftCard } from "./giftcards";
+import { deleteIssuedCard, issueTillGiftCards, mailTillGiftCards, planGiftCards, type TillGiftCard } from "./giftcards";
 import { tableExists } from "@/lib/table-exists";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import {
@@ -67,6 +67,8 @@ export interface SaleDiscounts {
   vouchers: Array<{ code: string; amount_minor: number }>;
   points: { points: number; value_minor: number } | null;
   earned_points: number;
+  /** What the points were earned against (the total less gift cards), so a refund takes back its true share. */
+  earn_base_minor?: number;
   approved_by: string | null;
 }
 
@@ -856,11 +858,13 @@ export async function completeSale(dataId: string, actor: PosActor, input: Compl
     // 10. After the fact (never fails the sale): lot picks (FEFO), loyalty earn, events, audit.
     for (const l of lotPicks) await consumeLots(dataId, l.product_id, loc, l.qty, { kind: "pos_sale", id: saleId }).catch((err) => console.error(`[pos] lot pick failed for ${l.product_id}:`, err));
     let earned = 0;
-    if (contact && totals.net_minor > 0 && (await tableExists("loyalty_accounts"))) {
+    // A gift card is money changing form, not a purchase: points come when it is spent.
+    const giftNet = giftPlan.units.reduce((sum, u) => sum + totals.lines[u.line].net_minor, 0);
+    if (contact && totals.net_minor - giftNet > 0 && (await tableExists("loyalty_accounts"))) {
       try {
         const { earnPoints } = await import("@/lib/engagement/loyalty");
-        earned = (await earnPoints(dataId, contact.id, { amountMinor: totals.net_minor, refKind: "pos_sale", refId: saleId, note: `POS sale ${number}` }))?.points ?? 0;
-        if (earned > 0) await query(`UPDATE pos_sales SET discounts = $3 WHERE id = $1 AND user_id = $2`, [saleId, dataId, JSON.stringify({ ...discounts, earned_points: earned })]);
+        earned = (await earnPoints(dataId, contact.id, { amountMinor: totals.net_minor - giftNet, refKind: "pos_sale", refId: saleId, note: `POS sale ${number}` }))?.points ?? 0;
+        if (earned > 0) await query(`UPDATE pos_sales SET discounts = $3 WHERE id = $1 AND user_id = $2`, [saleId, dataId, JSON.stringify({ ...discounts, earned_points: earned, earn_base_minor: totals.total_minor - giftNet })]);
       } catch (err) {
         console.error("[pos] loyalty earn failed:", err);
       }
@@ -912,6 +916,9 @@ export async function recoverStaleSale(dataId: string, saleId: string): Promise<
     const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
     await refundToGiftCard(dataId, c.gift_card_id, Math.abs(Number(c.amount_minor)), { refKind: "pos_sale_rollback", refId: c.ref_id });
   }
+  // Gift cards it had already issued never reached anyone (the code is only in the reply that was lost).
+  const issued = await query<{ gift_card_id: string }>(`SELECT DISTINCT gift_card_id FROM gift_card_ledger WHERE user_id = $1 AND kind = 'issue' AND ref_kind = 'issue' AND ref_id LIKE $2`, [dataId, `pos:${saleId}:%`]).catch(() => []);
+  for (const c of issued) await deleteIssuedCard(dataId, c.gift_card_id);
   await query(`DELETE FROM pos_payments WHERE user_id = $1 AND sale_id = $2`, [dataId, saleId]);
   if (claimed[0].cart) await query(`UPDATE pos_sales SET status = 'parked', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'processing'`, [saleId, dataId]);
   else await query(`DELETE FROM pos_sales WHERE id = $1 AND user_id = $2 AND status = 'processing'`, [saleId, dataId]);
@@ -1126,7 +1133,8 @@ export async function refundSale(dataId: string, actor: PosActor, id: string, in
   );
 
   const earned = sale.discounts?.earned_points ?? 0;
-  if (earned > 0 && sale.total_minor > 0) await clawbackPoints(dataId, sale.contact_id, full ? Math.max(0, earned - Math.floor((earned * sale.refunded_minor) / sale.total_minor)) : Math.floor((earned * amount) / sale.total_minor), `POS refund ${sale.number ?? ""}`, actor.userId);
+  const earnBase = sale.discounts?.earn_base_minor ?? sale.total_minor;
+  if (earned > 0 && earnBase > 0) await clawbackPoints(dataId, sale.contact_id, full ? Math.max(0, earned - Math.floor((earned * sale.refunded_minor) / earnBase)) : Math.min(earned, Math.floor((earned * amount) / earnBase)), `POS refund ${sale.number ?? ""}`, actor.userId);
   if (full && sale.order_id) {
     await query(`UPDATE orders SET status = 'refunded', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [sale.order_id, dataId]);
     void emitEvent(dataId, { type: "order.cancelled", entity: "order", entityId: sale.order_id, data: { channel: "pos", sale_id: id, previous_status: "fulfilled", refunded_minor: sale.refunded_minor + amount, reason: input.reason ?? "POS refund", contact_id: sale.contact_id } });

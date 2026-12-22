@@ -5,10 +5,11 @@ import { getOrgSettings } from "@/lib/org-settings";
 import { appOrigin, issueShareToken } from "@/lib/share-tokens";
 import { buildHomeSummary } from "@/lib/home/summary";
 import type { HomeSummary, KpiTile, NeedsYouItem } from "@/lib/home/kpis";
-import { DEFAULT_MATRIX, isRole, type Area, type Role } from "@/lib/auth/roles";
+import { DEFAULT_MATRIX, isRole, type Area } from "@/lib/auth/roles";
+import { canFromPermissions, effectivePermissions } from "@/lib/auth/scope";
 import { listDigestMembers, listDigestOrgs, markDigestSent, type NotificationPreferences } from "@/lib/notifications/preferences";
 import { getSavedReportById, listSchedules, toSchedule, type ReportSchedule, type ReportScheduleRow, type SavedReport } from "./store";
-import { runReport, type ReportResult } from "./query";
+import { resolveDataset, runReport, type ReportResult } from "./query";
 import { escapeHtml, reportHtmlTable } from "./export";
 import { nextRunAt } from "./schedule";
 
@@ -93,20 +94,24 @@ export function digestDue(prefs: Pick<NotificationPreferences, "digest" | "diges
 
 /* ─── member scope ──────────────────────────────────────────────────────── */
 
-async function memberRole(dataId: string, memberUserId: string): Promise<Role | null> {
-  if (memberUserId === dataId) return "owner";
-  const row = await queryOne<{ role: string }>(
-    `SELECT m.role FROM memberships m JOIN organizations o ON o.id = m.org_id WHERE o.owner_user_id = $1 AND m.user_id = $2 AND m.status = 'active' LIMIT 1`,
+type Can = (area: Area, edit?: boolean) => boolean;
+
+/** What a person may open in this workspace today, including the owner's role changes. Null: not an active member. */
+export async function memberCan(dataId: string, memberUserId: string): Promise<Can | null> {
+  if (memberUserId === dataId) return canFromPermissions(DEFAULT_MATRIX.owner);
+  const row = await queryOne<{ role: string; org_id: string }>(
+    `SELECT m.role, m.org_id FROM memberships m JOIN organizations o ON o.id = m.org_id WHERE o.owner_user_id = $1 AND m.user_id = $2 AND m.status = 'active' LIMIT 1`,
     [dataId, memberUserId]
   ).catch(() => null);
-  return row && isRole(row.role) ? row.role : null;
+  if (!row || !isRole(row.role)) return null;
+  return canFromPermissions(await effectivePermissions(row.org_id, row.role));
 }
 
-function canFor(role: Role): (area: Area, edit?: boolean) => boolean {
-  return (area, edit = false) => {
-    const p = DEFAULT_MATRIX[role][area];
-    return Boolean(p && p.view && (!edit || p.edit));
-  };
+/** May this person see the figures a saved report reads? */
+async function mayReadReport(dataId: string, can: Can | null, report: SavedReport): Promise<boolean> {
+  if (!can) return false;
+  const dataset = await resolveDataset(dataId, report.spec.dataset);
+  return Boolean(dataset && can(dataset.area));
 }
 
 async function orgName(dataId: string): Promise<string> {
@@ -152,6 +157,12 @@ export async function sendDueReportSchedules(limit = 20, now = new Date()): Prom
         out.skipped++;
         continue;
       }
+      // Whoever set this up must still be allowed to see the figures: access can be taken away after the fact.
+      if (!(await mayReadReport(row.user_id, await memberCan(row.user_id, s.created_by ?? row.user_id), report))) {
+        await query(`UPDATE report_schedules SET enabled = FALSE WHERE id = $1`, [row.id]).catch(() => undefined);
+        out.skipped++;
+        continue;
+      }
       const result = await runReport(row.user_id, report.spec, { now });
       const link = s.format === "inline" ? null : await issueReportLink(row.user_id, report.id, s.format);
       const content = buildScheduleContent({ report, result, format: s.format, link, appUrl: appOrigin(), cadence: s.cadence });
@@ -175,13 +186,13 @@ export async function sendDueReportSchedules(limit = 20, now = new Date()): Prom
 
 /* ─── digests ───────────────────────────────────────────────────────────── */
 
-async function reportSections(dataId: string, memberUserId: string, cadence: "daily" | "weekly", now: Date): Promise<DigestReportSection[]> {
+async function reportSections(dataId: string, memberUserId: string, can: Can, cadence: "daily" | "weekly", now: Date): Promise<DigestReportSection[]> {
   // Scheduled reports created by this member with the same cadence are summarised inline in the digest.
   const schedules = (await listSchedules(dataId).catch(() => [])).filter((s) => s.enabled && s.created_by === memberUserId && s.cadence === cadence).slice(0, 3);
   const sections: DigestReportSection[] = [];
   for (const s of schedules) {
     const report = await getSavedReportById(dataId, s.report_id);
-    if (!report) continue;
+    if (!report || !(await mayReadReport(dataId, can, report))) continue;
     try {
       const result = await runReport(dataId, report.spec, { now });
       const link = await issueReportLink(dataId, report.id, "csv");
@@ -233,12 +244,16 @@ export async function sendDueDigests(limit = 50, now = new Date()): Promise<Send
           out.skipped++;
           continue;
         }
-        const role = (await memberRole(dataId, m.member_user_id)) ?? "member";
+        const can = await memberCan(dataId, m.member_user_id);
+        if (!can) {
+          out.skipped++;
+          continue;
+        }
         const cadence = m.prefs.digest === "daily" ? "daily" : "weekly";
         const [summary, name, reports] = await Promise.all([
-          buildHomeSummary({ dataId, can: canFor(role) }, now) as Promise<HomeSummary>,
+          buildHomeSummary({ dataId, can }, now) as Promise<HomeSummary>,
           orgName(dataId),
-          reportSections(dataId, m.member_user_id, cadence, now),
+          reportSections(dataId, m.member_user_id, can, cadence, now),
         ]);
         const content = buildDigestContent({ orgName: name, cadence, kpis: summary.kpis ?? [], needsYou: summary.needsYou ?? [], reports, appUrl: appOrigin() });
         await enqueueNotification(dataId, {

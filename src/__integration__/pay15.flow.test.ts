@@ -133,19 +133,20 @@ describeDb("getting paid", () => {
     expect(sent).toHaveLength(1);
     const inv = await get(id);
     expect(sent[0].recipient).toBe(`pat-${stamp}@example.test`);
-    expect(sent[0].subject).toContain(`Receipt ${inv.number}-R1`);
+    const { receiptNumber } = await import("@/lib/money/receipts");
+    expect(sent[0].subject).toContain(`Receipt ${receiptNumber(inv.number, a.body.payment_id as string)} `);
     expect(sent[0].body).toContain("Card machine");
     expect(sent[0].body).toContain("TERM-9");
     expect(sent[0].body).toMatch(/Balance still owing/);
     expect((await sqlOne<{ receipt_sent_at: string | null }>(`SELECT receipt_sent_at FROM invoice_payments WHERE id = $1`, [a.body.payment_id]))?.receipt_sent_at).toBeTruthy();
 
-    // The same payment event again sends nothing; the second payment is receipt number 2 and says paid in full.
+    // The same payment event again sends nothing; the second payment has its own receipt number and says paid in full.
     const { sendPaymentReceipt } = await import("@/lib/money/receipts");
     expect(await sendPaymentReceipt(a.body.payment_id as string)).toMatchObject({ sent: false, reason: "already_sent" });
-    await pay(id, { amount_minor: 7_500, method: "cash", idempotency_key: `k-${randomUUID()}` }, 201);
+    const b = await pay(id, { amount_minor: 7_500, method: "cash", idempotency_key: `k-${randomUUID()}` }, 201);
     const all = (await receipts()).slice(before);
     expect(all).toHaveLength(2);
-    expect(all[1].subject).toContain(`${inv.number}-R2`);
+    expect(all[1].subject).toContain(receiptNumber(inv.number, b.body.payment_id as string));
     expect(all[1].body).toContain("paid in full");
 
     // Resend by staff sends it again, to the contact or to another address.
@@ -304,5 +305,45 @@ describeDb("getting paid", () => {
     // Beyond the first page: the 250th customer is found like the first.
     for (let n = 0; n < 5; n++) await sql(`INSERT INTO crm_contacts (id, user_id, domain, full_name, phone, tags, lifecycle) VALUES ($1, $2, 'general', $3, $4, '[]', 'customer')`, [randomUUID(), D(), `Bulk ${n}`, `0770000000${n}`]);
     expect((await find("07700000003")).map((c) => c.full_name)).toEqual(["Bulk 3"]);
+  });
+
+  it("moves stock with the lines when a sent invoice is edited, and a void gives back only what is still out", async () => {
+    const products = await import("@/app/api/products/route");
+    const p = (await api<{ product: { id: string } }>(products.POST, "/api/products", { json: { name: `Vase ${stamp}`, sku: `V-${stamp}`, unit_price_minor: 1_000, track_stock: true, stock_on_hand: 10, reorder_point: 1 }, expect: 201 })).body.product.id;
+    const onHand = async () => Number((await sqlOne<{ stock_on_hand: number }>(`SELECT stock_on_hand FROM products WHERE id = $1`, [p]))?.stock_on_hand);
+    const { createInvoice, sendInvoice, updateInvoice, voidInvoice } = await invoices();
+    const lines = (qty: number) => [{ description: "Vase", qty, unit_minor: 1_000, tax_rate_bp: 0, product_id: p }];
+    const inv = await createInvoice(D(), { contact_id: contact, currency: "USD", items: lines(5) });
+    await sendInvoice(D(), inv.id, { to: `pat-${stamp}@example.test` });
+    expect(await onHand()).toBe(5);
+    await updateInvoice(D(), inv.id, { items: lines(2) });
+    expect(await onHand()).toBe(8);
+    await updateInvoice(D(), inv.id, { items: lines(2) });
+    expect(await onHand()).toBe(8);
+    await updateInvoice(D(), inv.id, { items: lines(4) });
+    expect(await onHand()).toBe(6);
+    await updateInvoice(D(), inv.id, { items: [{ description: "Labour", qty: 1, unit_minor: 1_000, tax_rate_bp: 0 }] });
+    expect(await onHand()).toBe(10);
+    await updateInvoice(D(), inv.id, { items: lines(3) });
+    expect(await onHand()).toBe(7);
+    await voidInvoice(D(), inv.id);
+    expect(await onHand()).toBe(10);
+    await booksAgree();
+  });
+
+  it("a client accepting online and staff marking it accepted at the same moment make one invoice", async () => {
+    const { createQuote, sendQuote } = await import("@/lib/money/quotes");
+    const { acceptQuote, acceptQuoteByStaff, hashOtp } = await import("@/lib/money/acceptance");
+    const email = `pat-${stamp}@example.test`;
+    for (let n = 0; n < 3; n++) {
+      const q = await createQuote(D(), { contact_id: contact, currency: "USD", items: [{ description: "Desk", qty: 1, unit_minor: 9_000, tax_rate_bp: 0 }] });
+      await sendQuote(D(), q.id, {});
+      await sql(`INSERT INTO quote_acceptances (id, quote_id, version, otp_hash, otp_expires_at, otp_attempts, accepted_email, purpose) VALUES ($1, $2, 1, $3, $4, 0, $5, 'accept')`, [randomUUID(), q.id, hashOtp(q.id, email, "123456", "accept"), new Date(Date.now() + 600_000).toISOString(), email]);
+      const online = () => acceptQuote(q.id, { otp: "123456", name: "Pat", email, ip: null, userAgent: null });
+      const staff = () => acceptQuoteByStaff(D(), q.id, { recordedBy: "owner@example.test" });
+      const done = await Promise.allSettled([online(), n === 0 ? online() : staff()]);
+      expect(done.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(await sql(`SELECT id FROM invoices WHERE quote_id = $1`, [q.id])).toHaveLength(1);
+    }
   });
 });

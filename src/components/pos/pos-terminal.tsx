@@ -218,7 +218,14 @@ export function PosTerminal() {
   const count = cart.reduce((s, c) => s + c.qty, 0);
   const refocus = () => setTimeout(() => scanRef.current?.focus(), 0);
 
+  // Gift cards seen so far: the visible product list changes with search, and a scanned item may never be in it.
+  const giftIds = useRef(new Set<string>());
+  useEffect(() => {
+    for (const p of products) if (p.is_gift_card) giftIds.current.add(p.id);
+  }, [products]);
+
   const addProduct = (p: PosProduct) => {
+    if (p.is_gift_card) giftIds.current.add(p.id);
     setCart((c) => {
       const hit = c.find((x) => x.product_id === p.id && x.override_minor === null && !x.discount);
       if (hit) return c.map((x) => (x === hit ? { ...x, qty: x.qty + 1 } : x));
@@ -325,8 +332,7 @@ export function PosTerminal() {
       reset();
     } catch (err) {
       // A gift card's code exists only on the sale response, so a cart with one cannot be queued offline.
-      const giftIds = new Set(products.filter((x) => x.is_gift_card).map((x) => x.id));
-      const hasGiftCard = cart.some((c) => c.product_id && giftIds.has(c.product_id));
+      const hasGiftCard = cart.some((c) => c.product_id && giftIds.current.has(c.product_id));
       if (isNetworkError(err) && !hasGiftCard && offlineAllowed(tenders) && voucherCodes.length === 0 && points === 0) {
         await enqueueSale(clientUuid.current, payload);
         await refreshPending();
@@ -980,7 +986,7 @@ function SuccessDialog({ done, currency, onClose }: { done: Done; currency: stri
             {sent && <p className="text-sm" role="status">{sent}</p>}
             {cards.length === 0 && sale.items.some((l) => l.gift_card) && (
               <p className="rounded-lg border border-border p-3 text-left text-sm" role="alert">
-                This sale included a gift card, but its code did not reach this screen (the sale had already been saved). A code cannot be looked up again. Void that card under Engagement, gift cards, and sell a new one.
+                This sale included a gift card, but its code did not reach this screen (the sale had already been saved). A code cannot be looked up again. Void that card under Engagement, gift cards, then issue a new one there for the same amount. Do not charge the customer again.
               </p>
             )}
             {cards.length > 0 && (

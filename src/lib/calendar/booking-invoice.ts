@@ -92,11 +92,6 @@ async function bookingJob(dataId: string, bookingId: string): Promise<BookingJob
   return rows[0] ?? null;
 }
 
-/** Why an appointment with a field job that has no invoice yet is not invoiced here: the job bills the visit. */
-export function jobBlock(jobNumber: string): string {
-  return `This appointment has field job ${jobNumber}. Bill the visit from the job in Dispatch, or cancel the job first, so the customer is not charged twice.`;
-}
-
 /** Pure: can this appointment be invoiced now, and if not, why. */
 export function invoiceBlock(status: string, price: number | null, hasLiveInvoice: boolean): string | null {
   if (hasLiveInvoice) return null;
@@ -138,7 +133,7 @@ export async function getBookingBilling(dataId: string, bookingId: string): Prom
   const price = type?.price_minor == null ? null : Number(type.price_minor);
   const held = deposits.filter((d) => d.status === "held").reduce((n, d) => n + d.remaining_minor, 0);
   const applied = deposits.reduce((n, d) => n + d.applied_minor, 0);
-  const block = !live && job ? jobBlock(job.number) : invoiceBlock(b.status, price, Boolean(live));
+  const block = invoiceBlock(b.status, price, Boolean(live));
   return {
     booking_id: b.id,
     service: type?.name ?? "Appointment",
@@ -205,13 +200,12 @@ export async function invoiceBooking(dataId: string, bookingId: string): Promise
     }
   }
 
-  // The field job made from this visit bills it: use its invoice, or leave the billing to the job.
+  // The visit may already be billed from its field job: that invoice is this appointment's, never a second one.
   const job = await bookingJob(dataId, b.id);
   if (job?.invoice_id) {
     const found = await liveInvoice(dataId, job.invoice_id);
     if (found.live) return { invoice: found.live, created: false, note: `This appointment is billed on job ${job.number}, so that invoice is used.` };
   }
-  if (job) throw new BookingInvoiceError("job_exists", jobBlock(job.number), 409);
 
   const type = b.booking_type_id ? await getBookingType(dataId, b.booking_type_id) : null;
   const price = type?.price_minor == null ? null : Number(type.price_minor);
@@ -228,13 +222,16 @@ export async function invoiceBooking(dataId: string, bookingId: string): Promise
     }
   }
 
-  const held = deposits.filter((d) => d.status === "held" && !d.invoice_id);
+  // The price is in the booking type's currency. A deposit taken in another currency cannot be credited against it,
+  // and must never change what the figure means.
+  const unlinked = deposits.filter((d) => d.status === "held" && !d.invoice_id);
+  const currency = type?.currency ?? unlinked[0]?.currency;
+  const held = unlinked.filter((d) => d.currency.toUpperCase() === currency?.toUpperCase());
   const [tax, timezone] = await Promise.all([defaultLabourTax(dataId), orgTimezone(dataId)]);
   const service = type?.name ?? "Appointment";
   const invoice = await createInvoice(dataId, {
     contact_id: contactId,
-    // A held deposit is in its own currency; the invoice must match it to be credited.
-    currency: held[0]?.currency ?? type?.currency ?? undefined,
+    currency,
     items: [{ description: `${service} on ${whenLabel(b, timezone)}`.slice(0, 500), qty: 1, unit_minor: price as number, tax_rate_bp: tax.tax_rate_bp, ...(tax.tax_rate_id ? { tax_rate_id: tax.tax_rate_id } : {}) }],
     notes: `${service} with ${b.name}`.slice(0, 500),
   });
@@ -248,11 +245,15 @@ export async function invoiceBooking(dataId: string, bookingId: string): Promise
   }
   // The deposit follows the invoice, so it can be credited and a second deposit invoice is never drafted.
   if (held.length > 0) {
-    await query(`UPDATE deposits SET invoice_id = $3, updated_at = NOW() WHERE user_id = $1 AND source_kind = 'booking' AND source_id = $2 AND status = 'held' AND invoice_id IS NULL`, [dataId, b.id, invoice.id]).catch((err) => console.error("[booking-invoice] deposit link failed:", err));
+    await query(`UPDATE deposits SET invoice_id = $3, updated_at = NOW() WHERE user_id = $1 AND source_kind = 'booking' AND source_id = $2 AND status = 'held' AND invoice_id IS NULL AND currency = $4`, [dataId, b.id, invoice.id, held[0].currency]).catch((err) => console.error("[booking-invoice] deposit link failed:", err));
   }
   const heldMinor = held.reduce((n, d) => n + d.remaining_minor, 0);
   const notes: string[] = [];
   if (heldMinor > 0) notes.push(`A deposit of ${fmtMinorMoney(heldMinor, held[0].currency)} is held for this appointment. It is credited when you send the invoice or record a payment.`);
+  // A job not billed yet takes this invoice when it is (see `billJob`), so the visit is charged once.
+  if (job) notes.push(`Job ${job.number} was made from this appointment and will use this invoice. Add any parts or extra labour to it in Billing.`);
+  const other = unlinked.find((d) => !held.includes(d));
+  if (other) notes.push(`A deposit of ${fmtMinorMoney(other.remaining_minor, other.currency)} is held in another currency, so it is not taken off this invoice. Refund it or settle it with the customer.`);
   if (!contactId) notes.push("This appointment has no customer record, so the invoice has none either. Add the customer in Billing before sending it.");
   return { invoice, created: true, note: notes.length > 0 ? notes.join(" ") : null };
 }

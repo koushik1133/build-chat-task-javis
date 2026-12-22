@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
@@ -79,22 +78,22 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
   const [order, setOrder] = useState<(OrderInfo & { currency: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [dlg, setDlg] = useState<"reject" | "label" | "refund" | null>(null);
+  const [dlg, setDlg] = useState<"reject" | "label" | "receive" | "refund" | null>(null);
 
   const load = useCallback(async () => {
     try {
       const r = await api<{ return: ReturnView; shipments: ShipmentView[] }>(`/api/shipping/returns/${id}`);
       setRet(r.return);
       setShips(r.shipments);
-      const o = await api<OrderInfo & { returns: ReturnView[] }>(`/api/shipping/orders/${r.return.order_id}`);
+      const o = await api<OrderInfo & { returns: ReturnView[]; currency?: string }>(`/api/shipping/orders/${r.return.order_id}`);
       const suggested = o.returns.find((x) => x.id === id)?.suggested_refund_minor;
       setRet({ ...r.return, suggested_refund_minor: suggested });
-      setOrder({ refundable_minor: o.refundable_minor, currency: r.shipments[0]?.currency ?? workspaceCurrency });
+      setOrder({ refundable_minor: o.refundable_minor, currency: o.currency ?? workspaceCurrency });
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load the return");
     }
-  }, [id]);
+  }, [id, workspaceCurrency]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -112,19 +111,13 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
       setBusy(null);
     }
   }
-  async function receive() {
-    const restock = await confirmDialog({ title: "Mark received", body: "Put the returned items back into stock?", confirmLabel: "Receive and restock", cancelLabel: "Receive without restocking" });
-    // Damaged goods are never put back on the shelf as sellable stock.
-    const sellable = restock ? await confirmDialog({ title: "Condition of the goods", body: "Are the returned items in sellable condition?", confirmLabel: "Sellable: restock", cancelLabel: "Damaged: do not restock" }) : false;
-    await post("receive", { restock: restock && sellable, condition: restock && !sellable ? "damaged" : "sellable" }, restock && sellable ? "Received and restocked." : restock ? "Received as damaged; not restocked." : "Marked as received.");
-  }
 
   return (
     <Drawer labelledBy="ret-drawer-title" onClose={onClose} header={<div className="flex items-center gap-3"><h2 id="ret-drawer-title" className="text-base font-semibold">{ret ? `Return · ${ret.order_number ?? ""}` : "Return"}</h2>{ret && <StatusPill status={ret.status} map={RETURN_TONE} className="ml-auto" />}</div>}
       footer={ret && (
         <div className="flex flex-wrap items-center justify-end gap-2">
           {ret.status === "requested" && <><Button type="button" variant="outline" touch onClick={() => setDlg("reject")} disabled={busy !== null}>Reject</Button><Button type="button" touch onClick={() => void post("approve", {}, "Return approved; the customer was emailed.")} disabled={busy !== null} aria-busy={busy === "approve" || undefined}>{busy === "approve" ? spinner : null}Approve</Button></>}
-          {(ret.status === "approved" || ret.status === "label_sent") && <><Button type="button" variant="outline" touch onClick={() => setDlg("label")} disabled={busy !== null}>{ret.status === "label_sent" ? "Resend label" : "Send label / instructions"}</Button><Button type="button" touch onClick={() => void receive()} disabled={busy !== null} aria-busy={busy === "receive" || undefined}>Mark received</Button></>}
+          {(ret.status === "approved" || ret.status === "label_sent") && <><Button type="button" variant="outline" touch onClick={() => setDlg("label")} disabled={busy !== null}>{ret.status === "label_sent" ? "Resend label" : "Send label / instructions"}</Button><Button type="button" touch onClick={() => setDlg("receive")} disabled={busy !== null} aria-busy={busy === "receive" || undefined}>Mark received</Button></>}
           {ret.status === "received" && <Button type="button" touch onClick={() => setDlg("refund")} disabled={busy !== null}>Resolve ({ret.resolution.replace(/_/g, " ")})</Button>}
           {(ret.status === "rejected" || ret.status === "refunded") && <Button type="button" variant="outline" touch onClick={() => void post("close", {}, "Return closed.")} disabled={busy !== null}>Close</Button>}
         </div>
@@ -140,8 +133,32 @@ function ReturnDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
       )}
       {dlg === "reject" && <NoteDialog title="Reject return" label="Note to the customer (optional)" confirm="Reject" onClose={() => setDlg(null)} onSubmit={async (n) => { setDlg(null); await post("reject", { notes: n || undefined }, "Return rejected."); }} />}
       {dlg === "label" && <LabelDialog onClose={() => setDlg(null)} onSubmit={async (b) => { setDlg(null); await post("label", b, "Return label sent."); }} />}
+      {dlg === "receive" && <ReceiveReturnDialog onClose={() => setDlg(null)} onSubmit={async (choice) => {
+        setDlg(null);
+        // Damaged goods are never put back on the shelf as sellable stock.
+        await post("receive", { restock: choice === "restock", condition: choice === "damaged" ? "damaged" : "sellable" }, choice === "restock" ? "Received and restocked." : choice === "damaged" ? "Received as damaged; not restocked." : "Marked as received.");
+      }} />}
       {dlg === "refund" && ret && order && <RefundDialog ret={ret} refundable={order.refundable_minor} currency={order.currency} onClose={() => setDlg(null)} onSubmit={async (b) => { setDlg(null); await post("refund", b, "Return resolved."); }} />}
     </Drawer>
+  );
+}
+
+type ReceiveChoice = "restock" | "damaged" | "keep_out";
+
+/** One step with a real Cancel: receiving cannot be undone, so closing the dialog must do nothing. */
+function ReceiveReturnDialog({ onClose, onSubmit }: { onClose: () => void; onSubmit: (choice: ReceiveChoice) => Promise<void> }) {
+  const [choice, setChoice] = useState<ReceiveChoice>("restock");
+  return (
+    <Dialog title="Mark return received" description="This cannot be undone." onClose={onClose}>
+      <Field label="What happens to the stock?">
+        <Select value={choice} onChange={(e) => setChoice(e.target.value as ReceiveChoice)}>
+          <option value="restock">Sellable: put back into stock</option>
+          <option value="damaged">Damaged: do not restock</option>
+          <option value="keep_out">Do not restock</option>
+        </Select>
+      </Field>
+      <DialogFooter><Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button><Button type="button" touch onClick={() => void onSubmit(choice)}>Mark received</Button></DialogFooter>
+    </Dialog>
   );
 }
 
@@ -173,7 +190,7 @@ function RefundDialog({ ret, refundable, currency, onClose, onSubmit }: { ret: R
   const over = toMinor(amount, currency) > refundable;
   return (
     <Dialog title="Resolve return" description={`At most ${fmtMoney(refundable, currency)} can still be refunded on this order.`} onClose={onClose}>
-      <Field label="Resolution"><Select value={resolution} onChange={(e) => setResolution(e.target.value as ReturnView["resolution"])}><option value="refund">Refund to original payment</option><option value="store_credit">Store credit (recorded as a note)</option><option value="exchange">Exchange (no refund)</option></Select></Field>
+      <Field label="Resolution"><Select value={resolution} onChange={(e) => setResolution(e.target.value as ReturnView["resolution"])}><option value="refund">Refund to original payment</option><option value="store_credit">Store credit (gift card)</option><option value="exchange">Exchange (no refund)</option></Select></Field>
       {resolution !== "exchange" && <Field label={`Amount (${currency})`} error={over ? "More than is refundable; it will be capped." : null} className="mt-3"><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>}
       {resolution === "refund" && <Banner tone="info" className="mt-3">The refund goes through the payment provider and cannot be undone.</Banner>}
       <DialogFooter><Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button><Button type="button" touch onClick={() => void onSubmit({ resolution, ...(resolution === "exchange" ? {} : { amount_minor: Math.min(toMinor(amount, currency), refundable) }) })}>Confirm</Button></DialogFooter>

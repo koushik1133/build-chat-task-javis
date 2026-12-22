@@ -134,11 +134,23 @@ export const ReturnRequestSchema = z
   .strict();
 export type ReturnRequestInput = z.infer<typeof ReturnRequestSchema>;
 
+const EXCHANGE_NOTE = "Exchange: replacement to be sent";
+
+/** Units already in a return. A closed one still counts when it was settled (money, store credit or a replacement). */
 async function alreadyReturned(dataId: string, orderId: string): Promise<Map<string, number>> {
   const used = new Map<string, number>();
-  const rows = await query<ReturnRow>(`SELECT ${COLS} FROM return_requests WHERE user_id = $1 AND order_id = $2 AND status NOT IN ('rejected','closed')`, [dataId, orderId]);
-  for (const r of rows) for (const l of parseJson<ReturnLine[]>(r.items, [])) used.set(l.product_id ?? l.description, (used.get(l.product_id ?? l.description) ?? 0) + l.qty);
+  const rows = await query<ReturnRow>(`SELECT ${COLS} FROM return_requests WHERE user_id = $1 AND order_id = $2 AND status <> 'rejected'`, [dataId, orderId]);
+  for (const r of rows) {
+    if (r.status === "closed" && !(Number(r.refund_minor) > 0 || r.notes?.includes(EXCHANGE_NOTE))) continue;
+    for (const l of parseJson<ReturnLine[]>(r.items, [])) used.set(l.product_id ?? l.description, (used.get(l.product_id ?? l.description) ?? 0) + l.qty);
+  }
   return used;
+}
+
+/** Store credit already handed out for an order: gift cards, so the payments themselves do not show it as given back. */
+async function storeCreditGiven(dataId: string, orderId: string): Promise<number> {
+  const rows = await query<{ refund_minor: string | number }>(`SELECT refund_minor FROM return_requests WHERE user_id = $1 AND order_id = $2 AND resolution = 'store_credit' AND status IN ('refunded','closed')`, [dataId, orderId]);
+  return rows.reduce((s, r) => s + Number(r.refund_minor), 0);
 }
 
 /** Validate lines against the order: must exist, and quantity ≤ ordered − already in an open/finished return. */
@@ -277,7 +289,11 @@ export async function markReturnReceived(dataId: string, id: string, opts: { res
       condition,
       actorId: opts.actorId ?? null,
       note: "Customer return: restocked",
-    }).catch((e) => console.error("[returns] restock failed:", e));
+    }).catch(async (e) => {
+      console.error("[returns] restock failed:", e);
+      // The goods are in; say on the return that the stock figure still needs correcting.
+      await move(dataId, id, ["received"], "received", { notes: appendNote(ret.notes, "Restock failed: adjust the stock by hand") }).catch(() => undefined);
+    });
   }
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.received", entity: "return", entityId: id, after: { restock: Boolean(opts.restock), condition } });
   return (await getReturn(dataId, id)) as ReturnDTO;
@@ -310,7 +326,7 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
   const resolution = opts.resolution ?? ret.resolution;
   const requested = opts.amount_minor ?? suggestedRefund(order, ret.items);
   const { paid, refunded } = await refundableMinor(order, dataId);
-  const amount = resolution === "exchange" ? 0 : cappedRefund(requested, paid, refunded);
+  const amount = resolution === "exchange" ? 0 : cappedRefund(requested, paid, refunded + (await storeCreditGiven(dataId, order.id)));
   if (resolution === "refund") {
     if (amount <= 0) throw new ShippingError("invalid", "Nothing left to refund on this order", 409);
     // The conditional move first: a double click must not refund twice.
@@ -333,7 +349,7 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);
       throw err;
     }
-  } else if (!(await move(dataId, id, ["received"], "closed", { resolution, notes: appendNote(ret.notes, "Exchange: replacement to be sent") }))) {
+  } else if (!(await move(dataId, id, ["received"], "closed", { resolution, notes: appendNote(ret.notes, EXCHANGE_NOTE) }))) {
     throw new ShippingError("conflict", "Return changed; reload and try again", 409);
   }
   const fresh = (await getReturn(dataId, id)) as ReturnDTO;

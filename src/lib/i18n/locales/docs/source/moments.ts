@@ -99,6 +99,8 @@ export const moments = {
   "email.classBooked.creditOffer": "\n\nHave a prepaid session? Use it for this class: {url}",
   "email.classConfirm.subject": "Confirm your seat: {class} on {when}",
   "email.classConfirm.body": "Hi {name},\n\nYour seat in {class} on {when} is not booked yet. Confirm it here: {url}\n\nConfirming uses one prepaid session from your account. The link works once and expires {expires}.{shopLine}\n\nIf you did not ask for this, ignore this email and nothing will be booked.\n",
+  "email.classConfirm.membersOnlyBody": "Hi {name},\n\nYour seat in {class} on {when} is not booked yet. Confirm it here: {url}\n\nThis class is for members: confirming checks that this email address has an active membership. The link works once and expires {expires}.{shopLine}\n\nIf you did not ask for this, ignore this email and nothing will be booked.\n",
+  "email.classConfirm.membersFreeBody": "Hi {name},\n\nYour seat in {class} on {when} is not booked yet. Confirm it here: {url}\n\nThe seat is free with a membership; otherwise confirming uses one prepaid session from your account. The link works once and expires {expires}.{shopLine}\n\nIf you did not ask for this, ignore this email and nothing will be booked.\n",
   "email.classConfirm.shopLine": "\n\nNo prepaid session left? Buy a pack here: {url}",
 } as const;
 

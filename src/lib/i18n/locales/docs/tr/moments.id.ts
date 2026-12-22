@@ -87,5 +87,7 @@ export const momentsId: MomentsTranslations = {
   "email.classBooked.creditOffer": "\n\nPunya sesi prabayar? Gunakan untuk kelas ini: {url}",
   "email.classConfirm.subject": "Konfirmasi tempat Anda: {class}, {when}",
   "email.classConfirm.body": "Halo {name},\n\nTempat Anda di {class} ({when}) belum dipesan. Konfirmasi di sini: {url}\n\nKonfirmasi memakai satu sesi prabayar dari akun Anda. Tautan berlaku sekali dan kedaluwarsa {expires}.{shopLine}\n\nJika bukan Anda yang memintanya, abaikan email ini dan tidak ada yang akan dipesan.\n",
+  "email.classConfirm.membersOnlyBody": "Halo {name},\n\nKursi Anda di {class} pada {when} belum dipesan. Konfirmasikan di sini: {url}\n\nKelas ini untuk anggota: saat konfirmasi kami memeriksa bahwa alamat email ini memiliki keanggotaan aktif. Tautan hanya bisa dipakai sekali dan kedaluwarsa: {expires}.{shopLine}\n\nJika Anda tidak memintanya, abaikan email ini dan tidak ada yang akan dipesan.\n",
+  "email.classConfirm.membersFreeBody": "Halo {name},\n\nKursi Anda di {class} pada {when} belum dipesan. Konfirmasikan di sini: {url}\n\nKursi gratis dengan keanggotaan; jika tidak, konfirmasi akan memakai satu sesi prabayar dari akun Anda. Tautan hanya bisa dipakai sekali dan kedaluwarsa: {expires}.{shopLine}\n\nJika Anda tidak memintanya, abaikan email ini dan tidak ada yang akan dipesan.\n",
   "email.classConfirm.shopLine": "\n\nSesi prabayar habis? Beli paket di sini: {url}",
 };

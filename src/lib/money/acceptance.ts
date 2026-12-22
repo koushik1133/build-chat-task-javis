@@ -148,7 +148,13 @@ export async function acceptQuote(quoteId: string, input: AcceptInput): Promise<
       WHERE id = $1`,
     [row.id, input.name, input.email, q.terms_version, q.terms_text, input.ip, input.userAgent?.slice(0, 500) ?? null]
   );
-  await query(`UPDATE quotes SET status = 'accepted', accepted_at = NOW(), updated_at = NOW() WHERE id = $1`, [quoteId]);
+  // One acceptance wins: the client pressing twice, or a person at the business marking it accepted at the same moment,
+  // must not reserve stock, draft an invoice or ask for a deposit twice.
+  const claimed = await query<{ id: string }>(
+    `UPDATE quotes SET status = 'accepted', accepted_at = NOW(), updated_at = NOW() WHERE id = $1 AND status NOT IN ('accepted', 'declined', 'draft', 'expired') RETURNING id`,
+    [quoteId]
+  );
+  if (claimed.length === 0) throw new Error("This quote has already been accepted or can no longer be accepted");
 
   const done = await afterAcceptance(quoteId, q, row.id, { name: input.name, email: input.email, signature: (input.signatureText ?? input.name).trim().slice(0, 200) || input.name, how: "online" });
   const out = await getQuoteById(quoteId);

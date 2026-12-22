@@ -9,8 +9,9 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
-import { ContactPicker, type PickedContact } from "@/components/sales/contact-picker";
+import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
 import { api } from "@/components/finance/shared";
+import { sessionStart } from "./session-start";
 import type { EnrolmentDTO, SeriesView, Skipped } from "@/lib/scheduling/enrolments";
 
 type Notice = { tone: "success" | "error" | "warn"; text: string };
@@ -99,6 +100,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setError(null);
     try {
       setPeople((await api<{ enrolments: EnrolmentDTO[] }>(`/api/scheduling/enrolments?recurrence_id=${encodeURIComponent(series.id)}`)).enrolments);
     } catch (e) {
@@ -195,7 +197,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
 function EnrolDialog({ series, onClose, onDone }: { series: SeriesView; onClose: () => void; onDone: (n: Notice) => Promise<void> }) {
   const group = useId();
   const [mode, setMode] = useState<"existing" | "new">("existing");
-  const [contact, setContact] = useState<PickedContact | null>(null);
+  const [contact, setContact] = useState<PickedCustomer | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [from, setFrom] = useState("");
@@ -232,7 +234,7 @@ function EnrolDialog({ series, onClose, onDone }: { series: SeriesView; onClose:
             <label className={choice}><input type="radio" name={`${group}-who`} checked={mode === "new"} onChange={() => setMode("new")} /> New customer</label>
           </div>
           {mode === "existing" ? (
-            <ContactPicker value={contact} onChange={setContact} />
+            <Field label="Find customer"><CustomerPicker value={contact} onChange={setContact} emptyText="No customer matches. Check the spelling, or choose New customer." /></Field>
           ) : (
             <div className="grid gap-2 sm:grid-cols-2">
               <Field label="Name" required><Input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} autoComplete="off" /></Field>
@@ -265,8 +267,8 @@ function AddSessionDialog({ series, onClose, onDone }: { series: SeriesView; onC
     setBusy(true);
     setError(null);
     try {
-      // Wall-clock in the browser's zone, like the single-session form.
-      const start = new Date(`${date}T${time}:00`);
+      // The time is prefilled from the timetable, so it is read on the timetable's clock, not this device's.
+      const start = sessionStart(date, time, series.timezone);
       await api("/api/scheduling/sessions", { method: "POST", body: JSON.stringify({ booking_type_id: series.booking_type_id, starts_at: start.toISOString(), recurrence_id: series.id }) });
       await onDone({ tone: "success", text: `Session added on ${when(start.toISOString())}. Everyone enrolled is seated in it.` });
     } catch (err) {
@@ -280,7 +282,7 @@ function AddSessionDialog({ series, onClose, onDone }: { series: SeriesView; onC
         {error && <Banner tone="error">{error}</Banner>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Date" required><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
-          <Field label="Start time" required><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} required /></Field>
+          <Field label="Start time" required hint={series.timezone.replace(/_/g, " ")}><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} required /></Field>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>

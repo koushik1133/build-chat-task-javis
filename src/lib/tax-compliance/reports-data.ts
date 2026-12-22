@@ -83,6 +83,14 @@ export async function loadReport(dataId: string, regime: Regime, from: string, t
     );
     for (const r of rows) inputs.push({ id: r.id, number: r.number, source: "bill", date: iso(r.issued_at ?? r.created_at), currency: r.currency, net_minor: Number(r.subtotal_minor), tax_minor: Number(r.tax_minor), supplier: r.supplier_name });
   }
+  // Goods sent back to a supplier: the input tax claimed on them is given up again, in the period of the debit note.
+  if (await tableExists("supplier_debit_notes")) {
+    const rows = await query<{ id: string; number: string; created_at: string | Date; currency: string; subtotal_minor: string | number; tax_minor: string | number }>(
+      `SELECT id, number, created_at, currency, subtotal_minor, tax_minor FROM supplier_debit_notes WHERE user_id = $1 AND status <> 'void' AND created_at BETWEEN $2 AND $3 LIMIT 5000`,
+      [dataId, start, end]
+    );
+    for (const r of rows) inputs.push({ id: r.id, number: r.number, source: "bill", date: iso(r.created_at), currency: r.currency, net_minor: -Number(r.subtotal_minor), tax_minor: -Number(r.tax_minor), supplier: null });
+  }
   if (await tableExists("expenses")) {
     const rows = await query<{ id: string; vendor: string | null; description: string | null; spent_at: string | Date; currency: string; amount_minor: string | number; tax_minor: string | number }>(
       `SELECT id, vendor, description, spent_at, currency, amount_minor, tax_minor FROM expenses WHERE user_id = $1 AND tax_minor > 0 AND spent_at BETWEEN $2 AND $3 LIMIT 5000`,

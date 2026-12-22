@@ -87,5 +87,7 @@ export const momentsPt: MomentsTranslations = {
   "email.classBooked.creditOffer": "\n\nTem uma sessão pré-paga? Use nesta aula: {url}",
   "email.classConfirm.subject": "Confirme sua vaga: {class}, {when}",
   "email.classConfirm.body": "Olá, {name},\n\nSua vaga em {class} ({when}) ainda não está reservada. Confirme aqui: {url}\n\nA confirmação usa uma sessão pré-paga da sua conta. O link funciona uma vez e expira em {expires}.{shopLine}\n\nSe você não pediu isso, ignore este e-mail e nada será reservado.\n",
+  "email.classConfirm.membersOnlyBody": "Olá {name},\n\nSua vaga em {class} em {when} ainda não está reservada. Confirme aqui: {url}\n\nEsta aula é para membros: ao confirmar, verificamos se este e-mail tem uma assinatura ativa. O link funciona uma vez e expira: {expires}.{shopLine}\n\nSe você não pediu isso, ignore este e-mail e nada será reservado.\n",
+  "email.classConfirm.membersFreeBody": "Olá {name},\n\nSua vaga em {class} em {when} ainda não está reservada. Confirme aqui: {url}\n\nA vaga é grátis com uma assinatura; caso contrário, a confirmação usa uma sessão pré-paga da sua conta. O link funciona uma vez e expira: {expires}.{shopLine}\n\nSe você não pediu isso, ignore este e-mail e nada será reservado.\n",
   "email.classConfirm.shopLine": "\n\nNão tem mais sessões pré-pagas? Compre um pacote aqui: {url}",
 };

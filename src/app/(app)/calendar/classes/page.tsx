@@ -333,6 +333,7 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
   const [cancelling, setCancelling] = useState<SeatRow | null>(null);
 
   const load = useCallback(async () => {
+    setError(null);
     try {
       setData(await api(`/api/scheduling/sessions/${sessionId}`));
       // What covered each seat (membership, enrolment, member rate); a missing answer just shows no notes.

@@ -95,7 +95,7 @@ describe("the menu", () => {
       const list = hrefs(buildMenu(NAV_GROUPS, { businessType, showAll, can: can as never }).groups);
       expect(list, `${businessType}/${showAll}`).not.toContain("/books");
       expect(list).not.toContain("/settings/team");
-      for (const h of ["/settings/ai", "/settings/api-keys", "/settings/security", "/settings/import"]) expect(list).not.toContain(h);
+      for (const h of ["/settings/ai", "/settings/api-keys", "/settings/import"]) expect(list).not.toContain(h);
     }
   });
 
@@ -111,6 +111,17 @@ describe("the menu", () => {
     expect(manager).toContain("/books");
     expect(manager).not.toContain("/settings/ai");
     expect(manager).toContain("/settings/team");
+  });
+
+  it("keeps the pages a person needs for themselves", async () => {
+    const { DEFAULT_MATRIX } = await import("@/lib/auth/roles");
+    const canFor = (role: "member" | "viewer") => (area: keyof typeof DEFAULT_MATRIX.member) => DEFAULT_MATRIX[role][area].view;
+    // Security holds each person's own two step sign in and signed-in devices; website widgets go by website access.
+    for (const role of ["member", "viewer"] as const) {
+      const links = hrefs(buildMenu(NAV_GROUPS, { businessType: null, showAll: true, can: canFor(role) }).groups);
+      expect(links).toContain("/settings/security");
+      expect(links).toContain("/settings/widgets");
+    }
   });
 
   it("every area named in the menu table is a real permission area", async () => {

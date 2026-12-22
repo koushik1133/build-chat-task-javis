@@ -182,3 +182,15 @@ describe("POST /api/leads/reply", () => {
     expect(m.query).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /api/leads/send", () => {
+  it("does not email someone who asked for no email", async () => {
+    const { POST: send } = await import("@/app/api/leads/send/route");
+    m.requireScope.mockResolvedValueOnce(scopeWith(["leads"]));
+    m.queryOne.mockResolvedValueOnce({ data: LEAD.data, draft_email_subject: "Hello", draft_email_body: "Hi" });
+    m.optedOut.mockResolvedValueOnce(true);
+    const res = await send(post({ leadId: "l1" }) as never);
+    expect(res.status).toBe(409);
+    expect(m.sendEmail).not.toHaveBeenCalled();
+  });
+});

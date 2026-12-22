@@ -95,5 +95,7 @@ export const momentsAr: Arabic = {
   "email.classBooked.creditOffer": "\n\nلديك جلسة مدفوعة مسبقًا؟ استخدمها لهذه الحصة: {url}",
   "email.classConfirm.subject": "أكّد مقعدك: {class}، {when}",
   "email.classConfirm.body": "مرحبًا {name}،\n\nمقعدك في {class} ({when}) لم يُحجز بعد. أكّده من هنا: {url}\n\nيستخدم التأكيد جلسة واحدة مدفوعة مسبقًا من حسابك. يعمل الرابط مرة واحدة وتنتهي صلاحيته في {expires}.{shopLine}\n\nإذا لم تطلب ذلك، فتجاهل هذه الرسالة ولن يُحجز أي شيء.\n",
+  "email.classConfirm.membersOnlyBody": "مرحبًا {name}،\n\nلم يُحجز مقعدك بعد في {class} يوم {when}. أكّده هنا: {url}\n\nهذه الحصة للأعضاء: عند التأكيد نتحقق من وجود عضوية نشطة لهذا البريد الإلكتروني. يعمل الرابط مرة واحدة وتنتهي صلاحيته: {expires}.{shopLine}\n\nإذا لم تطلب ذلك، فتجاهل هذه الرسالة ولن يُحجز أي شيء.\n",
+  "email.classConfirm.membersFreeBody": "مرحبًا {name}،\n\nلم يُحجز مقعدك بعد في {class} يوم {when}. أكّده هنا: {url}\n\nالمقعد مجاني مع العضوية، وإلا يستخدم التأكيد حصة مدفوعة مسبقًا من حسابك. يعمل الرابط مرة واحدة وتنتهي صلاحيته: {expires}.{shopLine}\n\nإذا لم تطلب ذلك، فتجاهل هذه الرسالة ولن يُحجز أي شيء.\n",
   "email.classConfirm.shopLine": "\n\nلم تبقَ لديك جلسات مدفوعة مسبقًا؟ اشترِ باقة من هنا: {url}",
 };

@@ -1,6 +1,7 @@
 import { getInvoice, recordPayment } from "@/lib/money/invoices";
 import { ROUTES } from "@/lib/public-api/registry";
 import { op, mustFind } from "@/lib/public-api/handler";
+import { ApiError } from "@/lib/public-api/envelope";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,6 +15,10 @@ const providerName = (v: string | undefined): string => {
 
 export const POST = op(ROUTES.recordPayment, async ({ principal, params, body }) => {
   const inv = mustFind(await getInvoice(principal.dataId, params.id), "Invoice");
+  // Payments are added up as numbers: another currency's amount would mark the invoice paid with the wrong money.
+  if (body.currency && body.currency.toUpperCase() !== inv.currency.toUpperCase()) {
+    throw new ApiError(422, "unprocessable", `This invoice is in ${inv.currency.toUpperCase()}: a payment on it must be in the same currency.`);
+  }
   const res = await recordPayment({
     invoiceId: inv.id,
     provider: providerName(body.provider),

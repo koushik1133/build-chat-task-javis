@@ -14,9 +14,11 @@ const stock = vi.hoisted(() => ({
   isInsufficientStock: (e: unknown) => e instanceof Error && e.name === "InsufficientStockError",
 }));
 vi.mock("@/lib/inventory/stock", () => stock);
-vi.mock("@/lib/inventory/restock", () => ({ restockSoldGoods: vi.fn(async () => ({ restocked: [{ product_id: "p1", location_id: null, qty: 3 }], held_back: 0 })) }));
+const restock = vi.hoisted(() => ({ restockSoldGoods: vi.fn(async () => ({ restocked: [{ product_id: "p1", location_id: null, qty: 3 }], held_back: 0 })) }));
+vi.mock("@/lib/inventory/restock", async (load) => ({ netConsumed: (await load<typeof import("@/lib/inventory/restock")>()).netConsumed, ...restock }));
+vi.mock("@/lib/manufacturing/ledger-hooks", () => ({ ledgerHints: vi.fn(async (_d: string, list: unknown[]) => ({ items: list, lotTracked: new Set<string>() })) }));
 
-import { issueStockForInvoice, returnStockForVoidedInvoice, sweepInvoiceStock } from "@/lib/inventory/invoice-stock";
+import { issueStockForInvoice, reconcileStockForEditedInvoice, returnStockForVoidedInvoice, sweepInvoiceStock } from "@/lib/inventory/invoice-stock";
 
 const items = JSON.stringify([{ description: "Widget", qty: 3, unit_minor: 500, product_id: "p1" }]);
 
@@ -97,5 +99,36 @@ describe("sweepInvoiceStock", () => {
     state.getSystemState.mockResolvedValue({ value: { at: new Date().toISOString() }, updatedAt: "" } as never);
     await sweepInvoiceStock();
     expect(db.query).not.toHaveBeenCalled();
+  });
+});
+
+describe("editing the lines of an issued invoice", () => {
+  const setup = (lines: unknown[], moved: unknown[]) => {
+    db.query.mockReset().mockImplementation(async (sql: string) => (/ref_kind = 'service_job'/.test(sql) ? [] : /FROM stock_movements/.test(sql) ? moved : []));
+    db.queryOne.mockReset().mockImplementation(async (sql: string) => (/FROM invoices/.test(sql) ? { id: "inv1", status: "sent", items: JSON.stringify(lines), quote_id: null } : null));
+    restock.restockSoldGoods.mockClear();
+    stock.consumeForInvoice.mockClear();
+  };
+  const widget = (qty: number) => ({ description: "Widget", qty, unit_minor: 500, product_id: "p1" });
+  const took = { product_id: "p1", location_id: null, kind: "consume", qty: 5 };
+
+  it("puts back the units the invoice no longer has", async () => {
+    setup([widget(2)], [took]);
+    await reconcileStockForEditedInvoice("org", "inv1");
+    expect(restock.restockSoldGoods).toHaveBeenCalledWith("org", expect.objectContaining({ invoiceId: "inv1", lines: [{ product_id: "p1", qty: 3 }], ref: { kind: "return", id: "inv1" } }));
+  });
+
+  it("puts everything back when the product line is removed", async () => {
+    setup([{ description: "Labour", qty: 1, unit_minor: 100 }], [took]);
+    await reconcileStockForEditedInvoice("org", "inv1");
+    expect(restock.restockSoldGoods).toHaveBeenCalledWith("org", expect.objectContaining({ lines: [{ product_id: "p1", qty: 5 }] }));
+    expect(stock.consumeForInvoice).not.toHaveBeenCalled();
+  });
+
+  it("puts nothing back twice, and takes added units", async () => {
+    setup([widget(4)], [took, { product_id: "p1", location_id: null, kind: "receive", qty: 3 }]);
+    await reconcileStockForEditedInvoice("org", "inv1");
+    expect(restock.restockSoldGoods).not.toHaveBeenCalled();
+    expect(stock.consumeForInvoice).toHaveBeenCalledTimes(1);
   });
 });

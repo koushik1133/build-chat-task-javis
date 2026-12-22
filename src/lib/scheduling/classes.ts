@@ -371,6 +371,8 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
   const session = await getSession(dataId, sessionId);
   if (!session) throw new ClassError("not_found", "Session not found", 404);
   if (session.status !== "scheduled") throw new ClassError("closed", "This session is not open for booking.", 409);
+  // The public list only offers classes still to come; an old session id must not book one that already began.
+  if (input.source === "public" && new Date(session.starts_at).getTime() <= Date.now()) throw new ClassError("closed", "This session is not open for booking.", 409);
   if (input.contactId && !opts.heldByOffer) await assertContact(dataId, input.contactId);
   const email = input.email?.trim().toLowerCase() || null;
   if (email) {
@@ -625,7 +627,8 @@ export async function offerMinutes(dataId: string): Promise<number> {
 export async function promoteWaitlist(dataId: string, sessionId: string, now = new Date()): Promise<{ offered: string[]; expired: string[] }> {
   const session = await getSession(dataId, sessionId);
   if (!session || session.status !== "scheduled" || new Date(session.starts_at).getTime() <= now.getTime()) return { offered: [], expired: [] };
-  const entries = await query<WaitlistRow>(`SELECT ${WAIT_COLS} FROM waitlist_entries WHERE user_id = $1 AND session_id = $2 AND status IN ('waiting','offered')`, [dataId, sessionId]);
+  let entries = await query<WaitlistRow>(`SELECT ${WAIT_COLS} FROM waitlist_entries WHERE user_id = $1 AND session_id = $2 AND status IN ('waiting','offered')`, [dataId, sessionId]);
+  entries = await offerable(dataId, session.booking_type_id, entries);
   const plan = planPromotions(entries, session.capacity, session.booked_count, now);
   const expired: string[] = [];
   for (const id of plan.expire) {
@@ -667,6 +670,21 @@ export async function promoteWaitlist(dataId: string, sessionId: string, now = n
   }
   if (offered.length > 0 || expired.length > 0) await syncWaitlistCount(dataId, sessionId);
   return { offered, expired };
+}
+
+/**
+ * On a members-only class a non-member cannot take the seat, so offering it would only hold the seat away from
+ * members until the offer ran out. They stay on the list and are offered one once they have a membership.
+ */
+async function offerable(dataId: string, bookingTypeId: string, entries: WaitlistRow[]): Promise<WaitlistRow[]> {
+  if (!entries.some((e) => e.status === "waiting")) return entries;
+  const rule = await loadAccessRule(dataId, bookingTypeId);
+  if (rule.mode !== "members_only") return entries;
+  const out: WaitlistRow[] = [];
+  for (const e of entries) {
+    if (e.status !== "waiting" || (await memberCover(dataId, rule, { name: e.name, email: e.email, phone: e.phone, source: "waitlist" }, e.contact_id))) out.push(e);
+  }
+  return out;
 }
 
 /** True when the entry's number is the one on its contact (or no email was given, so nothing but the number identifies them). */

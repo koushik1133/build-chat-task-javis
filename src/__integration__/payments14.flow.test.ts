@@ -401,6 +401,9 @@ describeDb("workspace payment accounts", () => {
     const { key } = (await api<{ key: string }>(keys.POST, "/api/api-keys", { json: { name: "Pay", scopes: ["read:billing", "write:billing"] }, expect: 201 })).body;
     const v1 = await import("@/app/api/v1/invoices/[id]/payments/route");
     const other = await invoice(A, 500);
+    // Money in another currency cannot settle it.
+    await api(v1.POST, `/api/v1/invoices/${other}/payments`, { params: { id: other }, headers: { authorization: `Bearer ${key}` }, json: { amount_minor: 500, currency: "JPY" }, expect: 422 });
+    expect(await payments(other)).toEqual([]);
     await api(v1.POST, `/api/v1/invoices/${other}/payments`, { params: { id: other }, headers: { authorization: `Bearer ${key}` }, json: { amount_minor: 500, provider: "stripe", reference: "pi_foreign" }, expect: 201 });
     const [rec] = await payments(other);
     expect(rec).toMatchObject({ provider: "external_stripe", payment_account_id: null });

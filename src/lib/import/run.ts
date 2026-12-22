@@ -109,6 +109,12 @@ export function toBoolean(raw: string): boolean | null {
   return null;
 }
 
+/** A UTC instant, or null when a part is out of range: 31 February is a mistake, not 2 March. */
+function utcExact(y: number, month: number, day: number, hh = 0, mm = 0, ss = 0): Date | null {
+  const d = new Date(Date.UTC(y, month - 1, day, hh, mm, ss));
+  return d.getUTCMonth() === month - 1 && d.getUTCDate() === day && hh < 24 && mm < 60 && ss < 60 ? d : null;
+}
+
 /** Normalise a date or datetime to ISO. Day-first is used when the first number cannot be a month. */
 export function toIsoDate(raw: string, withTime: boolean): string | null {
   const v = raw.trim();
@@ -121,11 +127,11 @@ export function toIsoDate(raw: string, withTime: boolean): string | null {
     if (hh !== undefined && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(v)) {
       // No zone given: treat the wall clock as UTC (never the server's zone,
       // which would shift a date-only import to the previous/next day).
-      d = new Date(Date.UTC(+y, +m - 1, +dd, +hh, +mm, +(ss ?? 0)));
+      d = utcExact(+y, +m, +dd, +hh, +mm, +(ss ?? 0));
     } else if (hh !== undefined) {
-      d = new Date(v);
+      d = utcExact(+y, +m, +dd) ? new Date(v) : null;
     } else {
-      d = new Date(Date.UTC(+y, +m - 1, +dd));
+      d = utcExact(+y, +m, +dd);
     }
   } else if (slash) {
     const [, a, b, yRaw, hh, mm, ss] = slash;
@@ -133,7 +139,7 @@ export function toIsoDate(raw: string, withTime: boolean): string | null {
     let month = +a;
     let day = +b;
     if (month > 12 && day <= 12) [month, day] = [day, month];
-    d = new Date(Date.UTC(y, month - 1, day, +(hh ?? 0), +(mm ?? 0), +(ss ?? 0)));
+    d = utcExact(y, month, day, +(hh ?? 0), +(mm ?? 0), +(ss ?? 0));
   } else {
     const t = Date.parse(v);
     if (!Number.isNaN(t)) d = new Date(t);
@@ -154,7 +160,8 @@ export function toTags(raw: string): string[] {
 }
 
 export function coerceValue(raw: string, field: ImportField, currency = "USD"): { value: NormalisedRow[string]; error?: string } {
-  const v = (raw ?? "").trim();
+  // Our own CSV export puts an apostrophe before = + - @ so a spreadsheet will not run the cell; take it off again.
+  const v = (raw ?? "").trim().replace(/^'(?=[=+\-@])/, "");
   if (v === "") return { value: null };
   switch (field.type) {
     case "string":
@@ -207,7 +214,7 @@ export function dedupeKeyFor(row: NormalisedRow, target: ImportTarget): string |
     if (v === null || v === undefined) return "";
     return Array.isArray(v) ? v.join(",") : String(v);
   });
-  if (parts.every((p) => p.trim() === "")) return null;
+  if (parts.every((p) => p.trim() === "")) return target.fallbackKey?.of(row) ?? null;
   return parts.join("|").toLowerCase();
 }
 
@@ -364,13 +371,14 @@ export async function runImport(
       status = "skipped";
     } else {
       const key = dedupeKeyFor(row, target);
+      const by = target.fallbackKey && key === target.fallbackKey.of(row) ? target.fallbackKey.label : target.dedupeKey.join("+");
       if (key && existing.has(key)) {
         skipped++;
-        report({ row: rowNo, message: `Duplicate of an existing record (${target.dedupeKey.join("+")}).` });
+        report({ row: rowNo, message: `Duplicate of an existing record (${by}).` });
         status = "skipped";
       } else if (key && seen.has(key)) {
         skipped++;
-        report({ row: rowNo, message: `Duplicate within the file (${target.dedupeKey.join("+")}).` });
+        report({ row: rowNo, message: `Duplicate within the file (${by}).` });
         status = "skipped";
       } else {
         if (key) seen.add(key);

@@ -46,6 +46,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!body.ok) return body.res;
     const r = await confirmByToken(org.dataId, body.data.token);
     if (r.kind === "credit") return NextResponse.json({ credit: { applied: true } }, { headers: NO_STORE });
+    if (r.kind === "member") return NextResponse.json({ member: { covered: true } }, { headers: NO_STORE });
     const { booked } = r;
     if (r.marketing !== null && booked.contactCreated && booked.seat.contact_id) {
       const evidence = { ip: clientIp(req), ua: req.headers.get("user-agent"), text_version: "booking:classes" };

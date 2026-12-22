@@ -37,6 +37,8 @@ const MODE_HINT: Record<AccessMode, string> = {
 /** Who can book a class and what a membership gives. Order at booking: membership, then a session credit, then payment. */
 export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n: Notice) => void }) {
   const [plans, setPlans] = useState<Plan[]>([]);
+  // Plans are billing's: without that access the list cannot be read, which is not the same as there being none.
+  const [plansFailed, setPlansFailed] = useState(false);
   const [mode, setMode] = useState<AccessMode>("open");
   const [planIds, setPlanIds] = useState<string[]>([]);
   const [percent, setPercent] = useState("10");
@@ -46,7 +48,7 @@ export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n
   const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
-    api<{ plans: Plan[] }>("/api/memberships/plans").then((r) => setPlans(r.plans.filter((p) => p.active))).catch(() => setPlans([]));
+    api<{ plans: Plan[] }>("/api/memberships/plans").then((r) => setPlans(r.plans.filter((p) => p.active))).catch(() => setPlansFailed(true));
   }, []);
   useEffect(() => {
     let live = true;
@@ -96,7 +98,7 @@ export function AccessPanel({ typeId, onNotice }: { typeId: string; onNotice: (n
       {mode !== "open" && (
         <fieldset className="space-y-1">
           <legend className="mb-1 text-xs font-medium">Which plans count</legend>
-          {plans.length === 0 && <p className="text-xs text-muted-foreground">No plans yet. Create one under Memberships.</p>}
+          {plans.length === 0 && <p className="text-xs text-muted-foreground">{plansFailed ? `The plans could not be loaded (seeing them needs billing access).${planIds.length > 0 ? " The plans already chosen are kept." : ""}` : "No plans yet. Create one under Memberships."}</p>}
           {planIds.length === 0 && plans.length > 0 && <p className="text-xs text-muted-foreground">None ticked: members of any plan count.</p>}
           {plans.map((p) => (
             <Checkbox key={p.id} label={p.name} checked={planIds.includes(p.id)} onChange={(e) => setPlanIds(e.target.checked ? [...planIds, p.id] : planIds.filter((x) => x !== p.id))} />

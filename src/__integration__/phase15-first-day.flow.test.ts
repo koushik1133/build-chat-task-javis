@@ -64,7 +64,7 @@ describeDb("phase 15: first day, home, imports, permissions", () => {
   });
 
   it("Home: Needs you lists new enquiries, low stock, bills due, today's bookings and unpaid shop orders", async () => {
-    await sql(`INSERT INTO site_leads (id, site_id, user_id, data, status, created_at) VALUES ($1, 'site-1', $2, $3, 'new', $4)`, [randomUUID(), org.dataId, JSON.stringify({ name: "Ana Diaz", message: "Quote please" }), hoursAgo(2)]);
+    await sql(`INSERT INTO site_leads (id, site_id, user_id, data, status, created_at) VALUES ($1, $5, $2, $3, 'new', $4)`, [randomUUID(), org.dataId, JSON.stringify({ name: "Ana Diaz", message: "Quote please" }), hoursAgo(2), randomUUID()]);
     await sql(`INSERT INTO products (id, user_id, name, kind, track_stock, stock_on_hand, reorder_point, active) VALUES ($1, $2, 'Oat milk', 'product', TRUE, 1, 5, TRUE)`, [randomUUID(), org.dataId]);
     await sql(`INSERT INTO supplier_bills (id, user_id, supplier_id, number, status, total_minor, paid_minor, currency, due_at) VALUES ($1, $2, 'sup-1', 'BILL-000001', 'open', 12000, 0, 'USD', $3)`, [randomUUID(), org.dataId, daysFromNow(2)]);
     await sql(`INSERT INTO orders (id, user_id, number, status, customer_name, customer_email, total_minor, currency, created_at) VALUES ($1, $2, 'ORD-000001', 'pending_payment', 'Ben', 'ben@example.test', 3000, 'USD', $3)`, [randomUUID(), org.dataId, hoursAgo(30)]);
@@ -120,6 +120,49 @@ describeDb("phase 15: first day, home, imports, permissions", () => {
     expect(c).toEqual({ full_name: "Ada Lovelace", lifecycle: "customer", notes: "Prefers mornings" });
   });
 
+  it("Import: the same file a second time adds nothing, with or without an email or SKU", async () => {
+    const { runImport } = await import("@/lib/import/run");
+    const { IMPORT_TARGETS } = await import("@/lib/import/targets");
+    const people = () => runImport(org.dataId, IMPORT_TARGETS.crm_contacts, ["Name", "Phone"], [["Dee Fox", "'+44 7700 900777"]], { full_name: "Name", phone: "Phone" }, { recordJob: false });
+    const goods = () => runImport(org.dataId, IMPORT_TARGETS.products, ["Item", "Price", "Qty"], [["Teapot", "12.00", "4"]], { name: "Item", unit_price_minor: "Price", stock_on_hand: "Qty" }, { recordJob: false });
+    expect((await people()).inserted).toBe(1);
+    expect((await people()).inserted).toBe(0);
+    expect((await goods()).inserted).toBe(1);
+    expect((await goods()).inserted).toBe(0);
+    expect((await sqlOne<{ phone: string }>(`SELECT phone FROM crm_contacts WHERE user_id = $1 AND full_name = 'Dee Fox'`, [org.dataId]))!.phone).toBe("+44 7700 900777");
+  });
+
+  it("Home: spending a gift card is not counted as money coming in a second time", async () => {
+    const { loadIncome } = await import("@/lib/home/income");
+    const now = new Date();
+    const window = { thisStart: new Date(now.getTime() - 3_600_000), lastStart: new Date(now.getTime() - 7_200_000), nextStart: new Date(now.getTime() + 3_600_000), dayStart: new Date(now.getTime() - 3_600_000), dayEnd: new Date(now.getTime() + 3_600_000) };
+    const total = async () => (await loadIncome(org.dataId, window, ["pos", "invoices"])).reduce((sum, r) => sum + r.thisMonth, 0);
+    const before = await total();
+
+    const saleId = randomUUID();
+    await sql(`INSERT INTO pos_sales (id, user_id, register_id, client_uuid, status, total_minor, currency, completed_at) VALUES ($1, $2, 'reg-1', $3, 'completed', 1000, 'USD', NOW())`, [saleId, org.dataId, randomUUID()]);
+    for (const [method, amount] of [["cash", 400], ["gift_card", 600]] as const) {
+      await sql(`INSERT INTO pos_payments (id, user_id, sale_id, method, amount_minor) VALUES ($1, $2, $3, $4, $5)`, [randomUUID(), org.dataId, saleId, method, amount]);
+    }
+    expect((await total()) - before).toBe(400);
+
+    const invoiceId = randomUUID();
+    await sql(`INSERT INTO invoices (id, user_id, number, status, total_minor, currency) VALUES ($1, $2, 'INV-900001', 'paid', 2500, 'USD')`, [invoiceId, org.dataId]);
+    await sql(`INSERT INTO invoice_payments (id, invoice_id, provider, amount_minor, currency) VALUES ($1, $2, 'gift_card', 1500, 'USD')`, [randomUUID(), invoiceId]);
+    await sql(`INSERT INTO invoice_payments (id, invoice_id, provider, amount_minor, currency) VALUES ($1, $2, 'cash', 1000, 'USD')`, [randomUUID(), invoiceId]);
+    expect((await total()) - before).toBe(1400);
+  });
+
+  it("Leads: an enquiry whose customer was deleted gets one new record, not one per click", async () => {
+    const leadId = randomUUID();
+    await sql(`INSERT INTO site_leads (id, site_id, user_id, data, status, contact_id, created_at) VALUES ($1, $2, $3, $4, 'converted', 'deleted-contact', NOW())`, [leadId, randomUUID(), org.dataId, JSON.stringify({ name: "Eli Ray", phone: "+44 7700 900888" })]);
+    const convert = await import("@/app/api/leads/convert/route");
+    await api(convert.POST, "/api/leads/convert", { method: "POST", json: { leadId, to: "customer" }, expect: 201 });
+    await api(convert.POST, "/api/leads/convert", { method: "POST", json: { leadId, to: "customer" }, expect: 200 });
+    const n = await sqlOne<{ n: string }>(`SELECT COUNT(*) AS n FROM crm_contacts WHERE user_id = $1 AND full_name = 'Eli Ray'`, [org.dataId]);
+    expect(Number(n!.n)).toBe(1);
+  });
+
   it("Books: staff cannot read the ledger, profit reports or bank lines; managers still can", async () => {
     const pnl = await import("@/app/api/ledger/reports/pnl/route");
     const bank = await import("@/app/api/ledger/bank/lines/route");
@@ -160,7 +203,7 @@ describeDb("phase 15: first day, home, imports, permissions", () => {
 
   it("Leads: one click makes one customer (never two), then a draft quote and a booking", async () => {
     const leadId = randomUUID();
-    await sql(`INSERT INTO site_leads (id, site_id, user_id, data, status, created_at) VALUES ($1, 'site-1', $2, $3, 'new', NOW())`, [leadId, org.dataId, JSON.stringify({ name: "Cleo Park", email: "cleo@example.test", phone: "+44 7700 900555", message: "Need a quote for shelving" })]);
+    await sql(`INSERT INTO site_leads (id, site_id, user_id, data, status, created_at) VALUES ($1, $4, $2, $3, 'new', NOW())`, [leadId, org.dataId, JSON.stringify({ name: "Cleo Park", email: "cleo@example.test", phone: "+44 7700 900555", message: "Need a quote for shelving" }), randomUUID()]);
     const convert = await import("@/app/api/leads/convert/route");
 
     const first = await api<{ created: boolean; contact: { id: string; lifecycle: string } }>(convert.POST, "/api/leads/convert", { method: "POST", json: { leadId, to: "customer" }, expect: 201 });

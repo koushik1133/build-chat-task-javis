@@ -10,6 +10,8 @@ import { appOrigin } from "@/lib/share-tokens";
 import { logger } from "@/lib/log/logger";
 import { bookSeat, calendarTimezone, ClassError, fmtWhen, getSession, newToken, sha, type BookedSeat, type SessionRow } from "./classes";
 import { consumeCreditForEmail, refundCredit } from "./packs";
+import { findMembership, loadAccessRule } from "@/lib/memberships/class-access";
+import { seatTerms, type AccessMode } from "./class-access-pure";
 
 /**
  * Prepaid session credits are only spent by someone who can read the address they belong to.
@@ -90,7 +92,20 @@ export async function requestSeat(dataId: string, sessionId: string, who: Reques
     expires: fmtWhen(expires, timezone, i18n),
     shopLine: slug ? emailText("email.classConfirm.shopLine", i18n.locale, { url: `${appOrigin()}/shop/${slug}` }) : "",
   });
-  await enqueueNotification(dataId, { channel: "email", recipient: who.email, subject: mail.subject, body: mail.body, data: { sessionId, kind: "class.confirm" } });
+  // A class that members get for nothing must not tell them that confirming spends a prepaid session.
+  const { mode } = await loadAccessRule(dataId, session.booking_type_id);
+  const memberKey = mode === "members_only" ? "email.classConfirm.membersOnlyBody" : mode === "members_free" ? "email.classConfirm.membersFreeBody" : null;
+  const body = memberKey
+    ? emailText(memberKey, i18n.locale, {
+        name: who.name.trim(),
+        class: type?.name ?? emailText("email.class.name", i18n.locale),
+        when: fmtWhen(session.starts_at, timezone, i18n),
+        url: await confirmUrl(dataId, token),
+        expires: fmtWhen(expires, timezone, i18n),
+        shopLine: mode === "members_free" && slug ? emailText("email.classConfirm.shopLine", i18n.locale, { url: `${appOrigin()}/shop/${slug}` }) : "",
+      })
+    : mail.body;
+  await enqueueNotification(dataId, { channel: "email", recipient: who.email, subject: mail.subject, body, data: { sessionId, kind: "class.confirm" } });
 }
 
 /**
@@ -111,6 +126,8 @@ export interface ConfirmationView {
   className: string;
   startsAt: string;
   timezone: string;
+  /** The class's membership rule (never anything about the visitor), so the page can word the question correctly. */
+  access: AccessMode;
 }
 
 type Found = { state: "ok"; row: ConfirmationRow; session: SessionRow } | { state: "expired" } | { state: "not_found" };
@@ -128,10 +145,11 @@ export async function peekConfirmation(dataId: string, token: string, now = new 
   const f = await find(dataId, token, now);
   if (f.state !== "ok") return f;
   const type = await getBookingType(dataId, f.session.booking_type_id);
-  return { state: "ok", view: { kind: f.row.kind, name: f.row.name, className: type?.name ?? "Class", startsAt: new Date(f.session.starts_at).toISOString(), timezone: type ? await calendarTimezone(dataId, type) : "UTC" } };
+  const { mode } = await loadAccessRule(dataId, f.session.booking_type_id);
+  return { state: "ok", view: { kind: f.row.kind, name: f.row.name, className: type?.name ?? "Class", startsAt: new Date(f.session.starts_at).toISOString(), timezone: type ? await calendarTimezone(dataId, type) : "UTC", access: mode } };
 }
 
-export type ConfirmOutcome = { kind: "seat"; booked: BookedSeat; marketing: boolean | null } | { kind: "credit"; seatId: string };
+export type ConfirmOutcome = { kind: "seat"; booked: BookedSeat; marketing: boolean | null } | { kind: "credit"; seatId: string } | { kind: "member"; seatId: string };
 
 /** Use a link: books the seat with one credit, or puts one credit on the seat. Each link works once. */
 export async function confirmByToken(dataId: string, token: string, now = new Date()): Promise<ConfirmOutcome> {
@@ -147,6 +165,14 @@ export async function confirmByToken(dataId: string, token: string, now = new Da
     if (row.kind === "seat") {
       const booked = await bookSeat(dataId, row.session_id, { name: row.name, email: row.email, phone: row.phone, source: "public", provenEmail: row.email });
       return { kind: "seat", booked, marketing: row.marketing };
+    }
+    // The address is proven now. A member whose membership covers this class keeps their prepaid session.
+    const rule = await loadAccessRule(dataId, session.booking_type_id);
+    const cover = await findMembership(dataId, rule, { email: row.email });
+    if (cover && seatTerms(rule, true).included) {
+      const marked = await query<{ id: string }>(`UPDATE class_bookings SET subscription_id = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2 AND pack_id IS NULL AND status = 'booked' RETURNING id`, [dataId, row.seat_id, cover.subscriptionId]);
+      if (!marked[0]) throw new ClassError("closed", "This booking can no longer be changed.", 409);
+      return { kind: "member", seatId: row.seat_id as string };
     }
     const packId = await consumeCreditForEmail(dataId, row.email, session.booking_type_id, now);
     if (!packId) throw new ClassError("payment_required", "There is no session credit left on your account.", 402);

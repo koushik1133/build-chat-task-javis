@@ -27,7 +27,10 @@ export type FailureOutcome = { outcome: "retry"; at: Date; status: string } | { 
 
 export async function recordFailure(i: FailureInput): Promise<FailureOutcome> {
   const failed = Number(i.sub.failed_attempts) + 1;
-  const step = dunningStep(failed, new Date(i.charge.period_start));
+  // Retry days count from the first attempt. A back-dated member's period began before they were added; counting
+  // from then would put every retry in the past and expire them within hours.
+  const firstBilled = Math.max(new Date(i.charge.period_start).getTime(), i.sub.created_at ? new Date(i.sub.created_at).getTime() : 0);
+  const step = dunningStep(failed, new Date(firstBilled));
   if (step.action === "expire") {
     await expireSubscription(i.dataId, i.sub, i.charge, "payment_failed_final");
     return { outcome: "expired" };

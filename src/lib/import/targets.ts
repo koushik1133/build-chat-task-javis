@@ -43,6 +43,8 @@ export interface ImportTarget {
   prepare?(row: NormalisedRow): void;
   /** Field keys whose combined value identifies a duplicate. Blank → not de-duplicated. */
   dedupeKey: string[];
+  /** Used when the dedupe fields are blank, so the same file imported twice does not add the same rows again. */
+  fallbackKey?: { label: string; of(row: NormalisedRow): string | null };
   /** Existing dedupe keys for the workspace (lower-cased, joined by "|"). */
   existingKeys(dataId: string): Promise<Set<string>>;
   /** Insert one or more normalised rows. Throws on failure. */
@@ -60,6 +62,19 @@ export function isImportTargetKey(v: unknown): v is ImportTargetKey {
 export const IMPORTED_LEADS_SITE_ID = "00000000-0000-0000-0000-000000000000";
 
 const s = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+const plain = (v: unknown): string => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+
+/** A contact with no email is the same person when name and phone digits both match. */
+export function contactPhoneKey(name: unknown, phone: unknown): string | null {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  return digits && plain(name) ? `tel:${digits}|${plain(name)}` : null;
+}
+
+/** A product with no SKU is the same item when name, kind and selling price all match. */
+export function productNameKey(name: unknown, kind: unknown, priceMinor: unknown): string | null {
+  return plain(name) ? `name:${plain(name)}|${plain(kind) || "product"}|${Math.max(0, Number(priceMinor) || 0)}` : null;
+}
 const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** Run a multi-row INSERT in chunks. `cols` excludes user_id, which is prepended. */
@@ -92,6 +107,7 @@ const contacts: ImportTarget = {
   table: "crm_contacts",
   area: "crm",
   dedupeKey: ["email"],
+  fallbackKey: { label: "name+phone", of: (row) => contactPhoneKey(row.full_name, row.phone) },
   fields: [
     { key: "full_name", label: "Full name", type: "string", synonyms: ["name", "full name", "contact", "contact name", "person", "customer", "customer name", "client", "client name"], description: "Or map First name and Last name; they are joined for you." },
     { key: "first_name", label: "First name", type: "string", synonyms: ["first name", "first", "given name", "forename", "fname"] },
@@ -118,11 +134,12 @@ const contacts: ImportTarget = {
     row.full_name = joinName(row.full_name, row.first_name, row.last_name);
   },
   async existingKeys(dataId) {
-    const rows = await query<{ email: string | null }>(
-      `SELECT email FROM crm_contacts WHERE user_id = $1 AND email IS NOT NULL AND deleted_at IS NULL`,
+    const rows = await query<{ email: string | null; full_name: string | null; phone: string | null }>(
+      `SELECT email, full_name, phone FROM crm_contacts WHERE user_id = $1 AND (email IS NOT NULL OR phone IS NOT NULL) AND deleted_at IS NULL`,
       [dataId]
     );
-    return new Set(rows.map((r) => (r.email ?? "").trim().toLowerCase()).filter(Boolean));
+    const keys = rows.flatMap((r) => [plain(r.email), contactPhoneKey(r.full_name, r.phone)]);
+    return new Set(keys.filter((k): k is string => Boolean(k)));
   },
   async insert(dataId, rows) {
     await insertRows(
@@ -224,19 +241,13 @@ const tasks: ImportTarget = {
     return new Set(rows.map((r) => r.title.trim().toLowerCase()));
   },
   async insert(dataId, rows) {
-    // tasks.created_at has a NOT NULL default; only pass it when mapped.
-    const withDate = rows.filter((r) => s(r.created_at));
-    const withoutDate = rows.filter((r) => !s(r.created_at));
-    if (withoutDate.length) {
-      await insertRows("tasks", ["user_id", "title", "done"], withoutDate.map((r) => [dataId, s(r.title) ?? "(untitled)", r.done === true]));
-    }
-    if (withDate.length) {
-      await insertRows(
-        "tasks",
-        ["user_id", "title", "done", "created_at"],
-        withDate.map((r) => [dataId, s(r.title) ?? "(untitled)", r.done === true, s(r.created_at)])
-      );
-    }
+    // One statement per batch: if a second one failed, the row-by-row retry would add the first group again.
+    const now = new Date().toISOString();
+    await insertRows(
+      "tasks",
+      ["user_id", "title", "done", "created_at"],
+      rows.map((r) => [dataId, s(r.title) ?? "(untitled)", r.done === true, s(r.created_at) ?? now])
+    );
   },
 };
 
@@ -247,6 +258,7 @@ const products: ImportTarget = {
   table: "products",
   area: "billing",
   dedupeKey: ["sku"],
+  fallbackKey: { label: "name+kind+price", of: (row) => productNameKey(row.name, row.kind, row.unit_price_minor) },
   fields: [
     { key: "sku", label: "SKU", type: "string", synonyms: ["sku", "code", "product code", "item code", "part number", "id"] },
     { key: "name", label: "Name", type: "string", required: true, synonyms: ["name", "product", "product name", "item", "title", "service"] },
@@ -258,8 +270,13 @@ const products: ImportTarget = {
     { key: "reorder_point", label: "Reorder level", type: "number", synonyms: ["reorder level", "reorder point", "reorder", "low stock", "min stock", "minimum stock", "par level"] },
   ],
   async existingKeys(dataId) {
-    const rows = await query<{ sku: string | null }>(`SELECT sku FROM products WHERE user_id = $1 AND sku IS NOT NULL`, [dataId]);
-    return new Set(rows.map((r) => (r.sku ?? "").trim().toLowerCase()).filter(Boolean));
+    const rows = await query<{ sku: string | null; name: string | null; kind: string | null; unit_price_minor: string | number | null; deleted_at: string | null }>(
+      `SELECT sku, name, kind, unit_price_minor, deleted_at FROM products WHERE user_id = $1`,
+      [dataId]
+    );
+    // A deleted product still holds its SKU, but its name is free to be imported again.
+    const keys = rows.flatMap((r) => [plain(r.sku), r.deleted_at ? null : productNameKey(r.name, r.kind, r.unit_price_minor)]);
+    return new Set(keys.filter((k): k is string => Boolean(k)));
   },
   async insert(dataId, rows) {
     const fallback = await getWorkspaceCurrency(dataId);

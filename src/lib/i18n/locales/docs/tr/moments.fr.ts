@@ -87,5 +87,7 @@ export const momentsFr: MomentsTranslations = {
   "email.classBooked.creditOffer": "\n\nVous avez une séance prépayée ? Utilisez-la pour ce cours : {url}",
   "email.classConfirm.subject": "Confirmez votre place : {class}, {when}",
   "email.classConfirm.body": "Bonjour {name},\n\nVotre place pour {class} ({when}) n'est pas encore réservée. Confirmez-la ici : {url}\n\nLa confirmation utilise une séance prépayée de votre compte. Le lien fonctionne une seule fois et expire le {expires}.{shopLine}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : rien ne sera réservé.\n",
+  "email.classConfirm.membersOnlyBody": "Bonjour {name},\n\nVotre place pour {class} le {when} n'est pas encore réservée. Confirmez-la ici : {url}\n\nCe cours est réservé aux membres : la confirmation vérifie qu'un abonnement actif est associé à cette adresse. Le lien ne fonctionne qu'une fois et expire : {expires}.{shopLine}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail et rien ne sera réservé.\n",
+  "email.classConfirm.membersFreeBody": "Bonjour {name},\n\nVotre place pour {class} le {when} n'est pas encore réservée. Confirmez-la ici : {url}\n\nLa place est gratuite avec un abonnement ; sinon, la confirmation utilise une séance prépayée de votre compte. Le lien ne fonctionne qu'une fois et expire : {expires}.{shopLine}\n\nSi vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail et rien ne sera réservé.\n",
   "email.classConfirm.shopLine": "\n\nPlus de séance prépayée ? Achetez un forfait ici : {url}",
 };

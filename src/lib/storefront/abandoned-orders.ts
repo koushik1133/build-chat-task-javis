@@ -85,6 +85,11 @@ async function sweepOwner(dataId: string, limit: number, now: number): Promise<A
     } catch (err) {
       console.error(`[abandoned-orders] clean-up of ${order.number} failed:`, err);
     }
+    // The payment arrived during the clean-up and the order went back to paid: nothing was cancelled.
+    if ((await getOrder(dataId, row.id))?.status === "paid") {
+      out.skipped += 1;
+      continue;
+    }
     out.cancelled += 1;
     void emitEvent(dataId, {
       type: "order.cancelled",

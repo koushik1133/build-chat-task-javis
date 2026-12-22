@@ -121,7 +121,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
 
     // Home-visit types need an address the technician can drive to; other types never store one.
     let siteAddress = null;
-    if (await homeVisitTypeIds(r.org.dataId, [r.type.id]).then((ids) => ids.has(r.type.id)).catch(() => false)) {
+    // A failed read is an error, never "no address needed" (a database without the setting answers with an empty list).
+    if ((await homeVisitTypeIds(r.org.dataId, [r.type.id])).has(r.type.id)) {
       const a = parseVisitAddress(body.address);
       if (!a.ok) return NextResponse.json({ error: a.error }, { status: 400 });
       siteAddress = a.address;

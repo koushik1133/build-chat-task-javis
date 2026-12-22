@@ -280,7 +280,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
                 <Field label="New time">
                   <Input type="time" value={moveTime} onChange={(e) => setMoveTime(e.target.value)} required />
                 </Field>
-                <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time that clashes with another booking, a blocked time or a visit the team member already has is refused.</p>
+                <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time already taken by another booking or visit is refused.</p>
                 <div className="flex gap-2 sm:col-span-2">
                   <Button type="submit" size="sm" touch disabled={busy !== null}>
                     {busy === "move" ? "Moving…" : "Move booking"}

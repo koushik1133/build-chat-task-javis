@@ -18,7 +18,7 @@ vi.mock("@/lib/money/email-locale", () => ({
   emailGreeting: (_l: string, name: string | null) => (name ? `Hello ${name},` : "Hello,"),
 }));
 
-import { sendPaymentReceipt } from "@/lib/money/receipts";
+import { receiptNumber, sendPaymentReceipt } from "@/lib/money/receipts";
 
 const payment = (over: Record<string, unknown> = {}) => ({
   id: "pay1", invoice_id: "inv1", provider: "cash", provider_ref: "manual:abc", amount_minor: "2500", currency: "USD", status: "succeeded",
@@ -57,13 +57,13 @@ describe("sendPaymentReceipt", () => {
   it("emails a numbered receipt with the method, the reference and the balance still owing", async () => {
     setup();
     const r = await sendPaymentReceipt("pay1");
-    expect(r).toEqual({ sent: true, to: "ada@example.com", number: "INV-7-R2" });
+    expect(r).toEqual({ sent: true, to: "ada@example.com", number: "INV-7-RPAY1" });
     expect(outbox.enqueueNotification).toHaveBeenCalledTimes(1);
     const [owner, mail] = outbox.enqueueNotification.mock.calls[0] as unknown as [string, { channel: string; recipient: string; subject: string; body: string; data: Record<string, unknown> }];
     expect(owner).toBe("org1");
     expect(mail.channel).toBe("email");
     expect(mail.recipient).toBe("ada@example.com");
-    expect(mail.subject).toBe("Receipt INV-7-R2 from Acme Salon");
+    expect(mail.subject).toBe("Receipt INV-7-RPAY1 from Acme Salon");
     expect(mail.body).toContain("payment of USD 25.00 for invoice INV-7");
     expect(mail.body).toContain("Paid by: Cheque");
     expect(mail.body).toContain("Reference: CHQ 0042");
@@ -150,6 +150,13 @@ describe("sendPaymentReceipt", () => {
     expect(await sendPaymentReceipt("pay1", { force: true, to: "  Ada@Example.com " })).toMatchObject({ sent: false, reason: "opted_out" });
     expect(outbox.enqueueNotification).not.toHaveBeenCalled();
     expect(await sendPaymentReceipt("pay1", { force: true, to: "books@example.com" })).toMatchObject({ sent: true, to: "books@example.com" });
+  });
+
+  it("keeps one number per payment: another payment dated earlier neither moves it nor takes it", () => {
+    const first = receiptNumber("INV-7", "0f9c2b7e-1111-4a4a-9c9c-000000000001");
+    const backdated = receiptNumber("INV-7", "a1b2c3d4-2222-4b4b-9d9d-000000000002");
+    expect(first).toBe("INV-7-R0F9C2B7E");
+    expect(backdated).not.toBe(first);
   });
 
   it("only a payment that went through has a receipt", async () => {

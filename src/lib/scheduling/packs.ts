@@ -1,7 +1,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
 import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
-import { createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
+import { PaymentTooLargeError, createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
 import { listTaxRates } from "@/lib/money/tax-rates";
 import { usablePacks } from "./pure";
 
@@ -281,14 +281,21 @@ export async function recordPackPayment(dataId: string, id: string, input: { met
   if (invoice.outstanding_minor <= 0) throw new PackError("This pack is already paid", 409);
   // A draft invoice never reaches "paid": it is issued first.
   await query(`UPDATE invoices SET status = 'sent', sent_at = COALESCE(sent_at, NOW()), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'draft'`, [invoice.id, dataId]);
-  await recordPayment({
-    invoiceId: invoice.id,
-    provider: input.method,
-    providerRef: input.reference?.trim() ? input.reference.trim().slice(0, 120) : `pack:${pack.id}`,
-    amountMinor: invoice.outstanding_minor,
-    currency: invoice.currency,
-    status: "succeeded",
-  });
+  try {
+    await recordPayment({
+      invoiceId: invoice.id,
+      provider: input.method,
+      providerRef: input.reference?.trim() ? input.reference.trim().slice(0, 120) : `pack:${pack.id}`,
+      amountMinor: invoice.outstanding_minor,
+      currency: invoice.currency,
+      status: "succeeded",
+      // Two people recording it at once (cash here, a transfer there) must not take the money twice.
+      withinBalance: true,
+    });
+  } catch (err) {
+    if (err instanceof PaymentTooLargeError) throw new PackError("A payment for this pack has just been recorded", 409);
+    throw err;
+  }
   return (await getPackView(dataId, id)) as PackView;
 }
 

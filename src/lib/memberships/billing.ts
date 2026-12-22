@@ -366,7 +366,10 @@ export async function onInvoicePaid(dataId: string, invoiceId: string): Promise<
 
   const periodStart = toDate(charge.period_start);
   const periodEnd = toDate(charge.period_end);
-  const isFirst = periodStart.getTime() === toDate(sub.start_at).getTime();
+  // A back-dated member (moved across by staff) is first billed for the current period, not from their start date.
+  const isFirst =
+    periodStart.getTime() === toDate(sub.start_at).getTime() ||
+    (sub.trial_ends_at === null && !(await queryOne(`SELECT id FROM subscription_charges WHERE subscription_id = $1 AND period_start < $2 LIMIT 1`, [sub.id, iso(periodStart)])));
   const isCurrent = sub.current_period_start !== null && toDate(sub.current_period_start).getTime() === periodStart.getTime();
   const stillTrial = sub.status === "trialing" && sub.trial_ends_at !== null && periodEnd.getTime() <= toDate(sub.trial_ends_at).getTime();
   const reactivate = sub.status === "incomplete" || (sub.status === "expired" && sub.cancelled_at === null);

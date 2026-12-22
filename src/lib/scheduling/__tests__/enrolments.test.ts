@@ -7,7 +7,7 @@ const st = vi.hoisted(() => ({
   claimed: new Set<string>(),
   full: new Set<string>(),
   enrolment: null as null | Record<string, unknown>,
-  enrolSeats: [] as Array<{ seat_id: string; starts_at: string }>,
+  enrolSeats: [] as Array<{ claim_id?: string; seat_id: string | null; seat_status?: string; starts_at: string }>,
   sql: [] as Array<{ sql: string; params: unknown[] }>,
 }));
 const db = vi.hoisted(() => ({
@@ -22,7 +22,7 @@ const db = vi.hoisted(() => ({
     }
     if (sql.startsWith("DELETE FROM class_enrolment_seats")) return [];
     if (sql.startsWith("UPDATE class_enrolments SET status = 'ended'")) return st.enrolment ? [st.enrolment] : [];
-    if (sql.includes("FROM class_enrolment_seats es JOIN class_sessions")) return st.enrolSeats;
+    if (sql.includes("FROM class_enrolment_seats es JOIN class_sessions")) return st.enrolSeats.map((r) => ({ claim_id: `claim-${r.seat_id}`, seat_status: "booked", ...r }));
     if (sql.includes("FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND status = 'active' ORDER BY created_at")) return st.enrolment ? [st.enrolment] : [];
     return [];
   }),
@@ -145,6 +145,15 @@ describe("enrol", () => {
     expect(q?.sql).toContain("status = 'scheduled' AND starts_at > $3");
   });
 
+  it("narrowing the dates of an enrolled customer gives back the seats now outside them", async () => {
+    st.enrolSeats = [
+      { seat_id: "inside", starts_at: "2099-02-10T10:00:00.000Z" },
+      { seat_id: "outside", starts_at: "2099-03-20T10:00:00.000Z" },
+    ];
+    await enrol("org", { recurrence_id: "r1", contact_id: "c1", to_date: "2099-02-28" }, "staff1");
+    expect(classes.cancelSeat.mock.calls.map((c) => c[1])).toEqual(["outside"]);
+  });
+
   it("refuses an end date before the start date", async () => {
     await expect(enrol("org", { recurrence_id: "r1", contact_id: "c1", from_date: "2026-03-01", to_date: "2026-01-01" }, "s")).rejects.toMatchObject({ code: "invalid_dates" });
   });
@@ -184,7 +193,18 @@ describe("unenrol", () => {
     st.enrolSeats = [{ seat_id: "future-1", starts_at: hour(24) }];
     await unenrol("org", "e1", "staff1");
     const del = st.sql.find((c) => c.sql.startsWith("DELETE FROM class_enrolment_seats"));
-    expect(del?.params).toEqual(["org", "e1", "future-1"]);
+    expect(del?.params).toEqual(["org", "claim-future-1"]);
+  });
+
+  it("does not count a seat staff had already cancelled, and drops a claim that never got a seat", async () => {
+    st.enrolSeats = [
+      { seat_id: "gone", seat_status: "cancelled", starts_at: hour(24) },
+      { claim_id: "orphan", seat_id: null, starts_at: hour(48) },
+    ];
+    const r = await unenrol("org", "e1", "staff1");
+    expect(r.removed).toBe(0);
+    expect(classes.cancelSeat).not.toHaveBeenCalled();
+    expect(st.sql.filter((c) => c.sql.startsWith("DELETE FROM class_enrolment_seats")).map((c) => c.params[1])).toEqual(["claim-gone", "orphan"]);
   });
 
   it("ends the enrolment first, so nothing new is seated while seats are removed", async () => {

@@ -315,6 +315,15 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
   if (done.length === 0) throw new Error("This invoice changed while you were editing it (a payment may have come in). Reload it and try again.");
   if (complianceTotals) await saveComplianceMeta("invoices", dataId, id, complianceTotals);
   await recomputeInvoiceStatus(id);
+  // Changed lines on a sent invoice move stock with them. Never undoes the edit.
+  if (complianceTotals && inv.status !== "draft") {
+    try {
+      const { reconcileStockForEditedInvoice } = await import("@/lib/inventory/invoice-stock");
+      await reconcileStockForEditedInvoice(dataId, id);
+    } catch (err) {
+      console.error(`[invoices] stock reconcile failed for ${id}:`, err);
+    }
+  }
   const out = await getInvoice(dataId, id);
   if (!out) throw new Error("Invoice not found");
   return out;

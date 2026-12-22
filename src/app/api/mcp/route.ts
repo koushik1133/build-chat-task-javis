@@ -9,6 +9,7 @@ import { query } from "@/lib/dsql";
 import { verifyApiKey } from "@/lib/api-keys";
 import { getTool, listTools, needsApproval } from "@/lib/agents/registry";
 import { keyMayUseTool, scopeForTool, toolInputSchema } from "@/lib/agents/tool-scopes";
+import { principalFromApiScopes } from "@/lib/agents/principal";
 import type { ToolContext, ToolSpec } from "@/lib/agents/types";
 import { buildOpenApiDocument } from "@/lib/public-api/openapi";
 import { rateLimitAsync } from "@/lib/request-limits";
@@ -88,7 +89,10 @@ function buildServer(principal: Principal, specs: ToolSpec[], origin: string) {
       return text({ error: "Invalid input", issues: parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) }, true);
     }
 
-    const ctx: ToolContext = { userId: principal.userId, runId: "mcp", agentId: null, autonomy: "approve" };
+    // The key's scopes travel with the call, so a tool that reads several areas (reports, say) cannot widen them.
+    const { permissions } = principalFromApiScopes(principal.scopes);
+    const can: ToolContext["can"] = (area, edit = false) => permissions[area].view && (!edit || permissions[area].edit);
+    const ctx: ToolContext = { userId: principal.userId, runId: "mcp", agentId: null, autonomy: "approve", can };
     if (needsApproval(spec, parsed.data, ctx)) {
       const approvalId = await insertApproval(principal.userId, spec, parsed.data, principal.keyId);
       return text({ status: "awaiting_approval", approval_id: approvalId, tool: spec.name, decide: `POST ${origin}/api/v1/approvals/${approvalId}/decide` });

@@ -87,5 +87,7 @@ export const momentsJa: MomentsTranslations = {
   "email.classBooked.creditOffer": "\n\n前払いの回数券をお持ちですか？このクラスに使う：{url}",
   "email.classConfirm.subject": "お席の確認をお願いします：{class}（{when}）",
   "email.classConfirm.body": "{name} 様\n\n{class}（{when}）のお席はまだ予約されていません。こちらで確認してください：{url}\n\n確認すると、アカウントの前払いの回数券を 1 回分使用します。リンクは 1 回のみ有効で、{expires} に期限が切れます。{shopLine}\n\nお心当たりがない場合は、このメールを無視してください。予約は行われません。\n",
+  "email.classConfirm.membersOnlyBody": "{name} 様\n\n{class}（{when}）のお席はまだ予約されていません。こちらで確認してください：{url}\n\nこのクラスは会員限定です。確認すると、このメールアドレスに有効な会員資格があるか照合します。リンクは 1 回のみ有効で、{expires} に期限が切れます。{shopLine}\n\nお心当たりがない場合は、このメールを無視してください。予約は行われません。\n",
+  "email.classConfirm.membersFreeBody": "{name} 様\n\n{class}（{when}）のお席はまだ予約されていません。こちらで確認してください：{url}\n\n会員は無料です。会員でない場合は、確認するとアカウントの前払いの回数券を 1 回分使用します。リンクは 1 回のみ有効で、{expires} に期限が切れます。{shopLine}\n\nお心当たりがない場合は、このメールを無視してください。予約は行われません。\n",
   "email.classConfirm.shopLine": "\n\n回数券がない場合は、こちらで購入できます：{url}",
 };

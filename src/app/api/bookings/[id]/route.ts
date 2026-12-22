@@ -76,7 +76,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
     void recordAudit(scope, { action: `booking.${action === "reschedule" ? "rescheduled" : String(action)}`, entity: "booking", entityId: id, req });
     return NextResponse.json({ booking });
   } catch (err) {
-    if (err instanceof BookingConflictError) return NextResponse.json({ error: "conflict", detail: "That time clashes with another booking, a blocked time or a team member's schedule." }, { status: 409 });
+    if (err instanceof BookingConflictError) return NextResponse.json({ error: "conflict", detail: "That time is already taken by another booking, a blocked time or the team member's work." }, { status: 409 });
     if (err instanceof BookingValidationError) return NextResponse.json({ error: err.message }, { status: 400 });
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "Internal server error" }, { status: 500 });
   }

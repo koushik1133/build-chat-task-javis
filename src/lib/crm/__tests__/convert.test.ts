@@ -43,6 +43,24 @@ describe("lifecycle moves forward only", () => {
 });
 
 describe("contactForLead", () => {
+  it("relinks an enquiry whose customer was deleted, so a second click does not make another one", async () => {
+    let link: string | null = "gone";
+    m.getContact.mockImplementation(async (_d: string, id: string) => (id === "new1" ? contact({ id: "new1", lifecycle: "customer" }) : null));
+    m.createContact.mockResolvedValue(contact({ id: "new1", lifecycle: "customer" }));
+    m.queryOne.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (!sql.startsWith("UPDATE site_leads")) return null;
+      const takes = link === null || (sql.includes("contact_id = $4") && link === params[3]);
+      if (takes) link = params[2] as string;
+      return takes ? { id: "l1" } : null;
+    });
+    const phoneOnly = parseLeadData({ name: "Ana Diaz", phone: "+44 7700 900123" });
+
+    await contactForLead("org", { id: "l1", data: "{}", status: "converted", contact_id: link }, phoneOnly, "customer");
+    expect(link).toBe("new1");
+    await contactForLead("org", { id: "l1", data: "{}", status: "converted", contact_id: link }, phoneOnly, "customer");
+    expect(m.createContact).toHaveBeenCalledTimes(1);
+  });
+
   it("reuses the customer already linked to the enquiry and promotes them", async () => {
     m.getContact.mockResolvedValueOnce(contact());
     m.updateContact.mockResolvedValueOnce(contact({ lifecycle: "customer" }));
@@ -73,8 +91,8 @@ describe("contactForLead", () => {
     expect(r).toMatchObject({ created: true, contact: { id: "new1" } });
     expect(m.createContact.mock.calls[0][1]).toMatchObject({ full_name: "Ana Diaz", email: "ana@x.io", phone: "+44 7700 900123", lifecycle: "customer" });
     const claim = m.queryOne.mock.calls[1];
-    expect(claim[0]).toMatch(/UPDATE site_leads SET contact_id = \$3.*WHERE id = \$1 AND user_id = \$2 AND contact_id IS NULL/);
-    expect(claim[1]).toEqual(["l1", "org", "new1"]);
+    expect(claim[0]).toMatch(/UPDATE site_leads SET contact_id = \$3.*WHERE id = \$1 AND user_id = \$2 AND \(contact_id IS NULL OR contact_id = \$4\)/);
+    expect(claim[1]).toEqual(["l1", "org", "new1", null]);
   });
 
   it("when another click linked first, keeps theirs and removes the duplicate it just made", async () => {

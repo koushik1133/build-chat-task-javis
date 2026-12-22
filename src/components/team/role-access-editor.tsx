@@ -72,7 +72,12 @@ export function RoleAccessEditor() {
     return (
       <section className="mt-8 rounded-xl border border-border bg-card p-5" aria-busy={!error}>
         <h2 className="text-sm font-semibold">What each role can access</h2>
-        {error ? <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner> : <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> Loading…</p>}
+        {error ? (
+          <div className="mt-3 space-y-2">
+            <Banner tone="error">{error}</Banner>
+            <Button variant="outline" size="sm" touch onClick={() => { setError(null); void load(); }}>Try again</Button>
+          </div>
+        ) : <p className="mt-3 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> Loading…</p>}
       </section>
     );
   }

@@ -139,14 +139,13 @@ export async function sendPaymentReceipt(paymentId: string, opts: { force?: bool
   }
 
   try {
-    const [ordinal, balance, i18n, from, link] = await Promise.all([
-      receiptOrdinal(p.invoice_id, p.id),
+    const [balance, i18n, from, link] = await Promise.all([
       outstandingAfter(p.invoice_id),
       recipientI18n(p.owner, p.inv_contact_id && !explicit ? { contactId: p.inv_contact_id } : { email: to }),
       businessName(p.owner),
       issueShareToken(p.owner, "invoice", p.invoice_id, 60, { recipient: to }),
     ]);
-    const number = `${p.inv_number}-R${ordinal}`;
+    const number = receiptNumber(p.inv_number, p.id);
     const mail = renderReceipt(i18n.locale, {
       greeting: emailGreeting(i18n.locale, contact?.full_name ?? null),
       from,
@@ -174,11 +173,13 @@ export async function sendPaymentReceipt(paymentId: string, opts: { force?: bool
   }
 }
 
-/** The position of this payment among the invoice's succeeded payments, oldest first: the receipt number's tail. */
-async function receiptOrdinal(invoiceId: string, paymentId: string): Promise<number> {
-  const rows = await query<{ id: string }>(`SELECT id FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' ORDER BY created_at ASC, id ASC LIMIT 500`, [invoiceId]);
-  const at = rows.findIndex((r) => r.id === paymentId);
-  return at < 0 ? rows.length + 1 : at + 1;
+/**
+ * The receipt's number: the invoice number and a tail taken from the payment itself, so it is the same on every resend
+ * and no two payments share one. A position among the payments would move when a payment is dated earlier than one
+ * already receipted, or when a pay link started first is paid last.
+ */
+export function receiptNumber(invoiceNumber: string, paymentId: string): string {
+  return `${invoiceNumber}-R${paymentId.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase()}`;
 }
 
 /** What is still to pay on the invoice, from its own rows. */

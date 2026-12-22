@@ -5,6 +5,7 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { sendEmailUnified } from "@/lib/email-sender";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { optedOutOf } from "@/lib/notifications/optouts";
+import { notAnId } from "@/lib/crm/convert";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { parseLeadData } from "@/lib/leads/parse";
 
@@ -37,7 +38,7 @@ export async function POST(req: Request) {
   const { leadId, channel, subject, body } = parsed.data;
   if (!(await rateLimitAsync(`lead-reply:${scope.dataId}`, 60, 60 * 60 * 1000)).allowed) return NextResponse.json({ error: "rate_limited", detail: "Too many replies this hour." }, { status: 429 });
 
-  const lead = await queryOne<{ id: string; data: string | null }>(`SELECT id, data FROM site_leads WHERE id = $1 AND user_id = $2`, [leadId, scope.dataId]);
+  const lead = await queryOne<{ id: string; data: string | null }>(`SELECT id, data FROM site_leads WHERE id = $1 AND user_id = $2`, [leadId, scope.dataId]).catch(notAnId);
   if (!lead) return NextResponse.json({ error: "not_found" }, { status: 404 });
   const f = parseLeadData(lead.data);
 

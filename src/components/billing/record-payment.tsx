@@ -8,19 +8,11 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
-import { minorStep, minorToText, parseMinor } from "@/lib/money/minor";
+import { minorStep, minorToText } from "@/lib/money/minor";
+import { checkPaymentAmount, paymentNotice, type PayableInvoice } from "./payment-form";
 import { MANUAL_METHODS, MANUAL_METHOD_LABELS, type ManualMethod } from "@/lib/money/manual-methods";
 
-export interface PayableInvoice {
-  id: string;
-  number: string;
-  currency: string;
-  total_minor: number;
-  paid_minor: number;
-  outstanding_minor: number;
-  contact_name: string | null;
-  contact_email: string | null;
-}
+export type { PayableInvoice };
 
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
@@ -36,15 +28,6 @@ function today(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-/** The form's own checks: amount between zero and the balance. Returns the amount in minor units, or an error to show. */
-export function checkPaymentAmount(text: string, currency: string, outstanding: number): { minor: number; error: string | null } {
-  if (text.trim() === "" || !Number.isFinite(Number(text))) return { minor: 0, error: "Enter the amount received." };
-  const minor = parseMinor(text, currency) ?? 0;
-  if (minor <= 0) return { minor, error: `Enter more than ${fmtMoney(0, currency)}.` };
-  if (minor > outstanding) return { minor, error: `That is more than the balance. Enter at most ${fmtMoney(outstanding, currency)}.` };
-  return { minor, error: null };
 }
 
 /**
@@ -73,7 +56,7 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: { invoice: Pay
     setSaving(true);
     setError(null);
     try {
-      const r = await api<{ duplicate: boolean }>(`/api/invoices/${invoice.id}/payments`, {
+      const r = await api<{ duplicate: boolean; invoice?: { outstanding_minor: number } }>(`/api/invoices/${invoice.id}/payments`, {
         method: "POST",
         body: JSON.stringify({
           amount_minor: check.minor,
@@ -84,10 +67,7 @@ export function RecordPaymentDialog({ invoice, onClose, onDone }: { invoice: Pay
           send_receipt: receipt && Boolean(invoice.contact_email),
         }),
       });
-      const rest = Math.max(0, invoice.outstanding_minor - check.minor);
-      onDone(
-        `${r.duplicate ? "Already recorded: " : "Recorded "}${fmtMoney(check.minor, invoice.currency)} on ${invoice.number}. ${rest === 0 ? "It is paid in full." : `${fmtMoney(rest, invoice.currency)} is still owed.`}`
-      );
+      onDone(paymentNotice(invoice, check.minor, r));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not record the payment.");
       setSaving(false);
@@ -156,14 +136,17 @@ export function PaymentsDialog({ invoice, onClose, onNotice }: { invoice: Payabl
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [to, setTo] = useState("");
+  const [loadFailed, setLoadFailed] = useState(false);
+  const toRef = useRef<HTMLInputElement>(null);
 
   async function load(signal?: AbortSignal) {
+    setLoadFailed(false);
     try {
       const d = await api<{ payments: PaymentLine[] }>(`/api/invoices/${invoice.id}/payments`, { signal });
       setPayments(d.payments.filter((p) => p.status === "succeeded"));
     } catch (e) {
       if (e instanceof DOMException && e.name === "AbortError") return;
-      setError(e instanceof Error ? e.message : "Could not load the payments.");
+      setLoadFailed(true);
     }
   }
   useEffect(() => {
@@ -174,6 +157,11 @@ export function PaymentsDialog({ invoice, onClose, onNotice }: { invoice: Payabl
   }, [invoice.id]);
 
   async function resend(p: PaymentLine) {
+    if (to.trim() && toRef.current && !toRef.current.validity.valid) {
+      setError("Enter a full email address, such as name@example.com, or leave the box blank.");
+      toRef.current.focus();
+      return;
+    }
     setBusy(p.id);
     setError(null);
     try {
@@ -191,7 +179,12 @@ export function PaymentsDialog({ invoice, onClose, onNotice }: { invoice: Payabl
     <Dialog title={`Payments on ${invoice.number}`} description={`${fmtMoney(invoice.paid_minor, invoice.currency)} paid of ${fmtMoney(invoice.total_minor, invoice.currency)}`} onClose={onClose} size="lg">
       <div className="space-y-4">
         {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
-        {payments === null ? (
+        {loadFailed ? (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="alert" className="text-sm">Could not load the payments.</p>
+            <Button type="button" size="sm" variant="outline" touch onClick={() => void load()}>Try again</Button>
+          </div>
+        ) : payments === null ? (
           <p role="status" className="text-sm text-muted-foreground">Loading payments…</p>
         ) : payments.length === 0 ? (
           <p className="text-sm text-muted-foreground">No payments yet.</p>
@@ -217,7 +210,7 @@ export function PaymentsDialog({ invoice, onClose, onNotice }: { invoice: Payabl
           </ul>
         )}
         <Field label="Send to a different address" hint={invoice.contact_email ? `Blank sends to ${invoice.contact_email}.` : "Needed: this customer has no email address on file."}>
-          <Input type="email" value={to} placeholder="name@example.com" onChange={(e) => setTo(e.target.value)} />
+          <Input ref={toRef} type="email" value={to} placeholder="name@example.com" onChange={(e) => setTo(e.target.value)} />
         </Field>
         <DialogFooter>
           <Button type="button" variant="ghost" touch onClick={onClose}>Close</Button>

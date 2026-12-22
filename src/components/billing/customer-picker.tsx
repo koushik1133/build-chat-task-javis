@@ -27,12 +27,14 @@ export function customerLine(c: Pick<PickedCustomer, "full_name" | "email" | "ph
  *
  * Use it as the only child of `<Field>`: it takes the field's `id` and description props.
  */
-export function CustomerPicker({ value, onChange, id, disabled, placeholder = "Type a name, email or phone number", ...aria }: {
+export function CustomerPicker({ value, onChange, id, disabled, placeholder = "Type a name, email or phone number", emptyText = "No customer matches. Check the spelling, or add them in Contacts first.", ...aria }: {
   value: PickedCustomer | null;
   onChange: (c: PickedCustomer | null) => void;
   id?: string;
   disabled?: boolean;
   placeholder?: string;
+  /** Said when nothing matches: screens with their own "New customer" choice point to it. */
+  emptyText?: string;
   "aria-describedby"?: string;
   "aria-invalid"?: boolean;
 }) {
@@ -45,6 +47,8 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
   const [results, setResults] = useState<PickedCustomer[]>([]);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  // The text the listed matches are for: while the person is still typing, the list is behind what they typed.
+  const [resultsFor, setResultsFor] = useState("");
   const dq = useDebouncedValue(q, 250);
   const box = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -71,6 +75,7 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((d: { contacts?: PickedCustomer[] }) => {
         setResults(d.contacts ?? []);
+        setResultsFor(text);
         setActive(0);
       })
       .catch((err: unknown) => {
@@ -140,6 +145,7 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && results.length > 0) {
             e.preventDefault();
@@ -148,10 +154,11 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
           } else if (e.key === "ArrowUp" && results.length > 0) {
             e.preventDefault();
             setActive((a) => Math.max(0, a - 1));
-          } else if (e.key === "Enter" && showList && results[active]) {
+          } else if (e.key === "Enter" && showList) {
+            // Never the form's submit while the list is open, and never a match for text that has since changed.
             e.preventDefault();
-            pick(results[active]);
-          } else if (e.key === "Escape" && open) {
+            if (resultsFor === q.trim() && results[active]) pick(results[active]);
+          } else if (e.key === "Escape" && showList) {
             e.stopPropagation();
             setOpen(false);
           }
@@ -181,7 +188,7 @@ export function CustomerPicker({ value, onChange, id, disabled, placeholder = "T
         ))}
         {results.length === 0 && !loading && (
           <li role="presentation" className="px-3 py-2 text-sm text-muted-foreground">
-            {failed ? "Could not search customers. Try again." : "No customer matches. Check the spelling, or add them in Contacts first."}
+            {failed ? "Could not search customers. Try again." : emptyText}
           </li>
         )}
       </ul>

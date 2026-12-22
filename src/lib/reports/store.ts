@@ -227,15 +227,16 @@ export async function createSchedule(dataId: string, actorId: string, input: Sch
   return toSchedule(row);
 }
 
-export async function updateSchedule(dataId: string, id: string, patch: z.infer<typeof SchedulePatchSchema>, now = new Date()): Promise<ReportSchedule | null> {
+/** `editorId` takes the schedule over: it is then delivered with that person's access. */
+export async function updateSchedule(dataId: string, id: string, patch: z.infer<typeof SchedulePatchSchema>, now = new Date(), editorId: string | null = null): Promise<ReportSchedule | null> {
   const cur = await getSchedule(dataId, id);
   if (!cur) return null;
   const merged = { ...cur, ...patch };
   const tz = (await getOrgSettings(dataId).catch(() => null))?.timezone ?? "UTC";
   const next = nextRunAt({ cadence: merged.cadence, hour: merged.hour, weekday: merged.weekday, dayOfMonth: merged.day_of_month }, now, tz);
   const row = await queryOne<ReportScheduleRow>(
-    `UPDATE report_schedules SET cadence = $3, hour = $4, weekday = $5, day_of_month = $6, recipients = $7, format = $8, enabled = $9, next_run_at = $10, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
-    [dataId, id, merged.cadence, merged.hour, merged.weekday ?? null, merged.day_of_month ?? null, JSON.stringify(merged.recipients), merged.format, merged.enabled, next.toISOString()]
+    `UPDATE report_schedules SET cadence = $3, hour = $4, weekday = $5, day_of_month = $6, recipients = $7, format = $8, enabled = $9, next_run_at = $10, created_by = COALESCE($11, created_by), updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
+    [dataId, id, merged.cadence, merged.hour, merged.weekday ?? null, merged.day_of_month ?? null, JSON.stringify(merged.recipients), merged.format, merged.enabled, next.toISOString(), editorId]
   );
   return row ? toSchedule(row) : null;
 }

@@ -35,6 +35,11 @@ describe("parseVisitAddress", () => {
     }
   });
 
+  it("strips the invisible direction controls that can make an address read differently from what was typed", () => {
+    const r = parseVisitAddress({ line1: "12 \u202eteertS mlE\u202c", city: "Spring\u200bfield\u2066" });
+    expect(r).toEqual({ ok: true, address: { line1: "12 teertS mlE", city: "Spring field" } });
+  });
+
   it("ignores non-string values", () => {
     expect(parseVisitAddress({ line1: 12, city: { a: 1 } })).toEqual({ ok: false, error: "address_required" });
   });
