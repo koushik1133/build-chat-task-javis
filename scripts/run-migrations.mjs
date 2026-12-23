@@ -199,8 +199,9 @@ for (const [idx, rawStmt] of statements.entries()) {
     ok++;
   } catch (err) {
     const msg = err?.message ?? String(err);
-    // DSQL returns "column already exists" for ADD COLUMN IF NOT EXISTS — safe to skip
-    if (msg.includes("already exists") || msg.includes("does not exist")) {
+    // DSQL returns "column already exists" for ADD COLUMN IF NOT EXISTS — safe to skip. "Does not exist" is only
+    // harmless when dropping: anywhere else the change did not happen, so it must not be recorded as applied.
+    if (msg.includes("already exists") || (/^DROP\b/i.test(stmt) && msg.includes("does not exist"))) {
       await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => {});
       console.log(`  ⟳  ${preview}`);
       skip++;
