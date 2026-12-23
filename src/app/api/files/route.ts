@@ -4,6 +4,7 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
 import { extractText, chunkText } from "@/lib/chunk";
 import { upsertChunks, deleteFile as deleteFromVector } from "@/lib/pinecone";
+import { fileContentType, fileStorageKey, isOwnFileKey } from "@/lib/files/storage-key";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
@@ -67,7 +68,7 @@ export async function POST(req: Request) {
   }
 
   // 2. Upload raw file to Supabase Storage (blob storage, not a database).
-  const storagePath = `${scope.dataId}/${Date.now()}-${file.name}`;
+  const storagePath = fileStorageKey(scope.dataId, file.name);
   const buf = Buffer.from(await file.arrayBuffer());
 
   // Ensure files bucket exists
@@ -83,7 +84,7 @@ export async function POST(req: Request) {
 
   const { error: upErr } = await supabase.storage
     .from("files")
-    .upload(storagePath, buf, { contentType: file.type, upsert: false });
+    .upload(storagePath, buf, { contentType: fileContentType(file.name, file.type), upsert: false });
   if (upErr) return NextResponse.json({ error: upErr.message }, { status: 500 });
 
   // 3. Write file metadata to Aurora DSQL.
@@ -129,7 +130,7 @@ export async function DELETE(req: Request) {
   if (!file) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   await deleteFromVector(scope.dataId, file.id).catch(() => {});
-  if (file.storage_path) {
+  if (file.storage_path && isOwnFileKey(scope.dataId, file.storage_path)) {
     await supabase.storage.from("files").remove([file.storage_path]).catch(() => {});
   }
   await query("DELETE FROM files WHERE id = $1 AND user_id = $2", [id, scope.dataId]);
