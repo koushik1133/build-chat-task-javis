@@ -28,6 +28,9 @@ describeDb("workforce flow", () => {
   const tue = plusDays(monday, 1);
   const wed = plusDays(monday, 2);
   const thu = plusDays(monday, 3);
+  // A second Thursday inside the same balance year as `thu` (leave takes its year from starts_on, so a week
+  // that crosses 31 December would otherwise have no balance row and no cap).
+  const otherThu = plusDays(thu, 7).slice(0, 4) === thu.slice(0, 4) ? plusDays(thu, 7) : plusDays(thu, -7);
 
   beforeAll(async () => {
     org = await createTestOrg("workforce");
@@ -165,7 +168,7 @@ describeDb("workforce flow", () => {
     // overlapping dates for the same person → 409
     await api(leave.POST, "/api/workforce/leave", { json: { staff_id: ana.id, kind: "sick", starts_on: thu, ends_on: plusDays(thu, 1) }, expect: 409 });
     // pending hours count against the cap: 8 left, asking 16 → 409
-    await api(leave.POST, "/api/workforce/leave", { json: { staff_id: ana.id, kind: "vacation", starts_on: plusDays(thu, 7), ends_on: plusDays(thu, 8), hours: 16 }, expect: 409 });
+    await api(leave.POST, "/api/workforce/leave", { json: { staff_id: ana.id, kind: "vacation", starts_on: otherThu, ends_on: otherThu, hours: 16 }, expect: 409 });
 
     const decide = await import("@/app/api/workforce/leave/[id]/route");
     const approved = await api<{ leave: LeaveDTO }>(decide.PATCH, `/api/workforce/leave/${req.body.leave.id}`, { method: "PATCH", json: { decision: "approve" }, params: { id: req.body.leave.id }, expect: 200 });
@@ -182,7 +185,7 @@ describeDb("workforce flow", () => {
     expect(blocked.body.conflicts[0]).toMatchObject({ kind: "on_leave", leave_id: req.body.leave.id });
 
     // Approve a second 8h request to exhaust the balance; a third must fail at approval even if requested earlier.
-    const r2 = await api<{ leave: LeaveDTO }>(leave.POST, "/api/workforce/leave", { json: { staff_id: ana.id, kind: "vacation", starts_on: plusDays(thu, 7), ends_on: plusDays(thu, 7) }, expect: 201 });
+    const r2 = await api<{ leave: LeaveDTO }>(leave.POST, "/api/workforce/leave", { json: { staff_id: ana.id, kind: "vacation", starts_on: otherThu, ends_on: otherThu }, expect: 201 });
     await sql(`UPDATE leave_balances SET used_hours = 12 WHERE user_id = $1 AND staff_id = $2 AND kind = 'vacation' AND year = $3`, [org.dataId, ana.id, year]); // simulate a concurrent debit
     const denied = await api<{ error: string }>(decide.PATCH, `/api/workforce/leave/${r2.body.leave.id}`, { method: "PATCH", json: { decision: "approve" }, params: { id: r2.body.leave.id }, expect: 409 });
     expect(denied.body.error).toBe("conflict");
