@@ -77,7 +77,7 @@ export function ReviewsTab({ me, people, notify }: { me: Me; people: DirectoryEn
                 {me.can_manage_team && (
                   <div className="flex flex-wrap gap-2 pt-1">
                     {c.status !== "closed" && <Button variant="outline" size="sm" touch onClick={() => void act(c, "launch")}>{c.status === "draft" ? "Launch" : "Add missing forms"}</Button>}
-                    {c.status === "active" && c.include_peer && <Button variant="outline" size="sm" touch onClick={() => setPeerFor(c)}>Add peer reviewer</Button>}
+                    {c.status === "active" && c.include_peer && <Button data-creates variant="outline" size="sm" touch onClick={() => setPeerFor(c)}>Add peer reviewer</Button>}
                     {c.status === "active" && <Button variant="ghost" size="sm" touch onClick={() => void act(c, "close")}>Close</Button>}
                   </div>
                 )}
@@ -214,7 +214,7 @@ function CycleDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button type="submit" touch disabled={busy || !name.trim()}>Create</Button>
+          <Button data-creates type="submit" touch disabled={busy || !name.trim()}>Create</Button>
         </DialogFooter>
       </form>
     </Dialog>
@@ -247,7 +247,7 @@ function PeerDialog({ cycle, people, me, onClose, onDone }: { cycle: CycleDTO; p
         <Field label="Peer reviewer"><Select value={reviewer} onChange={(e) => setReviewer(e.target.value)}>{me.members.map((m) => <option key={m.user_id} value={m.user_id}>{m.name}</option>)}</Select></Field>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button type="submit" touch disabled={busy || !subject || !reviewer}>Add</Button>
+          <Button data-creates type="submit" touch disabled={busy || !subject || !reviewer}>Add</Button>
         </DialogFooter>
       </form>
     </Dialog>

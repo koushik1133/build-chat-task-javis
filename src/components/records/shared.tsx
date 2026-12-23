@@ -30,6 +30,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
+import { RecordPicker } from "@/components/ui/record-picker";
 import { TONE, type Tone } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
@@ -253,7 +254,7 @@ export function FieldInput({
     case "url":
       return <Input id={id} type="text" inputMode="url" spellCheck={false} placeholder="example.com" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
     case "contact_ref":
-      return <Input id={id} type="text" placeholder="Contact ID or name" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
+      return <RecordPicker kind="contact" id={id} value={text} onChange={(next) => onChange(next)} disabled={disabled} required={field.required} />;
     default:
       return <Input id={id} type="text" value={text} onChange={(e) => onChange(e.target.value)} disabled={disabled} required={field.required} />;
   }

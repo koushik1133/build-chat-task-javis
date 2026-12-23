@@ -75,7 +75,7 @@ export function InboxTab({ onNotice, onChanged }: { onNotice: (n: Notice) => voi
           {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} of 5</option>)}
         </Select>
         <div className="flex flex-wrap gap-2 sm:ms-auto">
-          <Button variant="outline" touch onClick={() => setDialog("import")}><Upload className="h-4 w-4" aria-hidden /> Import file</Button>
+          <Button data-creates variant="outline" touch onClick={() => setDialog("import")}><Upload className="h-4 w-4" aria-hidden /> Import file</Button>
           <Button touch onClick={() => setDialog("add")}><Plus className="h-4 w-4" aria-hidden /> Add review</Button>
         </div>
       </div>

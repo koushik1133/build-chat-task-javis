@@ -51,6 +51,7 @@ const TYPE_LABEL: Record<ImportField["type"], string> = {
   phone: "phone",
   number: "number",
   money: "amount",
+  percent: "percent",
   date: "date",
   datetime: "date & time",
   boolean: "yes / no",

@@ -424,17 +424,30 @@ describeDb("reputation and flexible payments", () => {
     const invoiceId = fees.find((f) => f.status === 201)!.body.charge!.invoice_id;
     expect(await inv(invoiceId)).toMatchObject({ status: "paid", paid_minor: "1000" });
     // 2000 left: two of three concurrent 900 charges at most.
-    const more = await Promise.all([1, 2, 3].map((k) => charge({ action: "charge", kind: "other", amount_minor: 900, reason: "agreed fee", request_key: `race-key-${k}` }, [201, 409])));
+    const more = await Promise.all([1, 2, 3].map((k) => charge({ action: "charge", kind: "other", amount_minor: 900, reason: `agreed fee ${k}`, request_key: `race-key-${k}` }, [201, 409])));
     expect(more.filter((f) => f.status === 201)).toHaveLength(2);
     expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2800);
     // A repeat of the same request is the same charge.
-    const repeat = await charge({ action: "charge", kind: "other", amount_minor: 900, reason: "agreed fee", request_key: "race-key-1" }, [201, 409]);
-    expect(repeat.status === 201 ? repeat.body.charge?.status : "succeeded").toBe("succeeded");
+    const winner = more.findIndex((f) => f.status === 201) + 1;
+    const repeat = await charge({ action: "charge", kind: "other", amount_minor: 900, reason: `agreed fee ${winner}`, request_key: `race-key-${winner}` }, 201);
+    expect(repeat.body.charge?.status).toBe("succeeded");
     expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2800);
     // The same key with another amount is refused, not answered with the first charge as if it were this one.
-    const winner = more.findIndex((f) => f.status === 201) + 1;
     expect((await charge({ action: "charge", kind: "other", amount_minor: 100, reason: "agreed fee", request_key: `race-key-${winner}` }, 409)).body.error).toBe("request_reused");
     expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2800);
+    // Two tabs or two devices, each with its own key, send the same fee at once: it goes through once, and the others
+    // are told which charge already took it.
+    const tabs = await Promise.all([1, 2, 3].map((k) => charge({ action: "charge", kind: "other", amount_minor: 50, reason: "Lost key", request_key: `tab-key-${k}` }, [201, 409])));
+    expect(tabs.filter((f) => f.status === 201)).toHaveLength(1);
+    const firstId = (tabs.find((f) => f.status === 201)!.body.charge as unknown as { id: string }).id;
+    for (const refused of tabs.filter((f) => f.status === 409)) expect(refused.body).toMatchObject({ error: "repeat_charge", previous: { id: firstId, amount_minor: 50 } });
+    expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2850);
+    // Other spacing and capitals are still the same reason.
+    expect((await charge({ action: "charge", kind: "other", amount_minor: 50, reason: "  lost   KEY ", request_key: "tab-key-4" }, 409)).body.error).toBe("repeat_charge");
+    // Saying yes charges it again; two saying yes to the same question at once still charge it once.
+    const yes = await Promise.all([5, 6].map((k) => charge({ action: "charge", kind: "other", amount_minor: 50, reason: "Lost key", request_key: `tab-key-${k}`, confirm_repeat_of: firstId }, [201, 409])));
+    expect(yes.map((f) => f.status).sort()).toEqual([201, 409]);
+    expect(await n(`SELECT charged_minor AS n FROM saved_payment_methods WHERE id = $1`, [id])).toBe(2900);
     expect((await sql(`SELECT id FROM audit_log WHERE user_id = $1 AND action = 'card.charge'`, [A.dataId])).length).toBeGreaterThanOrEqual(3);
 
     // A declined card gives the amount back and leaves no money record.

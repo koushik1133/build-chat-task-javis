@@ -32,7 +32,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ provider: s
     }
   }
   if (!provider.configured()) return back(req, { error: provider.unavailableReason() ?? `${provider.label} is not configured.` });
-  if (!isEncryptionConfigured()) return back(req, { error: "Set CREDENTIAL_ENCRYPTION_KEY before connecting a calendar. Tokens are stored encrypted." });
+  if (!isEncryptionConfigured()) return back(req, { error: "Connecting a calendar is not set up on this system yet. Ask whoever runs it." });
 
   const state = createOauthState(provider.id, Date.now(), scope.dataId);
   const res = NextResponse.redirect(provider.oauthStartUrl(state, calsyncRedirectUri(provider.id, req.url)));

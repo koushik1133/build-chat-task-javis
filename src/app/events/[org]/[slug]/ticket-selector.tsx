@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
 import { Banner } from "@/components/ui/feedback";
+import { priceWithTax, totalWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
 import type { PublicEvent, PublicTicketType } from "@/lib/ticketing/public";
 import type { Question } from "@/lib/ticketing/pure";
 
@@ -108,7 +109,10 @@ export function TicketSelector({ org, slug, initial }: { org: string; slug: stri
 
   const chosen = useMemo(() => event.ticket_types.filter((tt) => (qty[tt.id] ?? 0) > 0), [event.ticket_types, qty]);
   const unit = (tt: PublicTicketType) => (tt.pricing === "pwyw" ? majorToMinor(Number(amount[tt.id] ?? amountInput(tt.price_minor, tt.currency)) || 0, tt.currency) : tt.price_minor);
-  const total = chosen.reduce((s, tt) => s + unit(tt) * (qty[tt.id] ?? 0), 0);
+  const lines = chosen.map((tt) => ({ qty: qty[tt.id] ?? 0, unit_minor: unit(tt), tax: tt.tax }));
+  const listed = lines.reduce((s, l) => s + l.unit_minor * l.qty, 0);
+  const total = totalWithTax(lines);
+  const taxes = Object.fromEntries(event.ticket_types.map((tt) => [tt.id, tt.tax]));
 
   function step(t: PublicTicketType, delta: number) {
     setQty((q) => {
@@ -158,7 +162,7 @@ export function TicketSelector({ org, slug, initial }: { org: string; slug: stri
     void refresh(code.trim() || undefined).catch(() => undefined);
   }
 
-  if (hold) return <CheckoutForm base={base} hold={hold} left={left} questions={event.questions} refundPolicy={event.refund_policy} onCancel={() => void release()} onError={setError} error={error} />;
+  if (hold) return <CheckoutForm base={base} hold={hold} taxes={taxes} left={left} questions={event.questions} refundPolicy={event.refund_policy} onCancel={() => void release()} onError={setError} error={error} />;
 
   return (
     <div className="rounded-lg border border-border bg-card p-4">
@@ -174,7 +178,8 @@ export function TicketSelector({ org, slug, initial }: { org: string; slug: stri
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-medium">{tt.name}</p>
-                  <p className="text-sm tabular-nums">{tt.pricing === "pwyw" ? (tt.min_price_minor ? t("public.events.payWhatYouWantMin", { amount: money(tt.min_price_minor, tt.currency) }) : t("public.events.payWhatYouWant")) : tt.price_minor === 0 ? t("public.events.free") : money(tt.price_minor, tt.currency)}</p>
+                  <p className="text-sm tabular-nums">{tt.pricing === "pwyw" ? (tt.min_price_minor ? t("public.events.payWhatYouWantMin", { amount: money(tt.min_price_minor, tt.currency) }) : t("public.events.payWhatYouWant")) : tt.price_minor === 0 ? t("public.events.free") : money(tt.price_minor, tt.currency)}{tt.pricing !== "pwyw" && priceWithTax(tt.price_minor, tt.tax) ? ` (${t("public.common.withTax", { total: money(priceWithTax(tt.price_minor, tt.tax)!, tt.currency) })})` : ""}</p>
+                  {tt.pricing === "pwyw" && tt.tax && <p className="text-xs text-muted-foreground">{t("public.common.taxExtra")}</p>}
                   {tt.description && <p className="mt-0.5 text-xs text-muted-foreground">{tt.description}</p>}
                   {tt.state !== "on_sale" && <p className="mt-0.5 text-xs font-medium text-muted-foreground">{tt.state === "not_started" && tt.sales_start ? t("public.events.state.notStartedAt", { when: when(tt.sales_start) }) : t(STATE_LABEL[tt.state])}</p>}
                   {tt.purchasable && tt.remaining_hint !== null && <p className="mt-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">{t("public.events.onlyLeft", { count: tt.remaining_hint })}</p>}
@@ -210,7 +215,7 @@ export function TicketSelector({ org, slug, initial }: { org: string; slug: stri
         </div>
       )}
       <div className="mt-4 flex items-center justify-between border-t border-border pt-3">
-        <p className="text-sm">{t("public.common.total")} <span className="font-semibold tabular-nums">{money(total, event.currency)}</span></p>
+        <p className="text-sm">{t("public.common.total")} <span className="font-semibold tabular-nums">{total > listed ? t("public.common.withTax", { total: money(total, event.currency) }) : money(total, event.currency)}</span></p>
         <Button touch disabled={busy || chosen.length === 0} onClick={() => void reserve()}>
           {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {t("public.common.continue")}
         </Button>
@@ -220,7 +225,7 @@ export function TicketSelector({ org, slug, initial }: { org: string; slug: stri
   );
 }
 
-function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onError, error }: { base: string; hold: HoldResp; left: number | null; questions: Question[]; refundPolicy: string | null; onCancel: () => void; onError: (e: string | null) => void; error: string | null }) {
+function CheckoutForm({ base, hold, taxes, left, questions, refundPolicy, onCancel, onError, error }: { base: string; hold: HoldResp; taxes: Record<string, PublicTax | null>; left: number | null; questions: Question[]; refundPolicy: string | null; onCancel: () => void; onError: (e: string | null) => void; error: string | null }) {
   const t = useT();
   const locale = useLocale();
   const { money } = useFormat();
@@ -234,6 +239,8 @@ function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onE
   const [busy, setBusy] = useState(false);
   const mm = String(Math.floor((left ?? 0) / 60));
   const ss = String((left ?? 0) % 60).padStart(2, "0");
+  const total = totalWithTax(hold.lines.map((l) => ({ qty: l.qty, unit_minor: l.unit_minor, tax: taxes[l.ticket_type_id] })));
+  const tax = total - hold.subtotal_minor;
 
   const setSeat = (typeId: string, i: number, patch: Partial<Seat>) => setSeats((s) => ({ ...s, [typeId]: s[typeId].map((x, j) => (j === i ? { ...x, ...patch, answers: { ...x.answers, ...(patch.answers ?? {}) } } : x)) }));
 
@@ -266,6 +273,7 @@ function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onE
       {error && <Banner tone="error">{error}</Banner>}
       <ul className="text-sm">
         {hold.lines.map((l) => <li key={l.ticket_type_id} className="flex justify-between gap-2"><span>{t("public.events.lineItem", { count: l.qty, name: l.name })}</span><span className="tabular-nums">{money(l.qty * l.unit_minor, hold.currency)}</span></li>)}
+        {tax > 0 && <li className="flex justify-between gap-2"><span>{t("public.common.tax")}</span><span className="tabular-nums">{money(tax, hold.currency)}</span></li>}
       </ul>
       <Field label={t("public.events.yourName")} required><Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={200} autoComplete="name" /></Field>
       <Field label={t("public.events.email")} required hint={t("public.events.emailHint")}><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required maxLength={320} autoComplete="email" /></Field>
@@ -298,7 +306,7 @@ function CheckoutForm({ base, hold, left, questions, refundPolicy, onCancel, onE
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <Button type="button" variant="ghost" touch onClick={onCancel}>{t("common.cancel")}</Button>
         <Button type="submit" touch disabled={busy || left === 0}>
-          {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {hold.subtotal_minor > 0 ? t("public.events.pay", { amount: money(hold.subtotal_minor, hold.currency) }) : t("public.events.getTickets")}
+          {busy && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} {hold.subtotal_minor > 0 ? t("public.events.pay", { amount: money(total, hold.currency) }) : t("public.events.getTickets")}
         </Button>
       </div>
       {hold.subtotal_minor > 0 && <p className="text-xs text-muted-foreground">{t("public.events.finalTotalNote")}</p>}

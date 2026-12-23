@@ -176,7 +176,7 @@ export function RepositoryTab({ notify, initialOpenId }: { notify: Notify; initi
       ) : list.error ? (
         <ErrorState message={list.error} onRetry={() => void reload()} />
       ) : list.rows.length === 0 ? (
-        <Empty icon={<FileSignature className="h-5 w-5" aria-hidden />} title={filtered ? "No contracts match" : "No contracts yet"} text={filtered ? "Try different filters." : "Create a contract, or start from an accepted quote or a third-party contract you received."} action={!filtered ? <Button touch onClick={() => setCreating(true)}>New contract</Button> : undefined} />
+        <Empty icon={<FileSignature className="h-5 w-5" aria-hidden />} title={filtered ? "No contracts match" : "No contracts yet"} text={filtered ? "Try different filters." : "Create a contract, or start from an accepted quote or a third-party contract you received."} action={!filtered ? <Button data-creates touch onClick={() => setCreating(true)}>New contract</Button> : undefined} />
       ) : (
         <>
           <TableScroller label="Contracts">

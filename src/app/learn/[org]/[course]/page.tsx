@@ -115,6 +115,7 @@ export default async function CourseLandingPage({ params }: Props) {
         <aside className="lg:sticky lg:top-6 lg:self-start">
           <div className="rounded-xl border border-border bg-card p-5">
             <p className="text-2xl font-semibold tabular-nums">{course.price ? fmt.money(course.price.amount_minor, course.price.currency) : course.access.kind === "membership" ? t("public.learn.includedWithMembership") : course.access.kind === "free" ? t("public.learn.free") : t("public.learn.byInvitation")}</p>
+            {course.price && course.price_with_tax_minor && <p className="text-sm font-medium tabular-nums">{t("public.common.withTax", { total: fmt.money(course.price_with_tax_minor, course.price.currency) })}</p>}
             <div className="mt-4">
               <CourseCta orgSlug={org.slug} courseSlug={course.slug} access={course.access} />
             </div>

@@ -208,7 +208,7 @@ async function buildKpis(scope: SummaryScope, ctx: KpiCtx): Promise<KpiTile[]> {
       [dataId, ctx.nowIso]
     );
     const risk = Number(r?.risk ?? 0);
-    return { key: "tickets", label: "Open tickets", value: String(Number(r?.open ?? 0)), hint: risk > 0 ? `${risk} SLA at risk` : "SLA on track", tone: risk > 0 ? "warn" : "good", href: "/helpdesk" };
+    return { key: "tickets", label: "Open tickets", value: String(Number(r?.open ?? 0)), hint: risk > 0 ? `${risk} close to late` : "Replies on time", tone: risk > 0 ? "warn" : "good", href: "/helpdesk" };
   });
 
   tile("tasks", "tasks", async () => {
@@ -268,7 +268,7 @@ async function buildNeedsYou(scope: SummaryScope, nowIso: string, currency: stri
           ORDER BY CASE priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 ELSE 2 END, created_at ASC LIMIT 5`,
         [dataId]
       );
-      for (const r of rows) items.push({ kind: "sla", id: r.id, title: `SLA breached · #${r.number}`, detail: r.subject, href: `/helpdesk?ticket=${encodeURIComponent(r.id)}`, rank: 1 });
+      for (const r of rows) items.push({ kind: "sla", id: r.id, title: `Reply overdue · #${r.number}`, detail: r.subject, href: `/helpdesk?ticket=${encodeURIComponent(r.id)}`, rank: 1 });
     }));
   }
   if (scope.can("billing")) {

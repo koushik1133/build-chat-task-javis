@@ -40,7 +40,7 @@ export default async function DinePage({ params }: Props) {
       ) : (
         <div className="mt-6 rounded-lg border border-border p-6 text-center text-sm">
           <p>{t("public.dine.closed")}</p>
-          {email && <a href={`mailto:${email}`} className="mt-2 inline-block break-all underline underline-offset-4" dir="ltr">{email}</a>}
+          {email && <a href={`mailto:${email}`} className="mt-2 inline-block underline underline-offset-4 [overflow-wrap:anywhere]" dir="ltr">{email}</a>}
         </div>
       )}
     </div>

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
 import { readCappedText } from "@/lib/request-limits";
+import { placeName } from "@/lib/studio/wording";
 
 /** Legacy business-profile upsert (the wizard posts here). Every field is bounded; unknown keys are rejected. */
 const Str = (max: number) => z.string().trim().max(max);
@@ -13,10 +14,11 @@ const ProfileBody = z
     stage: Str(80).default(""),
     team_size: Str(40).default(""),
     geography: Str(120).default(""),
-    product_desc: Str(2000).default(""),
-    target_market: Str(2000).default(""),
-    challenge: Str(2000).default(""),
-    revenue_range: Str(80).default(""),
+    // Left out means "no change": the setup wizard does not ask these, and must not blank what was written elsewhere.
+    product_desc: Str(2000).optional(),
+    target_market: Str(2000).optional(),
+    challenge: Str(2000).optional(),
+    revenue_range: Str(80).optional(),
     modules: z.array(Str(40)).max(40).default([]),
   })
   .strict();
@@ -52,19 +54,24 @@ export async function POST(req: Request) {
     product_desc, target_market, challenge, revenue_range, modules,
   } = parsed.data;
 
+  // The wizard asks only for a country, and fills one in unasked: it must not replace a town typed under Business details.
+  const saved = await queryOne<{ geography: string | null }>("SELECT geography FROM business_profile WHERE user_id = $1", [scope.dataId]).catch(() => null);
+  const area = !isTown(geography) && isTown(saved?.geography ?? "") ? saved!.geography : geography;
+
   // Upsert profile
   try {
     await query(
       `INSERT INTO business_profile
          (user_id, company_name, industry, stage, team_size, geography,
           product_desc, target_market, challenge, revenue_range, modules, completed)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::text,$8::text,$9::text,$10::text,$11,true)
        ON CONFLICT (user_id) DO UPDATE SET
          company_name=$2, industry=$3, stage=$4, team_size=$5, geography=$6,
-         product_desc=$7, target_market=$8, challenge=$9, revenue_range=$10,
+         product_desc=COALESCE($7::text, business_profile.product_desc), target_market=COALESCE($8::text, business_profile.target_market),
+         challenge=COALESCE($9::text, business_profile.challenge), revenue_range=COALESCE($10::text, business_profile.revenue_range),
          modules=$11, completed=true`,
-      [scope.dataId, company_name, industry, stage, team_size, geography,
-       product_desc, target_market, challenge, revenue_range, JSON.stringify(modules)]
+      [scope.dataId, company_name, industry, stage, team_size, area,
+       product_desc ?? null, target_market ?? null, challenge ?? null, revenue_range ?? null, JSON.stringify(modules)]
     );
   } catch (err) {
     console.warn("[onboarding] business_profile upsert non-fatal error:", err);
@@ -92,6 +99,9 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ ok: true });
 }
+
+/** A town or area, as opposed to nothing or a whole country (every choice the setup wizard offers). */
+const isTown = (value: string) => Boolean(placeName(value)) && value.trim().toLowerCase() !== "singapore";
 
 /**
  * Map the onboarding industry/stage to a board template.

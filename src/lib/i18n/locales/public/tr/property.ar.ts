@@ -43,7 +43,7 @@ export const property_ar: Partial<PublicMessages> = {
   "public.stay.empty": "لا يوجد ما يمكن حجزه عبر الإنترنت حاليًا",
   "public.stay.back": "كل الأماكن",
   "public.stay.from": "ابتداءً من {amount} لليلة",
-  "public.stay.guestsMax": "الحد الأقصى للضيوف: {n}",
+  "public.stay.guestsMax": "يتسع حتى {n} من الضيوف",
   "public.stay.times": "الوصول من {arrive} والمغادرة قبل {leave}",
   "public.stay.availability": "التوفر",
   "public.stay.taken": "غير متاح",

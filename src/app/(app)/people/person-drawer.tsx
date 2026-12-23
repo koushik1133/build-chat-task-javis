@@ -47,7 +47,7 @@ export function PersonDrawer({ person, people, me, onClose, onChanged }: { perso
         <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
           <dt className="text-muted-foreground">Department</dt><dd>{person.department ?? "—"}</dd>
           <dt className="text-muted-foreground">Manager</dt><dd>{managerName ?? "—"}</dd>
-          <dt className="text-muted-foreground">Email</dt><dd className="break-all">{person.email ?? "—"}</dd>
+          <dt className="text-muted-foreground">Email</dt><dd className="[overflow-wrap:anywhere]">{person.email ?? "—"}</dd>
           <dt className="text-muted-foreground">Phone</dt><dd>{person.phone ?? "—"}</dd>
           <dt className="text-muted-foreground">Location</dt><dd>{person.location ?? "—"}</dd>
           <dt className="text-muted-foreground">Started</dt><dd>{person.start_date ? date(person.start_date, { dateStyle: "medium", timeZone: "UTC" }) : "—"}</dd>

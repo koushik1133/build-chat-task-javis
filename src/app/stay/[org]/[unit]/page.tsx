@@ -44,6 +44,7 @@ export default async function StayPage({ params }: Props) {
             <h1 className="text-2xl font-semibold tracking-tight"><bdi>{unit.property_name}</bdi>, <bdi>{unit.name}</bdi></h1>
             <p className="mt-1 text-muted-foreground">{[...unitFacts(unit, t), t("public.stay.guestsMax", { n: unit.max_guests })].join(" · ")}</p>
             <p className="mt-3 text-xl font-semibold">{t("public.stay.from", { amount: fmt.money(unit.nightly_minor, unit.currency) })}</p>
+            {unit.nightly_with_tax_minor && <p className="text-sm font-medium">{t("public.common.withTax", { total: fmt.money(unit.nightly_with_tax_minor, unit.currency) })}</p>}
             <p className="text-sm text-muted-foreground">{t("public.stay.times", { arrive: unit.checkin_time, leave: unit.checkout_time })}</p>
           </header>
           <UnitAbout unit={unit} t={t} />

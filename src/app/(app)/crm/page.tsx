@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Globe, Plus, Search, RefreshCw, Users, Coins,
+  Plus, Search, RefreshCw, Users, Coins,
   Mail, Phone, Building2, Tag, Loader2, Pencil, Trash2, Check, FileText, Paperclip
 } from "lucide-react";
 import { FilesDialog, type FilesTarget } from "@/components/attachments/files-dialog";
@@ -280,7 +280,6 @@ export default function CrmPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
-              <Globe className="h-6 w-6 text-primary" />
               CRM
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -405,7 +404,7 @@ export default function CrmPage() {
                           <Link href={`/crm/${encodeURIComponent(contact.id)}`} className="font-medium hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{contact.full_name}</Link>
                           <span className="ms-2 sm:hidden">{stagePill(contact)}</span>
                           <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 mt-0.5">
-                            {contact.email && <span className="flex min-w-0 items-center gap-1 break-all"><Mail className="h-3 w-3 shrink-0" />{contact.email}</span>}
+                            {contact.email && <span className="flex min-w-0 items-center gap-1 [overflow-wrap:anywhere]"><Mail className="h-3 w-3 shrink-0" />{contact.email}</span>}
                             {contact.phone && <span className="flex items-center gap-1"><Phone className="h-3 w-3" /><bdi dir="ltr">{contact.phone}</bdi></span>}
                           </div>
                           {tags.length > 0 && (

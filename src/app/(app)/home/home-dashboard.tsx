@@ -19,6 +19,7 @@ import type { Checklist } from "@/lib/onboarding/checklist";
 import { minorToMajor } from "@/lib/money/minor";
 import { homeLayoutFor, orderKpis, type QuickIcon } from "@/lib/business-type";
 import { BusinessTypeCard } from "@/components/onboarding/business-type-card";
+import { useViewOnly } from "@/lib/nav/use-shell";
 
 /* ── types & helpers ───────────────────────────────────────────────────── */
 
@@ -197,7 +198,10 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
   const locale = now ? undefined : FIRST_PAINT_LOCALE;
   const attention = summary?.needsYou?.length ?? 0;
   const description = attention > 0 ? `${dateLine} · ${attention} item${attention === 1 ? "" : "s"} need${attention === 1 ? "s" : ""} you` : dateLine;
-  const showChecklist = Boolean(status && !status.checklistDismissed && !status.checklist.complete);
+  // Setting the workspace up and loading or clearing sample data need settings access; others are not offered them.
+  const canSetUp = Boolean(status?.canEdit);
+  const viewOnly = useViewOnly();
+  const showChecklist = Boolean(canSetUp && status && !status.checklistDismissed && !status.checklist.complete);
   // Home follows the kind of business: the primary button, the quick actions and which numbers come first.
   const layout = useMemo(() => homeLayoutFor(summary?.businessType), [summary?.businessType]);
   const PrimaryIcon = QUICK_ICONS[layout.primary.icon];
@@ -219,7 +223,7 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
           <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={refreshing} aria-label="Refresh dashboard">
             {refreshing ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
           </Button>
-          <Button touch asChild>
+          <Button touch asChild data-creates>
             <Link href={layout.primary.href}>
               <PrimaryIcon className="h-4 w-4" aria-hidden /> {layout.primary.label}
             </Link>
@@ -239,9 +243,11 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
                 <span className="font-medium">You&apos;re looking at sample data</span> ({summary.demo.rows} rows). Everything tagged as demo can be removed in one go; your own records stay.
               </span>
             </span>
-            <Button size="sm" variant="outline" touch onClick={() => setConfirmClear(true)} disabled={busy !== null}>
-              <X className="h-3.5 w-3.5" aria-hidden /> Clear sample data
-            </Button>
+            {canSetUp && (
+              <Button size="sm" variant="outline" touch onClick={() => setConfirmClear(true)} disabled={busy !== null}>
+                <X className="h-3.5 w-3.5" aria-hidden /> Clear sample data
+              </Button>
+            )}
           </div>
         </Banner>
       )}
@@ -259,6 +265,7 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
               title="Your workspace is ready"
               text="Add your first contact, quote or sale, or look around with realistic sample data that you can remove at any time."
               action={
+                canSetUp ? (
                 <>
                   <Button touch onClick={() => void seed()} disabled={busy !== null}>
                     {busy === "seed" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Database className="h-4 w-4" aria-hidden />} Explore with sample data
@@ -267,6 +274,7 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
                     <Link href="/onboarding">Set up my business</Link>
                   </Button>
                 </>
+                ) : undefined
               }
             />
           )}
@@ -296,9 +304,9 @@ export function HomeDashboard({ firstName, initialSummary = null }: { firstName:
               <div className={cn("min-w-0 space-y-6", !hasMain && "lg:grid lg:grid-cols-3 lg:gap-6 lg:space-y-0")}>
                 {summary.cashflow && summary.cashflow.points.length > 1 && <CashflowCard data={summary.cashflow} live={now !== null} />}
                 {summary.agents && <AgentsCard runs={summary.agents} locale={locale} tz={now ? undefined : summary.timezone} />}
-                <QuickActionsCard actions={layout.quickActions} />
+                {!viewOnly && <QuickActionsCard actions={layout.quickActions} />}
                 <BusinessTypeCard current={summary.businessType} onChanged={() => void load()} />
-                {!summary.empty && !summary.demo.active && (
+                {canSetUp && !summary.empty && !summary.demo.active && (
                   <p className="text-xs text-muted-foreground">
                     Want to see every module populated?{" "}
                     <button type="button" onClick={() => void seed()} disabled={busy !== null} className="inline-flex min-h-11 items-center rounded underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 sm:min-h-0">
@@ -440,7 +448,7 @@ const AgentsCard = memo(function AgentsCard({ runs, locale, tz }: { runs: AgentR
   return (
     <Card title="Agents working" icon={<Bot className="h-4 w-4" />} count={active} action={<Link href="/agents" className={linkCls}>All agents</Link>}>
       {runs.length === 0 ? (
-        <Empty className="py-6" title="No agent runs yet" text="Agents research, draft and follow up for you." action={<Button size="sm" variant="outline" touch asChild><Link href="/agents">Create an agent</Link></Button>} />
+        <Empty className="py-6" title="No agent runs yet" text="Agents research, draft and follow up for you." action={<Button data-creates size="sm" variant="outline" touch asChild><Link href="/agents">Create an agent</Link></Button>} />
       ) : (
         <ul className="-mx-2 divide-y divide-border">
           {runs.map((a) => (

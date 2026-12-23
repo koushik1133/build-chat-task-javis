@@ -60,6 +60,7 @@ const NAV_KEYS: Record<string, MessageKey> = {
   "/approvals": "nav.approvals",
   "/inbox": "nav.inbox",
   "/settings": "nav.settings",
+  "/settings/business": "nav.settings.business",
   "/settings/ai": "nav.settings.ai",
   "/settings/plan": "nav.settings.plan",
   "/settings/team": "nav.settings.team",

@@ -2,7 +2,7 @@
 import type { DataKey, Item, Section } from "../../spec";
 import { icon, tile } from "../art";
 import { actions, head, textLink, type Rendered } from "../blocks";
-import { appUrl, esc, img, intl, linkAttrs, linkHref, money, type Ctx } from "../context";
+import { appUrl, esc, img, intl, linkAttrs, linkHref, listedPrice, money, type Ctx } from "../context";
 
 export interface Row {
   name: string;
@@ -44,7 +44,7 @@ const limited = <T>(list: T[], limit: number | undefined, max: number) => list.s
 export function serviceRows(ctx: Ctx, s: Section): Row[] {
   if (s.source !== "business") return own(ctx, s.items);
   return limited(ctx.data.services, s.limit, 12).map((v) =>
-    row({ name: v.name, text: v.description ?? "", price: money(ctx, v.priceMinor, v.currency), meta: duration(v.durationMinutes), href: appUrl(ctx, v.url), cta: "Book" }));
+    row({ name: v.name, text: v.description ?? "", price: listedPrice(ctx, v), meta: duration(v.durationMinutes), href: appUrl(ctx, v.url), cta: "Book" }));
 }
 
 function priceTag(r: Row): string {
@@ -84,7 +84,7 @@ function courses_(ctx: Ctx, s: Section): Course[] {
   return ctx.data.menus.flatMap((m) =>
     m.sections.map((c) => ({
       name: many ? `${m.name}: ${c.name}` : c.name,
-      items: limited(c.items, s.limit, 24).map((i) => ({ name: i.name, text: i.description ?? "", price: money(ctx, i.priceMinor, i.currency), tags: i.dietary, allergens: i.allergens })),
+      items: limited(c.items, s.limit, 24).map((i) => ({ name: i.name, text: i.description ?? "", price: listedPrice(ctx, i), tags: i.dietary, allergens: i.allergens })),
     })));
 }
 
@@ -94,7 +94,8 @@ export function menu(ctx: Ctx, s: Section): Rendered {
     `<li><div class="pl-top"><h4>${esc(i.name)}</h4><span class="leader" aria-hidden="true"></span>${i.price ? `<span class="price">${esc(i.price)}</span>` : ""}</div>${i.text ? `<p>${esc(i.text)}</p>` : ""}${i.tags.length || i.allergens.length ? `<p class="tags">${i.tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}${i.allergens.length ? `<small>Contains ${esc(i.allergens.join(", "))}</small>` : ""}</p>` : ""}</li>`;
   const block = (c: Course) => `<div class="course">${c.name ? `<h3>${esc(c.name)}</h3>` : ""}<ul>${c.items.map(dish).join("")}</ul></div>`;
   const cls = s.variant === "cards" ? "menu-cards" : s.variant === "board" ? "menu-board" : "menu-two";
-  return { html: `<div class="wrap has-head">${head(s)}<div class="${cls}">${list.map(block).join("")}</div>${actions(ctx, s)}</div>` };
+  const note = s.source === "business" && ctx.data.menuTaxExtra ? `<p class="fine">Tax is added to the bill.</p>` : "";
+  return { html: `<div class="wrap has-head">${head(s)}<div class="${cls}">${list.map(block).join("")}</div>${note}${actions(ctx, s)}</div>` };
 }
 
 export function products(ctx: Ctx, s: Section): Rendered {
@@ -102,7 +103,7 @@ export function products(ctx: Ctx, s: Section): Rendered {
     s.source !== "business"
       ? own(ctx, s.items)
       : limited(ctx.data.products, s.limit, 9).map((p) =>
-          row({ name: p.name, text: p.description ?? "", price: money(ctx, p.priceMinor, p.currency), meta: p.inStock ? "" : "Sold out", image: p.imageUrl, href: appUrl(ctx, p.url), cta: p.inStock ? "Buy" : "View" }));
+          row({ name: p.name, text: p.description ?? "", price: listedPrice(ctx, p), meta: p.inStock ? "" : "Sold out", image: p.imageUrl, href: appUrl(ctx, p.url), cta: p.inStock ? "Buy" : "View" }));
   const card = (r: Row, n: number, big = false) =>
     `<li class="product${big ? " big" : ""}"><div class="product-img">${img(ctx, r.image, r.name, big ? { w: 900, h: 900 } : { w: 500, h: 500 }) || tile(r.name, n)}${r.meta ? `<span class="flag">${esc(r.meta)}</span>` : ""}</div><div class="product-body"><h3>${esc(r.name)}</h3>${big && r.text ? `<p>${esc(r.text)}</p>` : ""}<div class="card-foot">${priceTag(r) || "<span></span>"}${textLink(ctx, r.href, r.cta, r.name)}</div></div></li>`;
   let list: string;
@@ -121,7 +122,7 @@ export function plans(ctx: Ctx, s: Section): Rendered {
   const rows =
     s.source !== "business"
       ? s.items.map((i) => ({ name: i.title, text: i.text ?? "", price: i.price ?? "", per: i.meta ?? "", benefits: [] as string[], href: i.link ? linkHref(ctx, i.link) : null, cta: i.link?.label ?? "" }))
-      : limited(ctx.data.plans, s.limit, 6).map((p) => ({ name: p.name, text: p.description ?? "", price: money(ctx, p.priceMinor, p.currency), per: every(p.interval, p.intervalCount), benefits: p.benefits, href: appUrl(ctx, p.url), cta: "Join" }));
+      : limited(ctx.data.plans, s.limit, 6).map((p) => ({ name: p.name, text: p.description ?? "", price: listedPrice(ctx, p), per: every(p.interval, p.intervalCount), benefits: p.benefits, href: appUrl(ctx, p.url), cta: "Join" }));
   const join = (r: (typeof rows)[number], solid: boolean) =>
     r.href ? `<a class="btn btn-${solid ? "solid" : "ghost"}" ${linkAttrs(ctx, r.href)} aria-label="${esc(`${r.cta} ${r.name}`)}">${esc(r.cta)}</a>` : "";
   const amount = (r: (typeof rows)[number]) => (r.price ? `<p class="plan-price"><strong>${esc(r.price)}</strong>${r.per ? `<span>${esc(r.per)}</span>` : ""}</p>` : "");
@@ -155,7 +156,7 @@ function sessions(ctx: Ctx, s: Section): Session[] {
     day: intl(ctx, c.startsAt, { weekday: "long", day: "numeric", month: "short" }),
     dayKey: intl(ctx, c.startsAt, { year: "numeric", month: "2-digit", day: "2-digit" }),
     time: `${intl(ctx, c.startsAt, { hour: "numeric", minute: "2-digit" })} – ${intl(ctx, c.endsAt, { hour: "numeric", minute: "2-digit" })}`,
-    price: money(ctx, c.priceMinor, c.currency),
+    price: listedPrice(ctx, c),
     href: appUrl(ctx, c.url),
   }));
 }
@@ -247,7 +248,7 @@ export function stayRows(ctx: Ctx, s: Section): Row[] {
   if (s.source !== "business") return own(ctx, s.items);
   const key = dataKey(s) === "homes" ? "homes" : "stays";
   return limited(ctx.data[key], s.limit, 8).map((u) =>
-    row({ name: u.name, text: u.description ?? "", price: u.priceMinor ? `${money(ctx, u.priceMinor, u.currency)} ${key === "stays" ? "a night" : "a month"}` : "", meta: u.city ?? "", image: u.imageUrl, href: appUrl(ctx, u.url), cta: key === "stays" ? "Check dates" : "View home" }));
+    row({ name: u.name, text: u.description ?? "", price: u.priceMinor ? listedPrice(ctx, u, key === "stays" ? "a night" : "a month") : "", meta: u.city ?? "", image: u.imageUrl, href: appUrl(ctx, u.url), cta: key === "stays" ? "Check dates" : "View home" }));
 }
 
 export function stays(ctx: Ctx, s: Section): Rendered {

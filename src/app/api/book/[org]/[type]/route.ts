@@ -13,6 +13,7 @@ import {
 } from "@/lib/calendar/booking";
 import { parseVisitAddress } from "@/lib/calendar/visit-address";
 import { publicPayState } from "@/lib/payments/resolve";
+import { publicServiceTax } from "@/lib/money/public-tax";
 import { orgCurrency } from "@/lib/payment-plans/hooks";
 import { bookingTerms } from "@/lib/payment-plans/rules";
 import { groupSlotsByDay } from "@/lib/calendar/slots";
@@ -66,6 +67,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       homeVisitTypeIds(r.org.dataId, [r.type.id]).then((ids) => ids.has(r.type.id)).catch(() => false),
     ]);
     const t = r.type;
+    const tax = t.price_minor ? await publicServiceTax(r.org.dataId) : null;
     // A deposit or card is only announced when the workspace's payment account can take it.
     const pay = terms ? await publicPayState(r.org.dataId, terms.deposit?.currency ?? terms.currency) : null;
     return NextResponse.json(
@@ -77,6 +79,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
           description: t.description,
           durationMinutes: t.duration_minutes,
           priceMinor: t.price_minor,
+          tax,
           currency: t.currency,
           maxDaysAhead: t.max_days_ahead,
           // The page then asks where the visit takes place.

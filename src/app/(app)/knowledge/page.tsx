@@ -452,7 +452,7 @@ function Editor({
                 }
               }}
             />
-            <Button type="button" variant="outline" size="sm" touch onClick={() => void addCategory()} disabled={!newCategory.trim()}>
+            <Button data-creates type="button" variant="outline" size="sm" touch onClick={() => void addCategory()} disabled={!newCategory.trim()}>
               Add
             </Button>
           </div>
@@ -536,7 +536,7 @@ function Editor({
               Unpublish
             </Button>
           ) : (
-            <Button type="button" variant="outline" size="sm" touch disabled={busy || !d.title.trim()} onClick={() => void save({ status: "published" })}>
+            <Button data-creates type="button" variant="outline" size="sm" touch disabled={busy || !d.title.trim()} onClick={() => void save({ status: "published" })}>
               Publish
             </Button>
           )}

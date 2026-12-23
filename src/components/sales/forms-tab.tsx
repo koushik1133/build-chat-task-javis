@@ -1,13 +1,15 @@
 "use client";
 
+import Link from "next/link";
 import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useState } from "react";
 import { ClipboardList, Copy, Download, Plus } from "lucide-react";
+import { BookDialog, type BookChoice } from "@/components/crm/book-dialog";
 import { api } from "@/components/finance/shared";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, Drawer } from "@/components/ui/dialog";
-import { Empty, ErrorState, Loading } from "@/components/ui/feedback";
+import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { LoadMore } from "@/components/ui/load-more";
@@ -168,6 +170,30 @@ function AnswersDrawer({ form, canEdit, onClose }: { form: FormDTO; canEdit: boo
       setError(errorText(e, "Could not update the answer"));
     }
   }
+  const [booking, setBooking] = useState<SubmissionDTO | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [outcome, setOutcome] = useState<{ id: string; ok: boolean; text: string; href?: string; linkLabel?: string } | null>(null);
+  const [bookError, setBookError] = useState<string | null>(null);
+
+  /** One click from an answer to a customer record, a draft quote or a booking. */
+  async function convert(r: SubmissionDTO, to: "customer" | "quote" | "booking", choice?: BookChoice) {
+    setBusy(r.id);
+    setOutcome(null);
+    setBookError(null);
+    try {
+      const d = await api<{ href: string; contact: { full_name: string }; quote?: { number: string }; submission: SubmissionDTO | null }>(`/api/forms/submissions/${r.id}/convert`, { method: "POST", body: JSON.stringify({ to, ...(choice ? { booking: choice } : {}) }) });
+      if (d.submission) setRows((x) => (x ?? []).map((v) => (v.id === r.id ? (d.submission as SubmissionDTO) : v)));
+      setBooking(null);
+      const text = to === "customer" ? `${d.contact.full_name} is saved as a customer.` : to === "quote" ? `Draft quote ${d.quote?.number ?? ""} made for ${d.contact.full_name}.` : `${d.contact.full_name} is booked in.`;
+      setOutcome({ id: r.id, ok: true, text, href: d.href, linkLabel: to === "customer" ? "Open customer" : to === "quote" ? "Open quotes" : "Open calendar" });
+    } catch (e) {
+      const text = errorText(e, "Could not do that. Try again.");
+      if (to === "booking") setBookError(text);
+      else setOutcome({ id: r.id, ok: false, text });
+    } finally {
+      setBusy(null);
+    }
+  }
   const fields = form.definition.steps.flatMap((s) => s.fields);
   return (
     <Drawer labelledBy="form-answers" onClose={onClose} className="sm:max-w-2xl" header={<h2 id="form-answers" className="truncate text-lg font-semibold">{form.name}: answers</h2>}>
@@ -206,6 +232,18 @@ function AnswersDrawer({ form, canEdit, onClose }: { form: FormDTO; canEdit: boo
                     {canEdit ? <Select aria-label="Status" value={r.status} onChange={(e) => void mark(r.id, e.target.value as SubmissionStatus)} className="w-36">{SUBMISSION_STATUSES.map((s) => <option key={s} value={s}>{s === "new" ? "New" : s === "reviewed" ? "Reviewed" : "Spam"}</option>)}</Select> : <StatusPill status={r.status} map={SUB_TONES} />}
                     {Object.entries(r.result).filter(([, v]) => v.state === "failed").map(([k]) => <Pill key={k} tone="danger">{k} failed</Pill>)}
                   </div>
+                  {canEdit && r.status !== "spam" && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Button data-creates variant="outline" size="sm" touch disabled={busy !== null} onClick={() => void convert(r, "customer")}>Add as customer</Button>
+                      <Button data-creates variant="outline" size="sm" touch disabled={busy !== null} onClick={() => void convert(r, "quote")}>Make a quote</Button>
+                      <Button data-creates variant="outline" size="sm" touch disabled={busy !== null} onClick={() => { setBookError(null); setBooking(r); }}>Book them in</Button>
+                    </div>
+                  )}
+                  {outcome?.id === r.id && (
+                    <Banner tone={outcome.ok ? "success" : "error"} className="mb-0 mt-2">
+                      {outcome.text} {outcome.href && <Link href={outcome.href} className="underline underline-offset-2">{outcome.linkLabel}</Link>}
+                    </Banner>
+                  )}
                 </li>
               ))}
             </ul>
@@ -213,6 +251,7 @@ function AnswersDrawer({ form, canEdit, onClose }: { form: FormDTO; canEdit: boo
           </>
         )}
       </div>
+      {booking && <BookDialog who={booking.contact_name ?? booking.email ?? "this person"} busy={busy === booking.id} error={bookError} onConfirm={(c) => void convert(booking, "booking", c)} onClose={() => setBooking(null)} />}
     </Drawer>
   );
 }

@@ -137,7 +137,7 @@ function Directory({ people, me, onOpen }: { people: DirectoryEntry[]; me: Me; o
                 <td className="px-3 py-2">{p.role_title ?? "—"}</td>
                 <td className="px-3 py-2">{p.department ?? "—"}</td>
                 <td className="px-3 py-2">{p.manager_id ? names.get(p.manager_id) ?? "—" : "—"}</td>
-                <td className="px-3 py-2 break-all">{p.email ? <a href={`mailto:${p.email}`} className="hover:underline">{p.email}</a> : "—"}</td>
+                <td className="px-3 py-2 whitespace-nowrap">{p.email ? <a href={`mailto:${p.email}`} className="hover:underline">{p.email}</a> : "—"}</td>
               </tr>
             ))}
           </tbody>

@@ -47,6 +47,8 @@ vi.mock("@/lib/engagement/reviews", () => ({
 vi.mock("@/lib/reputation/reviews", () => ({ publicWall: vi.fn(async () => null) }));
 const fund = vi.hoisted(() => ({ publicCampaigns: vi.fn(async () => []) }));
 vi.mock("@/lib/fundraising/public", () => fund);
+const tax = vi.hoisted(() => ({ value: null as null | { rates: Array<{ id: string; name: string; rate_bp: number }>; rounding: "per_line" } }));
+vi.mock("@/lib/money/public-tax", () => ({ publicTax: vi.fn(async () => tax.value), publicServiceTax: vi.fn(async () => tax.value) }));
 vi.mock("@/lib/property/public", () => ({ listStayUnits: vi.fn(async () => []), listVacancies: vi.fn(async () => []) }));
 vi.mock("@/lib/recruiting/postings", () => ({ listPublicPostings: vi.fn(async () => []) }));
 vi.mock("@/lib/storefront/catalog", () => ({ publicImageUrl: (slug: string, ref: string | null) => (ref ? `/api/shop/${slug}/image/${ref.slice(11)}` : null) }));
@@ -58,6 +60,7 @@ beforeEach(() => {
   st.calls = [];
   st.fail = "";
   st.shopEnabled = true;
+  tax.value = null;
 });
 
 describe("collectBusinessData", () => {
@@ -83,6 +86,13 @@ describe("collectBusinessData", () => {
       if (sql.includes("staff_profiles")) expect(sql).not.toMatch(/email|phone/);
     }
     expect(st.calls.find((c) => c.sql.includes("FROM locations"))!.sql).toContain("kind = 'store'");
+  });
+
+  it("says what a price comes to when tax is added on top", async () => {
+    tax.value = { rates: [{ id: "r1", name: "VAT", rate_bp: 2000 }], rounding: "per_line" };
+    const d = await collectBusinessData("owner-1");
+    expect(d.services[0]).toMatchObject({ priceMinor: 4500, priceWithTaxMinor: 5400 });
+    expect(d.products[0]).toMatchObject({ priceMinor: 1200, priceWithTaxMinor: 1440 });
   });
 
   it("keeps a switched-off shop private", async () => {

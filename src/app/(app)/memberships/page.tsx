@@ -131,7 +131,7 @@ function PlansTab({ notify }: { notify: (n: Notice) => void }) {
         <Button touch onClick={() => setEditing("new")}><Plus className="h-4 w-4" aria-hidden /> New plan</Button>
       </div>
       {plans.length === 0 ? (
-        <Empty icon={<IdCard className="h-5 w-5" aria-hidden />} title="No plans yet" text="Create a plan, then share its sign-up link with customers." action={<Button touch onClick={() => setEditing("new")}>Create a plan</Button>} />
+        <Empty icon={<IdCard className="h-5 w-5" aria-hidden />} title="No plans yet" text="Create a plan, then share its sign-up link with customers." action={<Button data-creates touch onClick={() => setEditing("new")}>Create a plan</Button>} />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {plans.map((p) => (
@@ -348,7 +348,7 @@ function MembersTab({ notify, caps }: { notify: (n: Notice) => void; caps: Payme
         ) : list.error ? (
           <ErrorState message={list.error} onRetry={() => void reload()} />
         ) : list.rows.length === 0 ? (
-          <Empty icon={<IdCard className="h-5 w-5" aria-hidden />} title={filter !== "all" || query ? "No members match" : "No members yet"} text="Members appear here after someone signs up through a plan link, or you add them yourself." action={filter === "all" && !query ? <Button touch onClick={() => void openAdd()}>Add a member</Button> : undefined} />
+          <Empty icon={<IdCard className="h-5 w-5" aria-hidden />} title={filter !== "all" || query ? "No members match" : "No members yet"} text="Members appear here after someone signs up through a plan link, or you add them yourself." action={filter === "all" && !query ? <Button data-creates touch onClick={() => void openAdd()}>Add a member</Button> : undefined} />
         ) : (
           <>
             <TableScroller label="Members">

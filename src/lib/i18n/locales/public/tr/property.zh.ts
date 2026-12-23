@@ -43,7 +43,7 @@ export const property_zh: Partial<PublicMessages> = {
   "public.stay.empty": "目前没有可在线预订的住宿",
   "public.stay.back": "全部住宿",
   "public.stay.from": "每晚 {amount} 起",
-  "public.stay.guestsMax": "最多入住：{n} 人",
+  "public.stay.guestsMax": "最多可住 {n} 人",
   "public.stay.times": "{arrive} 后入住，{leave} 前退房",
   "public.stay.availability": "空房情况",
   "public.stay.taken": "不可预订",

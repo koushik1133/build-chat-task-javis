@@ -80,7 +80,7 @@ const ICONS: Record<string, LucideIcon> = {
 
 const SYSTEM_ACTIONS: Array<{ id: string; key: MessageKey; href: string; icon: LucideIcon }> = [
   { id: "copilot", key: "search.action.askCopilot", href: OPEN_COPILOT, icon: Sparkles },
-  { id: "settings", key: "search.action.openSettings", href: "/settings/branding", icon: Settings },
+  { id: "settings", key: "search.action.openSettings", href: "/settings", icon: Settings },
   { id: "workspace", key: "search.action.switchWorkspace", href: CMD_WORKSPACE, icon: Building2 },
   { id: "dark", key: "search.action.toggleDark", href: CMD_DARK, icon: Moon },
   { id: "shortcuts", key: "search.action.shortcuts", href: CMD_SHORTCUTS, icon: Keyboard },

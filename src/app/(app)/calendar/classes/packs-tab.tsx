@@ -134,7 +134,7 @@ export function PacksTab({ types, onNotice }: { types: BookingType[]; onNotice: 
                     <td className="px-3 py-2">
                       {unpaid ? (
                         <div className="flex flex-wrap gap-1">
-                          <Button size="sm" variant="outline" touch disabled={busy === p.id} onClick={() => setPaying(p)}>Record payment</Button>
+                          <Button data-creates size="sm" variant="outline" touch disabled={busy === p.id} onClick={() => setPaying(p)}>Record payment</Button>
                           <Button size="sm" variant="outline" touch disabled={busy === p.id} onClick={() => void act(p, { action: "send_pay_link" }, "Pay link sent.")}>
                             {busy === p.id && <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />} Send pay link
                           </Button>
@@ -278,7 +278,7 @@ function SellForm({ types, rates, onNotice, onSold }: { types: BookingType[]; ra
 
   const choice = "flex min-h-11 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-sm has-[:checked]:border-primary has-[:checked]:bg-primary/5 sm:min-h-0 sm:py-1.5";
   return (
-    <form onSubmit={(e) => void submit(e)} className="space-y-3 rounded-lg border border-border p-3" aria-label="Sell a session pack">
+    <form data-creates onSubmit={(e) => void submit(e)} className="space-y-3 rounded-lg border border-border p-3" aria-label="Sell a session pack">
       <h2 className="text-sm font-semibold">Sell or grant a pack</h2>
       <div className="grid gap-3 lg:grid-cols-2">
         <fieldset className="space-y-2">

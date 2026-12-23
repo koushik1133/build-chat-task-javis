@@ -193,7 +193,7 @@ function PlanCard({ plan, meta, notify, onEdit, onChanged }: { plan: CommissionP
       <div className="flex flex-wrap items-end gap-2">
         <Field label="Add person" className="min-w-[9rem] flex-1"><Select value={member} onChange={(e) => setMember(e.target.value)}><option value="">Choose…</option>{meta.members.filter((m) => !plan.members.some((x) => x.member_user_id === m.user_id)).map((m) => <option key={m.user_id} value={m.user_id}>{m.label}</option>)}</Select></Field>
         <Field label="From"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>
-        <Button variant="outline" touch disabled={busy || !member || !from} onClick={() => void run(() => api(`/api/sales/commissions/plans/${plan.id}/members`, { method: "POST", body: JSON.stringify({ member_user_id: member, starts_on: from }) }))}>Add</Button>
+        <Button data-creates variant="outline" touch disabled={busy || !member || !from} onClick={() => void run(() => api(`/api/sales/commissions/plans/${plan.id}/members`, { method: "POST", body: JSON.stringify({ member_user_id: member, starts_on: from }) }))}>Add</Button>
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" touch onClick={onEdit}>Edit</Button>

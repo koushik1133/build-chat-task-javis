@@ -565,7 +565,7 @@ function QuoteList({ canEdit, focusId, quotes, busyId, onNew, onSend, onConvert,
 
 /** A list row: what it is, the amount in its own column, then the next step and "More". */
 const ROW = "flex scroll-mt-24 flex-col gap-3 px-4 py-3 lg:flex-row lg:items-center";
-const ACTIONS = "flex flex-wrap items-center gap-2 lg:w-[22rem] lg:shrink-0 lg:justify-end";
+const ACTIONS = "flex flex-wrap items-center gap-1.5 sm:gap-2 lg:w-[22rem] lg:shrink-0 lg:justify-end";
 
 const QuoteRow = memo(function QuoteRow({ q, canEdit, focused, busy, onSend, onConvert, onDelete, onDecline, onSuggest, onFiles, onTerms, onEdit, onAccept }: {
   q: Quote; canEdit: boolean; focused?: boolean; busy: boolean; onTerms: (q: Quote) => void; onFiles: (q: Quote) => void; onEdit: (q: Quote) => void; onAccept: (q: Quote) => void;

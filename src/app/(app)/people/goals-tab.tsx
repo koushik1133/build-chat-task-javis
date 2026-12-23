@@ -47,7 +47,7 @@ export function GoalsTab({ me, people, notify }: { me: Me; people: DirectoryEntr
       <ProgressBar value={g.progress} label={`${g.title} progress`} />
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" touch onClick={() => setCheckIn(g)}>Check in</Button>
-        {!nested && g.kind === "objective" && <Button variant="ghost" size="sm" touch onClick={() => setEditing({ parent: g })}>Add key result</Button>}
+        {!nested && g.kind === "objective" && <Button data-creates variant="ghost" size="sm" touch onClick={() => setEditing({ parent: g })}>Add key result</Button>}
       </div>
       {g.key_results && g.key_results.length > 0 && <ul className="space-y-2">{g.key_results.map((k) => card(k, true))}</ul>}
     </li>

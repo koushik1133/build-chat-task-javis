@@ -58,7 +58,7 @@ export function CampaignsTab({ notify }: { notify: Notify }) {
         </div>
       </div>
       {rows.length === 0 ? (
-        <Empty icon={<HandHeart className="h-5 w-5" aria-hidden />} title="No campaigns yet" text="Create a campaign with a goal and story, then share its giving page." action={<Button touch onClick={() => setEditing("new")}>Create a campaign</Button>} />
+        <Empty icon={<HandHeart className="h-5 w-5" aria-hidden />} title="No campaigns yet" text="Create a campaign with a goal and story, then share its giving page." action={<Button data-creates touch onClick={() => setEditing("new")}>Create a campaign</Button>} />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {rows.map((c) => (

@@ -204,7 +204,7 @@ export function NotificationBell({ variant = "inline" }: NotificationBellProps) 
             </div>
             <div className="overflow-y-auto flex-1">
               {notifications.length === 0 ? (
-                <p className="text-xs text-muted-foreground p-6 text-center">No notifications yet</p>
+                <p className="text-xs text-muted-foreground p-6 text-center">You&apos;re all caught up</p>
               ) : (
                 notifications.slice(0, 20).map(n => (
                   <button

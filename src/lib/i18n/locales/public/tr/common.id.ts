@@ -28,6 +28,8 @@ export const common_id: Partial<PublicMessages> = {
   "public.common.shipping": "Pengiriman",
   "public.common.quantity": "Jumlah",
   "public.common.price": "Harga",
+  "public.common.withTax": "{total} termasuk pajak",
+  "public.common.taxExtra": "Pajak ditambahkan.",
   "public.common.description": "Deskripsi",
   "public.common.notes": "Catatan",
   "public.common.address": "Alamat",

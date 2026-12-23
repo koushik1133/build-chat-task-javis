@@ -52,7 +52,7 @@ export function EInvoicesTab({ rows, onChanged }: { rows: EInvoiceRow[]; onChang
             {invoices.map((i) => <option key={i.id} value={i.id}>{i.number}</option>)}
           </Select>
         </Field>
-        <Button type="button" touch disabled={!pick || busy} onClick={() => void call(pick, "generate")}>Generate e-invoice</Button>
+        <Button data-creates type="button" touch disabled={!pick || busy} onClick={() => void call(pick, "generate")}>Generate e-invoice</Button>
       </div>}
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {notice && <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}

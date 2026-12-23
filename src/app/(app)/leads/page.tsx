@@ -4,7 +4,7 @@ import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
-  Users, Inbox, Sparkles, Send, CheckCircle2, Code2, Copy, X, Phone, Mail, MessageSquareText, UserCheck, FilePlus2, CalendarPlus, Loader2, ExternalLink,
+  Users, Sparkles, Send, CheckCircle2, Code2, Copy, X, Phone, Mail, MessageSquareText, UserCheck, FilePlus2, CalendarPlus, Loader2, ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
@@ -13,6 +13,7 @@ import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { BookDialog, type BookChoice } from "@/components/crm/book-dialog";
+import { siteNames } from "@/components/studio/site-names";
 import { dialable, type LeadFields } from "@/lib/leads/parse";
 
 /**
@@ -57,7 +58,8 @@ export default function LeadsPage() {
   const origin = useOrigin();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [can, setCan] = useState<Can>({ reply: false, customer: false, quote: false, booking: false, customers: false });
-  const [sites, setSites] = useState<{ id: string; title: string }[]>([]);
+  const [sites, setSites] = useState<{ id: string; title: string; created_at?: string }[]>([]);
+  const names = useMemo(() => siteNames(sites), [sites]);
   const [selectedSiteId, setSelectedSiteId] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -220,19 +222,14 @@ export default function LeadsPage() {
 
   return (
     <div className="flex h-full w-full flex-col bg-background/50">
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-card/50 px-4 backdrop-blur-md sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-orange-500/10 text-orange-500">
-            <Inbox className="h-4 w-4" aria-hidden />
-          </div>
+      <header className="shrink-0 border-b border-border px-4 py-4 sm:px-6">
           <div>
-            <h1 className="flex items-center gap-2 text-sm font-semibold">
+            <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight sm:text-2xl">
               Lead Inbox
               <InfoTooltip text="Enquiries from your website forms and chat widget land here with their phone number and message. Reply by email or text, add them as a customer, make a quote or book them in." />
             </h1>
-            <p className="text-[10px] text-muted-foreground">Answer enquiries and turn them into customers</p>
+            <p className="mt-1 text-sm text-muted-foreground">Answer enquiries and turn them into customers</p>
           </div>
-        </div>
       </header>
 
       <div className="relative flex flex-1 overflow-hidden">
@@ -292,7 +289,7 @@ export default function LeadsPage() {
               <Field label="Site to link">
                 <Select value={selectedSiteId} onChange={(e) => setSelectedSiteId(e.target.value)} className="max-w-sm">
                   {sites.map((s) => (
-                    <option key={s.id} value={s.id}>{s.title}</option>
+                    <option key={s.id} value={s.id}>{names.get(s.id)}</option>
                   ))}
                   {sites.length === 0 && <option value="">No sites available</option>}
                 </Select>

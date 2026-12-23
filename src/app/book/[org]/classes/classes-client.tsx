@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, Loader2, Users } from "lucide-react";
 import { useLocale, useT } from "@/components/i18n/provider";
 import { fmtMinorMoney } from "@/lib/money/minor";
+import { priceWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
 import { ACCESS_TEXT, accessLine, memberSeatQuestion, type PublicAccessInfo } from "./access-text";
 
 interface PublicSession {
@@ -17,6 +18,7 @@ interface PublicSession {
   seatsLeft: number;
   waitlist: number;
   priceMinor: number | null;
+  tax?: PublicTax | null;
   currency: string | null;
   /** What a membership means for this class; null for an open class. */
   access: PublicAccessInfo | null;
@@ -98,7 +100,9 @@ export function ClassesClient({ org, claimToken, confirmToken }: { org: string; 
         <ul className="space-y-3">
           {sessions.map((s) => {
             const full = s.seatsLeft <= 0;
-            const price = fmtPrice(s.priceMinor, s.currency);
+            const base = fmtPrice(s.priceMinor, s.currency);
+            const taxed = fmtPrice(priceWithTax(s.priceMinor, s.tax), s.currency);
+            const price = base && taxed ? `${base} (${t("public.common.withTax", { total: taxed })})` : base;
             return (
               <li key={s.id} className="rounded-lg border border-border p-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">

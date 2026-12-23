@@ -25,7 +25,7 @@ const COLS = `id, user_id, provider, name, webhook_url_enc, channel_label, event
 
 export function sealUrl(url: string): string {
   if (isEncryptionConfigured()) return encryptSecret(url);
-  if (process.env.NODE_ENV === "production") throw new ChatValidationError("Webhook URLs cannot be stored: set CREDENTIAL_ENCRYPTION_KEY.");
+  if (process.env.NODE_ENV === "production") throw new ChatValidationError("This address cannot be saved yet: secure storage is not set up on this system.");
   return `plain:${url}`;
 }
 

@@ -60,7 +60,7 @@ const COUNTRIES = ["United States", "United Kingdom", "Canada", "Australia", "In
 const MODULES: ReadonlyArray<{ key: ModuleKey; label: string; text: string }> = [
   { key: "booking", label: "Online booking", text: "A public booking page with a default calendar and an intro-call type." },
   { key: "invoicing", label: "Quotes and invoicing", text: "Send quotes, convert accepted ones to invoices, take payments." },
-  { key: "helpdesk", label: "Helpdesk and SLAs", text: "Tickets from email, chat and portal with a standard SLA policy." },
+  { key: "helpdesk", label: "Helpdesk", text: "Customer requests from email, chat and the portal, with target reply times." },
   { key: "inventory", label: "Inventory and stock", text: "Products with stock levels, reorder points and equipment checkouts." },
   { key: "voice_mail", label: "Voice and mail campaigns", text: "Outbound calls and a synced inbox for follow-ups." },
 ];
@@ -430,7 +430,7 @@ export function OnboardingWizard() {
                 <ul className="divide-y divide-border rounded-lg border border-border" aria-label="People to invite">
                   {s.invites.map((email) => (
                     <li key={email} className="flex items-center justify-between gap-3 px-3 py-1.5 text-sm">
-                      <span className="min-w-0 break-all">{email}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{email}</span>
                       <span className="flex shrink-0 items-center gap-2">
                         {inviteResults[email] === "sent" && <Pill tone="success">Invited</Pill>}
                         {inviteResults[email] === "member" && <Pill tone="info">Already a member</Pill>}

@@ -67,7 +67,7 @@ export function visit(ctx: Ctx, s: Section): Rendered {
   const reach = [tel ? `<p><a ${linkAttrs(ctx, tel)}>${esc(phone)}</a></p>` : "", email ? `<p><a ${linkAttrs(ctx, `mailto:${email}`)}>${esc(email)}</a></p>` : ""].join("");
   if (s.variant === "cards") {
     const card = (name: "clock" | "map-pin" | "phone", title: string, body: string) => (body ? `<li class="card"><div class="card-body"><span class="badge">${icon(name)}</span><h3>${title}</h3>${body}</div></li>` : "");
-    return { html: `<div class="wrap has-head">${head(s)}<ul class="visit-cards">${card("clock", label, table)}${card("map-pin", "Where we are", address)}${card("phone", "Call or write", reach)}</ul>${actions(ctx, s)}</div>` };
+    return { html: `<div class="wrap has-head">${head(s)}<ul class="visit-cards">${card("clock", label, table)}${card("map-pin", "Where we are", address)}${card("phone", tel && email ? "Call or write" : tel ? "Call us" : "Write to us", reach)}</ul>${actions(ctx, s)}</div>` };
   }
   return { html: `<div class="wrap has-head">${head(s)}<div class="visit-table">${table ? `<div><h3>${label}</h3>${table}</div>` : ""}<div class="visit-where">${address ? `<h3>Address</h3>${address}` : ""}${reach}</div></div>${actions(ctx, s)}</div>` };
 }

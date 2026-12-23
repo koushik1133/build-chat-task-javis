@@ -16,7 +16,9 @@ export interface SearchPage {
 
 /** Longest-prefix map from href to the permission area that gates it. */
 const AREA_BY_PREFIX: Array<[string, Area]> = [
+  ["/onboarding", "settings"],
   ["/settings/team", "team"],
+  ["/settings/business", "settings"],
   ["/settings/audit", "settings"],
   ["/settings/outbox", "settings"],
   ["/settings/api-keys", "settings"],
@@ -116,7 +118,7 @@ const EXTRA: Array<{ href: string; label: string }> = [
   { href: "/knowledge", label: "Knowledge Base" },
   { href: "/r", label: "Records" },
   { href: "/agency/clients", label: "Client Workspaces" },
-  { href: "/settings/sso", label: "SSO & SCIM" },
+  { href: "/settings/sso", label: "Company sign-in" },
   { href: "/insights", label: "Insights" },
   { href: "/marketplace", label: "Marketplace" },
   { href: "/workforce", label: "Workforce" },

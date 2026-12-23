@@ -3,6 +3,8 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { LearningError } from "./errors";
+import { publicTax } from "@/lib/money/public-tax";
+import { priceWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
 import { COURSE_COLS, COURSE_FROM, courseSections, toCourseDTO, type CourseDTO, type CourseRow } from "./courses";
 import { enroll, listEnrollments, availableViaMembership, type EnrollmentDTO } from "./enrollments";
 import { recordConsent } from "@/lib/privacy/consent";
@@ -31,12 +33,14 @@ export interface PublicCourseCard {
   level: string | null;
   visibility: "public" | "members";
   price: { amount_minor: number; currency: string } | null;
+  /** The price with tax added; null when the price is what the learner pays. */
+  price_with_tax_minor: number | null;
   has_cover: boolean;
   lessons: number;
   duration_min: number;
 }
 
-function cardFrom(c: CourseDTO, stats: { lessons: number; duration: number }): PublicCourseCard {
+function cardFrom(c: CourseDTO, stats: { lessons: number; duration: number }, tax: PublicTax | null): PublicCourseCard {
   return {
     slug: c.slug,
     title: c.title,
@@ -44,6 +48,7 @@ function cardFrom(c: CourseDTO, stats: { lessons: number; duration: number }): P
     level: c.level,
     visibility: c.visibility === "members" ? "members" : "public",
     price: c.price,
+    price_with_tax_minor: priceWithTax(c.price?.amount_minor, tax),
     has_cover: Boolean(c.cover_attachment_id),
     lessons: stats.lessons,
     duration_min: stats.duration,
@@ -58,7 +63,9 @@ export async function publicCatalog(dataId: string): Promise<PublicCourseCard[]>
     [dataId, rows.map((r) => r.id)]
   );
   const by = new Map(stats.map((s) => [s.course_id, { lessons: Number(s.n), duration: Number(s.d) }]));
-  return rows.map((r) => cardFrom(toCourseDTO(r), by.get(r.id) ?? { lessons: 0, duration: 0 }));
+  const taxes = new Map<number, PublicTax | null>();
+  for (const bp of new Set(rows.filter((r) => r.price_minor).map((r) => Number(r.price_tax_bp ?? 0)))) taxes.set(bp, await publicTax(dataId, { tax_rate_bp: bp }));
+  return rows.map((r) => cardFrom(toCourseDTO(r), by.get(r.id) ?? { lessons: 0, duration: 0 }, taxes.get(Number(r.price_tax_bp ?? 0)) ?? null));
 }
 
 export interface PublicLesson {
@@ -100,7 +107,7 @@ export async function getPublicCourse(dataId: string, slug: string): Promise<Pub
     access = { kind: "free" };
   }
   return {
-    ...cardFrom(c, { lessons: lessons.length, duration: lessons.reduce((s, l) => s + l.duration_min, 0) }),
+    ...cardFrom(c, { lessons: lessons.length, duration: lessons.reduce((s, l) => s + l.duration_min, 0) }, c.price ? await publicTax(dataId, { tax_rate_bp: Number(r.price_tax_bp ?? 0) }) : null),
     id: c.id,
     description_md: c.description_md,
     certificate: c.certificate_enabled,

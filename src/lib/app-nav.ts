@@ -190,7 +190,7 @@ const NAV_GROUPS_RAW: AppNavGroup[] = [
     title: "Automate",
     items: [
       { href: "/agents", label: "AI Agents", icon: Bot },
-      { href: "/agents/swarms", label: "Agent Swarms", icon: Network },
+      { href: "/agents/swarms", label: "Agent teams", icon: Network },
       { href: "/automations", label: "Automations", icon: Zap },
       { href: "/marketplace", label: "Marketplace", icon: Store },
       { href: "/voice", label: "Voice Campaigns", icon: PhoneOutgoing },
@@ -215,6 +215,7 @@ const NAV_GROUPS_RAW: AppNavGroup[] = [
   {
     title: "Settings",
     items: [
+      { href: "/settings/business", label: "Business details", icon: Building2 },
       { href: "/settings/ai", label: "AI Settings", icon: Gauge },
       { href: "/settings/team", label: "Team", icon: Users },
       { href: "/settings/audit", label: "Audit Log", icon: ScrollText },
@@ -228,7 +229,7 @@ const NAV_GROUPS_RAW: AppNavGroup[] = [
       { href: "/settings/widgets", label: "Website widgets", icon: MessageSquareCode },
       { href: "/settings/developers", label: "Developers", icon: Code2 },
       { href: "/settings/mail", label: "Email Inbox", icon: Mail },
-      { href: "/settings/sso", label: "SSO & SCIM", icon: ShieldCheck },
+      { href: "/settings/sso", label: "Company sign-in", icon: ShieldCheck },
       { href: "/settings/accounting", label: "Accounting", icon: Landmark },
       { href: "/settings/privacy", label: "Privacy & data", icon: Fingerprint },
       { href: "/settings/security", label: "Security", icon: ShieldCheck },
@@ -276,6 +277,7 @@ export const NAV_AREA_BY_HREF: Readonly<Record<string, Area>> = {
   "/automations": "agents",
   "/approvals": "agents",
   "/settings/team": "team",
+  "/settings/business": "settings",
   "/settings/ai": "settings",
   "/settings/audit": "settings",
   "/settings/outbox": "settings",

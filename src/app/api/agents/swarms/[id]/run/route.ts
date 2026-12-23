@@ -28,7 +28,7 @@ export async function POST(
     );
 
     if (!swarm) {
-      return new Response(JSON.stringify({ error: "Swarm not found" }), { status: 404 });
+      return new Response(JSON.stringify({ error: "That agent team could not be found." }), { status: 404 });
     }
 
     let nodes = [];
@@ -110,7 +110,7 @@ export async function POST(
         } catch (err: unknown) {
           const e = err as Error;
           console.error("Swarm node execution error:", e);
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'Swarm execution failed' })}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'The team could not finish.' })}\n\n`));
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         } finally {
           controller.close();

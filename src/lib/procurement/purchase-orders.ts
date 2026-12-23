@@ -207,20 +207,46 @@ export async function updatePurchaseOrder(dataId: string, id: string, patch: Pur
   return out;
 }
 
-/** Mark sent and email the supplier a summary (no public link: the PDF is available to signed-in users). */
+/** One mailbox and nothing else: no list, no display name, no line breaks that could add a header. */
+function isSingleAddress(v: string): boolean {
+  return v.length <= 200 && !/[\s\x00-\x1f\x7f,;:<>()[\]\\"]/.test(v) && z.string().email().safeParse(v).success;
+}
+
+/** Give a supplier who has no email this one. An address already on record is never replaced from here. */
+async function saveSupplierEmail(dataId: string, supplierId: string, email: string): Promise<void> {
+  if (!isSingleAddress(email)) throw new Error("Enter one email address, for example orders@supplier.com");
+  const saved = await query<{ id: string }>(
+    `UPDATE suppliers SET email = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND (email IS NULL OR TRIM(email) = '') RETURNING id`,
+    [supplierId, dataId, email]
+  );
+  if (!saved[0]) throw new Error("The address could not be saved to this supplier. Reload, then check the supplier's details.");
+}
+
+/**
+ * Mark sent and email the supplier a summary (no public link: the PDF is available to signed-in users).
+ * `allow.newSupplierEmail` is for the signed-in screen only: an address typed for a supplier with none is saved to the
+ * supplier and then used. It is a separate argument so that nothing in a request body can switch it on.
+ */
 export async function sendPurchaseOrder(
   dataId: string,
   id: string,
-  opts: { to?: string | null; message?: string | null } = {}
-): Promise<{ purchaseOrder: PurchaseOrderDTO; to: string }> {
+  opts: { to?: string | null; message?: string | null } = {},
+  allow: { newSupplierEmail?: boolean } = {}
+): Promise<{ purchaseOrder: PurchaseOrderDTO; to: string; savedToSupplier: boolean }> {
   const po = await getPurchaseOrder(dataId, id);
   if (!po) throw new Error("Purchase order not found");
   if (po.status === "cancelled") throw new Error("Purchase order is cancelled");
   if (po.items.length === 0) throw new Error("Add at least one line item before sending");
-  const supplierEmail = (po.supplier_email ?? "").trim();
+  let supplierEmail = (po.supplier_email ?? "").trim();
+  let savedToSupplier = false;
   // The PO (lines, prices, totals) is only ever sent to the supplier on record; `to` may confirm it but not redirect it.
   const requested = opts.to?.trim();
-  if (requested && !supplierEmail) throw new Error("No recipient email: add this address to the supplier first");
+  if (requested && !supplierEmail) {
+    if (!allow.newSupplierEmail) throw new Error("No recipient email: add this address to the supplier first");
+    await saveSupplierEmail(dataId, po.supplier_id, requested);
+    supplierEmail = requested;
+    savedToSupplier = true;
+  }
   if (requested && requested.toLowerCase() !== supplierEmail.toLowerCase()) throw new Error("Purchase orders can only be sent to the supplier's email on record");
   const markSent = () =>
     query(
@@ -233,7 +259,7 @@ export async function sendPurchaseOrder(
   if (!supplierEmail) {
     await markSent();
     void emitEvent(dataId, { type: "purchase_order.sent", entity: "purchase_order", entityId: id, data: { number: po.number, to: "", total_minor: po.total_minor, currency: po.currency, supplier_id: po.supplier_id } });
-    return { purchaseOrder: (await getPurchaseOrder(dataId, id)) ?? po, to: "" };
+    return { purchaseOrder: (await getPurchaseOrder(dataId, id)) ?? po, to: "", savedToSupplier };
   }
   const to = supplierEmail;
   const from = await businessName(dataId);
@@ -253,7 +279,7 @@ export async function sendPurchaseOrder(
   });
   void emitEvent(dataId, { type: "purchase_order.sent", entity: "purchase_order", entityId: id, data: { number: po.number, to, total_minor: po.total_minor, currency: po.currency, supplier_id: po.supplier_id } });
   const out = await getPurchaseOrder(dataId, id);
-  return { purchaseOrder: out ?? po, to };
+  return { purchaseOrder: out ?? po, to, savedToSupplier };
 }
 
 export async function cancelPurchaseOrder(dataId: string, id: string): Promise<PurchaseOrderDTO> {

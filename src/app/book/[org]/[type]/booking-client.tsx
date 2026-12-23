@@ -7,13 +7,14 @@ import { Button } from "@/components/ui/button";
 import { useFormat, useT, useTn } from "@/components/i18n/provider";
 import { formatDate, formatTime } from "@/lib/i18n/format";
 import type { MessageKey } from "@/lib/i18n";
+import { priceWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
 import { visit } from "@/lib/i18n/locales/public/source/visit";
 import { cn } from "@/lib/utils";
 import { BookingCalendar, dayKey, formatDayKey } from "./booking-calendar";
 
 interface Payload {
   org: { name: string; slug: string };
-  type: { slug: string; name: string; description: string | null; durationMinutes: number; priceMinor: number | null; currency: string | null; maxDaysAhead: number; homeVisit?: boolean; deposit?: { amountMinor: number; currency: string } | null; card?: { maxMinor: number; currency: string } | null };
+  type: { slug: string; name: string; description: string | null; durationMinutes: number; priceMinor: number | null; tax?: PublicTax | null; currency: string | null; maxDaysAhead: number; homeVisit?: boolean; deposit?: { amountMinor: number; currency: string } | null; card?: { maxMinor: number; currency: string } | null };
   timezone: string;
   slots: string[];
   byDay: Record<string, string[]>;
@@ -193,6 +194,7 @@ export function BookingClient() {
 
   const inputClass = "w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30";
 
+  const priced = priceWithTax(data?.type.priceMinor, data?.type.tax);
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:py-14">
       <header className="mb-8">
@@ -207,7 +209,7 @@ export function BookingClient() {
             <span className="flex items-center gap-1">
               <Clock className="h-3.5 w-3.5" aria-hidden /> {tn("public.common.minutes", data.type.durationMinutes)}
             </span>
-            {data.type.priceMinor != null && <span>{data.type.priceMinor === 0 ? t("public.events.free") : fmt.money(data.type.priceMinor, data.type.currency)}</span>}
+            {data.type.priceMinor != null && <span>{data.type.priceMinor === 0 ? t("public.events.free") : fmt.money(data.type.priceMinor, data.type.currency)}{priced ? ` (${t("public.common.withTax", { total: fmt.money(priced, data.type.currency) })})` : ""}</span>}
             <span>{t("public.booking.timesShownIn", { timezone: tz })}</span>
           </p>
         )}

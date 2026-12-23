@@ -1,7 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { clientIp, rateLimitAsync, readCappedText } from "@/lib/request-limits";
 import { withRequestContext } from "@/lib/log/context";
-import { getTaxRate } from "@/lib/money/tax-rates";
+import { publicTax } from "@/lib/money/public-tax";
+import { getBillingSettings } from "@/lib/money/settings";
 import { MembershipError, getPlanBySlug, resolveOrgBySlug, seatsUsed } from "@/lib/memberships/plans";
 import { SubscribeSchema, subscribe } from "@/lib/memberships/subscriptions";
 import { planGate } from "@/lib/plans/http";
@@ -25,8 +26,9 @@ async function getHandler(req: NextRequest, ctx: Ctx) {
     if (!org) return notFound();
     const plan = await getPlanBySlug(org.dataId, planSlug.toLowerCase());
     if (!plan || !plan.active) return notFound();
-    const [tax, used, branding] = await Promise.all([
-      plan.tax_rate_id ? getTaxRate(org.dataId, plan.tax_rate_id).catch(() => null) : Promise.resolve(null),
+    const [tax, billing, used, branding] = await Promise.all([
+      publicTax(org.dataId, { tax_rate_id: plan.tax_rate_id }),
+      getBillingSettings(org.dataId),
       plan.max_members !== null ? seatsUsed(plan.id) : Promise.resolve(0),
       getBranding(org.dataId).catch(() => null),
     ]);
@@ -46,7 +48,8 @@ async function getHandler(req: NextRequest, ctx: Ctx) {
           benefits: plan.benefits,
           allow_quantity: plan.allow_quantity,
           full: plan.max_members !== null && used >= plan.max_members,
-          tax: tax ? { name: tax.name, rate_bp: tax.rate_bp } : null,
+          tax,
+          tax_included: billing.prices_include_tax && Boolean(plan.tax_rate_id),
         },
       },
       { headers: NO_STORE }

@@ -555,7 +555,7 @@ function ResourcesTab({ resources, onChanged, onNotice }: { resources: ResourceD
           <Input type="number" min={1} max={10000} value={capacity} onChange={(e) => setCapacity(e.target.value)} />
         </Field>
         <div className="sm:col-span-4">
-          <Button type="submit" size="sm" touch disabled={busy || !name}>
+          <Button data-creates type="submit" size="sm" touch disabled={busy || !name}>
             Add resource
           </Button>
         </div>

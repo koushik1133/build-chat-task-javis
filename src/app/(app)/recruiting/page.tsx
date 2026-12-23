@@ -107,7 +107,7 @@ function Inner() {
       ) : !postings || !meta ? (
         <Loading label="Loading postings…" />
       ) : postings.length === 0 ? (
-        <Empty icon={<Briefcase className="h-5 w-5" aria-hidden />} title="No job postings yet" text="Create a posting, open it, and share your careers page." action={meta.can_manage ? <Button touch onClick={() => setEditing("new")}>Create a posting</Button> : undefined} />
+        <Empty icon={<Briefcase className="h-5 w-5" aria-hidden />} title="No job postings yet" text="Create a posting, open it, and share your careers page." action={meta.can_manage ? <Button data-creates touch onClick={() => setEditing("new")}>Create a posting</Button> : undefined} />
       ) : (
         <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
           <nav aria-label="Job postings" className="min-w-0">

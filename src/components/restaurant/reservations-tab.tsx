@@ -85,7 +85,7 @@ export function ReservationsTab({ settings, tables, canFloor, canSetup, notify, 
           {canFloor && <Button touch onClick={() => setDialog("new")}><CalendarPlus className="h-4 w-4" aria-hidden /> New reservation</Button>}
         </div>
       </div>
-      {error ? <ErrorState message={error} onRetry={() => void load()} /> : !rows ? <Loading label="Loading reservations…" /> : rows.length === 0 ? <Empty title="No reservations on this day" text="Pick another day, or add one." action={canFloor ? <Button touch onClick={() => setDialog("new")}>New reservation</Button> : undefined} /> : (
+      {error ? <ErrorState message={error} onRetry={() => void load()} /> : !rows ? <Loading label="Loading reservations…" /> : rows.length === 0 ? <Empty title="No reservations on this day" text="Pick another day, or add one." action={canFloor ? <Button data-creates touch onClick={() => setDialog("new")}>New reservation</Button> : undefined} /> : (
         <>
           <p className="text-sm text-muted-foreground">{rows.filter(live).length} to come, {covers} guests expected</p>
           <ul className="space-y-2">
@@ -259,7 +259,7 @@ function RulesDialog({ payload, onClose, onSaved }: { payload: SettingsPayload; 
               <div className="mt-2 flex flex-wrap gap-x-4">{DAY.map((d, k) => <Checkbox key={d} label={d} checked={w.days.includes(k)} onChange={(e) => service(i, { days: e.target.checked ? [...w.days, k].sort() : w.days.filter((x) => x !== k) })} />)}</div>
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" touch onClick={() => set("services", [...s.services, { name: "Lunch", days: [1, 2, 3, 4, 5], start_min: 720, end_min: 840 }])}>Add sitting</Button>
+          <Button data-creates type="button" variant="outline" size="sm" touch onClick={() => set("services", [...s.services, { name: "Lunch", days: [1, 2, 3, 4, 5], start_min: 720, end_min: 840 }])}>Add sitting</Button>
         </section>
         <section aria-label="Turn times">
           <h3 className="mb-2 font-medium">How long parties stay</h3>
@@ -270,7 +270,7 @@ function RulesDialog({ payload, onClose, onSaved }: { payload: SettingsPayload; 
               <Button type="button" variant="ghost" touch disabled={s.turn_times.length === 1} onClick={() => set("turn_times", s.turn_times.filter((_, j) => j !== i))}>Remove</Button>
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" touch onClick={() => set("turn_times", [...s.turn_times, { max_party: 12, minutes: 150 }])}>Add</Button>
+          <Button data-creates type="button" variant="outline" size="sm" touch onClick={() => set("turn_times", [...s.turn_times, { max_party: 12, minutes: 150 }])}>Add</Button>
         </section>
         <section className="grid gap-4 sm:grid-cols-3" aria-label="Reservations">
           <h3 className="font-medium sm:col-span-3">Reservations</h3>

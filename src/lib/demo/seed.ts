@@ -5,7 +5,7 @@ import { createContact } from "@/lib/crm/contacts";
 import { createQuote, sendQuote, markQuoteViewed, declineQuote } from "@/lib/money/quotes";
 import { createInvoiceFromQuote, sendInvoice, recordPayment, recomputeInvoiceStatus } from "@/lib/money/invoices";
 import type { LineItem } from "@/lib/money/items";
-import { createBooking, ensureDefaultCalendar, setBookingStatus } from "@/lib/calendar/booking";
+import { createBooking, ensureDefaultCalendar, setBookingStatus, orgTimezone } from "@/lib/calendar/booking";
 import { createTicket, getDefaultPolicy, createPolicy, setStatus as setTicketStatus } from "@/lib/helpdesk/tickets";
 import { createTask } from "@/lib/tasks/store";
 import { createRecord, getType } from "@/lib/records/store";
@@ -16,7 +16,7 @@ import { createExpense } from "@/lib/finance/expenses";
 import { createTimeEntry } from "@/lib/finance/time";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { recordAudit } from "@/lib/audit";
-import { buildDemoPlan, DEMO_TAG, planCounts, type DemoPlan } from "./plan";
+import { buildDemoPlan, DEMO_TAG, planCounts, type DemoPlan, demoInstant } from "./plan";
 import { deleteInBatches, inBatches } from "@/lib/db/batch";
 
 /**
@@ -93,12 +93,6 @@ function toLines(items: DemoPlan["quotes"][number]["items"]): LineItem[] {
   return items.map((l) => ({ description: l.description, qty: l.quantity, unit_minor: l.unit_price_minor, tax_rate_bp: l.tax_rate_bp }));
 }
 
-function at(now: Date, dayOffset: number, hour: number): Date {
-  const d = new Date(now.getTime() + dayOffset * DAY);
-  d.setUTCHours(hour, 0, 0, 0);
-  return d;
-}
-
 export async function seedDemoWorkspace(dataId: string, opts: SeedOptions = {}): Promise<SeedResult> {
   if (!(await tableExists("demo_seed_rows"))) throw new Error("demo_seed_rows table missing — apply aws/phase5/c.sql");
   if (await hasDemoData(dataId)) return { seeded: false, created: {}, warnings: ["Sample data already loaded"] };
@@ -106,6 +100,8 @@ export async function seedDemoWorkspace(dataId: string, opts: SeedOptions = {}):
   const now = opts.now ?? new Date();
   const packSlug = packForIndustry(opts.industry);
   const plan = buildDemoPlan(packSlug, opts.currency ?? "USD");
+  // Bookings sit on the workspace's own clock, so "today" is today where the business is.
+  const timezone = await orgTimezone(dataId);
   const warnings: string[] = [];
   const created: Record<string, number> = {};
   const bump = (k: string) => { created[k] = (created[k] ?? 0) + 1; };
@@ -187,7 +183,7 @@ export async function seedDemoWorkspace(dataId: string, opts: SeedOptions = {}):
         const c = contact(b.contactRef);
         const { booking } = await createBooking(dataId, {
           calendarId: cal.id, contactId: c?.id ?? null, name: c?.name ?? "Sample customer", email: c?.email ?? null, phone: c?.phone ?? null,
-          startsAt: at(now, b.dayOffset, b.hour), durationMinutes: b.durationMinutes, notes: `${b.notes} (${DEMO_TAG})`, source: "manual", ignoreRules: true,
+          startsAt: demoInstant(now, b.dayOffset, b.hour, timezone), durationMinutes: b.durationMinutes, notes: `${b.notes} (${DEMO_TAG})`, source: "manual", ignoreRules: true,
         });
         await register(dataId, "booking", booking.id);
         bump("bookings");

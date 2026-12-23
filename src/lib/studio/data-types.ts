@@ -10,6 +10,8 @@ export interface Priced {
   name: string;
   description: string | null;
   priceMinor: number | null;
+  /** The price with tax added. Left out when the price is what the visitor pays. */
+  priceWithTaxMinor?: number;
   currency: string;
 }
 
@@ -29,8 +31,10 @@ export interface BusinessData {
   /** When appointments can be booked, per weekday (0 = Sunday). Not necessarily when the doors are open. */
   hours: Array<{ weekday: number; from: string; to: string }>;
   services: Array<Priced & { slug: string; durationMinutes: number; url: string }>;
-  classes: Array<{ name: string; startsAt: string; endsAt: string; priceMinor: number | null; currency: string; url: string }>;
+  classes: Array<{ name: string; startsAt: string; endsAt: string; priceMinor: number | null; priceWithTaxMinor?: number; currency: string; url: string }>;
   menus: Array<{ name: string; sections: Array<{ name: string; items: Array<Priced & { dietary: string[]; allergens: string[] }> }> }>;
+  /** True when a dish on a menu has tax that the bill adds on top. */
+  menuTaxExtra?: boolean;
   products: Array<Priced & { imageUrl: string | null; url: string; inStock: boolean }>;
   plans: Array<Priced & { slug: string; interval: string; intervalCount: number; benefits: string[]; url: string }>;
   events: Array<{ slug: string; title: string; summary: string | null; startsAt: string; timezone: string; venue: string | null; address: string | null; imageUrl: string | null; url: string }>;

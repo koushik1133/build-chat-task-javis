@@ -1,3 +1,5 @@
+import { publicTax } from "@/lib/money/public-tax";
+import type { PublicTax } from "@/lib/money/public-tax.shared";
 import { encodeQr, qrToSvg } from "@/lib/qr/encode";
 import { formatTicketCode, resolveAvailability, type AgendaItem, type EventDTO, type EventKind, type LocationKind, type PricingKind, type Question, type SaleState, type TicketStatus } from "./pure";
 import { signTicketPayload } from "./qr-sign";
@@ -13,6 +15,8 @@ export interface PublicTicketType {
   pricing: PricingKind;
   price_minor: number;
   min_price_minor: number | null;
+  /** Tax still to be added to the price; null when the price is what the buyer pays. */
+  tax: PublicTax | null;
   currency: string;
   min_per_order: number;
   max_per_order: number;
@@ -70,10 +74,12 @@ export async function buildPublicEvent(dataId: string, e: EventDTO, unlocked: Re
   const open = e.status === "published" && new Date(e.ends_at).getTime() > now.getTime();
   const avail = resolveAvailability(types, { now, eventRemaining: eventRemaining(e), eventOpen: open });
   const visible = types.filter((t) => t.active && (!t.hidden || unlocked.has(t.id)));
+  const taxes = new Map<string | null, PublicTax | null>();
+  for (const id of new Set(visible.filter((t) => t.price_minor > 0 || t.pricing === "pwyw").map((t) => t.tax_rate_id))) taxes.set(id, await publicTax(dataId, { tax_rate_id: id }));
   const out: PublicTicketType[] = visible.map((t) => {
     const a = avail.get(t.id) ?? { state: "inactive" as const, purchasable: false, remaining: 0 };
     return {
-      id: t.id, name: t.name, description: t.description, pricing: t.pricing, price_minor: t.price_minor, min_price_minor: t.min_price_minor, currency: t.currency,
+      id: t.id, name: t.name, description: t.description, pricing: t.pricing, price_minor: t.price_minor, min_price_minor: t.min_price_minor, tax: taxes.get(t.tax_rate_id) ?? null, currency: t.currency,
       min_per_order: t.min_per_order, max_per_order: t.max_per_order, state: a.state, purchasable: a.purchasable, remaining_hint: a.remaining !== null && a.remaining <= 10 ? a.remaining : null,
       sales_end: t.sales_end, sales_start: t.sales_start, tier_group: t.tier_group, hidden: t.hidden,
     };

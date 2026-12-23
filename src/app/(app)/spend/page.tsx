@@ -242,7 +242,7 @@ function MyClaims({ config, onMe, onOpen, version }: { config: ItemFormConfig | 
               <Button type="button" variant="outline" touch onClick={() => setCreating(false)}>
                 Cancel
               </Button>
-              <Button type="submit" touch disabled={!title.trim()}>
+              <Button data-creates type="submit" touch disabled={!title.trim()}>
                 Create
               </Button>
             </DialogFooter>

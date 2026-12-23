@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  if (!isPushConfigured()) return NextResponse.json({ error: "push_not_configured", detail: "Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT." }, { status: 503 });
+  if (!isPushConfigured()) return NextResponse.json({ error: "push_not_configured", detail: "Push notifications are not switched on for this system yet." }, { status: 503 });
 
   const parsed = await parseBody(req, PostBody, 8_192);
   if (!parsed.ok) return parsed.res;

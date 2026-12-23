@@ -15,6 +15,8 @@ import { api, Banner, Dialog, DialogFooter, Empty, Field, fmtMinutes, fmtTime, f
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 import { useCanEdit } from "@/components/billing/use-can-edit";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { RecordPicker, useRecordNames } from "@/components/ui/record-picker";
+import type { LookupKind } from "@/lib/lookup/kinds";
 
 interface Expense {
   id: string; category: string; vendor: string | null; description: string | null; amount_minor: number; tax_minor: number; total_minor: number; currency: string;
@@ -35,7 +37,9 @@ type DocLabel = (kind: string | null, id: string | null) => string | null;
 
 type Tab = "expenses" | "time" | "change-orders";
 const CATEGORIES = ["general", "materials", "subcontractor", "travel", "fuel", "equipment", "software", "marketing", "meals", "fees", "other"];
-const REF_KINDS = [["", "No job"], ["invoice", "Invoice"], ["quote", "Quote"], ["booking", "Booking"], ["record", "Record"]] as const;
+const REF_KINDS = [["", "No job"], ["invoice", "Invoice"], ["quote", "Quote"], ["booking", "Booking"], ["record", "Record"], ["service_job", "Field job"]] as const;
+/** Kinds of work picked by searching; invoices and quotes have their own short lists. */
+const SEARCHED_KINDS: Record<string, LookupKind> = { booking: "booking", record: "record", service_job: "service_job" };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
 export default function FinancePage() {
@@ -157,14 +161,24 @@ export default function FinancePage() {
   );
 
   const running = useMemo(() => time.find((t) => t.running) ?? null, [time]);
+  const names = useRecordNames(
+    useMemo(
+      () => [...expenses, ...time].flatMap((r) => {
+        const kind = r.ref_kind ? SEARCHED_KINDS[r.ref_kind] : undefined;
+        return kind && r.ref_id ? [{ kind, id: r.ref_id }] : [];
+      }),
+      [expenses, time]
+    )
+  );
   const docLabel = useCallback<DocLabel>(
     (kind, id) => {
       if (!kind || !id) return null;
       const d = kind === "invoice" ? docs.invoices.find((x) => x.id === id) : kind === "quote" ? docs.quotes.find((x) => x.id === id) : null;
       if (d) return `${d.number}${d.contact_name ? ` · ${d.contact_name}` : ""}`;
-      return docsReady || (kind !== "invoice" && kind !== "quote") ? `${kind} ${id.slice(0, 8)}` : `${kind}…`;
+      const word = kind.replace(/_/g, " ");
+      return names[`${kind}:${id}`] ?? (docsReady || (kind !== "invoice" && kind !== "quote") ? word : `${word}…`);
     },
-    [docs, docsReady]
+    [docs, docsReady, names]
   );
 
   const stopTimer = useCallback(
@@ -624,6 +638,8 @@ const ChangeOrderRow = memo(function ChangeOrderRow({ canEdit, co, busy, link, o
 
 function JobPicker({ kind, id, docs, onChange }: { kind: string; id: string; docs: Docs; onChange: (kind: string, id: string) => void }) {
   const list = kind === "invoice" ? docs.invoices : kind === "quote" ? docs.quotes : null;
+  const searched = SEARCHED_KINDS[kind];
+  const label = REF_KINDS.find(([v]) => v === kind)?.[1];
   return (
     <>
       <Field label="Job type">
@@ -633,10 +649,12 @@ function JobPicker({ kind, id, docs, onChange }: { kind: string; id: string; doc
               {l}
             </option>
           ))}
+          {/* Set elsewhere (a project, a production run): kept as it is unless changed here. */}
+          {kind && !label && <option value={kind}>{kind.replace(/_/g, " ")}</option>}
         </Select>
       </Field>
-      {kind && (
-        <Field label={list ? (kind === "invoice" ? "Invoice" : "Quote") : "Job ID"}>
+      {(list || searched) && (
+        <Field label={label}>
           {list ? (
             <Select value={id} onChange={(e) => onChange(kind, e.target.value)}>
               <option value="">Pick one…</option>
@@ -648,7 +666,7 @@ function JobPicker({ kind, id, docs, onChange }: { kind: string; id: string; doc
               ))}
             </Select>
           ) : (
-            <Input maxLength={100} value={id} onChange={(e) => onChange(kind, e.target.value)} placeholder="Paste the ID" spellCheck={false} autoComplete="off" />
+            <RecordPicker kind={searched} value={id} onChange={(next) => onChange(kind, next)} />
           )}
         </Field>
       )}

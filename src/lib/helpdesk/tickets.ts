@@ -184,7 +184,7 @@ export async function createPolicy(dataId: string, input: PolicyInput): Promise<
 
 export async function updatePolicy(dataId: string, id: string, patch: Partial<PolicyInput>): Promise<SlaPolicyRow> {
   const current = await getPolicy(dataId, id);
-  if (!current) throw new Error("SLA policy not found");
+  if (!current) throw new Error("Those reply times could not be found");
   if (patch.is_default) await query(`UPDATE sla_policies SET is_default = FALSE WHERE user_id = $1 AND id <> $2`, [dataId, id]);
   await query(
     `UPDATE sla_policies SET name = $3, first_response_minutes = $4, resolution_minutes = $5, business_hours_only = $6,
@@ -206,7 +206,7 @@ export async function updatePolicy(dataId: string, id: string, patch: Partial<Po
     ]
   );
   const row = await getPolicy(dataId, id);
-  if (!row) throw new Error("SLA policy not found");
+  if (!row) throw new Error("Those reply times could not be found");
   return row;
 }
 
@@ -594,8 +594,8 @@ export async function runSlaSweep(limit = 200): Promise<SlaSweepResult> {
         await enqueueNotification(t.user_id, {
           channel: "in_app",
           recipient: t.user_id,
-          subject: `SLA breached: ${label}`,
-          body: `The ${kind} SLA on ticket ${label} (${t.priority}) has been missed. It has been escalated.`,
+          subject: `Overdue: ${label}`,
+          body: `The ${kind} target on ticket ${label} (${t.priority}) has been missed. It has been moved up.`,
           data: { ticketId: t.id, kind: "ticket.sla_breached", href: `/helpdesk?ticket=${t.id}` },
         });
       } catch (err) {
@@ -603,7 +603,7 @@ export async function runSlaSweep(limit = 200): Promise<SlaSweepResult> {
       }
       await query(
         `INSERT INTO ticket_messages (id, user_id, ticket_id, author_kind, author_id, body, is_internal) VALUES ($1, $2, $3, 'system', NULL, $4, TRUE)`,
-        [randomUUID(), t.user_id, t.id, `SLA breached (${kind}). Ticket escalated.`]
+        [randomUUID(), t.user_id, t.id, `Target missed (${kind}). Ticket moved up.`]
       ).catch(() => undefined);
     }
 

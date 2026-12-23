@@ -97,7 +97,7 @@ export default function PaymentSettingsPage() {
   return (
     <PageContainer title={title} description={description} icon={<CreditCard className="h-5 w-5" aria-hidden />} actions={<Button touch disabled={!canStore} onClick={() => setModal({ kind: "connect" })}><Plus className="h-4 w-4" aria-hidden /> Connect an account</Button>}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
-      {!canStore && <Banner tone="error">Payment accounts cannot be connected yet, because secure key storage is not set up on this installation. Ask whoever runs it to set CREDENTIAL_ENCRYPTION_KEY.</Banner>}
+      {!canStore && <Banner tone="error">Payment accounts cannot be connected yet, because safe storage for their keys is not set up on this system. Ask whoever runs it.</Banner>}
       {caps?.simulated && <Banner tone="warn">Payments are in test mode because no account is in use. No money moves. Connect an account to get paid.</Banner>}
       {caps && !caps.ready && <Banner tone="warn">No account is in use, so customers cannot pay online.</Banner>}
       {caps?.mode === "test" && <Banner tone="warn">The account in use is in test mode. Anyone with a test card number can mark an invoice as paid.</Banner>}

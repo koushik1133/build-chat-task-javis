@@ -104,6 +104,15 @@ function nameScore(header: string, field: ImportField): number {
   return Math.max(0, best);
 }
 
+/**
+ * A column headed "Tax" or "VAT" may hold the amount of tax instead of the rate. It is read as the rate only when the
+ * heading says so, or every value looks like one ("20", "7.5", "18%", never "1.80").
+ */
+function holdsRates(header: string, values: string[]): boolean {
+  if (/%|percent|\bpct\b|\brate\b/i.test(header.replace(/[_\-./]+/g, " "))) return true;
+  return values.map((v) => v.trim()).filter(Boolean).every((v) => /%$/.test(v) || /^\d{1,2}([.,]5)?$/.test(v));
+}
+
 /** Money needs a currency symbol, thousands separator or 2 decimals; numbers need decimals. */
 function strongNumeric(values: string[], type: "money" | "number"): boolean {
   const vals = values.map((v) => v.trim()).filter(Boolean);
@@ -121,6 +130,11 @@ export function heuristicMapping(headers: string[], sampleRows: string[][], targ
   for (const field of target.fields) {
     for (const col of columns) {
       const name = nameScore(col.header, field);
+      // Any small number looks like a percentage, so only a heading that says so is taken for one:
+      // "Price incl tax" must never be read as the tax rate.
+      if (field.type === "percent" && (name < 0.9 || !holdsRates(col.header, col.values))) continue;
+      // Tax amounts look like money, but a tax column is never taken for a price, a cost or a stock count on its values alone.
+      if ((field.type === "money" || field.type === "number") && name === 0 && /\b(tax|vat|gst)\b/.test(normaliseHeader(col.header))) continue;
       const typed = TYPED.has(field.type);
       const sniff = typed ? sniffType(col.values, field.type, field) : 0;
       let score = name;
@@ -235,6 +249,7 @@ export async function suggestMapping(
         continue;
       }
       if (!headerSet.has(header) || (used.has(header) && mapping[field] !== header)) continue;
+      if (target.fields.find((f) => f.key === field)?.type === "percent" && !holdsRates(header, sampleRows.map((r) => r[headers.indexOf(header)] ?? ""))) continue;
       if (mapping[field]) used.delete(mapping[field] as string);
       mapping[field] = header;
       confidence[field] = 0.85;

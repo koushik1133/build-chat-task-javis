@@ -61,6 +61,7 @@ export function FileUploader() {
   return (
     <div className="space-y-6">
       <div
+        data-creates
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();

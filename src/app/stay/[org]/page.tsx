@@ -23,7 +23,7 @@ export default async function StaysPage({ params }: Props) {
     <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6">
       <h1 className="text-2xl font-semibold tracking-tight">{t("public.stay.title")}</h1>
       <p className="mt-1 text-sm text-muted-foreground">{o.name}</p>
-      {units.length === 0 ? <p className="mt-10 rounded-lg border border-dashed border-border p-10 text-center font-medium">{t("public.stay.empty")}</p> : <UnitGrid units={units} base={`/stay/${encodeURIComponent(o.slug)}`} t={t} price={(u) => t("public.stay.from", { amount: fmt.money(u.nightly_minor, u.currency) })} />}
+      {units.length === 0 ? <p className="mt-10 rounded-lg border border-dashed border-border p-10 text-center font-medium">{t("public.stay.empty")}</p> : <UnitGrid units={units} base={`/stay/${encodeURIComponent(o.slug)}`} t={t} price={(u) => `${t("public.stay.from", { amount: fmt.money(u.nightly_minor, u.currency) })}${u.nightly_with_tax_minor ? ` (${t("public.common.withTax", { total: fmt.money(u.nightly_with_tax_minor, u.currency) })})` : ""}`} />}
     </div>
   );
 }

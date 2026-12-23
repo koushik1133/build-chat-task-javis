@@ -66,7 +66,7 @@ export function RegisterTab({ selected, onSelect, notify }: { selected: string |
         <SearchField value={q} onChange={setQ} label="Search assets" placeholder="Name, code, serial" className="w-full sm:w-64" />
         <span className="text-sm text-muted-foreground">Value now {fmtMoney(total, currency)}</span>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" touch disabled={running} onClick={() => void runDepreciation()}>{running && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Record depreciation</Button>
+          <Button data-creates variant="outline" size="sm" touch disabled={running} onClick={() => void runDepreciation()}>{running && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Record depreciation</Button>
           <Button asChild variant="outline" size="sm" touch><a href="/api/assets/labels" target="_blank" rel="noopener noreferrer"><Tags className="h-4 w-4" aria-hidden /> All labels</a></Button>
           <Button size="sm" touch onClick={() => setCreating(true)}><Plus className="h-4 w-4" aria-hidden /> New asset</Button>
         </div>
@@ -75,7 +75,7 @@ export function RegisterTab({ selected, onSelect, notify }: { selected: string |
         <Empty
           title={q ? "No matching assets" : "No assets yet"}
           text={q ? "Try another name, code or serial number." : "Add vehicles, machines and equipment to track what they are worth, who has them and when they need servicing."}
-          action={q ? <Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button> : <Button touch onClick={() => setCreating(true)}>New asset</Button>}
+          action={q ? <Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button> : <Button data-creates touch onClick={() => setCreating(true)}>New asset</Button>}
         />
       ) : (
         <TableScroller label="Asset register">
@@ -267,7 +267,7 @@ function AssetDrawer({ idOrCode, onClose, onChanged, notify }: { idOrCode: strin
                 <Field label="Title"><Input value={mTitle} onChange={(e) => setMTitle(e.target.value)} /></Field>
                 <Field label="Due"><Input type="date" value={mDue} onChange={(e) => setMDue(e.target.value)} /></Field>
                 <Field label="Repeat every (days)"><Input type="number" min={1} inputMode="numeric" value={mEvery} onChange={(e) => setMEvery(e.target.value)} /></Field>
-                <Button size="sm" touch className="col-span-2 w-fit" disabled={!mDue} onClick={() => void post(`/api/assets/${asset.id}/maintenance`, { kind: mKind, title: mTitle || null, due_at: new Date(`${mDue}T09:00:00`).toISOString(), interval_days: mEvery ? Math.trunc(Number(mEvery)) : null }, "Maintenance scheduled").then(() => { setMDue(""); setMTitle(""); })}>Schedule</Button>
+                <Button data-creates size="sm" touch className="col-span-2 w-fit" disabled={!mDue} onClick={() => void post(`/api/assets/${asset.id}/maintenance`, { kind: mKind, title: mTitle || null, due_at: new Date(`${mDue}T09:00:00`).toISOString(), interval_days: mEvery ? Math.trunc(Number(mEvery)) : null }, "Maintenance scheduled").then(() => { setMDue(""); setMTitle(""); })}>Schedule</Button>
               </div>
             )}
           </section>

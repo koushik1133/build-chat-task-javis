@@ -2,22 +2,25 @@
 import type { Section } from "../../spec";
 import { artPanel, icon, stars } from "../art";
 import { actions, eyebrow, paragraphs, type Rendered } from "../blocks";
-import { addressText, appUrl, esc, hoursRows, img, linkAttrs, mapHref, money, telHref, type Ctx } from "../context";
+import { addressText, appUrl, esc, hoursRows, img, linkAttrs, listedPrice, mapHref, telHref, type Ctx } from "../context";
+
+/** A score is only worth opening with when it is good and enough people gave one. Every review still shows further down. */
+const HEADLINE_REVIEWS = 5;
+const HEADLINE_AVERAGE = 4;
 
 function rating(ctx: Ctx): string {
   const { average, count } = ctx.data.reviews;
-  if (!average || count < 1) return "";
-  return `<p class="proof">${stars(average)}<span><strong>${esc(average.toFixed(1))}</strong> from ${count} ${count === 1 ? "review" : "reviews"}</span></p>`;
+  if (!average || average < HEADLINE_AVERAGE || count < HEADLINE_REVIEWS) return "";
+  return `<p class="proof">${stars(average)}<span><strong>${esc(average.toFixed(1))}</strong> from ${count} reviews</span></p>`;
 }
 
 /** Up to four real things the business offers, for the strip and index in some openings. */
 function highlights(ctx: Ctx): Array<{ name: string; note: string; href: string | null }> {
   const d = ctx.data;
-  const price = (p: number | null, c: string) => (p ? money(ctx, p, c) : "");
   const lists = [
     d.courses.map((c) => ({ name: c.title, note: c.summary ?? "", url: c.url })),
-    d.services.map((s) => ({ name: s.name, note: price(s.priceMinor, s.currency), url: s.url })),
-    d.classes.map((c) => ({ name: c.name, note: price(c.priceMinor, c.currency), url: c.url })),
+    d.services.map((s) => ({ name: s.name, note: s.priceMinor ? listedPrice(ctx, s) : "", url: s.url })),
+    d.classes.map((c) => ({ name: c.name, note: c.priceMinor ? listedPrice(ctx, c) : "", url: c.url })),
     d.campaigns.map((c) => ({ name: c.title, note: c.summary ?? "", url: c.url })),
     d.menus.flatMap((m) => m.sections).map((s) => ({ name: s.name, note: "", url: d.links.dine ?? "" })),
   ];
@@ -90,7 +93,7 @@ export function hero(ctx: Ctx, s: Section): Rendered {
       const list = hours.length
         ? `<h3>Appointment times</h3><dl class="mini-hours">${hours.map((h) => `<div><dt>${esc(h.days)}</dt><dd>${esc(h.time)}</dd></div>`).join("")}</dl>`
         : services.length
-          ? `<h3>Popular</h3><dl class="mini-hours">${services.map((v) => `<div><dt>${esc(v.name)}</dt><dd>${v.priceMinor ? esc(money(ctx, v.priceMinor, v.currency)) : ""}</dd></div>`).join("")}</dl>`
+          ? `<h3>Popular</h3><dl class="mini-hours">${services.map((v) => `<div><dt>${esc(v.name)}</dt><dd>${v.priceMinor ? esc(listedPrice(ctx, v)) : ""}</dd></div>`).join("")}</dl>`
           : "";
       const card = rows || list;
       const photo = img(ctx, s.image, "", { w: 900, h: 600 });

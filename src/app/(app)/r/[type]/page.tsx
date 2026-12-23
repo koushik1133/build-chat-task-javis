@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ArrowRightLeft, Boxes, Clock, Columns3, Link2, Loader2, MessageSquare, Pencil, Plus, RefreshCw, Search, Table2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
@@ -33,8 +33,18 @@ import {
 import type { ActivityRow, FieldDef, LinkRow, RecordItem, RecordType } from "@/lib/records/types";
 import { LINK_KINDS } from "@/lib/records/types";
 import { AttachmentPanel } from "@/components/attachments/attachment-panel";
+import { RecordPicker, useRecordNames } from "@/components/ui/record-picker";
+import { LOOKUP_NOUN, typedValue } from "@/lib/lookup/kinds";
 
 type View = "board" | "table";
+
+/** Names for the contacts that records point at, so a list shows people rather than ids. */
+const ContactNames = createContext<Record<string, string>>({});
+
+function shownValue(field: FieldDef, value: unknown, currency: string | null | undefined, names: Record<string, string>): string {
+  if (field.type === "contact_ref" && typeof value === "string" && value) return names[`contact:${value}`] ?? typedValue(value) ?? "Contact";
+  return formatValue(field, value, currency);
+}
 
 const ACTIVITY_ICON: Record<string, React.ReactNode> = {
   created: <Plus className="h-3.5 w-3.5" aria-hidden />,
@@ -73,6 +83,12 @@ export default function RecordTypePage() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const nextSignal = useAbortable();
+  const contactNames = useRecordNames(
+    useMemo(() => {
+      const keys = type?.fields.filter((f) => f.type === "contact_ref").map((f) => f.key) ?? [];
+      return records.flatMap((r) => keys.map((k) => ({ kind: "contact" as const, id: typeof r.data[k] === "string" ? (r.data[k] as string) : "" })));
+    }, [type, records])
+  );
 
   // Board: every record (grouped client-side). Table: keyset pages of 50, newest first.
   const load = useCallback(async () => {
@@ -205,6 +221,7 @@ export default function RecordTypePage() {
   }
 
   return (
+    <ContactNames.Provider value={contactNames}>
     <PageContainer
       wide
       className="pb-24"
@@ -366,6 +383,7 @@ export default function RecordTypePage() {
         />
       )}
     </PageContainer>
+    </ContactNames.Provider>
   );
 }
 
@@ -409,6 +427,7 @@ const RecordCard = memo(function RecordCard({
   onMove: (rec: RecordItem, stage: string) => void;
 }) {
   const fields = cardFields(type);
+  const names = useContext(ContactNames);
   return (
     <article className={cn("rounded-lg border border-border bg-card p-3 shadow-sm transition-opacity motion-reduce:transition-none", busy && "opacity-60")} aria-busy={busy || undefined}>
       <button type="button" onClick={() => onOpen(rec.id)} className="block w-full rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -419,7 +438,7 @@ const RecordCard = memo(function RecordCard({
             {fields.map((f) => (
               <div key={f.key} className="flex items-baseline justify-between gap-2 text-xs">
                 <dt className="truncate text-muted-foreground">{f.label}</dt>
-                <dd className="truncate text-right tabular-nums">{formatValue(f, rec.data[f.key], rec.currency)}</dd>
+                <dd className="truncate text-right tabular-nums">{shownValue(f, rec.data[f.key], rec.currency, names)}</dd>
               </div>
             ))}
           </dl>
@@ -505,6 +524,7 @@ const RecordRow = memo(function RecordRow({
   onOpen: (id: string) => void;
   onMove: (r: RecordItem, stage: string) => void;
 }) {
+  const names = useContext(ContactNames);
   return (
     <tr className={cn("hover:bg-secondary/30", busy && "opacity-60")} aria-busy={busy || undefined}>
       <td className="px-3 py-2">
@@ -526,7 +546,7 @@ const RecordRow = memo(function RecordRow({
       </td>
       {cols.map((f) => (
         <td key={f.key} className="max-w-[220px] truncate px-3 py-2 tabular-nums">
-          {formatValue(f, rec.data[f.key], rec.currency)}
+          {shownValue(f, rec.data[f.key], rec.currency, names)}
         </td>
       ))}
       <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">{fmtDate(rec.updated_at)}</td>
@@ -656,6 +676,8 @@ function DetailDrawer({
   const [linkKind, setLinkKind] = useState<(typeof LINK_KINDS)[number]>("contact");
   const [linkId, setLinkId] = useState("");
   const [linking, setLinking] = useState(false);
+  const names = useContext(ContactNames);
+  const linkNames = useRecordNames(links.map((l) => ({ kind: l.target_kind, id: l.target_id })));
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -856,7 +878,7 @@ function DetailDrawer({
                 {type.fields.map((f) => (
                   <div key={f.key} className={cn("min-w-0", f.type === "textarea" && "sm:col-span-2")}>
                     <dt className="text-xs text-muted-foreground">{f.label}</dt>
-                    <dd className={cn("break-words text-sm", f.type === "textarea" && "whitespace-pre-wrap")}>{formatValue(f, rec.data[f.key], rec.currency)}</dd>
+                    <dd className={cn("break-words text-sm", f.type === "textarea" && "whitespace-pre-wrap")}>{shownValue(f, rec.data[f.key], rec.currency, names)}</dd>
                   </div>
                 ))}
               </dl>
@@ -877,7 +899,7 @@ function DetailDrawer({
               const href = linkHref(l);
               const label = (
                 <>
-                  <Link2 className="h-3 w-3" aria-hidden /> {l.target_kind}: {l.target_id.length > 14 ? `${l.target_id.slice(0, 12)}…` : l.target_id}
+                  <Link2 className="h-3 w-3" aria-hidden /> {LOOKUP_NOUN[l.target_kind]}: {linkNames[`${l.target_kind}:${l.target_id}`] ?? "not found"}
                 </>
               );
               return (
@@ -898,17 +920,16 @@ function DetailDrawer({
           <label htmlFor="link-kind" className="sr-only">
             Link kind
           </label>
-          <Select id="link-kind" value={linkKind} onChange={(e) => setLinkKind(e.target.value as (typeof LINK_KINDS)[number])} className="w-auto capitalize">
+          <Select id="link-kind" value={linkKind} onChange={(e) => { setLinkKind(e.target.value as (typeof LINK_KINDS)[number]); setLinkId(""); }} className="w-auto capitalize">
             {LINK_KINDS.map((k) => (
               <option key={k} value={k}>
                 {k}
               </option>
             ))}
           </Select>
-          <label htmlFor="link-id" className="sr-only">
-            Linked item ID
-          </label>
-          <Input id="link-id" value={linkId} onChange={(e) => setLinkId(e.target.value)} placeholder="Paste the item’s ID" className="min-w-0 flex-1" maxLength={200} spellCheck={false} />
+          <div className="min-w-[12rem] flex-1">
+            <RecordPicker kind={linkKind} value={linkId} onChange={(next) => setLinkId(next)} aria-label="Item to link" />
+          </div>
           <Button type="submit" variant="outline" touch disabled={linking || !linkId.trim()}>
             {linking ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Link2 className="h-4 w-4" aria-hidden />} Link
           </Button>

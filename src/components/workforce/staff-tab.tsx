@@ -54,7 +54,7 @@ export function StaffTab({ staff, reload, notify }: { staff: StaffDTO[] | null; 
         </Button>
       </div>
       {list.length === 0 ? (
-        <Empty icon={<UserRound className="h-6 w-6" aria-hidden />} title="No staff profiles" text="Add the people you schedule. They don't need a login — give them a crew link for their phone." action={<Button touch onClick={() => setEditing("new")}>Add staff</Button>} />
+        <Empty icon={<UserRound className="h-6 w-6" aria-hidden />} title="No staff profiles" text="Add the people you schedule. They don't need a login — give them a crew link for their phone." action={<Button data-creates touch onClick={() => setEditing("new")}>Add staff</Button>} />
       ) : (
         <TableScroller label="Staff">
           <table className="w-full min-w-[44rem] text-sm">

@@ -127,7 +127,7 @@ export function DealDrawer({ meta, dealId, onClose, onChanged, notify }: { meta:
                 <Field label="Type"><Select value={kind} onChange={(e) => setKind(e.target.value as ActivityKind)}>{ACTIVITY_KINDS.map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}</Select></Field>
                 <Field label="What happened or is next"><Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} /></Field>
                 <Field label="Due"><Input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
-                <Button type="submit" touch disabled={busy || !title.trim()}>Add</Button>
+                <Button data-creates type="submit" touch disabled={busy || !title.trim()}>Add</Button>
               </form>
             )}
             {deal.activities.length === 0 ? (

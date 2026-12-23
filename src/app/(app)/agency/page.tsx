@@ -383,12 +383,11 @@ export default function AgencyPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
-              <Building2 className="h-6 w-6 text-primary" />
               Agency Command Center
-              <InfoTooltip text="All-in-one operations hub for AI & software consultancies. Track client builds, employee standups, AI proposals, and project profit margins." />
+              <InfoTooltip text="One place for client work: projects, your team's daily updates, proposals and profit on each project." />
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Manage client projects, developers, daily standup risks, and automated AI client proposals.
+              Client projects, your team, daily updates and proposals.
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -398,7 +397,7 @@ export default function AgencyPage() {
             <Button variant="outline" size="sm" onClick={() => setShowAddClient(true)}>
               <Plus className="h-3.5 w-3.5" /> Add Client
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowAddEmployee(true)}>
+            <Button data-creates variant="outline" size="sm" onClick={() => setShowAddEmployee(true)}>
               <Users className="h-3.5 w-3.5" /> Add Employee
             </Button>
             <Button size="sm" onClick={() => setShowAddProject(true)}>
@@ -1077,7 +1076,7 @@ export default function AgencyPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowAddProject(false)}>Cancel</Button>
-            <Button onClick={handleCreateProject} disabled={!projectForm.title.trim()}>Create project</Button>
+            <Button data-creates onClick={handleCreateProject} disabled={!projectForm.title.trim()}>Create project</Button>
           </DialogFooter>
         </Dialog>
       )}
@@ -1103,7 +1102,7 @@ export default function AgencyPage() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowAddEmployee(false)}>Cancel</Button>
-            <Button onClick={handleCreateEmployee} disabled={!employeeForm.name.trim()}>Add member</Button>
+            <Button data-creates onClick={handleCreateEmployee} disabled={!employeeForm.name.trim()}>Add member</Button>
           </DialogFooter>
         </Dialog>
       )}

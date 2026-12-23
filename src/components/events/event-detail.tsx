@@ -85,7 +85,7 @@ export function EventDetail({ id, onBack, notify }: { id: string; onBack: () => 
         <div className="flex flex-wrap gap-2">
           {publicUrl && e.status !== "draft" && <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="inline-flex h-11 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary/60 sm:h-9"><ExternalLink className="h-4 w-4" aria-hidden /> Public page</a>}
           {(e.status === "draft" || e.status === "published") && <Button variant="outline" touch onClick={() => setEditing(true)}><Pencil className="h-4 w-4" aria-hidden /> Edit</Button>}
-          {e.status === "draft" && <Button touch disabled={busy} onClick={() => void setStatus("publish")}>Publish</Button>}
+          {e.status === "draft" && <Button data-creates touch disabled={busy} onClick={() => void setStatus("publish")}>Publish</Button>}
           {e.status === "published" && d.sales.sold === 0 && d.sales.held === 0 && <Button variant="outline" touch disabled={busy} onClick={() => void setStatus("unpublish")}>Unpublish</Button>}
           {(e.status === "draft" || e.status === "published") && <Button variant="outline" touch disabled={busy} className="text-destructive" onClick={() => void setStatus("cancel")}>Cancel event</Button>}
         </div>
@@ -179,7 +179,7 @@ function TypesPanel({ d, reload, notify }: { d: Detail; reload: () => Promise<vo
     <div className="space-y-3">
       {!locked && <div className="flex justify-end"><Button touch onClick={() => setEditing("new")}><Plus className="h-4 w-4" aria-hidden /> New ticket type</Button></div>}
       {d.ticket_types.length === 0 ? (
-        <Empty title="No ticket types" text="Add at least one (free, paid, early-bird or pay-what-you-want) before publishing." action={!locked ? <Button touch onClick={() => setEditing("new")}>Add a ticket type</Button> : undefined} />
+        <Empty title="No ticket types" text="Add at least one (free, paid, early-bird or pay-what-you-want) before publishing." action={!locked ? <Button data-creates touch onClick={() => setEditing("new")}>Add a ticket type</Button> : undefined} />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">
           {d.ticket_types.map((t) => (

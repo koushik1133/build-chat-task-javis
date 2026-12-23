@@ -235,7 +235,7 @@ function LoginForm() {
   async function ssoSignIn() {
     const addr = email.trim();
     if (!addr.includes("@")) {
-      setError("Enter your work email first, then choose Sign in with SSO.");
+      setError("Enter your work email first, then press the company sign-in button.");
       return;
     }
     setBusy(true);
@@ -484,7 +484,7 @@ function LoginForm() {
                   ) : (
                     <ShieldCheck className="mr-2 h-4 w-4 shrink-0" aria-hidden />
                   )}
-                  {ssoBusy ? "Redirecting to your identity provider…" : `Sign in with ${ssoName}`}
+                  {ssoBusy ? "Redirecting to your identity provider…" : ssoName === "SSO" ? "Company sign-in" : `Sign in with ${ssoName}`}
                 </Button>
                 <p id="sso-hint" className="text-center text-[11px] text-muted-foreground">
                   Uses the work email entered above.

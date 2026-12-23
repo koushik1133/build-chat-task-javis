@@ -27,6 +27,8 @@ export const common = {
   "public.common.shipping": "Shipping",
   "public.common.quantity": "Quantity",
   "public.common.price": "Price",
+  "public.common.withTax": "{total} with tax",
+  "public.common.taxExtra": "Tax is added.",
   "public.common.description": "Description",
   "public.common.notes": "Notes",
   "public.common.address": "Address",

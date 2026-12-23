@@ -3,14 +3,14 @@ import { errorResponse } from "@/lib/money/http";
 
 /** A rule the caller broke; `code` is stable for clients, `message` is safe to show. */
 export class PayFlexError extends Error {
-  constructor(public readonly code: string, message: string, public readonly status = 400) {
+  constructor(public readonly code: string, message: string, public readonly status = 400, public readonly extra?: Record<string, unknown>) {
     super(message);
     this.name = "PayFlexError";
   }
 }
 
 export function payFlexError(err: unknown, log: string): NextResponse {
-  if (err instanceof PayFlexError) return NextResponse.json({ error: err.code, detail: err.message }, { status: err.status });
+  if (err instanceof PayFlexError) return NextResponse.json({ error: err.code, detail: err.message, ...err.extra }, { status: err.status });
   return errorResponse(err, log);
 }
 

@@ -57,9 +57,9 @@ const unitFields = (currency: string, u?: UnitDTO): FormField[] => [
   { key: "cleaning_minor", label: "Cleaning fee", type: "money", initial: u ? moneyText(u.cleaning_minor, currency) : "0" },
   { key: "stay_tax_bp", label: "Tax on stays (%)", type: "percent", initial: u ? String(u.stay_tax_bp / 100) : "0" },
   { key: "guest_levy_minor", label: "Levy per guest per night", type: "money", initial: u ? moneyText(u.guest_levy_minor, currency) : "0" },
-  { key: "max_guests", label: "Guests, at most", type: "number", initial: String(u?.max_guests ?? 2) },
+  { key: "max_guests", label: "Most guests", type: "number", initial: String(u?.max_guests ?? 2) },
   { key: "min_nights", label: "Nights, at least", type: "number", initial: String(u?.min_nights ?? 1) },
-  { key: "max_nights", label: "Nights, at most", type: "number", initial: String(u?.max_nights ?? 30) },
+  { key: "max_nights", label: "Longest stay (nights)", type: "number", initial: String(u?.max_nights ?? 30) },
   { key: "length_rules", label: "Discounts for longer stays", hint: "Nights:percent, for example 7:10, 28:20", full: true, initial: u?.length_rules.map((r) => `${r.min_nights}:${r.discount_bp / 100}`).join(", ") ?? "" },
   { key: "cancellation_policy", label: "Cancellation policy", type: "select", options: opts(CANCELLATION_POLICIES), initial: u?.cancellation_policy ?? "moderate" },
   { key: "checkin_time", label: "Arrival from", type: "time", required: true, initial: u?.checkin_time ?? "15:00" },
@@ -99,7 +99,7 @@ export function PortfolioTab({ notify, orgSlug }: { notify: Notify; orgSlug: str
         <Button className="ms-auto" size="sm" touch onClick={() => setDialog("property")}><Plus className="h-4 w-4" aria-hidden /> Add property</Button>
       </div>
       {list.length === 0 ? (
-        <Empty title="No properties yet" text="Add a building or site, then its units." action={<Button onClick={() => setDialog("property")}>Add property</Button>} />
+        <Empty title="No properties yet" text="Add a building or site, then its units." action={<Button data-creates onClick={() => setDialog("property")}>Add property</Button>} />
       ) : (
         list.map((p) => {
           const own = owners.data?.owners.flatMap((o) => o.properties.filter((x) => x.property_id === p.id).map((x) => `${o.name} ${x.share_bp / 100}%`)) ?? [];

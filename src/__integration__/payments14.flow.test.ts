@@ -419,7 +419,19 @@ describeDb("workspace payment accounts", () => {
     const { refundPayment } = await import("@/lib/money/credit-notes");
     await chooseAccount(A.dataId, null, "u");
     calls = [];
-    const out = await Promise.allSettled([1, 2].map(() => refundPayment(A.dataId, id, { paymentId, amount_minor: 2500 })));
+    // Both must have read the payment before either takes its share, or the second is simply a later refund.
+    const invoices = await import("@/lib/money/invoices");
+    const read = invoices.listPayments;
+    let toRead = 2;
+    let bothRead = () => {};
+    const gate = new Promise<void>((resolve) => { bothRead = resolve; });
+    const spy = vi.spyOn(invoices, "listPayments").mockImplementation(async (invoiceId) => {
+      const rows = await read(invoiceId);
+      if (--toRead <= 0) bothRead();
+      await gate;
+      return rows;
+    });
+    const out = await Promise.allSettled([1, 2].map(() => refundPayment(A.dataId, id, { paymentId, amount_minor: 2500 }))).finally(() => spy.mockRestore());
     expect(out.filter((o) => o.status === "fulfilled")).toHaveLength(1);
     expect(new Set(calls.map((c) => c.key))).toEqual(new Set([KEY.a]));
     const sent = calls.filter((c) => c.method === "POST" && c.path === "/refunds");

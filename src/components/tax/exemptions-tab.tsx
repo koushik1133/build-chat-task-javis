@@ -66,7 +66,7 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
         </Field>
         <Field label="Certificate ref"><Input maxLength={120} value={f.certificate_ref} onChange={(e) => setF({ ...f, certificate_ref: e.target.value })} /></Field>
         <Field label="Expires"><Input type="date" value={f.expires_at} onChange={(e) => setF({ ...f, expires_at: e.target.value })} /></Field>
-        <Button type="submit" touch disabled={busy || !f.contact_id}>Add certificate</Button>
+        <Button data-creates type="submit" touch disabled={busy || !f.contact_id}>Add certificate</Button>
       </form>}
       {error && <Banner tone="error" onDismiss={() => setError(null)}>{error}</Banner>}
       {rows.length === 0 ? <Empty title="No certificates" text="Add one to exempt a customer in a state." /> : (

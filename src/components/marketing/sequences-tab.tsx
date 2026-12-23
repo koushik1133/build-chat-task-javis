@@ -78,7 +78,7 @@ export function SequencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
       ) : error ? (
         <ErrorState message={error} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Empty icon={<GitBranch className="h-5 w-5" />} title="No follow-ups yet" text="For example, a welcome series: one message now and another two days later." action={<Button type="button" touch onClick={() => setShowNew(true)}>Create a sequence</Button>} />
+        <Empty icon={<GitBranch className="h-5 w-5" />} title="No follow-ups yet" text="For example, a welcome series: one message now and another two days later." action={<Button data-creates type="button" touch onClick={() => setShowNew(true)}>Create a sequence</Button>} />
       ) : (
         <ul className="space-y-2" aria-label="Sequences">
           {rows.map((s) => {

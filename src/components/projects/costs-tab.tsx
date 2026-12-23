@@ -67,7 +67,7 @@ export function CostsTab({ project, budget, reloadProject, notify }: { project: 
             Time entries
           </h2>
           {!readOnly && (
-            <Button size="sm" variant="outline" touch onClick={() => setLogTime(true)}>
+            <Button data-creates size="sm" variant="outline" touch onClick={() => setLogTime(true)}>
               <Clock className="h-4 w-4" aria-hidden /> Log time
             </Button>
           )}
@@ -80,7 +80,7 @@ export function CostsTab({ project, budget, reloadProject, notify }: { project: 
             text="Log hours against this project to see them in budget burn."
             action={
               !readOnly ? (
-                <Button size="sm" variant="outline" touch onClick={() => setLogTime(true)}>
+                <Button data-creates size="sm" variant="outline" touch onClick={() => setLogTime(true)}>
                   <Clock className="h-4 w-4" aria-hidden /> Log time
                 </Button>
               ) : undefined
@@ -120,7 +120,7 @@ export function CostsTab({ project, budget, reloadProject, notify }: { project: 
             Expenses
           </h2>
           {!readOnly && (
-            <Button size="sm" variant="outline" touch onClick={() => setAddExpense(true)}>
+            <Button data-creates size="sm" variant="outline" touch onClick={() => setAddExpense(true)}>
               <Receipt className="h-4 w-4" aria-hidden /> Add expense
             </Button>
           )}
@@ -133,7 +133,7 @@ export function CostsTab({ project, budget, reloadProject, notify }: { project: 
             text="Materials, subcontractors and travel logged here count against the budget."
             action={
               !readOnly ? (
-                <Button size="sm" variant="outline" touch onClick={() => setAddExpense(true)}>
+                <Button data-creates size="sm" variant="outline" touch onClick={() => setAddExpense(true)}>
                   <Receipt className="h-4 w-4" aria-hidden /> Add expense
                 </Button>
               ) : undefined

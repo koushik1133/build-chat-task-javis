@@ -98,7 +98,7 @@ export default function SsoSettingsPage() {
       setDomains(d.domains);
     } catch (e) {
       if (isAbortError(e)) return;
-      setError(e instanceof Error ? e.message : "Could not load SSO settings.");
+      setError(e instanceof Error ? e.message : "Could not load the company sign-in settings.");
     } finally {
       if (!signal.aborted) setLoading(false);
     }
@@ -116,7 +116,7 @@ export default function SsoSettingsPage() {
       setRevokeTarget(null);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not revoke the token.");
+      setError(e instanceof Error ? e.message : "Could not cancel the key.");
     } finally {
       setBusyId(null);
     }
@@ -146,7 +146,7 @@ export default function SsoSettingsPage() {
     setError(null);
     try {
       const r = await api<{ verified: boolean; domain: { last_verify_error: string | null } }>(`/api/sso/domains/${encodeURIComponent(d.id)}/verify`, { method: "POST" });
-      setNotice(r.verified ? `${d.domain} is verified. Logins for this domain now route to SSO.` : `Could not verify ${d.domain} yet: ${r.domain.last_verify_error ?? "TXT record not found"}. DNS changes can take a few minutes.`);
+      setNotice(r.verified ? `${d.domain} is verified. People with this email domain can now use company sign-in.` : `Could not verify ${d.domain} yet: ${r.domain.last_verify_error ?? "record not found"}. A new record can take a few minutes to show.`);
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not verify the domain.");
@@ -179,11 +179,11 @@ export default function SsoSettingsPage() {
 
   return (
     <PageContainer
-      title="SSO & SCIM"
+      title="Company sign-in"
       description="Let your identity provider sign people in and provision them automatically."
-      tooltip="SCIM lets Okta, Entra ID or Google provision and deprovision members. SSO uses Supabase SAML so your team signs in with the company identity provider."
+      tooltip="Lets your team sign in with their work account (Okta, Microsoft Entra ID or Google), and adds or removes people here when you do it there."
       actions={
-        <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh SSO settings">
+        <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh">
           {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
         </Button>
       }
@@ -192,7 +192,7 @@ export default function SsoSettingsPage() {
       {notice && <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}
 
       {loading && !data ? (
-        <SkeletonList count={3} itemClassName="h-28" label="Loading SSO settings…" />
+        <SkeletonList count={3} itemClassName="h-28" label="Loading company sign-in…" />
       ) : !data && error ? (
         <ErrorState message={error} onRetry={() => void load()} />
       ) : data ? (
@@ -202,33 +202,33 @@ export default function SsoSettingsPage() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 id="scim-heading" className="flex items-center gap-2 text-sm font-semibold">
-                  <KeyRound className="h-4 w-4" aria-hidden /> SCIM 2.0 provisioning
+                  <KeyRound className="h-4 w-4" aria-hidden /> Add and remove people automatically
                 </h2>
-                <p className="mt-1 text-sm text-muted-foreground">Paste the base URL and a bearer token into your identity provider. Provisioned users receive an invite email; deactivation removes them.</p>
+                <p className="mt-1 text-sm text-muted-foreground">Give your sign-in provider the address and a setup key. People you add there get an invite email, and people you remove there lose access.</p>
               </div>
               {canEdit && (
                 <Button touch onClick={() => setCreating(true)}>
-                  <Plus className="h-4 w-4" aria-hidden /> Generate token
+                  <Plus className="h-4 w-4" aria-hidden /> New setup key
                 </Button>
               )}
             </div>
             <dl className="mt-4 divide-y divide-border">
-              <Row label="SCIM base URL" value={data.baseUrl} />
-              <Row label="Authentication" value="OAuth Bearer Token (header: Authorization: Bearer <token>)" />
-              <Row label="Supported" value="Users (GET, POST, PUT, PATCH, DELETE), Groups = roles (GET, PATCH members), filter userName eq" />
+              <Row label="Address to give your sign-in provider" value={data.baseUrl} />
+              <Row label="Authentication" value="Key (your provider may call this a bearer token)" />
+              <Row label="What it can change" value="People and their roles" />
             </dl>
 
-            <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tokens</h3>
+            <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Setup keys</h3>
             {data.tokens.length === 0 ? (
               <Empty
                 className="mt-2 py-8"
                 icon={<KeyRound className="h-5 w-5" aria-hidden />}
-                title="No SCIM tokens yet"
-                text="Generate one and paste it into your identity provider. It is shown only once."
+                title="No setup keys yet"
+                text="Make one and paste it into your sign-in provider. It is shown only once."
                 action={
                   canEdit ? (
                     <Button touch onClick={() => setCreating(true)}>
-                      <Plus className="h-4 w-4" aria-hidden /> Generate token
+                      <Plus className="h-4 w-4" aria-hidden /> New setup key
                     </Button>
                   ) : undefined
                 }
@@ -239,20 +239,20 @@ export default function SsoSettingsPage() {
                   <li key={t.id} className={cn("flex flex-wrap items-center justify-between gap-3 px-3 py-2.5", t.revoked_at && "opacity-60")}>
                     <div className="min-w-0">
                       <p className="flex flex-wrap items-center gap-2 break-words text-sm font-medium">
-                        {t.name} {t.revoked_at ? <Pill tone="neutral">Revoked</Pill> : <Pill tone="success">Active</Pill>}
+                        {t.name} {t.revoked_at ? <Pill tone="neutral">Cancelled</Pill> : <Pill tone="success">Active</Pill>}
                       </p>
                       <p className="text-xs text-muted-foreground">Created {fmtDate(t.created_at)} · Last used {fmtDate(t.last_used_at)}</p>
                     </div>
                     {canEdit && !t.revoked_at && (
-                      <Button size="sm" variant="ghost" touch disabled={busyId === t.id} onClick={() => setRevokeTarget(t)} aria-label={`Revoke ${t.name}`}>
-                        {busyId === t.id ? spinner : <Trash2 className="h-3.5 w-3.5" aria-hidden />} Revoke
+                      <Button size="sm" variant="ghost" touch disabled={busyId === t.id} onClick={() => setRevokeTarget(t)} aria-label={`Cancel ${t.name}`}>
+                        {busyId === t.id ? spinner : <Trash2 className="h-3.5 w-3.5" aria-hidden />} Cancel key
                       </Button>
                     )}
                   </li>
                 ))}
               </ul>
             )}
-            {live.length > 1 && <p className="mt-2 text-xs text-muted-foreground">{live.length} active tokens. Revoke ones you no longer use.</p>}
+            {live.length > 1 && <p className="mt-2 text-xs text-muted-foreground">{live.length} active keys. Cancel the ones you no longer use.</p>}
           </section>
 
           {/* SSO */}
@@ -266,14 +266,14 @@ export default function SsoSettingsPage() {
               </div>
               <div className="flex items-center gap-2" role="status">
                 <span className={cn("h-2.5 w-2.5 rounded-full", ssoReady ? "bg-emerald-500" : "bg-amber-500")} aria-hidden />
-                <span className="text-xs font-medium">{ssoReady ? "Sign in with SSO is ready" : "Sign in with SSO is not ready"}</span>
+                <span className="text-xs font-medium">{ssoReady ? "Company sign-in is ready" : "Company sign-in is not ready"}</span>
               </div>
             </div>
 
             <ol className="mt-4 space-y-1.5 text-sm">
-              <Check1 ok={Boolean(data.sso.enabled)} text="SSO_ENABLED=1 is set on the server (shows the “Sign in with SSO” button on the login page)." />
-              <Check1 ok={Boolean(supabaseUrl)} text="NEXT_PUBLIC_SUPABASE_URL is configured." />
-              <Check1 ok={verifiedDomains.length > 0} text="At least one email domain is mapped and DNS-verified below." />
+              <Check1 ok={Boolean(data.sso.enabled)} text="Company sign-in is switched on for this system, so the button shows on the sign-in page." />
+              <Check1 ok={Boolean(supabaseUrl)} text="The sign-in service is connected." />
+              <Check1 ok={verifiedDomains.length > 0} text="At least one of your email domains is added and checked below." />
               <Check1 ok={false} text="SAML provider added in Supabase (CLI: supabase sso add --type saml --metadata-url … --domains …). Not checked automatically." neutral />
             </ol>
 
@@ -286,13 +286,13 @@ export default function SsoSettingsPage() {
             </dl>
 
             <h3 className="mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Email domains</h3>
-            <p className="mt-1 text-sm text-muted-foreground">When someone enters an email with one of these domains and clicks “Sign in with SSO”, they are sent to your identity provider. A domain only routes logins once you prove ownership by publishing the TXT record shown.</p>
+            <p className="mt-1 text-sm text-muted-foreground">When someone enters an email with one of these domains and presses the company sign-in button, they are sent to your sign-in provider. A domain only works once you prove it is yours by adding the record shown at your domain provider.</p>
             {canEdit && (
               <form onSubmit={(e) => void addDomain(e)} className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
                 <Field label="Domain" className="flex-1">
                   <Input value={domainInput} onChange={(e) => setDomainInput(e.target.value)} required placeholder="company.com" maxLength={253} inputMode="url" autoCapitalize="none" />
                 </Field>
-                <Field label="Provider ID" hint="Optional. The Supabase SSO provider UUID; domain lookup is used when empty." className="flex-1">
+                <Field label="Provider code" hint="Optional. Leave empty unless you were given one; your email domain is used instead." className="flex-1">
                   <Input value={providerInput} onChange={(e) => setProviderInput(e.target.value)} placeholder="uuid" maxLength={100} />
                 </Field>
                 <Button type="submit" touch disabled={addingDomain || !domainInput.trim()}>
@@ -301,7 +301,7 @@ export default function SsoSettingsPage() {
               </form>
             )}
             {domains.length === 0 ? (
-              <Empty className="mt-3 py-8" icon={<Globe2 className="h-5 w-5" aria-hidden />} title="No domains mapped" text={canEdit ? "Add your company email domain above so the login page can route people to SSO." : "An admin needs to add your company email domain so the login page can route people to SSO."} />
+              <Empty className="mt-3 py-8" icon={<Globe2 className="h-5 w-5" aria-hidden />} title="No email domains yet" text={canEdit ? "Add your company email domain above so the sign-in page knows where to send your team." : "An admin needs to add your company email domain so the sign-in page knows where to send your team."} />
             ) : (
               <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
                 {domains.map((d) => (
@@ -354,19 +354,19 @@ export default function SsoSettingsPage() {
         />
       )}
       {revokeTarget && (
-        <Dialog title={`Revoke “${revokeTarget.name}”?`} description="Your identity provider will stop being able to provision or deprovision users with this token. This cannot be undone." onClose={() => busyId !== revokeTarget.id && setRevokeTarget(null)} size="sm">
+        <Dialog title={`Cancel the key “${revokeTarget.name}”?`} description="Your sign-in provider can no longer add or remove people with this key. This cannot be undone." onClose={() => busyId !== revokeTarget.id && setRevokeTarget(null)} size="sm">
           <DialogFooter>
             <Button type="button" variant="ghost" touch onClick={() => setRevokeTarget(null)} disabled={busyId === revokeTarget.id}>
-              Cancel
+              Keep it
             </Button>
             <Button type="button" variant="destructive" touch onClick={() => void revoke(revokeTarget)} disabled={busyId === revokeTarget.id}>
-              {busyId === revokeTarget.id && spinner} Revoke token
+              {busyId === revokeTarget.id && spinner} Cancel key
             </Button>
           </DialogFooter>
         </Dialog>
       )}
       {domainTarget && (
-        <Dialog title={`Remove ${domainTarget.domain}?`} description="People with that email domain will no longer be offered single sign-on on the login page." onClose={() => busyId !== domainTarget.id && setDomainTarget(null)} size="sm">
+        <Dialog title={`Remove ${domainTarget.domain}?`} description="People with that email domain will no longer be offered company sign-in." onClose={() => busyId !== domainTarget.id && setDomainTarget(null)} size="sm">
           <DialogFooter>
             <Button type="button" variant="ghost" touch onClick={() => setDomainTarget(null)} disabled={busyId === domainTarget.id}>
               Cancel
@@ -378,12 +378,12 @@ export default function SsoSettingsPage() {
         </Dialog>
       )}
       {newToken && (
-        <Dialog title="Your SCIM token" description="Copy it now. For security it is never shown again." onClose={() => setNewToken(null)} size="sm">
+        <Dialog title="Your setup key" description="Copy it now. For security it is never shown again." onClose={() => setNewToken(null)} size="sm">
           <div className="space-y-3">
-            <Banner tone="warn">Store this token in your identity provider only. Anyone holding it can add and remove members.</Banner>
+            <Banner tone="warn">Keep this key in your sign-in provider only. Anyone who has it can add and remove people.</Banner>
             <div className="flex flex-col gap-2 rounded-lg border border-border bg-secondary/40 p-3 sm:flex-row sm:items-center">
               <code className="min-w-0 flex-1 break-all font-mono text-xs">{newToken.token}</code>
-              <CopyButton text={newToken.token} label="Copy SCIM token" />
+              <CopyButton text={newToken.token} label="Copy setup key" />
             </div>
             <p className="text-xs text-muted-foreground">Base URL: <code className="break-all font-mono">{data?.baseUrl}</code></p>
             <DialogFooter>
@@ -423,12 +423,12 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
       const r = await api<{ token: string; record: TokenView }>("/api/scim/tokens", { method: "POST", body: JSON.stringify({ name: name.trim() }) });
       onCreated(r);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the token.");
+      setError(err instanceof Error ? err.message : "Could not create the key.");
       setBusy(false);
     }
   }
   return (
-    <Dialog title="Generate SCIM token" description="Name it after the identity provider that will use it." onClose={onClose} size="sm">
+    <Dialog title="New setup key" description="Name it after the sign-in provider that will use it." onClose={onClose} size="sm">
       <form onSubmit={(e) => void submit(e)} className="space-y-4">
         {error && <Banner tone="error">{error}</Banner>}
         <Field label="Name" required>
@@ -436,7 +436,7 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
         </Field>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
-          <Button type="submit" touch disabled={busy || !name.trim()}>{busy && spinner} Generate</Button>
+          <Button type="submit" touch disabled={busy || !name.trim()}>{busy && spinner} Make key</Button>
         </DialogFooter>
       </form>
     </Dialog>

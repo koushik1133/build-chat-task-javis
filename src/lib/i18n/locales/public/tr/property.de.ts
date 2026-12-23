@@ -43,7 +43,7 @@ export const property_de: Partial<PublicMessages> = {
   "public.stay.empty": "Zurzeit ist online nichts buchbar",
   "public.stay.back": "Alle Unterkünfte",
   "public.stay.from": "Ab {amount} pro Nacht",
-  "public.stay.guestsMax": "Gäste, höchstens: {n}",
+  "public.stay.guestsMax": "Platz für bis zu {n} Gäste",
   "public.stay.times": "Anreise ab {arrive}, Abreise bis {leave}",
   "public.stay.availability": "Verfügbarkeit",
   "public.stay.taken": "Nicht verfügbar",

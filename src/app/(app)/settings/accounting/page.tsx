@@ -18,6 +18,7 @@ import type { AccountOption, AccountingConnectionView, AccountingEntityKind, Acc
 import type { LiveProviderInfo } from "@/lib/accounting/connections";
 import { cn, timeAgo } from "@/lib/utils";
 import { OperatorDetails } from "@/components/settings/operator-details";
+import { RecordPicker } from "@/components/ui/record-picker";
 
 type Notice = { tone: "success" | "error" | "info"; text: string };
 type Detail = { connection: Omit<AccountingConnectionView, "counts">; accounts: AccountOption[]; accountsError: string | null; simulated: Array<{ id: string; kind: string; remote_id: string; source: string; payload: unknown; updated_at: string }> };
@@ -378,6 +379,7 @@ function AccountSelect({ label, hint, value, options, onChange, allowCustom }: {
 function PushNow({ connectionId, disabled, onNotice, onChanged }: { connectionId: string; disabled: boolean; onNotice: (n: Notice | null) => void; onChanged: () => Promise<void> }) {
   const [kind, setKind] = useState<AccountingEntityKind>("invoice");
   const [id, setId] = useState("");
+  const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   async function push(e: React.FormEvent) {
     e.preventDefault();
@@ -389,7 +391,7 @@ function PushNow({ connectionId, disabled, onNotice, onChanged }: { connectionId
       const d = (await res.json().catch(() => null)) as { results?: Array<{ status: string; remoteId?: string | null; message?: string }>; error?: string } | null;
       const r = d?.results?.[0];
       if (!res.ok && !r) throw new Error(d?.error ?? `Push failed (${res.status})`);
-      onNotice(r?.status === "ok" ? { tone: "success", text: `Pushed ${kind} ${id.trim()} → ${r.remoteId}.` } : r?.status === "skipped" ? { tone: "info", text: `Skipped: ${r.message}` } : { tone: "error", text: r?.message ?? "Push failed." });
+      onNotice(r?.status === "ok" ? { tone: "success", text: `${title || cap(kind)} was sent.` } : r?.status === "skipped" ? { tone: "info", text: `Skipped: ${r.message}` } : { tone: "error", text: r?.message ?? "Push failed." });
       await onChanged();
     } catch (err) {
       onNotice({ tone: "error", text: err instanceof Error ? err.message : "Push failed." });
@@ -400,15 +402,15 @@ function PushNow({ connectionId, disabled, onNotice, onChanged }: { connectionId
   return (
     <section aria-labelledby="push-heading" className="rounded-xl border border-border bg-card p-4 sm:p-5">
       <h2 id="push-heading" className="text-sm font-semibold">Send one record now</h2>
-      <p className="mt-1 text-xs text-muted-foreground">Send one record immediately (its customer and invoice go first when needed). Paste the id from Billing, Finance, CRM or Inventory.</p>
+      <p className="mt-1 text-xs text-muted-foreground">Send one record immediately (its customer and invoice go first when needed). Pick the kind, then search for it.</p>
       <form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(e) => void push(e)}>
         <Field label="Kind" className="sm:w-40">
-          <Select value={kind} onChange={(e) => setKind(e.target.value as AccountingEntityKind)}>
+          <Select value={kind} onChange={(e) => { setKind(e.target.value as AccountingEntityKind); setId(""); }}>
             {KINDS.map((k) => <option key={k} value={k}>{cap(k)}</option>)}
           </Select>
         </Field>
-        <Field label="Record id" className="flex-1">
-          <Input value={id} onChange={(e) => setId(e.target.value)} placeholder="uuid" required />
+        <Field label="Which one" className="flex-1">
+          <RecordPicker kind={kind} value={id} onChange={(next, item) => { setId(next); setTitle(item?.title ?? ""); }} required />
         </Field>
         <Button type="submit" size="sm" touch disabled={disabled || busy || !id.trim()}>{busy ? spinner : <Send className="h-3.5 w-3.5" aria-hidden />} Push</Button>
       </form>

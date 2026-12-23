@@ -60,7 +60,7 @@ export function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string
         q ? (
           <Empty title="No matching orders" text="Try another number or product name." action={<Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button>} />
         ) : (
-          <Empty title="No production orders yet" text="Create a bill of materials for a product, then plan a production order to build it." action={<Button touch onClick={() => setCreating(true)}>New order</Button>} />
+          <Empty title="No production orders yet" text="Create a bill of materials for a product, then plan a production order to build it." action={<Button data-creates touch onClick={() => setCreating(true)}>New order</Button>} />
         )
       ) : view === "board" ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">

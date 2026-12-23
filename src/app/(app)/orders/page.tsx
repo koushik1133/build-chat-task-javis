@@ -653,7 +653,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
                     <span className="tabular-nums">{fmtMoney(p.unit_price_minor, p.currency)}</span> · {p.track_stock ? <span className={cn(p.stock_available <= 0 && "text-destructive")}>{p.stock_available} available</span> : "Stock not tracked"}
                   </p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Button type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button>
+                    <Button data-creates type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button>
                     <label className="flex items-center gap-2 text-xs text-muted-foreground">Position <Input type="number" aria-label={`Position of ${p.name} in the shop`} defaultValue={p.sort} className="w-20" onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n !== p.sort) void setProduct(p, { sort: n }); }} /></label>
                   </div>
                 </div>
@@ -683,7 +683,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
                     <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(p.unit_price_minor, p.currency)}</td>
                     <td className="px-3 py-2 text-xs">{p.track_stock ? <span className={cn(p.stock_available <= 0 && "text-destructive")}>{p.stock_available} available</span> : <span className="text-muted-foreground">Not tracked</span>}</td>
                     <td className="px-3 py-2"><Input type="number" aria-label={`Position of ${p.name} in the shop`} defaultValue={p.sort} className="w-20 sm:h-8" onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n !== p.sort) void setProduct(p, { sort: n }); }} /></td>
-                    <td className="px-3 py-2"><Button type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button></td>
+                    <td className="px-3 py-2"><Button data-creates type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button></td>
                   </tr>
                 ))}
               </tbody>

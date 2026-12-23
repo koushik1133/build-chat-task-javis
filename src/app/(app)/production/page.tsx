@@ -817,7 +817,7 @@ export default function ProductionPage() {
                         className="w-full rounded-lg border border-border bg-background px-2 py-1.5 text-xs outline-none" />
                     )}
                     <div className="flex gap-1.5">
-                      <Button size="sm" className="flex-1 h-7 text-xs" onClick={() => addTask(col.id)} disabled={!cardForm.title.trim()}>
+                      <Button data-creates size="sm" className="flex-1 h-7 text-xs" onClick={() => addTask(col.id)} disabled={!cardForm.title.trim()}>
                         Add card
                       </Button>
                       <Button aria-label="Cancel adding card" variant="ghost" size="sm" className="h-7 px-2" onClick={() => setShowCardForm(null)}>

@@ -4,6 +4,16 @@ export interface CardChargeValues {
   kind: string;
   amount: number;
   reason: string;
+  /** Set once the person has seen when the same fee was charged and said to charge it again. */
+  confirmRepeatOf?: string;
+}
+
+/** The server found the same fee charged a short while ago and wants a yes before charging it again. */
+export class RepeatChargeError extends Error {
+  constructor(public readonly previousId: string, public readonly chargedAt: string) {
+    super("This fee was already charged.");
+    this.name = "RepeatChargeError";
+  }
 }
 
 /** How long a charge whose answer never came keeps its key, so a reopened dialog asks about that charge again. */
@@ -51,19 +61,27 @@ const settled = (err: unknown) => err instanceof Error && /\(402\)|already sent 
 export function cardChargeRequest(send: (body: Record<string, unknown>) => Promise<{ charge?: { status?: string } }>, newKey: () => string = () => crypto.randomUUID(), card?: string) {
   const unanswered = card ? readSlot(card) : null;
   const requestKey = unanswered ?? newKey();
+  let questioned = false;
   return async (v: CardChargeValues): Promise<string> => {
     // Written before sending: the page can be closed while the answer is still on its way.
     if (card) writeSlot(card, requestKey);
     let status: string | undefined;
     try {
-      status = (await send({ action: "charge", kind: v.kind, amount_minor: v.amount, reason: v.reason, request_key: requestKey })).charge?.status;
+      status = (await send({ action: "charge", kind: v.kind, amount_minor: v.amount, reason: v.reason, request_key: requestKey, ...(v.confirmRepeatOf ? { confirm_repeat_of: v.confirmRepeatOf } : {}) })).charge?.status;
     } catch (err) {
+      const answer = (err as { data?: { error?: string; previous?: { id: string; created_at: string } } }).data;
+      if (answer?.error === "repeat_charge" && answer.previous) {
+        // Nothing was charged for this key, so there is no unanswered try to remember.
+        if (card) writeSlot(card, null);
+        questioned = true;
+        throw new RepeatChargeError(answer.previous.id, answer.previous.created_at);
+      }
       if (card && settled(err)) writeSlot(card, null);
       throw err;
     }
     // "claimed": the provider has not answered yet, and the sweep will ask again under the same key.
     if (status === "claimed") return "The charge was sent but is not confirmed yet. It is listed under Saved cards.";
     if (card) writeSlot(card, null);
-    return unanswered ? "Card charged. Your earlier try counts as this same charge, so the card was not charged twice." : "Card charged.";
+    return unanswered && !questioned ? "Card charged. Your earlier try counts as this same charge, so the card was not charged twice." : "Card charged.";
   };
 }

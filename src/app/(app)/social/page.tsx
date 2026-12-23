@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   BarChart2, Bot, Calendar, CheckCircle2, Edit2, Image as ImageIcon,
   Link2, Loader2, Plus, RefreshCw, Send, Settings, Share2,
-  Sparkles, Trash2, TrendingUp, Users, Zap,
+  Sparkles, Trash2, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
@@ -12,6 +12,7 @@ import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner } from "@/components/ui/feedback";
 import { PostCard, type SocialPost } from "@/components/social/post-card";
 import { PlatformBadge, ALL_PLATFORMS } from "@/components/social/platform-badge";
+import type { PostCounts } from "@/lib/social/stats";
 import { ContentCalendar } from "@/components/social/content-calendar";
 import { ALL_CHANNELS, toChannelId } from "@/lib/channels/registry";
 import { requestNavRefresh } from "@/lib/nav/nav-refresh";
@@ -38,17 +39,6 @@ type SocialAccount = {
   connected: boolean;
 };
 
-type Analytics = {
-  summary: {
-    total_posts: number;
-    published: number;
-    total_impressions: number;
-    total_engagements: number;
-    avg_engagement_rate: number;
-  };
-  by_platform: { platform: string; posts: number; impressions: number; engagements: number }[];
-};
-
 type Tab = "overview" | "posts" | "calendar" | "analytics" | "accounts" | "brand";
 
 const TONES = ["professional", "casual", "humorous", "inspirational", "educational", "bold", "friendly"];
@@ -64,7 +54,7 @@ export default function SocialPage() {
   const [brand, setBrand]       = useState<SocialBrand | null>(null);
   const [accounts, setAccounts] = useState<SocialAccount[]>([]);
   const [posts, setPosts]       = useState<SocialPost[]>([]);
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [analytics, setAnalytics] = useState<PostCounts | null>(null);
   const [calPosts, setCalPosts] = useState<SocialPost[]>([]);
 
   // Loading
@@ -226,19 +216,17 @@ export default function SocialPage() {
     if (!(await confirmDialog({ title: "Publish due posts now?", body: "Scheduled posts whose time has arrived are posted publicly.", confirmLabel: "Publish" }))) return;
     setLoadingPublish(true);
     setNotice(null);
-    // Server messages can name settings only the operator can change.
-    const friendly = (text: string) => /API_KEY|UPLOAD_POST/.test(text) ? "Publishing to social networks is not switched on for this account yet. Please contact support." : text;
     try {
       const res = await fetch("/api/social/publish", { method: "POST" });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setNotice({ tone: "error", text: friendly(data?.error ?? "Publishing failed. Please try again.") });
+        setNotice({ tone: "error", text: data?.error ?? "Publishing failed. Please try again." });
         return;
       }
       if (typeof data?.failed === "number" && data.failed > 0) {
         const errors: { error?: string }[] = Array.isArray(data.errors) ? data.errors : [];
         const lines = errors.map(e => e?.error).filter(Boolean);
-        setNotice({ tone: "error", text: friendly([data.message ?? "Some posts failed to publish.", ...lines].join(" ")) });
+        setNotice({ tone: "error", text: [data.message ?? "Some posts failed to publish.", ...lines].join(" ") });
       } else {
         setNotice({ tone: "success", text: data?.message ?? "Done." });
       }
@@ -355,7 +343,7 @@ export default function SocialPage() {
     { id: "overview",  label: "Overview",  icon: <Share2 className="h-3.5 w-3.5" /> },
     { id: "posts",     label: "Posts",     icon: <ImageIcon className="h-3.5 w-3.5" /> },
     { id: "calendar",  label: "Calendar",  icon: <Calendar className="h-3.5 w-3.5" /> },
-    { id: "analytics", label: "Analytics", icon: <BarChart2 className="h-3.5 w-3.5" /> },
+    { id: "analytics", label: "Results", icon: <BarChart2 className="h-3.5 w-3.5" /> },
     { id: "accounts",  label: "Accounts",  icon: <Link2 className="h-3.5 w-3.5" /> },
     { id: "brand",     label: "Brand",      icon: <Settings className="h-3.5 w-3.5" /> },
   ];
@@ -370,7 +358,6 @@ export default function SocialPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
-              <Share2 className="h-5 w-5 text-primary" />
               Social media
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -378,7 +365,7 @@ export default function SocialPage() {
             </p>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <Button variant="outline" size="sm" onClick={() => setShowGenerate(true)} disabled={loadingGenerate}>
+            <Button data-creates variant="outline" size="sm" onClick={() => setShowGenerate(true)} disabled={loadingGenerate}>
               {loadingGenerate ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {loadingGenerate ? "Writing posts…" : "Generate posts"}
             </Button>
@@ -532,7 +519,7 @@ export default function SocialPage() {
                   <ImageIcon className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
                   <p className="text-sm font-medium mb-1">No posts yet</p>
                   <p className="text-xs text-muted-foreground mb-4">Generate your first batch of drafts to get started.</p>
-                  <Button size="sm" onClick={() => setShowGenerate(true)}>
+                  <Button data-creates size="sm" onClick={() => setShowGenerate(true)}>
                     <Sparkles className="h-3.5 w-3.5" /> Generate posts
                   </Button>
                 </div>
@@ -575,50 +562,42 @@ export default function SocialPage() {
           )}
           {tab === "analytics" && analytics && (
             <div className="space-y-5">
-              <Banner tone="warn">Sample numbers only. Views and engagement below are made up to show the layout; live results from the social networks are not connected yet.</Banner>
-              {/* Summary stats */}
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-                {[
-                  { label: "Total Posts",      value: analytics.summary.total_posts,      icon: <ImageIcon className="h-4 w-4" /> },
-                  { label: "Published",        value: analytics.summary.published,         icon: <CheckCircle2 className="h-4 w-4" /> },
-                  { label: "Views (sample)",      value: analytics.summary.total_impressions.toLocaleString(), icon: <TrendingUp className="h-4 w-4" /> },
-                  { label: "Reactions (sample)", value: analytics.summary.total_engagements.toLocaleString(), icon: <Zap className="h-4 w-4" /> },
-                  { label: "Reaction rate (sample)", value: `${analytics.summary.avg_engagement_rate}%`, icon: <BarChart2 className="h-4 w-4" /> },
-                ].map(stat => (
-                  <div key={stat.label} className="rounded-xl border border-border bg-card p-4">
-                    <div className="text-primary mb-2">{stat.icon}</div>
-                    <div className="text-xl font-bold">{stat.value}</div>
-                    <div className="text-xs text-muted-foreground">{stat.label}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* By platform */}
-              {analytics.by_platform.length > 0 && (
-                <div className="rounded-xl border border-border bg-card p-5">
-                  <h2 className="text-sm font-semibold mb-4">Performance by Platform</h2>
-                  <div className="space-y-3">
-                    {analytics.by_platform.map(p => {
-                      const pct = analytics.summary.total_impressions > 0
-                        ? Math.round((p.impressions / analytics.summary.total_impressions) * 100)
-                        : 0;
-                      return (
-                        <div key={p.platform}>
-                          <div className="flex items-center justify-between mb-1">
-                            <PlatformBadge platform={p.platform} />
-                            <span className="text-xs text-muted-foreground">{p.impressions.toLocaleString()} sample views • {p.posts} posts</span>
-                          </div>
-                          <div className="h-2 rounded-full bg-secondary overflow-hidden">
-                            <div
-                              className="h-full rounded-full bg-primary transition-all"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+              <Banner tone="info">
+                Views, likes and comments are not shown here, because they are not read from the social networks. To see them, open the post on the network itself.
+              </Banner>
+              {analytics.summary.total_posts === 0 ? (
+                <div className="rounded-xl border border-dashed border-border p-12 text-center">
+                  <BarChart2 className="mx-auto mb-3 h-8 w-8 text-muted-foreground" aria-hidden />
+                  <p className="mb-1 text-sm font-medium">Nothing to count yet</p>
+                  <p className="text-xs text-muted-foreground">Once you have posts, you will see how many went out on each network.</p>
                 </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+                    {[
+                      { label: "All posts", value: analytics.summary.total_posts },
+                      { label: "Scheduled", value: analytics.summary.scheduled },
+                      { label: "Published", value: analytics.summary.published },
+                      { label: "Did not publish", value: analytics.summary.failed },
+                    ].map(stat => (
+                      <div key={stat.label} className="rounded-xl border border-border bg-card p-4">
+                        <div className="text-xl font-bold">{stat.value}</div>
+                        <div className="text-xs text-muted-foreground">{stat.label}</div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="rounded-xl border border-border bg-card p-5">
+                    <h2 className="mb-4 text-sm font-semibold">Posts by network</h2>
+                    <ul className="space-y-2">
+                      {analytics.by_platform.map(p => (
+                        <li key={p.platform} className="flex flex-wrap items-center justify-between gap-2">
+                          <PlatformBadge platform={p.platform} />
+                          <span className="text-xs text-muted-foreground">{p.published} published of {p.posts}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </>
               )}
             </div>
           )}
@@ -637,7 +616,7 @@ export default function SocialPage() {
                 <div className="rounded-xl border border-dashed border-border p-12 text-center">
                   <Link2 className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
                   <p className="text-sm font-medium mb-1">No accounts yet</p>
-                  <p className="text-xs text-muted-foreground mb-4">Add the accounts you post to. Publishing also needs a publishing profile under Settings, Integrations.</p>
+                  <p className="text-xs text-muted-foreground mb-4">Note the names of the accounts you post to. This does not sign in to them. Publishing is set up separately under Connections.</p>
                   <Button size="sm" onClick={() => setShowAddAccount(true)}>
                     <Plus className="h-3.5 w-3.5" /> Add your first account
                   </Button>
@@ -654,8 +633,8 @@ export default function SocialPage() {
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="text-[10px] bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400 rounded-full px-2 py-0.5">
-                          Added
+                        <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+                          Name only
                         </span>
                         <button type="button" aria-label={`Remove @${acc.handle}`} onClick={() => handleDisconnect(acc.id)} className="p-1.5 rounded hover:bg-secondary text-muted-foreground hover:text-destructive transition-colors">
                           <Trash2 className="h-3.5 w-3.5" />
@@ -850,7 +829,7 @@ export default function SocialPage() {
 
       {/* ════════════════════════════════════════ ADD ACCOUNT MODAL */}
       {showAddAccount && (
-        <Dialog title="Add account" size="sm" onClose={() => setShowAddAccount(false)}>
+        <Dialog title="Add account" size="sm" onClose={() => setShowAddAccount(false)} description="This only saves the account's name here. It does not sign in to it or connect it. To publish from here, set up publishing under Connections.">
           <div className="space-y-4">
             <div>
               <label className="text-xs font-medium text-muted-foreground mb-1 block">Platform</label>

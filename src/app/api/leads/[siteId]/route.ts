@@ -3,6 +3,7 @@ import { z } from "zod";
 import { queryOne } from "@/lib/dsql";
 import { enrichLead } from "@/lib/lead-enrichment";
 import { emitEvent } from "@/lib/events/bus";
+import { notifyNewEnquiry } from "@/lib/leads/notify";
 import { readCappedText, sanitiseLeadPayload, rateLimitAsync, clientIp } from "@/lib/request-limits";
 import { corsHeadersFor, corsPreflight, siteAllowedOrigins } from "@/lib/cors";
 import { escapeHtml, publicSiteHeaders } from "@/lib/studio/safety";
@@ -99,7 +100,10 @@ export async function POST(req: Request, { params }: Ctx) {
       [siteId, site.user_id, JSON.stringify(data)]
     );
 
-    if (result?.id) void emitEvent(site.user_id, { type: "lead.captured", entity: "site_lead", entityId: result.id, data: { siteId } });
+    if (result?.id) {
+      void emitEvent(site.user_id, { type: "lead.captured", entity: "site_lead", entityId: result.id, data: { siteId } });
+      await notifyNewEnquiry(site.user_id, { id: result.id, data });
+    }
 
     // Auto-enrich in-process (fire-and-forget). The lead is always stored;
     // only the LLM enrichment is throttled per site.

@@ -9,6 +9,7 @@ import { Drawer } from "@/components/ui/dialog";
 import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
+import { RecordPicker, useRecordNames } from "@/components/ui/record-picker";
 import { Pill, StatusPill } from "@/components/ui/pill";
 import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
@@ -207,10 +208,12 @@ function BillingPanel({ detail, act, busy, onDone }: { detail: ContractDetail; a
   const [interval, setIntervalV] = useState("monthly");
   const [kind, setKind] = useState<"schedule" | "membership">("schedule");
   const [ref, setRef] = useState("");
+  const linkedKind = c.billing_kind === "membership" ? "membership" : "schedule";
+  const names = useRecordNames(c.billing_ref_id ? [{ kind: linkedKind, id: c.billing_ref_id }] : []);
   if (c.billing_ref_id) {
     return (
       <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border p-3 text-sm">
-        <span>Linked {c.billing_kind === "schedule" ? "recurring invoice schedule" : "membership"} <code className="text-xs">{c.billing_ref_id.slice(0, 8)}</code></span>
+        <span>Linked {c.billing_kind === "schedule" ? "recurring invoice schedule" : "membership"} <strong className="font-medium">{names[`${linkedKind}:${c.billing_ref_id}`] ?? ""}</strong></span>
         <Button size="sm" variant="outline" touch disabled={busy} onClick={async () => { if (await act({ action: "link_billing", billing_kind: null, billing_ref_id: null }, "Billing unlinked.")) onDone(); }}>Unlink</Button>
       </div>
     );
@@ -222,14 +225,14 @@ function BillingPanel({ detail, act, busy, onDone }: { detail: ContractDetail; a
         <Field label="Every">
           <Select value={interval} onChange={(e) => setIntervalV(e.target.value)}><option value="weekly">Week</option><option value="monthly">Month</option><option value="quarterly">Quarter</option><option value="yearly">Year</option></Select>
         </Field>
-        <div className="flex items-end"><Button type="submit" size="sm" touch disabled={busy || inputToMinor(amount, c.currency) <= 0}>Create schedule</Button></div>
+        <div className="flex items-end"><Button data-creates type="submit" size="sm" touch disabled={busy || inputToMinor(amount, c.currency) <= 0}>Create schedule</Button></div>
       </form>
-      <form className="grid gap-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "link_billing", billing_kind: kind, billing_ref_id: ref.trim() }, "Billing linked.")) onDone(); }}>
+      <form className="grid gap-3 sm:grid-cols-3" onSubmit={async (e) => { e.preventDefault(); if (await act({ action: "link_billing", billing_kind: kind, billing_ref_id: ref }, "Billing linked.")) onDone(); }}>
         <Field label="Or link existing">
-          <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="schedule">Recurring schedule</option><option value="membership">Membership</option></Select>
+          <Select value={kind} onChange={(e) => { setKind(e.target.value as typeof kind); setRef(""); }}><option value="schedule">Recurring schedule</option><option value="membership">Membership</option></Select>
         </Field>
-        <Field label="Id"><Input value={ref} onChange={(e) => setRef(e.target.value)} maxLength={100} /></Field>
-        <div className="flex items-end"><Button type="submit" size="sm" variant="outline" touch disabled={busy || !ref.trim()}>Link</Button></div>
+        <Field label={kind === "schedule" ? "Which schedule" : "Which membership"}><RecordPicker kind={kind} value={ref} onChange={(next) => setRef(next)} /></Field>
+        <div className="flex items-end"><Button type="submit" size="sm" variant="outline" touch disabled={busy || !ref}>Link</Button></div>
       </form>
     </div>
   );
@@ -449,7 +452,7 @@ function Obligations({ detail, onChanged, notify }: { detail: ContractDetail; on
         <Field label="Title" required><Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} /></Field>
         <Field label="Due"><Input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></Field>
         <Field label="Remind (days before)"><Input type="number" min={0} max={365} value={remind} onChange={(e) => setRemind(e.target.value)} /></Field>
-        <div className="sm:col-span-4"><Button type="submit" size="sm" touch disabled={busy || !title.trim()}>Add obligation</Button></div>
+        <div className="sm:col-span-4"><Button data-creates type="submit" size="sm" touch disabled={busy || !title.trim()}>Add obligation</Button></div>
       </form>
     </div>
   );

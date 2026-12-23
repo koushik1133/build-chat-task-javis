@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { NoAccess } from "@/components/no-access";
 import Link from "next/link";
 import {
   Bell, Mail, MessageSquare, CheckCircle2, AlertCircle,
@@ -31,6 +32,7 @@ type Integrations = {
 export default function ConnectionsPage() {
   const [data, setData] = useState<Integrations | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refused, setRefused] = useState(false);
   const [slackUrl, setSlackUrl] = useState("");
   const [slackChannel, setSlackChannel] = useState("");
   const [emailTo, setEmailTo] = useState("");
@@ -51,7 +53,10 @@ export default function ConnectionsPage() {
 
   useEffect(() => {
     fetch("/api/integrations")
-      .then(r => r.json())
+      .then(r => {
+        if (r.status === 403) setRefused(true);
+        return r.json();
+      })
       .then(d => {
         const i = d.integrations as Integrations;
         setData(i);
@@ -223,6 +228,8 @@ export default function ConnectionsPage() {
     );
   }
 
+  if (refused) return <NoAccess title="Connections" />;
+
   const connectedCount = [
     data?.notifications_enabled,
     data?.email_connected,
@@ -233,7 +240,6 @@ export default function ConnectionsPage() {
     <div className="h-full overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6 sm:py-7 lg:px-8 lg:py-8">
       <div className="mx-auto w-full max-w-2xl space-y-8">
         <div>
-          <p className="mb-1 text-xs font-medium text-primary">Settings</p>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Connections</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             One-time setup. Connect Slack and email once — every automation uses these automatically.
@@ -423,10 +429,11 @@ export default function ConnectionsPage() {
             </label>
           </div>
           <div className="flex gap-2">
-            <Button size="sm" onClick={saveMessaging} disabled={savingMessaging || !twilioNumber.trim()}>
+            <Button size="sm" onClick={saveMessaging} disabled={savingMessaging || !twilioNumber.trim()} aria-describedby={twilioNumber.trim() ? undefined : "messaging-why"}>
               {savingMessaging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save Messaging Settings"}
             </Button>
           </div>
+          {!twilioNumber.trim() && <p id="messaging-why" className="mt-2 text-xs text-muted-foreground">Enter your number above to save these settings.</p>}
           {testResults.messaging && <TestResult msg={testResults.messaging} />}
         </ConnectionCard>
 

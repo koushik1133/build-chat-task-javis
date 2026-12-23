@@ -160,7 +160,7 @@ export function AttachmentPanel({ entityKind, entityId, canEdit = true, allowPor
           {files && files.length > 0 && <Pill tone="neutral">{files.length}</Pill>}
         </h3>
         {canEdit && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div data-creates className="flex flex-wrap items-center gap-2">
             {allowPortal && (
               <Checkbox checked={portal} onChange={(e) => setPortal(e.target.checked)} label={<span className="text-xs">Visible in client portal</span>} />
             )}
@@ -189,6 +189,7 @@ export function AttachmentPanel({ entityKind, entityId, canEdit = true, allowPor
 
       {canEdit && !compact && (
         <div
+          data-creates
           role="button"
           tabIndex={0}
           aria-label="Drop files here, or press Enter to choose files"

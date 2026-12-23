@@ -21,6 +21,7 @@ const Action = z.discriminatedUnion("action", [
       reason: z.string().trim().min(3).max(300),
       booking_id: z.string().min(1).max(100).nullable().optional(),
       request_key: z.string().min(8).max(100).optional(),
+      confirm_repeat_of: z.string().min(1).max(100).optional(),
     })
     .strict(),
   z.object({ action: z.literal("remove") }).strict(),
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       return NextResponse.json({ method });
     }
     if (!(await rateLimitAsync(`cardcharge:${scope.dataId}:${scope.userId}`, 20, 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
-    const charge = await chargeCard(scope.dataId, { methodId: id, kind: a.kind, amountMinor: a.amount_minor, reason: a.reason, bookingId: a.booking_id ?? null, actor: scope.userId, requestKey: a.request_key ?? null });
+    const charge = await chargeCard(scope.dataId, { methodId: id, kind: a.kind, amountMinor: a.amount_minor, reason: a.reason, bookingId: a.booking_id ?? null, actor: scope.userId, requestKey: a.request_key ?? null, confirmRepeatOf: a.confirm_repeat_of ?? null });
     await recordAudit(scope, { action: "card.charge", entity: "card_charge", entityId: charge.id, after: { method_id: id, amount_minor: a.amount_minor, kind: a.kind, reason: a.reason, status: charge.status }, req });
     return NextResponse.json({ charge, method: await getMethod(scope.dataId, id) }, { status: charge.status === "failed" ? 402 : 201 });
   } catch (err) {

@@ -60,7 +60,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
       ) : error ? (
         <ErrorState message={error} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Empty icon={<Users className="h-5 w-5" />} title="No audiences yet" text="An audience is a saved group of customers, for example everyone tagged VIP." action={<Button type="button" touch onClick={() => setEditing("new")}>Create an audience</Button>} />
+        <Empty icon={<Users className="h-5 w-5" />} title="No audiences yet" text="An audience is a saved group of customers, for example everyone tagged VIP." action={<Button data-creates type="button" touch onClick={() => setEditing("new")}>Create an audience</Button>} />
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2" aria-label="Audiences">
           {rows.map((a) => (

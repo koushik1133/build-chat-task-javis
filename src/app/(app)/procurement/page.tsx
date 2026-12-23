@@ -306,7 +306,7 @@ function ProcurementInner() {
       {!loading && activeSuppliers.length === 0 && tab === "orders" && (
         <Banner tone="info">
           Add a supplier before raising purchase orders.{" "}
-          <button type="button" className="rounded font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setEditingSupplier("new")}>
+          <button data-creates type="button" className="rounded font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setEditingSupplier("new")}>
             Add supplier
           </button>
         </Banner>
@@ -438,7 +438,7 @@ function SendPoDialog({ po, onClose, onSend }: { po: PurchaseOrder; onClose: () 
   return (
     <Dialog
       title={`Send ${po.number}`}
-      description={needsEmail ? `${po.supplier_name ?? "This supplier"} has no email on file. Enter one to email the order, or mark it as sent without emailing.` : `Emails the purchase order PDF to ${po.supplier_email} and marks it as sent.`}
+      description={needsEmail ? `${po.supplier_name ?? "This supplier"} has no email on file. Enter one to save it and email the order, or mark the order as sent without emailing.` : `Emails the purchase order PDF to ${po.supplier_email} and marks it as sent.`}
       onClose={onClose}
       size="sm"
     >
@@ -450,14 +450,14 @@ function SendPoDialog({ po, onClose, onSend }: { po: PurchaseOrder; onClose: () 
         }}
       >
         {needsEmail && (
-          <Field label="Send to (email)" hint="Leave blank to mark as sent without emailing.">
+          <Field label="Send to (email)" hint="Saved as this supplier's email. Leave blank to mark as sent without emailing.">
             <Input type="email" inputMode="email" autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} placeholder="orders@supplier.com" autoFocus />
           </Field>
         )}
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
           <Button type="submit" touch>
-            <Send className="h-4 w-4" aria-hidden /> {needsEmail && !to.trim() ? "Mark as sent" : "Send"}
+            <Send className="h-4 w-4" aria-hidden /> {needsEmail ? (to.trim() ? "Save and send" : "Mark as sent") : "Send"}
           </Button>
         </DialogFooter>
       </form>

@@ -125,3 +125,18 @@ describe("renderSite", () => {
     expect(html).not.toContain("How it works");
   });
 });
+
+describe("prices with tax on a published site", () => {
+  it("says what a price comes to only when tax is added on top", () => {
+    const data = emptyBusinessData({
+      name: "Acme", currency: "USD",
+      services: [{ name: "Tune up", description: null, priceMinor: 9000, priceWithTaxMinor: 10800, currency: "USD", slug: "tune", durationMinutes: 60, url: "/book/acme/tune" }],
+      products: [{ name: "Oil", description: null, priceMinor: 1200, currency: "USD", imageUrl: null, url: "/shop/acme", inStock: true }],
+      links: { booking: "/book/acme/tune", shop: "/shop/acme" },
+    });
+    const html = renderSite(composeSpec(data), data, options);
+    expect(html).toContain("$90 ($108 with tax)");
+    expect(html).toContain("$12");
+    expect(html).not.toMatch(/\$12[^<]*with tax/);
+  });
+});

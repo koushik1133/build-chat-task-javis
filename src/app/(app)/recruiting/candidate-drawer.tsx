@@ -174,7 +174,7 @@ function Profile({ d }: { d: Detail }) {
   return (
     <Section title="Application" icon={<FileText className="h-4 w-4" aria-hidden />}>
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
-        <dt className="text-muted-foreground">Email</dt><dd className="break-all">{app.candidate_email}</dd>
+        <dt className="text-muted-foreground">Email</dt><dd className="[overflow-wrap:anywhere]">{app.candidate_email}</dd>
         {c?.phone && (<><dt className="text-muted-foreground">Phone</dt><dd>{c.phone}</dd></>)}
         {c?.location && (<><dt className="text-muted-foreground">Location</dt><dd>{c.location}</dd></>)}
         <dt className="text-muted-foreground">Applied</dt><dd>{fmt(app.created_at)} via {app.source}</dd>
@@ -308,7 +308,7 @@ function InterviewSection({ d, meta, onDone, onError }: SectionProps & { meta: R
           ))}
         </ul>
       )}
-      {canManage && !open && <Button variant="outline" size="sm" touch onClick={() => setOpen(true)}>Schedule interview</Button>}
+      {canManage && !open && <Button data-creates variant="outline" size="sm" touch onClick={() => setOpen(true)}>Schedule interview</Button>}
       {canManage && open && (
         <form onSubmit={create} className="space-y-2 rounded-md border border-border p-3">
           <div className="grid gap-2 sm:grid-cols-2">
@@ -534,7 +534,7 @@ function TimelineSection({ d, onDone, onError }: SectionProps) {
       <form onSubmit={add} className="flex gap-2">
         <label className="sr-only" htmlFor={`note-${d.application.id}`}>Add a note</label>
         <Input id={`note-${d.application.id}`} value={text} onChange={(e) => setText(e.target.value)} placeholder="Add an internal note…" maxLength={4000} />
-        <Button type="submit" size="sm" touch disabled={busy || !text.trim()}>Add</Button>
+        <Button data-creates type="submit" size="sm" touch disabled={busy || !text.trim()}>Add</Button>
       </form>
       {d.timeline.length === 0 ? <p className="text-sm text-muted-foreground">Nothing yet.</p> : (
         <ol className="space-y-2 border-s border-border ps-3">

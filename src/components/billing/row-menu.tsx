@@ -97,6 +97,7 @@ export function RowMenu({ label, actions }: { label: string; actions: Array<RowA
         size="sm"
         variant="ghost"
         touch
+        className="max-sm:min-w-11"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -109,7 +110,7 @@ export function RowMenu({ label, actions }: { label: string; actions: Array<RowA
           }
         }}
       >
-        <MoreHorizontal className="h-4 w-4" aria-hidden /> More
+        <MoreHorizontal className="h-4 w-4" aria-hidden /> <span className="hidden sm:inline">More</span>
       </Button>
       {open &&
         createPortal(

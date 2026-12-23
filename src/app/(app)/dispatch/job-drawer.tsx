@@ -338,7 +338,7 @@ export function JobDrawer({ jobId, timezone, onClose, onChanged }: { jobId: stri
                 <Field label="Qty" className="w-20">
                   <Input type="number" min={1} max={10000} value={partQty} onChange={(e) => setPartQty(e.target.value)} />
                 </Field>
-                <Button
+                <Button data-creates
                   size="sm"
                   touch
                   disabled={!partId || busy !== null}

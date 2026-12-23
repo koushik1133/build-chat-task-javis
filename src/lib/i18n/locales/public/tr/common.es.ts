@@ -28,6 +28,8 @@ export const common_es: Partial<PublicMessages> = {
   "public.common.shipping": "Envío",
   "public.common.quantity": "Cantidad",
   "public.common.price": "Precio",
+  "public.common.withTax": "{total} con impuestos",
+  "public.common.taxExtra": "Se añaden impuestos.",
   "public.common.description": "Descripción",
   "public.common.notes": "Notas",
   "public.common.address": "Dirección",

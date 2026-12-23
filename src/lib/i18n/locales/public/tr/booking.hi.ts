@@ -56,7 +56,6 @@ export const booking_hi: Partial<PublicMessages> = {
   "public.join.per.year.one": "वर्ष",
   "public.join.per.year.other": "{count} वर्ष",
   "public.join.taxPlus": "साथ में {tax} ({rate})।",
-  "public.join.taxAtCheckout": "कर, यदि कोई हो, चेकआउट पर जोड़े जाते हैं।",
   "public.join.freeTrial.one": "{count} दिन का निःशुल्क ट्रायल।",
   "public.join.freeTrial.other": "{count} दिन का निःशुल्क ट्रायल।",
   "public.join.setupFee": "एक बार का सेटअप शुल्क {amount}।",

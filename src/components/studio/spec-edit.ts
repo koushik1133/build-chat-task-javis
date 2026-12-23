@@ -10,6 +10,7 @@ import {
   type ArtDirectionId, type DataKey, type Item, type Link, type Page, type Section, type SectionType, type SiteSpec,
 } from "@/lib/studio/spec";
 import { safeImageSrc } from "@/lib/studio/safety";
+import { kindWords } from "@/lib/studio/wording";
 import { derivePalette, type Mode } from "@/lib/studio/theme";
 
 const mapSections = (spec: SiteSpec, fn: (s: Section) => Section): SiteSpec => ({
@@ -354,7 +355,7 @@ export function foundSummary(data: BusinessData): { found: Finding[]; missing: A
     return xs.length > 3 ? `${shown} and ${xs.length - 3} more` : shown;
   };
   add("Name", data.name);
-  add("Kind of business", data.industry ?? data.businessType);
+  add("Kind of business", kindWords(data));
   add("About", data.description ? (data.description.length > 180 ? `${data.description.slice(0, 179).trim()}…` : data.description) : null);
   add("Area", data.area);
   add("Contact email", data.contact.email);
@@ -375,7 +376,7 @@ export function foundSummary(data: BusinessData): { found: Finding[]; missing: A
   add("Logo", data.brand.logoUrl ? "Yes" : null);
 
   const missing: Array<{ label: string; href?: string }> = [];
-  if (!data.description) missing.push({ label: "A short description of the business (you can write it in the editor after creating the site)" });
+  if (!data.description) missing.push({ label: "A short description of your business", href: "/settings/business" });
   if (!data.contact.email) missing.push({ label: "A contact email", href: "/settings/branding" });
   if (!data.brand.logoUrl) missing.push({ label: "Your logo", href: "/settings/branding" });
   if (!data.services.length && !data.menus.length && !data.products.length && !data.courses.length && !data.events.length && !data.plans.length) {

@@ -35,11 +35,11 @@ const TOUR_STEPS: TourStep[] = [
     actionDescription: "Open Records to add types, import a CSV, or drag items across a pipeline.",
   },
   {
-    title: "Helpdesk with SLAs",
-    description: "Tickets from email, chat and the customer portal land in one queue. SLA timers, breaches and auto-resolve playbooks keep response times honest.",
+    title: "Helpdesk with reply times",
+    description: "Tickets from email, chat and the customer portal land in one queue. Timers, late warnings and automatic answers help you reply on time.",
     icon: LifeBuoy,
     badge: "Helpdesk",
-    actionDescription: "Set a default SLA policy once; every ticket inherits it.",
+    actionDescription: "Set your target reply times once; every ticket uses them.",
   },
   {
     title: "Quotes, invoices and payments",

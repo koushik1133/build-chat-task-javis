@@ -14,7 +14,7 @@ export async function GET() {
 
   try {
     const sites = await query(
-      `SELECT id, title, persona, updated_at, published_slug
+      `SELECT id, title, persona, created_at, updated_at, published_slug
        FROM sites
        WHERE user_id = $1 AND deleted_at IS NULL
        ORDER BY updated_at DESC

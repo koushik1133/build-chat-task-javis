@@ -10,11 +10,11 @@ import { OPENING_STOCK_NOTE } from "@/lib/ledger/rules";
  * de-duplicated and how a normalised row is inserted.
  *
  * Normalised values (see run.ts): strings are trimmed, money is an integer in
- * minor units, dates/datetimes are ISO strings, booleans are booleans, tags
+ * minor units, percentages are basis points (18% = 1800), dates/datetimes are ISO strings, booleans are booleans, tags
  * are string arrays. Each target's `insert` adapts that to its own columns.
  */
 
-export type FieldType = "string" | "email" | "phone" | "number" | "money" | "date" | "datetime" | "boolean" | "enum" | "tags";
+export type FieldType = "string" | "email" | "phone" | "number" | "money" | "percent" | "date" | "datetime" | "boolean" | "enum" | "tags";
 
 export interface ImportField {
   key: string;
@@ -264,6 +264,7 @@ const products: ImportTarget = {
     { key: "name", label: "Name", type: "string", required: true, synonyms: ["name", "product", "product name", "item", "title", "service"] },
     { key: "kind", label: "Kind", type: "enum", values: ["product", "service"], synonyms: ["kind", "type"] },
     { key: "unit_price_minor", label: "Selling price", type: "money", synonyms: ["price", "selling price", "sell price", "sale price", "retail price", "unit price", "amount", "rate"], description: "What a customer pays." },
+    { key: "tax_rate_bp", label: "Tax rate (%)", type: "percent", synonyms: ["tax rate", "tax", "tax percent", "tax percentage", "vat", "vat rate", "gst", "gst rate", "sales tax"], description: "As a percent, for example 18 or 7.5. Leave blank for no tax." },
     { key: "cost_minor", label: "Cost", type: "money", synonyms: ["cost", "unit cost", "cost price", "buy price", "buying price", "purchase price", "wholesale", "wholesale price"], description: "What it costs you. Used for margin and the value of your stock." },
     { key: "currency", label: "Currency", type: "string", synonyms: ["currency", "ccy", "currency code"] },
     { key: "stock_on_hand", label: "Stock on hand", type: "number", synonyms: ["stock", "stock on hand", "quantity", "qty", "inventory", "on hand", "in stock"], description: "When given, stock tracking is switched on and the quantity is recorded as opening stock." },
@@ -294,8 +295,8 @@ const products: ImportTarget = {
     }
     await insertRows(
       "products",
-      ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "cost_minor", "currency", "track_stock", "stock_on_hand", "reorder_point", "barcode", "pos_category"],
-      plans.map((p, i) => [ids[i], dataId, p.sku, p.name, p.kind, p.price, p.cost, p.currency, p.track, p.qty, p.reorder, p.barcode, p.category])
+      ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "cost_minor", "currency", "track_stock", "stock_on_hand", "reorder_point", "barcode", "pos_category", "tax_rate_bp"],
+      plans.map((p, i) => [ids[i], dataId, p.sku, p.name, p.kind, p.price, p.cost, p.currency, p.track, p.qty, p.reorder, p.barcode, p.category, p.taxBp])
     );
     // The opening quantity is a real stock movement, so the books carry it as the owner's stock (never as income).
     const opening = plans.flatMap((p, i) => (p.track && p.qty > 0 ? [[randomUUID(), dataId, ids[i], "receive", p.qty, "manual", null, OPENING_STOCK_NOTE]] : []));
@@ -329,6 +330,7 @@ export function productPlan(r: NormalisedRow, fallbackCurrency: string) {
     reorder: Math.max(0, Math.round(n(r.reorder_point) ?? 0)),
     barcode: s(r.barcode)?.slice(0, 100) ?? null,
     category: s(r.pos_category)?.slice(0, 60) ?? null,
+    taxBp: Math.min(10_000, Math.max(0, Math.round(n(r.tax_rate_bp) ?? 0))),
   };
 }
 

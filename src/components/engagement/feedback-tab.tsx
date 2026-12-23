@@ -203,7 +203,7 @@ export function FeedbackTab() {
         <p className="text-sm text-muted-foreground">Ask customers how they did after an order, invoice, booking or support ticket.</p>
         <Button touch onClick={() => setEditing("new")}><Plus className="mr-1 h-4 w-4" aria-hidden />New survey</Button>
       </div>
-      {surveys.length === 0 ? <Empty title="No surveys yet" text="Ask one short question after a sale and see what customers think." action={<Button touch onClick={() => setEditing("new")}>New survey</Button>} /> : (
+      {surveys.length === 0 ? <Empty title="No surveys yet" text="Ask one short question after a sale and see what customers think." action={<Button data-creates touch onClick={() => setEditing("new")}>New survey</Button>} /> : (
         <TableScroller label="Surveys">
           <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Name</th><th className={TH}>Type</th><th className={TH}>Sent</th><th className={TH}>Status</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody className="divide-y divide-border">

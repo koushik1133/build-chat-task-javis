@@ -69,7 +69,7 @@ export const FEATURE_LABEL: Record<FeatureKey, string> = {
   tax_compliance: "Tax compliance and e-invoicing",
   automations_v2: "Visual automations",
   marketplace_publish: "Publish to marketplace",
-  sso_scim: "SSO and SCIM",
+  sso_scim: "Company sign-in",
   white_label: "White-label branding",
   accounting_sync: "Accounting sync",
   advanced_reports: "Advanced reports and schedules",

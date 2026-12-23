@@ -102,7 +102,7 @@ describe("nav labels", () => {
     const tEs = makeT(getMessages("es"));
     expect(navLabel("/billing", tEs, "Billing")).toBe("Facturación");
     expect(navLabel("/settings/team?x=1", tEs, "Team")).toBe("Equipo");
-    expect(navLabel("/agents/swarms/abc", tEs)).toBe("Enjambres de agentes");
+    expect(navLabel("/agents/swarms/abc", tEs)).toBe("Equipos de agentes");
     expect(navLabel("/nope", tEs, "Nope")).toBe("Nope");
   });
 });

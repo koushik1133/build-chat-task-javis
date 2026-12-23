@@ -182,7 +182,7 @@ export async function book(dataId: string, input: BookInput, opts: { source: "on
 
   const contactId = input.contact_id ?? (await matchOrCreateContact(dataId, input));
   const deposit = input.no_deposit && !online ? 0 : online ? depositFor(settings, input.party) : 0;
-  if (deposit > 0 && !(await canTakePayments(dataId, currency))) throw new RestaurantError(503, "payments_unavailable", "Online payment is not available right now. Please call to book.");
+  if (deposit > 0 && !(await canTakePayments(dataId, currency))) throw new RestaurantError(503, "payments_unavailable", "Online payment is not available right now. Please contact us to book.");
   const id = randomUUID();
   const key = start.toISOString();
   let booked = false;

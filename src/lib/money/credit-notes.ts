@@ -176,7 +176,9 @@ export async function createCreditNote(dataId: string, input: CreditNoteInput): 
   }
   if (!items || items.length === 0) throw new Error("Add at least one line item or reference an invoice");
 
-  const [settings, totals] = await Promise.all([getBillingSettings(dataId), resolveDocumentTotals(dataId, items, { contactId })]);
+  // The invoice's own lines credit what it charged. Worked out again they would take today's rates.
+  const asCharged = !input.items && inv && (inv.tax_breakdown?.length || inv.tax_minor === 0) ? { subtotal_minor: inv.subtotal_minor, tax_minor: inv.tax_minor, total_minor: inv.total_minor, breakdown: inv.tax_breakdown } : null;
+  const [settings, totals] = await Promise.all([getBillingSettings(dataId), asCharged ?? resolveDocumentTotals(dataId, items, { contactId })]);
   if (inv) {
     // Credits against an invoice can never exceed what was invoiced.
     const prior = await creditedAgainstInvoice(dataId, inv.id);
@@ -336,7 +338,11 @@ async function creditRefund(dataId: string, invoiceId: string, amount: number, r
     const label = `Refund on invoice ${inv.number}`;
     const whole = gross === inv.total_minor && inv.credited_minor === 0;
     const settings = await getBillingSettings(dataId);
-    const note = await createCreditNote(dataId, { invoice_id: invoiceId, ...(whole ? {} : { items: refundCreditLines(taxBasis ?? inv, gross, label, settings.prices_include_tax) }), reason: reason ?? label, issue: true });
+    // A shop return says what came back. Otherwise the money is shared between the tax rates the invoice charged.
+    const items = whole
+      ? null
+      : ((taxBasis ? null : await creditLinesByRate(dataId, inv, gross, label, settings.prices_include_tax)) ?? refundCreditLines(taxBasis ?? inv, gross, label, settings.prices_include_tax));
+    const note = await createCreditNote(dataId, { invoice_id: invoiceId, ...(items ? { items } : {}), reason: reason ?? label, issue: true });
     return { id: note.id, number: note.number, total_minor: note.total_minor };
   } catch (err) {
     console.error(`[credit-notes] credit for the refund on ${invoiceId} failed:`, err instanceof Error ? err.message : err);
@@ -348,6 +354,85 @@ async function creditRefund(dataId: string, invoiceId: string, amount: number, r
     }
     return null;
   }
+}
+
+/** What a line's tax is worked out from: everything but what it is, how many and what it cost. */
+function taxTreatment(it: LineItem): Pick<LineItem, "tax_rate_bp" | "tax_rate_id" | "tax_rate_ids" | "hsn_sac" | "ledger"> {
+  return {
+    tax_rate_bp: it.tax_rate_bp ?? 0,
+    ...(it.tax_rate_id ? { tax_rate_id: it.tax_rate_id } : {}),
+    ...(it.tax_rate_ids?.length ? { tax_rate_ids: it.tax_rate_ids } : {}),
+    ...(it.hsn_sac ? { hsn_sac: it.hsn_sac } : {}),
+    ...(it.ledger ? { ledger: it.ledger } : {}),
+  };
+}
+
+const sameTotals = (now: { total_minor: number; tax_minor: number }, was: { total_minor: number; tax_minor: number }) => now.total_minor === was.total_minor && now.tax_minor === was.tax_minor;
+
+/** The tax under each rate, so that two workings of the same lines can be compared. */
+function taxByRate(rows: readonly TaxBreakdownRow[]): string {
+  const out = new Map<string, number>();
+  for (const r of rows) out.set(`${r.rate_id ?? ""}:${r.rate_bp}`, (out.get(`${r.rate_id ?? ""}:${r.rate_bp}`) ?? 0) + r.tax_minor);
+  return JSON.stringify([...out].filter(([, tax]) => tax !== 0).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** Split `amount` in proportion to `weights`; the parts always add up to it, the odd units going to the largest remainders. */
+export function shareOut(amount: number, weights: readonly number[]): number[] {
+  const total = weights.reduce((s, w) => s + w, 0);
+  if (total <= 0) return weights.map(() => 0);
+  const exact = weights.map((w) => (amount * w) / total);
+  const parts = exact.map(Math.floor);
+  let left = amount - parts.reduce((s, p) => s + p, 0);
+  for (const i of exact.map((e, i) => i).sort((a, b) => exact[b] - parts[b] - (exact[a] - parts[a]))) {
+    if (left <= 0) break;
+    parts[i] += 1;
+    left -= 1;
+  }
+  return parts;
+}
+
+/**
+ * Lines that credit exactly `gross` of an invoice that charged more than one tax rate: the amount is shared between
+ * them in proportion to what is still uncredited at each, and every share is credited at its own rate. Null when the
+ * invoice charged a single rate, where its own figures already say it, and when working its lines out today no longer
+ * gives the tax it charged (a rate was changed since, or the sale was taxed by where it was sent).
+ */
+export async function creditLinesByRate(dataId: string, inv: { id: string; items: LineItem[]; contact_id: string | null; total_minor: number; tax_minor: number; tax_breakdown?: TaxBreakdownRow[] }, gross: number, label: string, inclusive: boolean): Promise<LineItem[] | null> {
+  const byRate = (items: LineItem[]) => {
+    const out = new Map<string, LineItem[]>();
+    for (const it of items) {
+      const key = JSON.stringify(taxTreatment(it));
+      out.set(key, [...(out.get(key) ?? []), it]);
+    }
+    return out;
+  };
+  const charged = byRate(inv.items);
+  if (charged.size < 2) return null;
+  const notes = await query<{ items: string | null }>(`SELECT items FROM credit_notes WHERE invoice_id = $1 AND user_id = $2 AND status <> 'draft'`, [inv.id, dataId]);
+  const credited = byRate(notes.flatMap((n) => parseItems(n.items)));
+  const totalsOf = (items: LineItem[]) => resolveDocumentTotals(dataId, items, { contactId: inv.contact_id });
+  const today = await totalsOf(inv.items);
+  if (!sameTotals(today, inv) || (inv.tax_breakdown?.length && taxByRate(today.breakdown) !== taxByRate(inv.tax_breakdown))) return null;
+  const groups = await Promise.all(
+    [...charged].map(async ([key, items]) => {
+      const totals = await totalsOf(items);
+      const back = credited.has(key) ? (await totalsOf(credited.get(key)!)).total_minor : 0;
+      return {
+        treatment: taxTreatment(items[0]),
+        total: Math.max(0, totals.total_minor),
+        open: Math.max(0, totals.total_minor - back),
+        rate: totals.subtotal_minor > 0 ? totals.tax_minor / totals.subtotal_minor : 0,
+      };
+    })
+  );
+  const parts = shareOut(gross, groups.map((g) => (groups.some((x) => x.open > 0) ? g.open : g.total)));
+  const lines: LineItem[] = groups.flatMap((g, i) =>
+    parts[i] > 0 ? [{ description: label, qty: 1, unit_minor: inclusive ? parts[i] : Math.round(parts[i] / (1 + g.rate)), ...g.treatment }] : []
+  );
+  if (lines.length === 0) return null;
+  const rest = gross - (await totalsOf(lines)).total_minor;
+  if (rest !== 0) lines.push({ description: "Rounding", qty: 1, unit_minor: rest, tax_rate_bp: 0 });
+  return lines;
 }
 
 /** Lines that credit exactly `gross` of an invoice, split into net and tax at the invoice's own average rate. */

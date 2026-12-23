@@ -71,7 +71,7 @@ export function InfoTooltip({ text, children }: { text: string; children?: React
             id={id}
             role="tooltip"
             style={{ left: pos.left, top: pos.top, width: WIDTH }}
-            className="pointer-events-none fixed z-[70] rounded-lg border border-border bg-popover px-3 py-2 text-sm font-normal text-popover-foreground shadow-lg"
+            className="pointer-events-none fixed z-[70] rounded-lg border border-border bg-card px-3 py-2 text-sm font-normal text-card-foreground shadow-lg"
           >
             {text}
           </span>,

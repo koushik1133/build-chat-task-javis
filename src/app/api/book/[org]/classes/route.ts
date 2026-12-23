@@ -3,6 +3,7 @@ import { z } from "zod";
 import { clientIp, rateLimitAsync } from "@/lib/request-limits";
 import { parseBody } from "@/lib/money/http";
 import { recordConsent } from "@/lib/privacy/consent";
+import { publicServiceTax } from "@/lib/money/public-tax";
 import { resolveOrgBySlug } from "@/lib/calendar/booking";
 import { loadTypeConfig } from "@/lib/scheduling/availability";
 import { loadAccessRule, publicAccessFor } from "@/lib/memberships/class-access";
@@ -37,6 +38,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     const rows = await listSessions(org.dataId, { from: from < now ? now : from, to, status: "scheduled", limit: 300 });
     // What a membership means for each class, so the page can say whether it is members only, free or cheaper for members.
     const access = await publicAccessFor(org.dataId, [...new Set(rows.map((s) => s.booking_type_id))]).catch(() => new Map());
+    const tax = rows.some((s) => s.price_minor) ? await publicServiceTax(org.dataId) : null;
     const sessions = rows.map((s) => ({
       id: s.id,
       name: s.type_name,
@@ -48,6 +50,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       seatsLeft: Math.max(0, s.capacity - s.booked_count),
       waitlist: s.waitlist_count,
       priceMinor: s.price_minor,
+      tax,
       currency: s.currency,
       access: access.get(s.booking_type_id) ?? null,
     }));

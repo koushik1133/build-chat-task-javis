@@ -14,6 +14,7 @@ import {
 import { safeImageSrc } from "./safety";
 import { splitSentences } from "./text";
 import { derivePalette, FONT_PAIRING_IDS, normaliseHex, ORNAMENTS, SHAPES, SPACINGS } from "./theme";
+import { businessLine, kindWords, placeName } from "./wording";
 
 const clip = (value: unknown, max: number): string | undefined => {
   if (typeof value !== "string") return undefined;
@@ -71,7 +72,7 @@ export function seedSection(type: SectionType, direction: ArtDirection, data: Bu
     const lead = firstSentence(data.description, 240);
     const headline = headlineFrom(data);
     return section("hero", direction, {
-      eyebrow: clip(headline ? data.name : [data.industry, data.area].filter(Boolean).join(" · "), 60),
+      eyebrow: clip(headline ? data.name : businessLine(data), 60),
       heading: headline ?? clip(data.name, LIMITS.heading),
       body: headline ? undefined : lead,
       actions,
@@ -118,14 +119,15 @@ export function composeSpec(data: BusinessData, opts: ComposeOptions = {}): Site
   const direction = ART_DIRECTIONS[opts.artDirection ?? detectArtDirection(data)];
   const own = data.brand.primary;
   const sections = direction.order.flatMap((type) => seedSection(type, direction, data, Boolean(opts.includeTeam)) ?? []);
-  const description = firstSentence(data.description, 300) ?? clip(data.area ? `${data.name} in ${data.area}.` : data.name, 300);
+  const place = placeName(data.area);
+  const description = firstSentence(data.description, 300) ?? clip(place ? `${data.name} in ${place}.` : data.name, 300);
   const language = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(data.locale) ? data.locale : "en";
 
   return SiteSpecSchema.parse({
     version: SPEC_VERSION,
     meta: {
       name: clip(data.name, 80) ?? "My business",
-      tagline: clip([data.industry, data.area].filter(Boolean).join(", "), 160),
+      tagline: clip(businessLine(data), 160),
       description,
       language,
       currency: /^[A-Z]{3}$/.test(data.currency) ? data.currency : "USD",
@@ -341,7 +343,7 @@ export function briefForAi(data: BusinessData): string {
   const direction = ART_DIRECTIONS[detectArtDirection(data)];
   const lines: Array<[string, string | null | undefined]> = [
     ["Business", data.name],
-    ["Kind", data.industry ?? data.businessType],
+    ["Kind", kindWords(data)],
     ["Area", data.area],
     ["About", clip(data.description, 800)],
     ["Services", names(data.services)],

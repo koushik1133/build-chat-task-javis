@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
+import { notifyNewEnquiry } from "@/lib/leads/notify";
 import { handleInboundMessage } from "@/lib/receptionist/inbound-agent";
 import { parseConversation, saveConversation, type ConversationTurn } from "@/lib/twilio-webhook";
 import { recordConsent } from "@/lib/privacy/consent";
@@ -146,6 +147,7 @@ export async function requestHandoff(session: ChatSessionRow, input: HandoffInpu
     [leadId, session.site_id, session.user_id, JSON.stringify({ name, email, phone, message: input.message?.trim().slice(0, 2000) || null, source: "webchat", page_url: session.page_url, transcript: transcript.slice(0, 4000), possible_contact_id: matchedContactId })]
   );
   void emitEvent(session.user_id, { type: "lead.captured", entity: "site_lead", entityId: leadId, data: { siteId: session.site_id, source: "webchat" } });
+  await notifyNewEnquiry(session.user_id, { id: leadId, data: { name, email, phone } });
 
   if (input.consent && typeof input.consent.marketing === "boolean") {
     const evidence = { ip: input.evidence?.ip ?? null, ua: input.evidence?.ua ?? null, text_version: `site:${session.site_id}` };

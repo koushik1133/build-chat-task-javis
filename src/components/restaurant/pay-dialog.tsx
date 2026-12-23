@@ -134,7 +134,7 @@ export function PayDialog({ tab, bill, settings, onClose, onPaid }: { tab: TabDT
           <Field label="Paid with"><Select value={method} onChange={(e) => setMethod(e.target.value as TenderMethod)}>{METHODS.map((m) => <option key={m} value={m}>{METHOD_LABEL[m]}</option>)}</Select></Field>
           <Field label={bill.parts > 1 ? `Amount (part ${Math.min(tenders.length + 1, bill.parts)} of ${bill.parts})` : "Amount"}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className="tabular-nums" /></Field>
           {method === "gift_card" ? <Field label="Gift card code"><Input autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} /></Field> : method === "external" ? <Field label="Terminal reference"><Input value={reference} maxLength={120} onChange={(e) => setReference(e.target.value)} /></Field> : <span />}
-          <Button type="button" variant="outline" touch disabled={!quote || remaining === 0} onClick={add}>Add payment</Button>
+          <Button data-creates type="button" variant="outline" touch disabled={!quote || remaining === 0} onClick={add}>Add payment</Button>
         </div>
         {tenders.length > 0 && (
           <ul className="divide-y divide-border rounded-lg border border-border text-sm" aria-label="Payments added">

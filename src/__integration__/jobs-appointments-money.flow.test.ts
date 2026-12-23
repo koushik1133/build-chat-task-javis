@@ -201,6 +201,90 @@ describeDb("jobs and appointments: charged once, taxed, deposit credited", () =>
     expect((await sqlOne<{ status: string }>(`SELECT status FROM bookings WHERE id = $1`, [gone.id]))?.status).toBe("cancelled");
   });
 
+  /** Finish a job made from this appointment the way the field screen does. */
+  async function completeJob(bookingId: string, billing = true) {
+    const status = await import("@/app/api/jobs/[id]/status/route");
+    const { createJobFrom } = await import("@/lib/scheduling/jobs");
+    const job = await createJobFrom(org.dataId, "booking", bookingId);
+    await sql(`UPDATE service_jobs SET status = 'on_site', on_site_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [job.id]);
+    if (!billing) setScope(org, { can: (area) => area !== "billing" });
+    try {
+      const r = await api<{ completion: { invoice: Inv | null; invoiceNotes: string[] } }>(status.POST, `/api/jobs/${job.id}/status`, { json: { status: "completed" }, params: { id: job.id }, expect: 200 });
+      return { id: job.id, ...r.body.completion };
+    } finally {
+      setScope(org);
+    }
+  }
+  const bookingStatus = async (id: string) => (await sqlOne<{ status: string }>(`SELECT status FROM bookings WHERE id = $1`, [id]))?.status;
+
+  it("completing a job completes its appointment, bills the visit once and links the report", async () => {
+    const b = await booking();
+    await deposit(b.id);
+    const done = await completeJob(b.id);
+    expect(await bookingStatus(b.id)).toBe("completed");
+    expect(done.invoice?.total_minor).toBe(13200);
+    // Calendar offers Invoice on a finished appointment: it is the job's invoice, never a second one.
+    const again = await invoiceAppointment(b.id);
+    expect(again.body.created).toBe(false);
+    expect(again.body.invoice.id).toBe(done.invoice?.id);
+    expect(await liveInvoices(b.email as string)).toBe(1);
+    const { sendInvoice, getInvoice } = await import("@/lib/money/invoices");
+    await sendInvoice(org.dataId, done.invoice!.id);
+    expect((await getInvoice(org.dataId, done.invoice!.id))?.paid_minor).toBe(3000);
+    const mail = await sqlOne<{ body: string }>(`SELECT body FROM notification_outbox WHERE user_id = $1 AND channel = 'email' AND recipient = $2 AND subject LIKE 'Job complete:%'`, [org.dataId, b.email]);
+    expect(mail?.body).toMatch(/customer portal:\nhttp\S+\/p\/c\/[\w-]{20,}/);
+  });
+
+  it("an appointment completed by a job with no billing access can still be invoiced later, with its deposit", async () => {
+    const b = await booking();
+    await deposit(b.id);
+    const done = await completeJob(b.id, false);
+    expect(done.invoice).toBeNull();
+    expect(await bookingStatus(b.id)).toBe("completed");
+    expect(await liveInvoices(b.email as string)).toBe(0);
+    const billed = await invoiceJob(done.id);
+    expect(billed.body.invoice.total_minor).toBe(13200);
+    expect(billed.body.notes.join(" ")).toMatch(/deposit/i);
+    expect(await liveInvoices(b.email as string)).toBe(1);
+  });
+
+  it("when a finished job has nothing to bill, the paid deposit still gets its invoice", async () => {
+    const settings = await import("@/app/api/jobs/settings/route");
+    await api(settings.PUT, "/api/jobs/settings", { method: "PUT", json: { labour_rate_minor: null }, expect: 200 });
+    try {
+      const b = await booking();
+      await sql(`UPDATE bookings SET booking_type_id = NULL WHERE id = $1`, [b.id]);
+      await deposit(b.id);
+      const done = await completeJob(b.id);
+      expect(done.invoice).toBeNull();
+      expect(done.invoiceNotes.join(" ")).toMatch(/draft invoice was made for the deposit/);
+      expect(await bookingStatus(b.id)).toBe("completed");
+      expect(await liveInvoices(b.email as string)).toBe(1);
+      expect((await invoiceAppointment(b.id)).body.created).toBe(false);
+    } finally {
+      await api(settings.PUT, "/api/jobs/settings", { method: "PUT", json: { labour_rate_minor: 9000 }, expect: 200 });
+    }
+  });
+
+  it("an appointment stays on while another job for it is open, and a cancelled one is left alone", async () => {
+    const b = await booking();
+    const { createJobFrom } = await import("@/lib/scheduling/jobs");
+    const second = `jobs15r-second-${b.id}`;
+    const first = await createJobFrom(org.dataId, "booking", b.id);
+    await sql(`INSERT INTO service_jobs (id, user_id, number, booking_id, title, priority, status, assigned_staff_ids, checklist, parts, labour_minutes, created_at, updated_at) VALUES ($1, $2, 'JOB-900001', $3, 'Second visit', 'normal', 'scheduled', '[]', '[]', '[]', 0, NOW(), NOW())`, [second, org.dataId, b.id]);
+    const status = await import("@/app/api/jobs/[id]/status/route");
+    await sql(`UPDATE service_jobs SET status = 'on_site', on_site_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [first.id]);
+    await api(status.POST, `/api/jobs/${first.id}/status`, { json: { status: "completed" }, params: { id: first.id }, expect: 200 });
+    expect(await bookingStatus(b.id)).toBe("confirmed");
+
+    const gone = await booking();
+    const job = await createJobFrom(org.dataId, "booking", gone.id);
+    await sql(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [gone.id]);
+    await sql(`UPDATE service_jobs SET status = 'on_site', on_site_at = NOW() WHERE id = $1`, [job.id]);
+    await api(status.POST, `/api/jobs/${job.id}/status`, { json: { status: "completed" }, params: { id: job.id }, expect: 200 });
+    expect(await bookingStatus(gone.id)).toBe("cancelled");
+  });
+
   it("the invoice details of an appointment need calendar access as well as billing", async () => {
     const b = await booking();
     setScope(org, { can: (area) => area === "billing" });

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { queryOne } from "@/lib/dsql";
 import { enrichLead } from "@/lib/lead-enrichment";
 import { emitEvent } from "@/lib/events/bus";
+import { notifyNewEnquiry } from "@/lib/leads/notify";
 import { clientIp, readCappedText, sanitiseLeadPayload, rateLimitAsync } from "@/lib/request-limits";
 import { corsHeadersFor, corsPreflight, siteAllowedOrigins } from "@/lib/cors";
 import { recordConsent } from "@/lib/privacy/consent";
@@ -93,6 +94,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     );
 
     void emitEvent(site.user_id, { type: "lead.captured", entity: "site_lead", entityId: leadId, data: { siteId, source: "widget" } });
+    await notifyNewEnquiry(site.user_id, { id: leadId, data });
 
     if (marketingConsent !== null) {
       const evidence = { ip: ip === "unknown" ? null : ip, ua: req.headers.get("user-agent"), text_version: `site:${siteId}` };

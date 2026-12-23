@@ -101,6 +101,15 @@ export function toNumber(raw: string): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
+/** "18", "18%" or "7,5" as basis points (1800, 750). A comma here is a decimal point, never a thousands separator. */
+export function toBasisPoints(raw: string): number | null {
+  // "7,5" is a decimal; "1,000" is not one, and is refused rather than read as 1.
+  const v = raw.replace(/[%\s]/g, "").replace(/^(\d+),(\d{1,2})$/, "$1.$2");
+  if (!/^\d{1,3}(\.\d+)?$/.test(v)) return null;
+  const pct = Number(v);
+  return pct <= 100 ? Math.round(pct * 100) : null;
+}
+
 export function toBoolean(raw: string): boolean | null {
   const v = raw.trim().toLowerCase();
   if (!v) return null;
@@ -182,6 +191,10 @@ export function coerceValue(raw: string, field: ImportField, currency = "USD"): 
       const minor = toMoneyMinor(v, currency);
       return minor === null ? { value: null, error: `"${v}" is not an amount` } : { value: minor };
     }
+    case "percent": {
+      const bp = toBasisPoints(v);
+      return bp === null ? { value: null, error: `"${v}" is not a percentage from 0 to 100` } : { value: bp };
+    }
     case "boolean": {
       const b = toBoolean(v);
       return b === null ? { value: null, error: `"${v}" is not yes/no` } : { value: b };
@@ -233,6 +246,7 @@ export function cleanDefaults(target: ImportTarget, defaults: Record<string, str
 function displayValue(v: NormalisedRow[string] | undefined, field: ImportField, currency: string): string {
   if (v === null || v === undefined || v === "") return "";
   if (field.type === "money" && typeof v === "number") return `${(v / 10 ** minorDigitsFor(currency)).toFixed(minorDigitsFor(currency))} ${currency}`;
+  if (field.type === "percent" && typeof v === "number") return `${v / 100}%`;
   if (Array.isArray(v)) return v.join(", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
   if (field.type === "datetime" && typeof v === "string") return v.slice(0, 16).replace("T", " ");

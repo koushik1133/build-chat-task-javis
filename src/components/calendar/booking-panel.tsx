@@ -263,7 +263,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
                   </a>
                 ) : null}
                 {email ? (
-                  <a className="flex min-h-11 items-center gap-2 break-all underline sm:min-h-0" href={`mailto:${email}`}>
+                  <a className="flex min-h-11 items-center gap-2 underline [overflow-wrap:anywhere] sm:min-h-0" href={`mailto:${email}`}>
                     <Mail className="h-4 w-4 shrink-0" aria-hidden />
                     <bdi>{email}</bdi>
                   </a>

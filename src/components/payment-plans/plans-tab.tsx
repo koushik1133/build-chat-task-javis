@@ -15,7 +15,7 @@ import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { PaymentNotice, usePaymentCapabilities } from "@/components/payments/capability";
 import { HoldsSection } from "@/components/payments/holds-section";
 import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
-import { cardChargeRequest } from "@/components/payment-plans/card-charge";
+import { cardChargeRequest, RepeatChargeError } from "@/components/payment-plans/card-charge";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import type { CardChargeDTO, SavedMethodDTO } from "@/lib/payment-plans/cards";
 import type { DepositDTO } from "@/lib/payment-plans/deposits";
@@ -28,7 +28,7 @@ const label = (s: string) => LABEL[s] ?? s.charAt(0).toUpperCase() + s.slice(1).
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
 type Notice = { tone: "success" | "info" | "error"; text: string };
-type Ask = { title: string; submit: string; amount?: { label: string; value: number; max: number; currency: string }; kinds?: boolean; danger?: boolean; run: (v: { reason: string; amount: number; kind: string }) => Promise<string> };
+type Ask = { title: string; submit: string; amount?: { label: string; value: number; max: number; currency: string }; kinds?: boolean; danger?: boolean; run: (v: { reason: string; amount: number; kind: string; confirmRepeatOf?: string }) => Promise<string> };
 interface Product { id: string; name: string; kind: string; currency?: string | null }
 
 /** Payment plans, deposits and saved cards. */
@@ -250,6 +250,9 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: (tried: boolea
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatChargeError | null>(null);
+  // A change makes it a different charge, so an earlier yes or question no longer applies.
+  useEffect(() => setRepeat(null), [amount, reason, kind]);
   const minor = ask.amount ? toMinor(amount, ask.amount.currency) : 0;
   const bad = ask.amount ? minor <= 0 || minor > ask.amount.max : false;
   async function go() {
@@ -257,9 +260,10 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: (tried: boolea
     setTried(true);
     setError(null);
     try {
-      onDone(await ask.run({ reason: reason.trim(), amount: minor, kind }));
+      onDone(await ask.run({ reason: reason.trim(), amount: minor, kind, confirmRepeatOf: repeat?.previousId }));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Action failed.");
+      if (e instanceof RepeatChargeError) setRepeat(e);
+      else setError(e instanceof Error ? e.message : "Action failed.");
       setBusy(false);
     }
   }
@@ -278,9 +282,10 @@ function AskDialog({ ask, onClose, onDone }: { ask: Ask; onClose: (tried: boolea
         )}
         {ask.amount && <Field label={`${ask.amount.label} (${ask.amount.currency})`} hint={`Up to ${fmtMoney(ask.amount.max, ask.amount.currency)}`} error={bad ? "Outside the allowed amount" : null}><Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>}
         <Field label="Reason" required hint="Kept in the audit log."><Textarea rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        {repeat && <p role="alert" className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm">This customer was already charged this amount for this reason on {new Date(repeat.chargedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}. Charge it again?</p>}
         <DialogFooter>
           <Button variant="outline" touch onClick={() => onClose(tried)}>Cancel</Button>
-          <Button touch variant={ask.danger ? "destructive" : "default"} disabled={busy || bad || reason.trim().length < 3} onClick={() => void go()}>{busy && spinner} {ask.submit}</Button>
+          <Button touch variant={ask.danger ? "destructive" : "default"} disabled={busy || bad || reason.trim().length < 3} onClick={() => void go()}>{busy && spinner} {repeat ? "Charge again" : ask.submit}</Button>
         </DialogFooter>
       </div>
     </Dialog>

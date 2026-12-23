@@ -56,7 +56,7 @@ export default async function CourseCatalogPage({ params }: Props) {
                 <h2 className="font-semibold"><Link href={`/learn/${org.slug}/${c.slug}`} className="rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{c.title}</Link></h2>
                 {c.summary && <p className="mt-1 line-clamp-3 text-sm text-muted-foreground">{c.summary}</p>}
                 <p className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-3 text-xs text-muted-foreground">
-                  <span className="font-medium text-foreground">{c.price ? fmt.money(c.price.amount_minor, c.price.currency) : c.visibility === "members" ? t("public.learn.members") : t("public.learn.free")}</span>
+                  <span className="font-medium text-foreground">{c.price ? `${fmt.money(c.price.amount_minor, c.price.currency)}${c.price_with_tax_minor ? ` (${t("public.common.withTax", { total: fmt.money(c.price_with_tax_minor, c.price.currency) })})` : ""}` : c.visibility === "members" ? t("public.learn.members") : t("public.learn.free")}</span>
                   <span>{tn("public.learn.lessons", c.lessons)}</span>
                   {c.duration_min > 0 && <span className="inline-flex items-center gap-1"><Clock className="h-3 w-3" aria-hidden /> {hours(i18n, c.duration_min)}</span>}
                   {c.level && <span>{c.level}</span>}

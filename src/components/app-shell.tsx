@@ -13,6 +13,8 @@ import { CopilotDrawer } from "@/components/copilot-drawer";
 import { HelpMenu } from "@/components/help-menu";
 import { SearchButton } from "@/components/search-button";
 import { PageAccess } from "@/components/page-access";
+import { useViewOnly } from "@/lib/nav/use-shell";
+import { watchForSignOut } from "@/lib/nav/signed-out";
 import { GlobalShortcuts } from "@/components/global-shortcuts";
 import { BUSINESS_TYPE_EVENT, CHATS_CHANGED_EVENT, FAVORITES_CHANGED_EVENT, forgetShell, refreshChats, refreshFavorites, refreshMenu, startShell } from "@/lib/nav/shell-store";
 
@@ -39,6 +41,9 @@ export function AppShell({
 
   // The store outlives this component: a sign-in that ends without a page load must not leave it behind.
   useEffect(() => forgetShell, []);
+
+  // A device signed out elsewhere goes to sign in on its next refused request, not at the next poll.
+  useEffect(() => watchForSignOut(), []);
 
   // One request for the menu, workspaces, pins, chats and bell. The pathname is only here so a failed load is
   // tried again on the next page; once loaded this does nothing.
@@ -76,8 +81,11 @@ export function AppShell({
     };
   }, [mobileOpen]);
 
+  // A view-only role can change nothing, so it is not offered buttons that add things (see globals.css).
+  const viewOnly = useViewOnly();
+
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden">
+    <div className="flex h-[100dvh] w-screen overflow-hidden" data-view-only={viewOnly || undefined}>
       {mobileOpen && (
         <button
           type="button"

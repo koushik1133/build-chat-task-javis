@@ -140,7 +140,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
       <div className="space-y-4 text-sm">
         <div className="flex flex-wrap gap-2">
           <Button size="sm" touch onClick={() => setEnrolling(true)}><Plus className="h-4 w-4" aria-hidden /> Enrol a customer</Button>
-          <Button size="sm" variant="outline" touch onClick={() => setAdding(true)}>Add a session</Button>
+          <Button data-creates size="sm" variant="outline" touch onClick={() => setAdding(true)}>Add a session</Button>
         </div>
         {error ? (
           <ErrorState message={error} onRetry={() => void load()} />

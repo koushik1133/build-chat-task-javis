@@ -51,7 +51,6 @@ export const booking_ja: Partial<PublicMessages> = {
   "public.join.per.quarter.other": "{count} 四半期",
   "public.join.per.year.other": "{count} 年",
   "public.join.taxPlus": "別途 {tax}（{rate}）がかかります。",
-  "public.join.taxAtCheckout": "税金がある場合は、お支払い時に加算されます。",
   "public.join.freeTrial.other": "{count} 日間の無料トライアル。",
   "public.join.setupFee": "初期費用（1 回のみ）{amount}。",
   "public.join.included": "含まれる内容",

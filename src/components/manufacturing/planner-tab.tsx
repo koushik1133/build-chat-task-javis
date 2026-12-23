@@ -61,7 +61,7 @@ export function PlannerTab({ notify }: { notify: (n: Notice) => void }) {
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 text-sm text-muted-foreground">What to make and buy, based on {plan.demand.length} open order line{plan.demand.length === 1 ? "" : "s"}, reorder points and orders already under way. Updated {new Date(plan.generated_at).toLocaleTimeString()}.</p>
         <Button variant="outline" size="sm" touch className="ml-auto" onClick={() => void load()}><RefreshCw className="h-4 w-4" aria-hidden /> Refresh plan</Button>
-        <Button size="sm" touch disabled={busy || pick.size === 0 || nothing} onClick={() => void apply()}>{busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Create orders{pick.size > 0 && !nothing ? ` (${pick.size})` : ""}</Button>
+        <Button data-creates size="sm" touch disabled={busy || pick.size === 0 || nothing} onClick={() => void apply()}>{busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Create orders{pick.size > 0 && !nothing ? ` (${pick.size})` : ""}</Button>
       </div>
       {plan.warnings.length > 0 && <p className="text-xs text-amber-600">{plan.warnings.join(" ")}</p>}
       {nothing ? (

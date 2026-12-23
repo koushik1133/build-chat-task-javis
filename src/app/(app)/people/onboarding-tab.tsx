@@ -81,7 +81,7 @@ export function OnboardingTab({ me, people, notify }: { me: Me; people: Director
               </label>
               {me.can_manage_team && (
                 <>
-                  <Button variant="outline" size="sm" touch onClick={() => setEditingTpl(true)}>New template</Button>
+                  <Button data-creates variant="outline" size="sm" touch onClick={() => setEditingTpl(true)}>New template</Button>
                   <Button size="sm" touch onClick={() => setStarting(true)}><Plus className="h-4 w-4" aria-hidden /> Start checklist</Button>
                 </>
               )}

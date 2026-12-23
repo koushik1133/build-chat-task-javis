@@ -43,7 +43,7 @@ export const property_hi: Partial<PublicMessages> = {
   "public.stay.empty": "अभी ऑनलाइन बुक करने के लिए कुछ नहीं है",
   "public.stay.back": "सभी जगहें",
   "public.stay.from": "{amount} प्रति रात से",
-  "public.stay.guestsMax": "अधिकतम मेहमान: {n}",
+  "public.stay.guestsMax": "{n} मेहमानों तक के लिए",
   "public.stay.times": "{arrive} से आगमन, {leave} तक प्रस्थान",
   "public.stay.availability": "उपलब्धता",
   "public.stay.taken": "उपलब्ध नहीं",

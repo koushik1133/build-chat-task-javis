@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { cardChargeRequest } from "../card-charge";
+import { cardChargeRequest, RepeatChargeError } from "../card-charge";
 
 const values = { kind: "other", amount: 1500, reason: "agreed fee" };
 
@@ -65,6 +65,22 @@ describe("saved-card Charge dialog", () => {
 
   it("does not say the card was charged while the provider has not answered", async () => {
     expect(await cardChargeRequest(async () => ({ charge: { status: "claimed" } }))(values)).toContain("not confirmed yet");
+  });
+
+  it("asks before charging the same fee again, then confirms the charge it was shown", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const send = async (body: Record<string, unknown>) => {
+      sent.push(body);
+      if (body.confirm_repeat_of !== "c1") throw Object.assign(new Error("already"), { data: { error: "repeat_charge", previous: { id: "c1", created_at: "2026-01-02T10:00:00.000Z" } } });
+      return { charge: { status: "succeeded" } };
+    };
+    const dialog = cardChargeRequest(send, undefined, "card-r");
+    const asked = await dialog(values).catch((e: unknown) => e);
+    expect(asked).toBeInstanceOf(RepeatChargeError);
+    expect(asked).toMatchObject({ previousId: "c1", chargedAt: "2026-01-02T10:00:00.000Z" });
+    expect(await dialog({ ...values, confirmRepeatOf: "c1" })).toBe("Card charged.");
+    expect(sent[1]).toMatchObject({ confirm_repeat_of: "c1", request_key: sent[0].request_key });
+    expect(sent[0]).not.toHaveProperty("confirm_repeat_of");
   });
 
   it("is what the Charge button builds when the dialog opens", () => {

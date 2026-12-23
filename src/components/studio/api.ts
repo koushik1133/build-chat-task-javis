@@ -6,6 +6,9 @@ export interface SiteSummary {
   id: string;
   title: string;
   updated_at: string;
+  created_at?: string;
+  /** The style the site was made in. Older sites may hold something else here. */
+  persona?: string | null;
   published_slug?: string | null;
 }
 

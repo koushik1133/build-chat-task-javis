@@ -45,7 +45,7 @@ export const SECTION_LABELS: Record<SectionKey, string> = {
   branding: "Branding",
   record_types: "Record types",
   tax_rates: "Tax rates",
-  sla_policies: "SLA policies",
+  sla_policies: "Ticket reply times",
   automations: "Automations (paused on apply)",
   agents: "AI agents (idle on apply)",
   playbook_settings: "Playbook settings",

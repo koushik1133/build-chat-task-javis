@@ -87,7 +87,7 @@ export function CoursesTab({ notify }: { notify: Notify }) {
         </div>
       </div>
       {courses.length === 0 ? (
-        <Empty icon={<BookOpen className="h-5 w-5" aria-hidden />} title={dq ? "No matching courses" : "No courses yet"} text="Create a course by hand or draft an outline with AI, then add lessons, quizzes and a price." action={dq ? undefined : <Button touch onClick={() => setCreating(true)}>Create a course</Button>} />
+        <Empty icon={<BookOpen className="h-5 w-5" aria-hidden />} title={dq ? "No matching courses" : "No courses yet"} text="Create a course by hand or draft an outline with AI, then add lessons, quizzes and a price." action={dq ? undefined : <Button data-creates touch onClick={() => setCreating(true)}>Create a course</Button>} />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {courses.map((c) => (

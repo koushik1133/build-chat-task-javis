@@ -22,6 +22,7 @@ import { iconButtonCls } from "./fields";
 import { Thumbnail } from "./preview";
 import { noticeKey } from "./notice";
 import { foundSummary, pickDirections } from "./spec-edit";
+import { siteNames } from "./site-names";
 
 const NOTES_MAX = 1500;
 
@@ -47,6 +48,7 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const { found, missing } = useMemo(() => foundSummary(data), [data]);
+  const names = useMemo(() => siteNames(sites ?? []), [sites]);
 
   useEffect(() => setOrigin(window.location.origin), []);
 
@@ -80,7 +82,7 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
   }
 
   async function remove(site: SiteSummary) {
-    if (!(await confirmDialog({ title: `Delete "${site.title}"?`, body: "The site, its versions and its public link are removed. This cannot be undone.", confirmLabel: "Delete", tone: "danger" }))) return;
+    if (!(await confirmDialog({ title: `Delete "${names.get(site.id) ?? site.title}"?`, body: "The site, its versions and its public link are removed. This cannot be undone.", confirmLabel: "Delete", tone: "danger" }))) return;
     try {
       await deleteSite(site.id);
       setVersion((v) => v + 1);
@@ -111,14 +113,15 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
                 {sites.map((s) => (
                   <li key={s.id} className="flex items-center gap-1 rounded-lg border border-border bg-card pe-1">
                     <Link href={`/build/${s.id}`} className="min-w-0 flex-1 rounded-lg px-3 py-2.5 hover:bg-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                      <span className="block truncate text-sm font-medium">{s.title}</span>
+                      <span className="block truncate text-sm font-medium">{names.get(s.id)}</span>
                       <span className="block text-xs text-muted-foreground">
+                        {Object.hasOwn(ART_DIRECTIONS, s.persona ?? "") ? `${ART_DIRECTIONS[s.persona as ArtDirectionId].label} · ` : ""}
                         Edited {timeAgo(s.updated_at)}
                         {s.published_slug ? " · published" : ""}
                       </span>
                     </Link>
                     {canEdit && (
-                      <button type="button" className={iconButtonCls} aria-label={`Delete ${s.title}`} onClick={() => void remove(s)}>
+                      <button type="button" className={iconButtonCls} aria-label={`Delete ${names.get(s.id)}`} onClick={() => void remove(s)}>
                         <Trash2 className="h-4 w-4" aria-hidden />
                       </button>
                     )}

@@ -7,7 +7,7 @@ vi.mock("@/lib/money/workspace-currency", () => ({ getWorkspaceCurrency: async (
 vi.mock("@/lib/llm", () => ({ isLlmConfigured: () => false, complete: vi.fn() }));
 
 import { heuristicMapping } from "@/lib/import/mapping";
-import { runImport } from "@/lib/import/run";
+import { coerceValue, runImport } from "@/lib/import/run";
 import { IMPORT_TARGETS, joinName, productPlan, type ImportTarget, type NormalisedRow } from "@/lib/import/targets";
 import { OPENING_STOCK_NOTE } from "@/lib/ledger/rules";
 
@@ -133,11 +133,11 @@ describe("products: cost, price and stock", () => {
       { name: "Haircut", kind: "service", unit_price_minor: 3000 },
     ]);
     const [productSql, productParams] = query.mock.calls[0] as [string, unknown[]];
-    expect(productSql).toMatch(/INSERT INTO products \(id,user_id,sku,name,kind,unit_price_minor,cost_minor,currency,track_stock,stock_on_hand,reorder_point,barcode,pos_category\)/);
+    expect(productSql).toMatch(/INSERT INTO products \(id,user_id,sku,name,kind,unit_price_minor,cost_minor,currency,track_stock,stock_on_hand,reorder_point,barcode,pos_category,tax_rate_bp\)/);
     // Row 1: price 950, cost 320, tracked, 12 on hand, reorder 4.
     expect(productParams.slice(2, 11)).toEqual(["MUG-1", "Mug", "product", 950, 320, "GBP", true, 12, 4]);
-    expect(productParams.slice(15, 24)).toEqual(["E-1", "Empty shelf", "product", 0, 0, "GBP", true, 0, 0]);
-    expect(productParams.slice(28, 37)).toEqual([null, "Haircut", "service", 3000, 0, "GBP", false, 0, 0]);
+    expect(productParams.slice(16, 25)).toEqual(["E-1", "Empty shelf", "product", 0, 0, "GBP", true, 0, 0]);
+    expect(productParams.slice(30, 39)).toEqual([null, "Haircut", "service", 3000, 0, "GBP", false, 0, 0]);
 
     const [moveSql, moveParams] = query.mock.calls[1] as [string, unknown[]];
     expect(moveSql).toMatch(/INSERT INTO stock_movements/);
@@ -161,7 +161,7 @@ describe("products: cost, price and stock", () => {
     const del = query.mock.calls.find((c) => /DELETE FROM products/.test(String(c[0])));
     expect(del).toBeDefined();
     const productInsert = query.mock.calls[0] as [string, unknown[]];
-    const insertedIds = [productInsert[1][0], productInsert[1][13]];
+    const insertedIds = [productInsert[1][0], productInsert[1][14]];
     expect((del as [string, unknown[]])[1]).toEqual(["org", insertedIds]);
   });
 
@@ -169,7 +169,7 @@ describe("products: cost, price and stock", () => {
     const products: string[] = [];
     let movementFailures = 1;
     query.mockImplementation(async (sql: string, params: unknown[]) => {
-      if (/INSERT INTO products/.test(sql)) for (let i = 0; i < params.length; i += 13) products.push(String(params[i]));
+      if (/INSERT INTO products/.test(sql)) for (let i = 0; i < params.length; i += 14) products.push(String(params[i]));
       if (/DELETE FROM products/.test(sql)) {
         const gone = new Set(params[1] as string[]);
         for (let i = products.length - 1; i >= 0; i--) if (gone.has(products[i])) products.splice(i, 1);
@@ -188,6 +188,30 @@ describe("products: cost, price and stock", () => {
     expect(mapping).toMatchObject({ barcode: "Barcode", pos_category: "Category" });
     expect(productPlan({ name: "Mug", barcode: " 5000000000017 ", pos_category: "Home" }, "GBP")).toMatchObject({ barcode: "5000000000017", category: "Home" });
     expect(productPlan({ name: "Mug" }, "GBP")).toMatchObject({ barcode: null, category: null });
+  });
+
+  it("brings in the tax rate as a percentage, and leaves it at none when blank", async () => {
+    const { mapping } = heuristicMapping(["Name", "Price", "VAT (%)"], [["Mug", "9.50", "20"]], IMPORT_TARGETS.products);
+    expect(mapping).toMatchObject({ unit_price_minor: "Price", tax_rate_bp: "VAT (%)" });
+    // A heading that only mentions tax is not the tax rate.
+    expect(heuristicMapping(["Name", "Price", "Price incl tax"], [["Mug", "9.50", "11.40"]], IMPORT_TARGETS.products).mapping.tax_rate_bp).toBeNull();
+    // Nor is a column of tax amounts: 1.80 must not come in as 1.8%.
+    const rateColumn = (header: string, value: string) => heuristicMapping(["Name", "Price", header], [["Mug", "9.00", value]], IMPORT_TARGETS.products).mapping.tax_rate_bp;
+    for (const header of ["Tax", "VAT", "GST", "Sales tax"]) expect(rateColumn(header, "1.80")).toBeNull();
+    // And tax amounts are not taken for the price, the cost or the stock count either.
+    for (const header of ["Tax", "VAT", "GST", "VAT amount"]) expect(heuristicMapping(["Name", "Price", header], [["Mug", "9.00", "1.80"]], IMPORT_TARGETS.products).mapping).toMatchObject({ unit_price_minor: "Price", cost_minor: null, stock_on_hand: null });
+    for (const [header, value] of [["Tax", "20"], ["VAT", "7.5"], ["GST", "18%"], ["Tax rate", "20.00"], ["tax_percent", "12.50"]]) expect(rateColumn(header, value)).toBe(header);
+
+    const field = IMPORT_TARGETS.products.fields.find((f) => f.key === "tax_rate_bp")!;
+    expect(["18", "18%", "7,5", "0", "100"].map((v) => coerceValue(v, field).value)).toEqual([1800, 1800, 750, 0, 10000]);
+    for (const bad of ["101", "-5", "abc", "1,000", "$3"]) expect(coerceValue(bad, field)).toMatchObject({ value: null, error: expect.stringMatching(/percentage/) });
+
+    await IMPORT_TARGETS.products.insert("org", [{ name: "Mug", tax_rate_bp: 750 }, { name: "Cup", tax_rate_bp: null }]);
+    const [, params] = query.mock.calls[0] as [string, unknown[]];
+    expect([params[13], params[27]]).toEqual([750, 0]);
+
+    const res = await runImport("org", { ...IMPORT_TARGETS.products, existingKeys: async () => new Set<string>() }, ["Name", "Tax"], [["Mug", "7,5"]], { name: "Name", tax_rate_bp: "Tax" }, { dryRun: true });
+    expect(res.preview?.[0]?.values["Tax rate (%)"]).toBe("7.5%");
   });
 
   it("refuses a barcode that is already on a product, or on two rows of the file, before writing anything", async () => {

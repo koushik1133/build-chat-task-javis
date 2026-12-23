@@ -168,7 +168,7 @@ export function SessionDrawer({ sessionId, currency, staffToken = null, onClose,
                 )}
               </div>
               {askPin && <p className="text-xs text-muted-foreground">{needsPin ? "This pay-out needs a manager: choose your name and enter your PIN." : "A manager approves a pay-out with their PIN. Small amounts within the till's limit go through without one."}</p>}
-              <Button type="button" variant="secondary" className="h-12 w-full" disabled={busy} onClick={() => void addMovement()}>Record</Button>
+              <Button data-creates type="button" variant="secondary" className="h-12 w-full" disabled={busy} onClick={() => void addMovement()}>Record</Button>
               {movements.length > 0 && (
                 <ul className="divide-y divide-border text-sm">
                   {movements.map((mv) => (

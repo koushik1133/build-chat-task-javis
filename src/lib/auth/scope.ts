@@ -343,7 +343,7 @@ export function infraErrorResponse(err: Error): NextResponse {
     );
   }
   if (/DSQL_ENDPOINT is not set/i.test(text)) {
-    return NextResponse.json({ error: "The database is not configured (DSQL_ENDPOINT is missing).", code: "db_not_configured" }, { status: 503 });
+    return NextResponse.json({ error: "The database is not set up yet. Ask whoever runs this system.", code: "db_not_configured" }, { status: 503 });
   }
   return NextResponse.json({ error: "The database is temporarily unavailable. Please try again.", code: "database_unavailable" }, { status: 503 });
 }

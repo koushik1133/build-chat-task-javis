@@ -56,7 +56,6 @@ export const booking_es: Partial<PublicMessages> = {
   "public.join.per.year.one": "año",
   "public.join.per.year.other": "{count} años",
   "public.join.taxPlus": "Más {tax} ({rate}).",
-  "public.join.taxAtCheckout": "Los impuestos, si los hay, se añaden al pagar.",
   "public.join.freeTrial.one": "Prueba gratuita de {count} día.",
   "public.join.freeTrial.other": "Prueba gratuita de {count} días.",
   "public.join.setupFee": "Cuota de alta única de {amount}.",

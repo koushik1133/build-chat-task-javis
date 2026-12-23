@@ -61,7 +61,6 @@ export const booking = {
   "public.join.per.year.one": "year",
   "public.join.per.year.other": "{count} years",
   "public.join.taxPlus": "Plus {tax} ({rate}).",
-  "public.join.taxAtCheckout": "Taxes, if any, are added at checkout.",
   "public.join.freeTrial.one": "{count}-day free trial.",
   "public.join.freeTrial.other": "{count}-day free trial.",
   "public.join.setupFee": "One-time setup fee {amount}.",

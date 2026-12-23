@@ -5,6 +5,9 @@
  * Client-safe: no DB imports.
  */
 
+import { zonedToUtc } from "@/lib/calendar/slots";
+import { todayIn } from "@/lib/property/pure";
+
 export const DEMO_TAG = "demo";
 
 export type DemoIndustry = string;
@@ -283,4 +286,10 @@ export function planCounts(plan: DemoPlan): Record<string, number> {
     timeEntries: plan.timeEntries.length,
     outbox: 1,
   };
+}
+
+/** `hour` on the business's own clock, `dayOffset` days from its today. */
+export function demoInstant(now: Date, dayOffset: number, hour: number, timezone: string): Date {
+  const [year, month, day] = todayIn(timezone, now).split("-").map(Number);
+  return zonedToUtc(year, month, day + dayOffset, hour * 60, timezone);
 }

@@ -43,7 +43,7 @@ export const property_id: Partial<PublicMessages> = {
   "public.stay.empty": "Belum ada yang dapat dipesan daring",
   "public.stay.back": "Semua tempat",
   "public.stay.from": "Mulai {amount} per malam",
-  "public.stay.guestsMax": "Tamu, paling banyak: {n}",
+  "public.stay.guestsMax": "Muat hingga {n} tamu",
   "public.stay.times": "Datang mulai {arrive}, keluar sebelum {leave}",
   "public.stay.availability": "Ketersediaan",
   "public.stay.taken": "Tidak tersedia",

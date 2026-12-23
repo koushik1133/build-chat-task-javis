@@ -41,10 +41,11 @@ export interface CourseRow {
   updated_at: string | Date;
   price_minor?: string | number | null;
   price_currency?: string | null;
+  price_tax_bp?: string | number | null;
 }
 
 export const COURSE_COLS =
-  "c.id, c.user_id, c.slug, c.title, c.summary, c.description_md, c.cover_attachment_id, c.status, c.visibility, c.product_id, c.membership_plan_ids, c.allow_self_enroll, c.certificate_enabled, c.certificate_title, c.level, c.sort, c.published_at, c.created_at, c.updated_at, p.unit_price_minor AS price_minor, p.currency AS price_currency";
+  "c.id, c.user_id, c.slug, c.title, c.summary, c.description_md, c.cover_attachment_id, c.status, c.visibility, c.product_id, c.membership_plan_ids, c.allow_self_enroll, c.certificate_enabled, c.certificate_title, c.level, c.sort, c.published_at, c.created_at, c.updated_at, p.unit_price_minor AS price_minor, p.currency AS price_currency, p.tax_rate_bp AS price_tax_bp";
 export const COURSE_FROM = "courses c LEFT JOIN products p ON p.id = c.product_id AND p.user_id = c.user_id";
 
 export interface CourseDTO {

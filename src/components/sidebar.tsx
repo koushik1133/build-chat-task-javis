@@ -367,15 +367,17 @@ export function Sidebar({
         <div className="truncate text-xs text-muted-foreground" title={userEmail}>
           {userEmail}
         </div>
-        <NavLink href="/settings/integrations" onClick={onNavigate}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start transition-colors hover:bg-secondary/70"
-          >
-            <Plug className="h-3.5 w-3.5" /> Connections
-          </Button>
-        </NavLink>
+        {menuInfo?.can.settings !== false && (
+          <NavLink href="/settings/integrations" onClick={onNavigate}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start transition-colors hover:bg-secondary/70"
+            >
+              <Plug className="h-3.5 w-3.5" /> Connections
+            </Button>
+          </NavLink>
+        )}
         <Button
           type="button"
           variant="ghost"

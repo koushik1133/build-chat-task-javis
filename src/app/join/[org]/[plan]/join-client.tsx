@@ -9,6 +9,7 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input } from "@/components/ui/input";
 import { useFormat, useT, useTn } from "@/components/i18n/provider";
 import type { PluralKey } from "@/lib/i18n";
+import { priceWithTax, totalWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
 import { renderMarkdown } from "@/lib/privacy/markdown";
 
 interface JoinPlan {
@@ -24,7 +25,9 @@ interface JoinPlan {
   benefits: Array<{ label: string }>;
   allow_quantity: boolean;
   full: boolean;
-  tax: { name: string; rate_bp: number } | null;
+  /** Tax still to be added to the prices; null when there is none or the prices already include it. */
+  tax: PublicTax | null;
+  tax_included: boolean;
 }
 
 /** Billing period phrase ("month", "3 months") per plan interval. */
@@ -146,12 +149,16 @@ export function JoinClient({ businessName }: { businessName?: string | null }) {
     );
   }
 
-  const total = plan.amount_minor * (plan.allow_quantity ? quantity : 1);
-  const todayDue = plan.trial_days > 0 ? plan.setup_fee_minor : total + plan.setup_fee_minor;
+  const seats = plan.allow_quantity ? quantity : 1;
+  // The same lines the first invoice carries, so the amounts shown are the amounts charged.
+  const periodLine = { qty: seats, unit_minor: plan.amount_minor, tax: plan.tax };
+  const setupLine = { qty: 1, unit_minor: plan.setup_fee_minor, tax: plan.tax };
+  const total = totalWithTax([periodLine]);
+  const todayDue = totalWithTax(plan.trial_days > 0 ? [setupLine] : [setupLine, periodLine]);
+  const headlineWithTax = priceWithTax(plan.amount_minor, plan.tax);
   const notes = [
-    plan.tax
-      ? t("public.join.taxPlus", { tax: plan.tax.name, rate: fmt.number(plan.tax.rate_bp / 10_000, { style: "percent", maximumFractionDigits: 2 }) })
-      : t("public.join.taxAtCheckout"),
+    ...(plan.tax?.rates.map((r) => t("public.join.taxPlus", { tax: r.name, rate: fmt.number(r.rate_bp / 10_000, { style: "percent", maximumFractionDigits: 2 }) })) ?? []),
+    plan.tax_included ? t("public.shop.tax.inclusive") : null,
     plan.trial_days > 0 ? tn("public.join.freeTrial", plan.trial_days) : null,
     plan.setup_fee_minor > 0 ? t("public.join.setupFee", { amount: fmt.money(plan.setup_fee_minor, plan.currency) }) : null,
   ].filter(Boolean);
@@ -167,6 +174,7 @@ export function JoinClient({ businessName }: { businessName?: string | null }) {
           {fmt.money(plan.amount_minor, plan.currency)}{" "}
           <span className="text-base font-normal text-muted-foreground">{t("public.join.perPeriod", { period: period(plan.interval_count) })}</span>
         </p>
+        {headlineWithTax && <p className="text-sm font-medium tabular-nums">{t("public.common.withTax", { total: fmt.money(headlineWithTax, plan.currency) })}</p>}
         <p className="mt-1 text-xs text-muted-foreground">{notes.join(" ")}</p>
         {plan.description_md && (
           <div className="prose prose-sm mt-4 max-w-prose dark:prose-invert" dangerouslySetInnerHTML={{ __html: renderMarkdown(plan.description_md) }} />

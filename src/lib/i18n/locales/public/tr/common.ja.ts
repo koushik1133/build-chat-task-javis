@@ -28,6 +28,8 @@ export const common_ja: Partial<PublicMessages> = {
   "public.common.shipping": "送料",
   "public.common.quantity": "数量",
   "public.common.price": "価格",
+  "public.common.withTax": "税込 {total}",
+  "public.common.taxExtra": "別途税がかかります。",
   "public.common.description": "説明",
   "public.common.notes": "備考",
   "public.common.address": "住所",

@@ -87,7 +87,7 @@ export default function RecordsHomePage() {
           <Button asChild variant="outline" touch>
             <Link href="/marketplace?kind=pack"><Store className="h-4 w-4" aria-hidden /> Marketplace</Link>
           </Button>
-          <Button variant="outline" touch onClick={() => void migrate()} disabled={busy !== null}>
+          <Button data-creates variant="outline" touch onClick={() => void migrate()} disabled={busy !== null}>
             {busy === "migrate" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
             <span className="hidden sm:inline">Import from old hubs</span>
             <span className="sm:hidden">Import</span>

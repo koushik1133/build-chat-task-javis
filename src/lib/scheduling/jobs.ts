@@ -17,7 +17,8 @@ import { createTimeEntry } from "@/lib/finance/time";
 import { entityExists, uploadAttachment, listAttachments } from "@/lib/attachments/store";
 import { getBranding } from "@/lib/branding";
 import { getBooking, getBookingExtras, orgTimezone, upsertBookingContact } from "@/lib/calendar/booking";
-import { appointmentCharge, linkBookingDeposits, linkBookingInvoice } from "@/lib/calendar/booking-invoice";
+import { appointmentCharge, linkBookingDeposits, linkBookingInvoice, linkDepositInvoice } from "@/lib/calendar/booking-invoice";
+import { appOrigin, issueShareToken } from "@/lib/share-tokens";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { localMidnightUtc, addDays } from "@/lib/workforce/pure";
 import { releaseAllocations, resourceConflicts, setAllocations, staffConflicts, type StaffConflict } from "./availability";
@@ -909,27 +910,89 @@ async function runCompletion(dataId: string, id: string, actor: string | null, o
     warnings.push(`Job report could not be filed: ${err instanceof Error ? err.message : "error"}`);
   }
   let invoice: InvoiceDTO | null = null;
+  let billed = false;
   const invoiceNotes: string[] = [];
   if (opts.skipInvoice) {
     invoiceNotes.push("No invoice was raised yet. Use Generate invoice on the job when you are ready (it needs billing access).");
   } else {
     try {
-      const billed = await billJob(dataId, id, actor);
-      invoice = billed.invoice;
+      const result = await billJob(dataId, id, actor);
+      billed = true;
+      invoice = result.invoice;
       // The reason is often one of the notes too (labour left off): say it once.
-      invoiceNotes.push(...billed.notes.filter((n) => n !== billed.reason));
-      if (!billed.invoice && billed.reason) invoiceNotes.unshift(`No invoice was raised. ${billed.reason}`);
+      invoiceNotes.push(...result.notes.filter((n) => n !== result.reason));
+      if (!result.invoice && result.reason) invoiceNotes.unshift(`No invoice was raised. ${result.reason}`);
     } catch (err) {
       const why = err instanceof Error ? err.message : "error";
       warnings.push(`Invoice was not created: ${why}`);
       invoiceNotes.push(`No invoice was raised: ${why}`);
     }
   }
+  if (job.booking_id) {
+    try {
+      await closeAppointment(dataId, job, job.booking_id, { invoice, billed, notes: invoiceNotes });
+    } catch (err) {
+      console.error("[jobs] appointment not closed:", err);
+      warnings.push("The appointment for this job may still need finishing. Open it in Calendar to check.");
+    }
+  }
   const c = await contactOf(dataId, job.contact_id);
   if (c?.email) {
-    await enqueueNotification(dataId, { channel: "email", recipient: c.email, subject: `Job complete: ${job.title}`, body: `Hi ${c.name ?? "there"},\n\nJob ${job.number} is complete. The job report is available in your customer portal.\n`, data: { jobId: id, kind: "job.completed" } }).catch(() => undefined);
+    // The report is only mentioned when there is a way to open it.
+    const link = reportAttachmentId && job.contact_id ? await portalLink(dataId, job.contact_id) : null;
+    const report = link ? ` You can read the job report under Files in your customer portal:\n${link}` : "";
+    await enqueueNotification(dataId, { channel: "email", recipient: c.email, subject: `Job complete: ${job.title}`, body: `Hi ${c.name ?? "there"},\n\nJob ${job.number} is complete.${report}\n`, data: { jobId: id, kind: "job.completed" } }).catch(() => undefined);
   }
   return { partsConsumed, timeEntryIds, invoice, invoiceNotes, reportAttachmentId, warnings };
+}
+
+async function portalLink(dataId: string, contactId: string): Promise<string | null> {
+  try {
+    const { token } = await issueShareToken(dataId, "portal", contactId, 14);
+    return `${appOrigin()}/p/c/${token}`;
+  } catch (err) {
+    console.error("[jobs] portal link failed:", err);
+    return null;
+  }
+}
+
+/**
+ * The visit is over once its job is done, so its appointment is marked completed (unless another job for it is still
+ * open). Deliberately not `setBookingStatus`: that drafts an invoice for a held deposit before knowing whether the job
+ * has already billed the visit, which could charge the customer twice.
+ */
+async function closeAppointment(
+  dataId: string,
+  job: JobRow,
+  bookingId: string,
+  bill: { invoice: InvoiceDTO | null; billed: boolean; notes: string[] }
+): Promise<void> {
+  const closed = await query<{ id: string }>(
+    `UPDATE bookings SET status = 'completed', updated_at = NOW()
+      WHERE user_id = $1 AND id = $2 AND status = 'confirmed'
+        AND NOT EXISTS (SELECT 1 FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND id <> $3 AND status NOT IN ('completed', 'invoiced', 'cancelled'))
+      RETURNING id`,
+    [dataId, bookingId, job.id]
+  );
+  if (!closed[0]) return;
+  if (bill.invoice) {
+    // An invoice that came from a quote has not picked up this visit's deposit yet.
+    if (bill.invoice.status !== "draft") return;
+    const held = await linkBookingDeposits(dataId, bookingId, bill.invoice.id, bill.invoice.currency);
+    if (held > 0) bill.notes.push(`A deposit of ${fmtMinorMoney(held, bill.invoice.currency)} was paid for this visit. It is credited when you send the invoice or record a payment.`);
+    return;
+  }
+  // Nothing was billed (no price, rate or parts). Finishing the appointment in Calendar would draft the deposit's
+  // invoice; that button is gone now, so do it here. Skipped when billing was not attempted or did not finish.
+  if (!bill.billed) return;
+  if ((await getBookingExtras(dataId, [bookingId])).get(bookingId)?.invoice_id) return;
+  const other = await queryOne<{ id: string }>(`SELECT id FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND invoice_id IS NOT NULL LIMIT 1`, [dataId, bookingId]);
+  if (other) return;
+  const deposits = await import("@/lib/payment-plans/deposits");
+  const depositInvoice = await deposits.invoiceForBookingDeposit(dataId, bookingId);
+  if (!depositInvoice) return;
+  await linkDepositInvoice(dataId, bookingId, depositInvoice);
+  bill.notes.push("A draft invoice was made for the deposit paid for this visit. Check it in Billing.");
 }
 
 /* ---------- dispatch ---------- */

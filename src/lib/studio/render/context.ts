@@ -96,6 +96,14 @@ export function money(ctx: Ctx, minor: number | null | undefined, currency?: str
   return formatMoney(minor, currency || ctx.spec.meta.currency, ctx.lang, { compactWhole: true });
 }
 
+/** The listed price, followed by what it comes to when tax is added on top. */
+export function listedPrice(ctx: Ctx, p: { priceMinor: number | null; priceWithTaxMinor?: number; currency: string }, unit = ""): string {
+  const base = money(ctx, p.priceMinor, p.currency);
+  if (!base) return "";
+  const shown = unit ? `${base} ${unit}` : base;
+  return p.priceWithTaxMinor ? `${shown} (${money(ctx, p.priceWithTaxMinor, p.currency)} with tax)` : shown;
+}
+
 export function intl(ctx: Ctx, iso: string, options: Intl.DateTimeFormatOptions, timeZone?: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";

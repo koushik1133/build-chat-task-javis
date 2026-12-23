@@ -61,7 +61,7 @@ export function ClausesTab({ notify }: { notify: Notify }) {
         <Button touch onClick={() => setEditing("new")}><Plus className="h-4 w-4" aria-hidden /> New clause</Button>
       </div>
       {error ? <ErrorState message={error} onRetry={() => void load()} /> : !clauses ? <Loading label="Loading clauses…" /> : clauses.length === 0 ? (
-        <Empty icon={<BookOpen className="h-5 w-5" aria-hidden />} title="No clauses yet" text="Add your standard wording (payment, liability, confidentiality…) with acceptable fallback positions." action={<Button touch onClick={() => setEditing("new")}>Add a clause</Button>} />
+        <Empty icon={<BookOpen className="h-5 w-5" aria-hidden />} title="No clauses yet" text="Add your standard wording (payment, liability, confidentiality…) with acceptable fallback positions." action={<Button data-creates touch onClick={() => setEditing("new")}>Add a clause</Button>} />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2">
           {clauses.map((c) => (
@@ -131,7 +131,7 @@ function ClauseDialog({ clause, onClose, onSaved }: { clause: ClauseDTO | null; 
               <Button type="button" variant="ghost" size="icon" touch aria-label={`Remove fallback ${i + 1}`} onClick={() => setFallbacks((list) => list.filter((_, j) => j !== i))}><X className="h-4 w-4" aria-hidden /></Button>
             </div>
           ))}
-          {fallbacks.length < 10 && <Button type="button" variant="outline" size="sm" onClick={() => setFallbacks((l) => [...l, ""])}>Add fallback</Button>}
+          {fallbacks.length < 10 && <Button data-creates type="button" variant="outline" size="sm" onClick={() => setFallbacks((l) => [...l, ""])}>Add fallback</Button>}
         </fieldset>
         <Checkbox checked={approved} onChange={(e) => setApproved(e.target.checked)} label="Approved for use (owners, admins, managers)" />
         <DialogFooter>
@@ -178,7 +178,7 @@ export function TemplatesTab({ notify }: { notify: Notify }) {
     <div className="space-y-4">
       <div className="flex justify-end"><Button touch onClick={() => setEditing("new")}><Plus className="h-4 w-4" aria-hidden /> New template</Button></div>
       {templates.length === 0 ? (
-        <Empty icon={<LayoutTemplate className="h-5 w-5" aria-hidden />} title="No contract templates" text="Assemble clauses from your library into a reusable template with merge fields." action={<Button touch onClick={() => setEditing("new")}>Create a template</Button>} />
+        <Empty icon={<LayoutTemplate className="h-5 w-5" aria-hidden />} title="No contract templates" text="Assemble clauses from your library into a reusable template with merge fields." action={<Button data-creates touch onClick={() => setEditing("new")}>Create a template</Button>} />
       ) : (
         <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {templates.map((t) => (
@@ -263,7 +263,7 @@ function TemplateDialog({ template, clauses, onClose, onSaved }: { template: Con
               <option value="">Add a clause…</option>
               {available.map((c) => <option key={c.id} value={c.id}>{c.title}{c.approved ? "" : " (draft)"}</option>)}
             </Select>
-            <Button type="button" variant="outline" disabled={!pick} onClick={() => { setIds((l) => [...l, pick]); setPick(""); }}>Add</Button>
+            <Button data-creates type="button" variant="outline" disabled={!pick} onClick={() => { setIds((l) => [...l, pick]); setPick(""); }}>Add</Button>
           </div>
         </fieldset>
         <fieldset className="space-y-2">
@@ -276,7 +276,7 @@ function TemplateDialog({ template, clauses, onClose, onSaved }: { template: Con
               <Button type="button" variant="ghost" size="icon" touch aria-label={`Remove field ${i + 1}`} onClick={() => setFields((l) => l.filter((_, j) => j !== i))}><X className="h-4 w-4" aria-hidden /></Button>
             </div>
           ))}
-          <Button type="button" variant="outline" size="sm" onClick={() => setFields((l) => [...l, { key: "", label: "", required: false }])}>Add field</Button>
+          <Button data-creates type="button" variant="outline" size="sm" onClick={() => setFields((l) => [...l, { key: "", label: "", required: false }])}>Add field</Button>
         </fieldset>
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
@@ -418,7 +418,7 @@ function RuleDialog({ rule, members, me, onClose, onSaved }: { rule: ApprovalRul
               <option value="">Add an approver…</option>
               {members.filter((m) => !approvers.includes(m.user_id)).map((m) => <option key={m.user_id} value={m.user_id}>{memberLabel(members, m.user_id, me)} ({m.role})</option>)}
             </Select>
-            <Button type="button" variant="outline" disabled={!pick} onClick={() => { setApprovers((l) => [...l, pick]); setPick(""); }}>Add</Button>
+            <Button data-creates type="button" variant="outline" disabled={!pick} onClick={() => { setApprovers((l) => [...l, pick]); setPick(""); }}>Add</Button>
           </div>
         </fieldset>
         <Checkbox checked={active} onChange={(e) => setActive(e.target.checked)} label="Active" />

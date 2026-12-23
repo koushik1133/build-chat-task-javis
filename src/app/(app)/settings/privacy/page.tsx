@@ -201,7 +201,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
                 >
                   <td className="px-3 py-2">{cap(r.kind)}</td>
                   <td className="px-3 py-2">
-                    <div className="max-w-[16rem] break-all">{r.subject_email ?? r.subject_id}</div>
+                    <div className="max-w-[16rem] break-words">{r.subject_email ?? r.subject_id}</div>
                     <div className="text-xs text-muted-foreground">{r.subject_kind} · {timeAgo(r.requested_at)}</div>
                   </td>
                   <td className="px-3 py-2"><Pill tone={STATUS_TONE[r.status] ?? "neutral"}>{cap(r.status)}</Pill></td>
@@ -269,7 +269,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
           header={
             <div className="min-w-0">
               <h2 id={titleId} className="text-base font-semibold">{cap(open.kind)} request</h2>
-              <p className="mt-0.5 break-all text-xs text-muted-foreground">{cap(open.subject_kind)} {open.subject_id} · {open.subject_email ?? "no email"}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{cap(open.subject_kind)} {open.subject_id} · {open.subject_email ?? "no email"}</p>
             </div>
           }
         >
@@ -840,7 +840,7 @@ export default function PrivacySettingsPage() {
     <PageContainer
       wide
       title="Privacy & data"
-      description="Consent, data-subject requests, retention, notices and breach log — the controls behind DPDP and GDPR duties."
+      description="Consent, requests about personal data, how long you keep it, privacy notices and a record of data leaks. This is what privacy laws ask of you."
       icon={<Fingerprint className="h-5 w-5" aria-hidden />}
       actions={
         <Button variant="outline" touch asChild>

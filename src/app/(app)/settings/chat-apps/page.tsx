@@ -113,7 +113,7 @@ export default function ChatAppsPage() {
       icon={<MessageCircle className="h-5 w-5" aria-hidden />}
       description="Send KernelHub events to Slack, Microsoft Teams, Discord or any webhook."
       tooltip="Pick which events to relay. Messages are short and carry no more than the event itself. Up to 30 messages per minute per channel; extras are dropped."
-      actions={<Button touch onClick={() => setAdding(true)} disabled={!migrated || !canEdit}>Add integration</Button>}
+      actions={<Button data-creates touch onClick={() => setAdding(true)} disabled={!migrated || !canEdit}>Add integration</Button>}
     >
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
       {!migrated && !loading && <Banner tone="warn">The chat tables are not in this database yet. Apply <code>aws/phase9/c.sql</code> and reload.</Banner>}

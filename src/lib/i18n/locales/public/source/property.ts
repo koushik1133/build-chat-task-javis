@@ -42,7 +42,7 @@ export const property = {
   "public.stay.empty": "Nothing to book online right now",
   "public.stay.back": "All places",
   "public.stay.from": "From {amount} a night",
-  "public.stay.guestsMax": "Guests, at most: {n}",
+  "public.stay.guestsMax": "Sleeps up to {n}",
   "public.stay.times": "Arrive from {arrive}, leave by {leave}",
   "public.stay.availability": "Availability",
   "public.stay.taken": "Not available",

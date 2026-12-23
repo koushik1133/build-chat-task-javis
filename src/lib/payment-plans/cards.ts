@@ -233,7 +233,35 @@ export async function listCharges(dataId: string, opts: { methodId?: string | nu
   return rows.map(toCharge);
 }
 
-export interface ChargeInput { methodId: string; kind: ChargeKind; amountMinor: number; reason: string; bookingId?: string | null; actor: string; /** Client key: a repeat of the same request returns the first charge. */ requestKey?: string | null }
+export interface ChargeInput { methodId: string; kind: ChargeKind; amountMinor: number; reason: string; bookingId?: string | null; actor: string; /** Client key: a repeat of the same request returns the first charge. */ requestKey?: string | null; /** The earlier identical fee the person was shown and chose to charge again. */ confirmRepeatOf?: string | null }
+
+/** How long an identical "other" fee for the same customer is questioned before it goes through. */
+export const REPEAT_WINDOW_MS = 60 * 60 * 1000;
+const sameWords = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * An "other" fee has no appointment to tie it to, so another tab or device could charge it a second time under its own
+ * request key. The same amount for the same reason, charged to the same customer a short while ago, needs a yes that
+ * names that charge. Must run inside the charge's transaction.
+ */
+async function refuseUnconfirmedRepeat(client: { query: (sql: string, values?: unknown[]) => Promise<{ rows: unknown[] }> }, dataId: string, m: { id: string; contact_id: string | null; currency: string }, input: ChargeInput, reason: string, dedupe: string): Promise<void> {
+  // One customer's charges take turns: of two sent at the same moment, the later one sees the earlier.
+  await client.query(`UPDATE saved_payment_methods SET updated_at = NOW() WHERE user_id = $1 AND (id = $2 OR contact_id = $3)`, [dataId, m.id, m.contact_id]);
+  // The same request arriving again is answered with its own charge, not questioned.
+  if ((await client.query(`SELECT 1 FROM card_charges WHERE user_id = $1 AND dedupe_key = $2`, [dataId, dedupe])).rows.length > 0) return;
+  const recent = (await client.query(
+    `SELECT id, amount_minor, currency, reason, created_at FROM card_charges
+      WHERE user_id = $1 AND kind = 'other' AND (contact_id = $2 OR method_id = $3) AND amount_minor = $4 AND currency = $5 AND created_at > $6
+        AND (status IN ('claimed', 'succeeded') OR error = 'authentication_required')
+      ORDER BY created_at DESC, id DESC LIMIT 50`,
+    [dataId, m.contact_id, m.id, input.amountMinor, m.currency, new Date(Date.now() - REPEAT_WINDOW_MS).toISOString()]
+  )).rows as Array<{ id: string; amount_minor: string | number; currency: string; reason: string; created_at: string | Date }>;
+  const last = recent.find((r) => sameWords(r.reason) === sameWords(reason));
+  if (!last || input.confirmRepeatOf === last.id) return;
+  throw new PayFlexError("repeat_charge", `This customer was already charged ${fmtMoney(Number(last.amount_minor), last.currency)} for the same reason a short while ago. Confirm to charge it again.`, 409, {
+    previous: { id: last.id, created_at: new Date(last.created_at).toISOString(), amount_minor: Number(last.amount_minor), currency: last.currency },
+  });
+}
 
 /** Staff charge of a saved card, with a reason. A booking is charged at most once per kind. */
 export async function chargeCard(dataId: string, input: ChargeInput): Promise<CardChargeDTO> {
@@ -258,11 +286,13 @@ export async function chargeCard(dataId: string, input: ChargeInput): Promise<Ca
 
   const id = randomUUID();
   const dedupe = input.kind !== "other" ? `${input.kind}:${bookingId}` : `req:${input.requestKey ?? id}`;
+  const reason = input.reason.trim().slice(0, 500);
   const existing = async () => queryOne<ChargeRow>(`SELECT ${CCOLS} FROM card_charges WHERE user_id = $1 AND dedupe_key = $2`, [dataId, dedupe]);
   try {
     // One transaction: the limit the customer agreed to (enforced by the database) and the one charge per appointment.
     await withRetry(() =>
       transaction(async (client) => {
+        if (input.kind === "other") await refuseUnconfirmedRepeat(client, dataId, m, input, reason, dedupe);
         const claimed = await client.query(
           `UPDATE saved_payment_methods SET charged_minor = charged_minor + $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'active' AND charged_minor + $3 <= max_charge_minor RETURNING id`,
           [m.id, dataId, input.amountMinor]
@@ -270,7 +300,7 @@ export async function chargeCard(dataId: string, input: ChargeInput): Promise<Ca
         if (claimed.rows.length === 0) throw new PayFlexError("over_limit", "That is more than the customer agreed to", 409);
         await client.query(
           `INSERT INTO card_charges (id, user_id, method_id, contact_id, booking_id, kind, dedupe_key, amount_minor, currency, reason, status, attempts, created_by, claimed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'claimed',0,$11,NOW())`,
-          [id, dataId, m.id, m.contact_id, bookingId, input.kind, dedupe, input.amountMinor, m.currency, input.reason.trim().slice(0, 500), input.actor]
+          [id, dataId, m.id, m.contact_id, bookingId, input.kind, dedupe, input.amountMinor, m.currency, reason, input.actor]
         );
       })
     );

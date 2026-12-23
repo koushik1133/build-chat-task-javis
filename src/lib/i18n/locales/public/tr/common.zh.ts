@@ -28,6 +28,8 @@ export const common_zh: Partial<PublicMessages> = {
   "public.common.shipping": "运费",
   "public.common.quantity": "数量",
   "public.common.price": "价格",
+  "public.common.withTax": "含税 {total}",
+  "public.common.taxExtra": "另加税费。",
   "public.common.description": "描述",
   "public.common.notes": "备注",
   "public.common.address": "地址",

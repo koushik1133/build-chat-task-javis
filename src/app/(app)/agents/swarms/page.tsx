@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Network, Plus, Trash2, Play, Bot, ArrowDown, Save, Loader2 } from "lucide-react";
+import { Plus, Trash2, Play, Bot, ArrowDown, Save, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 
@@ -32,7 +32,7 @@ export default function SwarmsPage() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [swarms, setSwarms] = useState<Swarm[]>([]);
   
-  const [swarmName, setSwarmName] = useState("New Swarm Pipeline");
+  const [swarmName, setSwarmName] = useState("New agent team");
   const [nodes, setNodes] = useState<Node[]>([]);
   const [currentSwarmId, setCurrentSwarmId] = useState<string | null>(null);
   
@@ -115,15 +115,15 @@ export default function SwarmsPage() {
       setNodes(parsedNodes);
       setSwarmName(swarm.name);
       setCurrentSwarmId(swarm.id);
-      setRunLogs([`[System] Loaded swarm "${swarm.name}"`]);
+      setRunLogs([`[System] Opened the team "${swarm.name}"`]);
     } catch (err) {
       console.error("Load Swarm Error:", err);
-      alert("Failed to load swarm.");
+      alert("The team could not be opened.");
     }
   }
 
   async function deleteSwarm(id: string) {
-    if (!confirm("Are you sure you want to delete this swarm?")) return;
+    if (!confirm("Delete this agent team?")) return;
     try {
       const res = await fetch("/api/agents/swarms", {
         method: "DELETE",
@@ -134,11 +134,11 @@ export default function SwarmsPage() {
         fetchSwarms();
         if (currentSwarmId === id) {
           setNodes([]);
-          setSwarmName("New Swarm Pipeline");
+          setSwarmName("New agent team");
           setCurrentSwarmId(null);
         }
       } else {
-        alert("Failed to delete swarm.");
+        alert("The team could not be deleted.");
       }
     } catch (err) {
       console.error(err);
@@ -146,7 +146,7 @@ export default function SwarmsPage() {
   }
 
   async function saveSwarm() {
-    if (nodes.length === 0) return alert("Add at least one agent to the swarm.");
+    if (nodes.length === 0) return alert("Add at least one agent to the team.");
     setSaving(true);
     try {
       const res = await fetch("/api/agents/swarms", {
@@ -158,9 +158,9 @@ export default function SwarmsPage() {
       if (res.ok && data.swarm) {
         setCurrentSwarmId(data.swarm.id);
         fetchSwarms();
-        alert("Swarm saved successfully!");
+        alert("Team saved.");
       } else {
-        alert("Failed to save swarm.");
+        alert("The team could not be saved.");
       }
     } catch (err) {
       console.error(err);
@@ -173,7 +173,7 @@ export default function SwarmsPage() {
     if (nodes.length === 0) return;
     
     setRunning(true);
-    setRunLogs(["[System] Saving and initializing swarm execution..."]);
+    setRunLogs(["[System] Saving and starting the team..."]);
     
     let swarmId = currentSwarmId;
     try {
@@ -184,14 +184,14 @@ export default function SwarmsPage() {
       });
       const saveData = await saveRes.json();
       if (!saveRes.ok || !saveData.swarm) {
-        throw new Error("Failed to save/prepare swarm for running.");
+        throw new Error("The team could not be saved, so it was not run.");
       }
       swarmId = saveData.swarm.id;
       setCurrentSwarmId(swarmId);
       fetchSwarms();
     } catch (err) {
       setRunning(false);
-      return alert((err as Error).message || "Failed to prepare swarm.");
+      return alert((err as Error).message || "The team could not be started.");
     }
 
     try {
@@ -227,7 +227,7 @@ export default function SwarmsPage() {
               } else if (data.type === 'step_done') {
                 setRunLogs(prev => [...prev, `[Step ${data.order ?? 'Done'}] ${data.agentName} finished in ${(data.duration_ms/1000).toFixed(1)}s. Output:\n${data.output}`]);
               } else if (data.type === 'complete') {
-                setRunLogs(prev => [...prev, `\n[System] Swarm completed successfully!`]);
+                setRunLogs(prev => [...prev, `\n[System] The team has finished.`]);
               } else if (data.type === 'error') {
                 setRunLogs(prev => [...prev, `\n[Error] ${data.error}`]);
               }
@@ -239,7 +239,7 @@ export default function SwarmsPage() {
       }
     } catch (err) {
       console.error(err);
-      setRunLogs(prev => [...prev, "[Error] Failed to execute swarm."]);
+      setRunLogs(prev => [...prev, "[Error] The team could not finish."]);
       setRunning(false);
     }
   }
@@ -247,25 +247,20 @@ export default function SwarmsPage() {
   return (
     <div className="flex h-full w-full flex-col bg-background/50">
       <header className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card/50 px-4 py-2 sm:px-6 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-500">
-            <Network className="h-4 w-4" />
-          </div>
-          <div>
-            <h1 className="text-sm font-semibold flex items-center gap-2">
-              Agent Swarm Builder
-              <InfoTooltip text="Chain multiple AI agents into a sequence. When the swarm runs, the output of one agent is passed as context to the next agent in line!" />
-            </h1>
-            <p className="text-[10px] text-muted-foreground">Chain multiple AI agents into a sequential pipeline</p>
-          </div>
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight sm:text-2xl">
+            Agent teams
+            <InfoTooltip text="Put several AI agents in order. When the team runs, each one gets the previous one's work." />
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground">AI agents that work one after another</p>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={saveSwarm} disabled={saving || running}>
-            <Save className="mr-2 h-4 w-4" /> {saving ? "Saving..." : "Save Swarm"}
+            <Save className="mr-2 h-4 w-4" /> {saving ? "Saving..." : "Save team"}
           </Button>
           <Button size="sm" onClick={runSwarm} disabled={running || nodes.length === 0}>
             {running ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Play className="mr-2 h-4 w-4" />}
-            {running ? "Running..." : "Run Swarm"}
+            {running ? "Running..." : "Run team"}
           </Button>
         </div>
       </header>
@@ -293,7 +288,7 @@ export default function SwarmsPage() {
                     <div className="text-sm font-medium truncate text-foreground">{agent.name}</div>
                     <div className="text-[10px] text-muted-foreground truncate">{agent.role}</div>
                   </div>
-                  <Button type="button" size="sm" variant="outline" onClick={() => addAgent(agent)} aria-label={`Add ${agent.name}`}>Add</Button>
+                  <Button data-creates type="button" size="sm" variant="outline" onClick={() => addAgent(agent)} aria-label={`Add ${agent.name}`}>Add</Button>
                 </div>
               ))}
               {agents.length === 0 && (
@@ -305,7 +300,7 @@ export default function SwarmsPage() {
           </div>
           <div className="flex min-h-0 flex-col lg:h-64">
             <div className="p-4 border-b border-border bg-muted/20">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Saved Swarms</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Saved teams</h2>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-2 scrollbar-thin bg-muted/5">
               {swarms.map(swarm => (
@@ -319,7 +314,7 @@ export default function SwarmsPage() {
                 </div>
               ))}
               {swarms.length === 0 && (
-                <div className="text-center py-4 text-[10px] text-muted-foreground">No saved swarms.</div>
+                <div className="text-center py-4 text-[10px] text-muted-foreground">No saved teams.</div>
               )}
             </div>
           </div>
@@ -331,11 +326,11 @@ export default function SwarmsPage() {
           onDrop={handleDrop}
           onDragOver={handleDragOver}
         >
-          <input aria-label="Swarm name"
+          <input aria-label="Team name"
             value={swarmName}
             onChange={(e) => setSwarmName(e.target.value)}
             className="text-2xl font-bold bg-transparent border-none text-center focus:outline-none focus:ring-0 mb-8 w-full max-w-md placeholder:text-muted-foreground/50"
-            placeholder="Swarm Name"
+            placeholder="Team name"
           />
 
           <div className="w-full max-w-xl flex flex-col items-center space-y-0">
@@ -390,7 +385,7 @@ export default function SwarmsPage() {
               <div className="h-64 w-full border-2 border-dashed border-border rounded-xl flex flex-col items-center justify-center text-muted-foreground bg-card/30">
                 <Plus className="h-8 w-8 mb-2 opacity-50" />
                 <p className="font-medium text-sm">Drag agents here, or press Add</p>
-                <p className="text-xs opacity-70">Build your sequential swarm pipeline</p>
+                <p className="text-xs opacity-70">Add agents in the order they should work</p>
               </div>
             )}
             
@@ -416,7 +411,7 @@ export default function SwarmsPage() {
           </div>
           <div className="flex-1 overflow-y-auto p-4 bg-zinc-950 font-mono text-[11px] leading-relaxed text-zinc-300 scrollbar-thin whitespace-pre-wrap">
             {runLogs.length === 0 ? (
-              <span className="text-zinc-600 italic">No logs yet. Click &apos;Run Swarm&apos; to see output.</span>
+              <span className="text-zinc-600 italic">Nothing yet. Press &apos;Run team&apos; to see the results.</span>
             ) : (
               runLogs.map((log, i) => (
                 <div key={i} className="mb-2 pb-2 border-b border-zinc-800 last:border-0">{log}</div>

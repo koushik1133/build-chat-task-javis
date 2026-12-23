@@ -12,3 +12,9 @@ export function useShellFeed() {
   useEffect(() => startFeedPolling(), []);
   return useShell().feed;
 }
+
+/** The signed-in role can only look at this workspace, so it is not offered things to add. */
+export function useViewOnly(): boolean {
+  const { orgs, activeOrgId } = useShell();
+  return orgs.find((o) => o.id === activeOrgId)?.role === "viewer";
+}

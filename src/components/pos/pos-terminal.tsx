@@ -399,7 +399,7 @@ export function PosTerminal() {
   const cartPanel = (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border p-3">
-        <button type="button" className="flex min-h-12 items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-secondary/60" onClick={() => setDialog("customer")}>
+        <button type="button" className="flex min-h-12 items-center gap-2 rounded-lg px-2 text-left text-sm hover:bg-secondary/60" data-creates={customer ? undefined : true} onClick={() => setDialog("customer")}>
           <UserRound className="h-5 w-5" aria-hidden="true" />
           {customer ? (
             <span>
@@ -497,7 +497,7 @@ export function PosTerminal() {
               <ScanLine className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
               <Input ref={scanRef} aria-label="Scan or type a barcode, then Enter" placeholder="Scan barcode…" value={scan} onChange={(e) => setScan(e.target.value)} className="h-12 pl-10" autoComplete="off" inputMode="text" />
             </div>
-            <Button type="submit" variant="secondary" className="h-12">Add</Button>
+            <Button data-creates type="submit" variant="secondary" className="h-12">Add</Button>
             {canCamera && (
               <Button type="button" variant="outline" className="h-12 w-12" aria-label="Scan with camera" onClick={() => setDialog("camera")}><Camera className="h-5 w-5" aria-hidden="true" /></Button>
             )}
@@ -668,7 +668,7 @@ function RegisterPicker({ registers, onPick, onCreated }: { registers: RegisterD
             </Select>
           </>
         )}
-        <Button type="submit" className="h-12 w-full" disabled={!name.trim()}>Create register</Button>
+        <Button data-creates type="submit" className="h-12 w-full" disabled={!name.trim()}>Create register</Button>
       </form>
     </div>
   );
@@ -781,7 +781,7 @@ function CustomerDialog({ currency, onClose, onPick }: { currency: string; onClo
               </li>
             ))}
           </ul>
-          <Button type="button" variant="outline" className="h-12 w-full" onClick={() => { setCreating(true); setName(q); }}>New customer</Button>
+          <Button data-creates type="button" variant="outline" className="h-12 w-full" onClick={() => { setCreating(true); setName(q); }}>New customer</Button>
         </div>
       ) : (
         <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void create(); }}>
@@ -1046,7 +1046,7 @@ function SuccessDialog({ done, currency, onClose }: { done: Done; currency: stri
         )}
       </div>
       <DialogFooter>
-        <Button type="button" className="h-14 w-full text-base sm:w-auto" onClick={onClose}>New sale</Button>
+        <Button data-creates type="button" className="h-14 w-full text-base sm:w-auto" onClick={onClose}>New sale</Button>
       </DialogFooter>
     </Dialog>
   );

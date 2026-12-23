@@ -10,6 +10,9 @@ import { getOrgSettings, parseOrgSettings } from "@/lib/org-settings";
 import { listTestimonials, publicAuthorName } from "@/lib/engagement/reviews";
 import { publicWall } from "@/lib/reputation/reviews";
 import { publicCampaigns } from "@/lib/fundraising/public";
+import { publicServiceTax, publicTax } from "@/lib/money/public-tax";
+import { priceWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
+import { getBillingSettings } from "@/lib/money/settings";
 import { listStayUnits, listVacancies } from "@/lib/property/public";
 import { listPublicPostings } from "@/lib/recruiting/postings";
 import { publicImageUrl } from "@/lib/storefront/catalog";
@@ -101,19 +104,19 @@ async function loadHours(dataId: string, calendarIds: string[]): Promise<Busines
   return rows.map((r) => ({ weekday: Number(r.weekday), from: clock(Number(r.from_min)), to: clock(Number(r.to_min)) }));
 }
 
-async function loadMenus(dataId: string, currency: string): Promise<BusinessData["menus"]> {
+async function loadMenus(dataId: string, currency: string): Promise<{ menus: BusinessData["menus"]; taxed: boolean }> {
   const [menus, sections, items] = await Promise.all([
     query<{ id: string; name: string }>(`SELECT id, name FROM rest_menus WHERE user_id = $1 AND active = TRUE ORDER BY sort ASC, created_at ASC LIMIT 8`, [dataId]),
     query<{ id: string; menu_id: string; name: string }>(`SELECT id, menu_id, name FROM rest_sections WHERE user_id = $1 ORDER BY sort ASC, created_at ASC LIMIT 100`, [dataId]),
-    query<{ section_id: string; name: string; description: string | null; price_minor: number | string | null; product_price: number | string | null; allergens: string | null; dietary: string | null }>(
-      `SELECT i.section_id, i.name, i.description, i.price_minor, p.unit_price_minor AS product_price, i.allergens, i.dietary
+    query<{ section_id: string; name: string; description: string | null; price_minor: number | string | null; product_price: number | string | null; product_tax?: number | string | null; allergens: string | null; dietary: string | null }>(
+      `SELECT i.section_id, i.name, i.description, i.price_minor, p.unit_price_minor AS product_price, p.tax_rate_bp AS product_tax, i.allergens, i.dietary
          FROM rest_items i LEFT JOIN products p ON p.id = i.product_id AND p.user_id = i.user_id
         WHERE i.user_id = $1 AND i.active = TRUE AND i.sold_out = FALSE AND (i.product_id IS NULL OR (p.active = TRUE AND p.deleted_at IS NULL))
         ORDER BY i.sort ASC, i.created_at ASC LIMIT 200`,
       [dataId]
     ),
   ]);
-  return menus
+  const shown = menus
     .map((m) => ({
       name: m.name,
       sections: sections
@@ -127,22 +130,40 @@ async function loadMenus(dataId: string, currency: string): Promise<BusinessData
         .filter((s) => s.items.length > 0),
     }))
     .filter((m) => m.sections.length > 0);
+  return { menus: shown, taxed: shown.length > 0 && items.some((i) => Number(i.product_tax ?? 0) > 0) };
+}
+
+/** `{ priceWithTaxMinor }` when tax is added on top of the price, otherwise nothing. */
+function taxed(minor: number | null, tax: PublicTax | null): { priceWithTaxMinor?: number } {
+  const total = priceWithTax(minor, tax);
+  return total ? { priceWithTaxMinor: total } : {};
+}
+
+/** Restaurant bills follow the till: tax is added unless every till's prices already include it. */
+async function billsAddTax(dataId: string): Promise<boolean> {
+  const tills = await safe("tills", [], () => query<{ default_tax_inclusive: boolean | null }>(`SELECT default_tax_inclusive FROM pos_registers WHERE user_id = $1 AND active = TRUE`, [dataId]));
+  if (tills.length > 0) return tills.some((t) => !t.default_tax_inclusive);
+  return !(await getBillingSettings(dataId)).prices_include_tax;
 }
 
 async function loadShop(dataId: string): Promise<{ url: string; intro: string | null; products: BusinessData["products"] } | null> {
   const shop = await queryOne<{ slug: string; enabled: boolean; intro_md: string | null }>(`SELECT slug, enabled, intro_md FROM storefronts WHERE user_id = $1`, [dataId]);
   if (!shop?.enabled) return null;
-  const rows = await query<{ name: string; description: string | null; description_md: string | null; unit_price_minor: number | string; currency: string; image_url: string | null; track_stock: boolean; stock_on_hand: number | string | null; stock_reserved: number | string | null }>(
-    `SELECT p.name, p.description, sp.description_md, p.unit_price_minor, p.currency, sp.image_url, p.track_stock, p.stock_on_hand, p.stock_reserved
+  const rows = await query<{ name: string; description: string | null; description_md: string | null; unit_price_minor: number | string; tax_rate_bp?: number | string | null; currency: string; image_url: string | null; track_stock: boolean; stock_on_hand: number | string | null; stock_reserved: number | string | null }>(
+    `SELECT p.name, p.description, sp.description_md, p.unit_price_minor, p.tax_rate_bp, p.currency, sp.image_url, p.track_stock, p.stock_on_hand, p.stock_reserved
        FROM storefront_products sp JOIN products p ON p.id = sp.product_id AND p.user_id = sp.user_id
       WHERE sp.user_id = $1 AND sp.visible = TRUE AND p.active = TRUE AND p.deleted_at IS NULL ORDER BY sp.sort ASC, p.name ASC LIMIT 24`,
     [dataId]
   );
   const url = `/shop/${encodeURIComponent(shop.slug)}`;
+  const byRate = new Map<number, PublicTax | null>();
+  for (const bp of new Set(rows.map((r) => Number(r.tax_rate_bp ?? 0)))) byRate.set(bp, await publicTax(dataId, { tax_rate_bp: bp }));
+  const taxes = rows.map((r) => byRate.get(Number(r.tax_rate_bp ?? 0)) ?? null);
   return {
     url,
     intro: plainText(shop.intro_md, 400),
-    products: rows.map((r) => ({
+    products: rows.map((r, n) => ({
+      ...taxed(price(r.unit_price_minor), taxes[n]),
       name: r.name,
       description: plainText(r.description_md ?? r.description, 240),
       priceMinor: price(r.unit_price_minor),
@@ -189,13 +210,13 @@ export async function collectBusinessData(dataId: string): Promise<BusinessData>
   ]);
   const currency = settings.currency;
 
-  const [services, menus, shop, plans, classes, events, courses, campaigns, stays, homes, jobs, forms, reviews, team, locations, restaurant, help] = await Promise.all([
+  const [services, menuData, shop, plans, classes, events, courses, campaigns, stays, homes, jobs, forms, reviews, team, locations, restaurant, help] = await Promise.all([
     safe("services", null, () => loadServices(dataId, slug)),
-    safe("menu", [], () => loadMenus(dataId, currency)),
+    safe("menu", { menus: [], taxed: false }, () => loadMenus(dataId, currency)),
     safe("shop", null, () => loadShop(dataId)),
     safe("memberships", [], () =>
-      query<{ slug: string; name: string; description_md: string | null; amount_minor: number | string; currency: string; interval: string; interval_count: number; benefits: string | null }>(
-        `SELECT slug, name, description_md, amount_minor, currency, interval, interval_count, benefits
+      query<{ slug: string; name: string; description_md: string | null; amount_minor: number | string; currency: string; interval: string; interval_count: number; benefits: string | null; tax_rate_id?: string | null }>(
+        `SELECT slug, name, description_md, amount_minor, currency, interval, interval_count, benefits, tax_rate_id
            FROM membership_plans WHERE user_id = $1 AND active = TRUE AND visibility = 'public' ORDER BY sort ASC, created_at ASC LIMIT 12`,
         [dataId]
       )
@@ -247,6 +268,12 @@ export async function collectBusinessData(dataId: string): Promise<BusinessData>
       })
     : null;
 
+  const menus = menuData.menus;
+  const menuTaxExtra = menuData.taxed && (await safe("menu tax", false, () => billsAddTax(dataId)));
+  // Listed prices that will have tax added when billed say what they come to.
+  const serviceTax = (services?.rows ?? []).length || classes.length ? await publicServiceTax(dataId) : null;
+  const planTaxes = new Map<string | null, PublicTax | null>();
+  for (const id of new Set(plans.map((p) => p.tax_rate_id ?? null))) planTaxes.set(id, await publicTax(dataId, { tax_rate_id: id }));
   const serviceRows = services?.rows ?? [];
   const hours = await safe("hours", [], () => loadHours(dataId, [...new Set(serviceRows.map((s) => s.calendar_id))]));
   const rest = parseOrgSettings(restaurant?.data);
@@ -273,16 +300,17 @@ export async function collectBusinessData(dataId: string): Promise<BusinessData>
       }),
     },
     hours,
-    services: serviceRows.map((s) => ({ slug: s.slug, name: s.name, description: plainText(s.description, 300), durationMinutes: Number(s.duration_minutes), priceMinor: price(s.price_minor), currency: s.currency ?? currency, url: services!.url(s.slug) })),
-    classes: classes.map((c) => ({ name: c.name, startsAt: iso(c.starts_at), endsAt: iso(c.ends_at), priceMinor: price(c.price_minor), currency: c.currency ?? currency, url: `/book/${slug}/classes` })),
+    services: serviceRows.map((s) => ({ slug: s.slug, name: s.name, description: plainText(s.description, 300), durationMinutes: Number(s.duration_minutes), priceMinor: price(s.price_minor), ...taxed(price(s.price_minor), serviceTax), currency: s.currency ?? currency, url: services!.url(s.slug) })),
+    classes: classes.map((c) => ({ name: c.name, startsAt: iso(c.starts_at), endsAt: iso(c.ends_at), priceMinor: price(c.price_minor), ...taxed(price(c.price_minor), serviceTax), currency: c.currency ?? currency, url: `/book/${slug}/classes` })),
     menus,
+    ...(menuTaxExtra ? { menuTaxExtra: true } : {}),
     products: shop?.products ?? [],
-    plans: plans.map((p) => ({ slug: p.slug, name: p.name, description: plainText(p.description_md, 300), priceMinor: Number(p.amount_minor), currency: p.currency, interval: p.interval, intervalCount: Number(p.interval_count), benefits: parseBenefitLabels(p.benefits), url: `/join/${slug}/${encodeURIComponent(p.slug)}` })),
+    plans: plans.map((p) => ({ slug: p.slug, name: p.name, description: plainText(p.description_md, 300), priceMinor: Number(p.amount_minor), ...taxed(Number(p.amount_minor), planTaxes.get(p.tax_rate_id ?? null) ?? null), currency: p.currency, interval: p.interval, intervalCount: Number(p.interval_count), benefits: parseBenefitLabels(p.benefits), url: `/join/${slug}/${encodeURIComponent(p.slug)}` })),
     events: events.map((e) => ({ slug: e.slug, title: e.title, summary: plainText(e.summary, 240), startsAt: iso(e.starts_at), timezone: e.timezone ?? settings.timezone, venue: e.venue_name, address: e.venue_address, imageUrl: isSafeAssetUrl(e.cover_url) ? safeImageSrc(e.cover_url) : null, url: `/events/${slug}/${encodeURIComponent(e.slug)}` })),
     courses: courses.map((c) => ({ slug: c.slug, title: c.title, summary: plainText(c.summary, 240), url: `/learn/${slug}/${encodeURIComponent(c.slug)}` })),
     campaigns: campaigns.map((c) => ({ slug: c.slug, title: c.title, summary: plainText(c.summary, 240), goalMinor: price(c.goal_minor), raisedMinor: c.progress.total_minor, currency: c.currency, imageUrl: safeImageSrc(c.cover_url), url: `/give/${slug}/${encodeURIComponent(c.slug)}` })),
     charity,
-    stays: stays.map((u) => ({ name: u.name, description: plainText(u.description, 300), priceMinor: price(u.nightly_minor), currency: u.currency, city: u.city, imageUrl: safeImageSrc(u.photos[0]), url: `/stay/${slug}/${encodeURIComponent(u.slug)}` })),
+    stays: stays.map((u) => ({ name: u.name, description: plainText(u.description, 300), priceMinor: price(u.nightly_minor), ...(u.nightly_with_tax_minor ? { priceWithTaxMinor: u.nightly_with_tax_minor } : {}), currency: u.currency, city: u.city, imageUrl: safeImageSrc(u.photos[0]), url: `/stay/${slug}/${encodeURIComponent(u.slug)}` })),
     homes: homes.map((u) => ({ name: u.name, description: plainText(u.description, 300), priceMinor: price(u.rent_minor), currency: u.currency, city: u.city, imageUrl: safeImageSrc(u.photos[0]), url: `/homes/${slug}/${encodeURIComponent(u.slug)}` })),
     jobs: jobs.map((j) => ({ slug: j.slug, title: j.title, department: j.department, location: j.location, url: `/careers/${slug}/${encodeURIComponent(j.slug)}` })),
     forms: forms.map((f) => ({ slug: f.slug, name: f.name, url: `/f/${slug}/${encodeURIComponent(f.slug)}` })),

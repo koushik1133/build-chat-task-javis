@@ -71,7 +71,6 @@ export const booking_ar: Partial<PublicMessages> = {
   "public.join.per.year.few": "{count} سنوات",
   "public.join.per.year.many": "{count} سنة",
   "public.join.taxPlus": "بالإضافة إلى {tax} ({rate}).",
-  "public.join.taxAtCheckout": "تُضاف الضرائب، إن وُجدت، عند الدفع.",
   "public.join.freeTrial.one": "فترة تجريبية مجانية لمدة يوم واحد.",
   "public.join.freeTrial.other": "فترة تجريبية مجانية لمدة {count} يوم.",
   "public.join.freeTrial.two": "فترة تجريبية مجانية لمدة يومين.",

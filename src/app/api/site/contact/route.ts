@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query } from "@/lib/dsql";
-import { enqueueNotification } from "@/lib/notifications/outbox";
+import { notifyNewEnquiry } from "@/lib/leads/notify";
 import { clientIp, rateLimitAsync, readCappedText } from "@/lib/request-limits";
 
 export const runtime = "nodejs";
@@ -38,8 +38,10 @@ export async function POST(req: Request) {
   if (!org) return NextResponse.json({ error: "not_configured" }, { status: 503 });
   try {
     const { name, email, business, message } = body.data;
-    await query(`INSERT INTO site_leads (id, site_id, user_id, data, status, created_at) VALUES ($1, $2, $3, $4, 'new', NOW())`, [randomUUID(), NO_SITE, org, JSON.stringify({ name, email, company: business ?? null, message, source: "website contact" })]);
-    await enqueueNotification(org, { channel: "in_app", recipient: org, subject: "New website enquiry", body: `${name}${business ? `, ${business}` : ""}`, data: { url: "/leads", kind: "site.contact" } }).catch(() => undefined);
+    const leadId = randomUUID();
+    const lead = { name, email, company: business ?? null, message, source: "website contact" };
+    await query(`INSERT INTO site_leads (id, site_id, user_id, data, status, created_at) VALUES ($1, $2, $3, $4, 'new', NOW())`, [leadId, NO_SITE, org, JSON.stringify(lead)]);
+    await notifyNewEnquiry(org, { id: leadId, data: lead });
     return NextResponse.json({ ok: true }, { status: 201 });
   } catch (err) {
     console.error("[site/contact]", err);

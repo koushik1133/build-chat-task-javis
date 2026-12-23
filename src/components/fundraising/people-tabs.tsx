@@ -80,7 +80,7 @@ export function DonorsTab({ notify }: { notify: Notify }) {
         <div className="min-w-0 overflow-x-auto"><Tabs id="fund-seg" label="Donor segment" tabs={tabs} value={segment} onChange={setSegment} /></div>
         <div className="flex items-center gap-2">
           <SearchField value={q} onChange={setQ} label="Search donors" placeholder="Name or email" className="min-w-0 flex-1 lg:w-64 lg:flex-none" />
-          <Button variant="outline" touch onClick={() => void importLegacy()} disabled={importing}>{importing ? spinner : <Upload className="h-4 w-4" aria-hidden />} Import old records</Button>
+          <Button data-creates variant="outline" touch onClick={() => void importLegacy()} disabled={importing}>{importing ? spinner : <Upload className="h-4 w-4" aria-hidden />} Import old records</Button>
         </div>
       </div>
       <TabPanel id="fund-seg" value={segment}>

@@ -78,7 +78,7 @@ export function BomsTab({ selectedId, onSelect, notify }: { selectedId: string |
         <Empty
           title={q ? "No matches" : "No bills of materials"}
           text={q ? "Try another product or name." : "A bill of materials is the recipe for a product: the parts and steps needed to make it. Choose the Kit type for a bundle sold as its parts."}
-          action={q ? <Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button> : <Button touch onClick={() => setDraft(blank())}>New bill of materials</Button>}
+          action={q ? <Button variant="outline" touch onClick={() => setQ("")}>Clear search</Button> : <Button data-creates touch onClick={() => setDraft(blank())}>New bill of materials</Button>}
         />
       ) : (
         <TableScroller label="Bills of materials">
@@ -231,7 +231,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
           {!readOnly && <Button touch disabled={busy || !draft.product_id} onClick={() => void save()}>{busy && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}Save</Button>}
           {bom && bom.status === "draft" && <Button variant="outline" touch disabled={busy} onClick={() => void action("activate")}>Activate</Button>}
           {bom && bom.status !== "archived" && <Button variant="ghost" touch disabled={busy} onClick={() => void action("archive")}>Archive</Button>}
-          {bom && <Button variant="ghost" touch disabled={busy} onClick={() => void action("version")}>New version</Button>}
+          {bom && <Button data-creates variant="ghost" touch disabled={busy} onClick={() => void action("version")}>New version</Button>}
         </div>
 
         {cost && <CostPanel cost={cost} byId={byId} />}

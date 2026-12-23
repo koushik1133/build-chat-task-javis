@@ -28,6 +28,8 @@ export const common_hi: Partial<PublicMessages> = {
   "public.common.shipping": "शिपिंग",
   "public.common.quantity": "मात्रा",
   "public.common.price": "कीमत",
+  "public.common.withTax": "कर सहित {total}",
+  "public.common.taxExtra": "कर अलग से जोड़ा जाएगा।",
   "public.common.description": "विवरण",
   "public.common.notes": "नोट्स",
   "public.common.address": "पता",

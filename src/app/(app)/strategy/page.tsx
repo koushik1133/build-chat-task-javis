@@ -261,10 +261,10 @@ export default function StrategyPage() {
           <div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl flex items-center gap-2">
               Strategy Hub
-              <InfoTooltip text="Fill out your Business Profile in Settings. The AI will use it as context to generate personalized, professional business strategies and roadmaps for you with one click!" />
+              <InfoTooltip text="Fill in Business details under Settings first. The AI writes strategy documents and plans from them." />
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              AI strategy documents tailored to your Business DNA — read, edit, publish, and push tasks to Production.
+              Strategy documents written for your business. Read, edit and publish them, and turn them into tasks.
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -397,7 +397,7 @@ export default function StrategyPage() {
                     {menuOpen === p.id && (
                       <div className="absolute right-0 top-full mt-1 z-10 rounded-lg border border-border bg-card shadow-lg py-1 min-w-[140px]">
                         {p.status !== "published" && (
-                          <button type="button" className="w-full px-3 py-1.5 text-xs text-left hover:bg-secondary" onClick={() => updateStatus(p.id, "published")}>
+                          <button data-creates type="button" className="w-full px-3 py-1.5 text-xs text-left hover:bg-secondary" onClick={() => updateStatus(p.id, "published")}>
                             Publish
                           </button>
                         )}

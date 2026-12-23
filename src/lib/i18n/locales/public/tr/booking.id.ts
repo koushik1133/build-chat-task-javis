@@ -51,7 +51,6 @@ export const booking_id: Partial<PublicMessages> = {
   "public.join.per.quarter.other": "{count} kuartal",
   "public.join.per.year.other": "{count} tahun",
   "public.join.taxPlus": "Ditambah {tax} ({rate}).",
-  "public.join.taxAtCheckout": "Pajak, jika ada, ditambahkan saat pembayaran.",
   "public.join.freeTrial.other": "Uji coba gratis {count} hari.",
   "public.join.setupFee": "Biaya penyiapan satu kali {amount}.",
   "public.join.included": "Yang termasuk",

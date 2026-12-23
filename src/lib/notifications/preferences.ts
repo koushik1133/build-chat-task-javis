@@ -20,7 +20,7 @@ export type DigestCadence = "daily" | "weekly" | "off";
 
 export const CATEGORY_LABELS: Record<NotificationCategory, string> = {
   approvals: "Approvals",
-  helpdesk: "Helpdesk & SLA",
+  helpdesk: "Helpdesk",
   billing: "Quotes, invoices & payments",
   bookings: "Bookings",
   agents: "Agent runs",

@@ -1,5 +1,7 @@
 import { query } from "@/lib/dsql";
 import { openAttachment } from "@/lib/attachments/store";
+import { publicTax } from "@/lib/money/public-tax";
+import { priceWithTax, type PublicTax } from "@/lib/money/public-tax.shared";
 import { listUnits, type UnitDTO } from "./store";
 import { ymd } from "./pure";
 
@@ -22,6 +24,8 @@ export interface PublicUnit {
   deposit_minor: number;
   available_from: string | null;
   nightly_minor: number;
+  /** A night with tax added; null when the nightly price is what the guest pays. */
+  nightly_with_tax_minor: number | null;
   cleaning_minor: number;
   min_nights: number;
   max_nights: number;
@@ -53,9 +57,11 @@ async function toPublic(dataId: string, units: UnitDTO[]): Promise<PublicUnit[]>
       return null;
     }
   };
+  const taxes = new Map<number, PublicTax | null>();
+  for (const bp of new Set(units.filter((u) => u.stays_enabled && u.nightly_minor > 0).map((u) => u.stay_tax_bp))) taxes.set(bp, await publicTax(dataId, { tax_rate_bp: bp }));
   return units.map((u) => ({
     slug: u.slug, name: u.name, property_name: u.property_name, city: city(u.property_id), kind: u.kind, bedrooms: u.bedrooms, bathrooms: u.bathrooms, size_sqm: u.size_sqm, max_guests: u.max_guests, amenities: u.amenities, description: u.description, currency: u.currency,
-    rent_minor: u.rent_minor, deposit_minor: u.deposit_minor, available_from: u.available_from, nightly_minor: u.nightly_minor, cleaning_minor: u.cleaning_minor, min_nights: u.min_nights, max_nights: u.max_nights, cancellation_policy: u.cancellation_policy, checkin_time: u.checkin_time, checkout_time: u.checkout_time, photos: photos.get(u.id) ?? [],
+    rent_minor: u.rent_minor, deposit_minor: u.deposit_minor, available_from: u.available_from, nightly_minor: u.nightly_minor, nightly_with_tax_minor: priceWithTax(u.nightly_minor, taxes.get(u.stay_tax_bp)), cleaning_minor: u.cleaning_minor, min_nights: u.min_nights, max_nights: u.max_nights, cancellation_policy: u.cancellation_policy, checkin_time: u.checkin_time, checkout_time: u.checkout_time, photos: photos.get(u.id) ?? [],
   }));
 }
 

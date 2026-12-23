@@ -166,7 +166,7 @@ function KitchenSetup({ settings, notify }: { settings: SettingsPayload; notify:
     <section aria-label="Kitchen" className="grid gap-4 lg:grid-cols-2">
       <SetupList entity="stations" title="Kitchen stations" noun="station" currency={settings.currency} canEdit notify={notify} onChanged={() => void load()} describe={() => ""} fields={[{ name: "name", label: "Name", type: "text", required: true }, { name: "sort", label: "Position in list", type: "number", initial: 0, min: 0 }, { name: "active", label: "In use", type: "bool", initial: true }]} />
       <div className="rounded-lg border border-border bg-card p-4">
-        <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-medium">Kitchen screens</h3><Button size="sm" variant="outline" touch onClick={() => setAdd(true)}>Add screen</Button></div>
+        <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-medium">Kitchen screens</h3><Button data-creates size="sm" variant="outline" touch onClick={() => setAdd(true)}>Add screen</Button></div>
         {fresh && <Banner tone="success" onDismiss={() => setFresh(null)}>Open this link on the screen. It is shown once: <a className="break-all underline" dir="ltr" href={fresh} target="_blank" rel="noopener noreferrer">{fresh}</a></Banner>}
         {links.length === 0 ? <p className="text-sm text-muted-foreground">No screens yet. A screen shows the tickets of its stations.</p> : (
           <ul className="divide-y divide-border text-sm">

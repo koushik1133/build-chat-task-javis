@@ -51,7 +51,6 @@ export const booking_zh: Partial<PublicMessages> = {
   "public.join.per.quarter.other": "{count} 个季度",
   "public.join.per.year.other": "{count} 年",
   "public.join.taxPlus": "另加 {tax}（{rate}）。",
-  "public.join.taxAtCheckout": "如有税费，将在结账时加收。",
   "public.join.freeTrial.other": "{count} 天免费试用。",
   "public.join.setupFee": "一次性开通费 {amount}。",
   "public.join.included": "包含内容",
