@@ -2,7 +2,13 @@ import type { NextConfig } from "next";
 import path from "path";
 import { buildSecurityHeaders, EMBEDDABLE_ROUTE_SOURCES } from "./src/lib/security-headers";
 
+// Vercel's 8 GB build machine runs out of memory linting and type checking after it has compiled. GitHub runs both on
+// every push (.github/workflows/ci.yml), so the Vercel build leaves them to it.
+const onVercel = process.env.VERCEL === "1";
+
 const nextConfig: NextConfig = {
+  eslint: { ignoreDuringBuilds: onVercel },
+  typescript: { ignoreBuildErrors: onVercel },
   // Standalone output bundles the Node server for Docker / Cloud Run
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   // Prevent Next from using the wrong monorepo root (parent package-lock.json)
@@ -15,6 +21,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pdf-parse", "pptxgenjs", "pg", "@aws/aurora-dsql-node-postgres-connector"],
   experimental: {
     serverActions: { bodySizeLimit: "20mb" },
+    // Trades a little build time for a much lower memory peak.
+    webpackMemoryOptimizations: true,
   },
   async headers() {
     const env = {
