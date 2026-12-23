@@ -18,7 +18,8 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   if (!(await rateLimitAsync(`recruiting:ai:${s.scope.userId}`, 20, 60 * 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   try {
     const id = await paramId(ctx);
-    await applicationAccess(s.scope, id);
+    const access = await applicationAccess(s.scope, id);
+    if (!access.canManage && !access.onPanel) return NextResponse.json({ error: "forbidden", detail: "Your role cannot write a summary for this candidate." }, { status: 403 });
     return NextResponse.json({ summary: await summariseApplication(s.scope.dataId, id, s.scope.userId) });
   } catch (err) {
     return hrError(err, "recruiting.summary.POST");

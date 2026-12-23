@@ -48,6 +48,7 @@ export const shop_ar: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} غير متوفر حاليًا",
   "public.shop.catalog.add": "أضف إلى السلة",
   "public.shop.catalog.added": "تمت الإضافة",
+  "public.shop.catalog.notOffered": "غير متوفر",
   "public.shop.catalog.terms": "الشروط والأحكام",
   "public.shop.catalog.inCart.one": "عنصر واحد في سلتك",
   "public.shop.catalog.inCart.other": "{count} عنصر في سلتك",

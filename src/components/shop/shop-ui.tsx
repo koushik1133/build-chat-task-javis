@@ -40,6 +40,9 @@ export interface ShopItem {
   in_stock: boolean;
   low_stock: boolean;
   image_url: string | null;
+  /** A product with options: the shopper picks one of `variants`, and that is what goes in the cart. */
+  options?: Array<{ name: string; values: string[] }>;
+  variants?: Array<{ id: string; values: Record<string, string>; price_minor: number; stock_available: number | null; in_stock: boolean; low_stock: boolean }>;
 }
 export interface CartLine extends ShopItem {
   qty: number;

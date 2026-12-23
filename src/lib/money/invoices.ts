@@ -384,6 +384,15 @@ export async function recomputeInvoiceStatus(id: string): Promise<InvoiceStatus 
       console.error(`[invoices] payment plan hook failed for ${id}:`, err);
     }
   }
+  if (paid > before) {
+    try {
+      // A class place is confirmed once its share is in, which may be less than the whole invoice.
+      const { onClassInvoiceMoney } = await import("@/lib/scheduling/class-payments");
+      await onClassInvoiceMoney(row.user_id, id);
+    } catch (err) {
+      console.error(`[invoices] class payment hook failed for ${id}:`, err);
+    }
+  }
   // What was sold goes out when the money is in. An invoice settled by credit alone brought none, and a credit that
   // settles one that was paid before (money back, then a credit note) must not hand the goods over again.
   const sold = paid > 0 && (paid >= Number(row.total_minor) || paid > before || !row.paid_at);
@@ -783,7 +792,8 @@ export async function lapsedHoldCanBePaid(dataId: string, invoiceId: string): Pr
   for (const h of holds) {
     if ((await tableExists(h.table)) && (await queryOne(h.sql, [dataId, invoiceId]))) return true;
   }
-  return false;
+  const { lapsedClassPaymentOpen } = await import("@/lib/scheduling/class-payments");
+  return lapsedClassPaymentOpen(dataId, invoiceId);
 }
 
 /** Resolve the invoice for a provider event (metadata id first, then provider_ref), inside the scope of the event. */
@@ -836,6 +846,8 @@ export async function applyPaymentEvent(provider: string, evt: PaymentEvent, sco
       if (!(await reopenLapsedInvoice(owner.user_id, inv.id))) {
         const { reopenLapsedDeposit } = await import("@/lib/restaurant/deposits");
         await reopenLapsedDeposit(owner.user_id, inv.id);
+        const { reopenLapsedClassPayment } = await import("@/lib/scheduling/class-payments");
+        await reopenLapsedClassPayment(owner.user_id, inv.id);
       }
     }
   }

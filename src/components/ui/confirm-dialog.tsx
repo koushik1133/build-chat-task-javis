@@ -37,7 +37,8 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, tone = "
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onResolve]);
   return (
-    <div className="relative z-[60]">
+    // Only reached from an action the person was offered, so it is never trimmed.
+    <div data-own-action className="relative z-[60]">
       <Dialog title={title} size="sm" onClose={() => onResolve(false)}>
         {body ? <div className="text-sm text-muted-foreground">{body}</div> : null}
         <DialogFooter>

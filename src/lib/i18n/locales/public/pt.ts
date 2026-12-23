@@ -21,8 +21,9 @@ import { scheduling_pt } from "./tr/scheduling.pt";
 import { shop_pt } from "./tr/shop.pt";
 import { widget_pt } from "./tr/widget.pt";
 import { visit_pt } from "./tr/visit.pt";
+import { classpayTr } from "./tr/classpay";
 
-export const pt: Partial<PublicMessages> = {
+export const pt: Partial<PublicMessages> = { ...classpayTr.pt,
   ...dine_pt,
   ...booking_pt,
   ...careers_pt,

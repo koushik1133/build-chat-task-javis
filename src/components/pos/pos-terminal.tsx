@@ -234,6 +234,34 @@ export function PosTerminal() {
     });
     refocus();
   };
+  // A product with options (sizes, colours) shows as one tile; tapping it lists the choices.
+  const tiles = useMemo(() => {
+    const out: Array<{ key: string; product: PosProduct; choices: PosProduct[] | null }> = [];
+    const groups = new Map<string, PosProduct[]>();
+    for (const p of products) {
+      if (!p.parent_id) out.push({ key: p.id, product: p, choices: null });
+      else if (groups.has(p.parent_id)) groups.get(p.parent_id)!.push(p);
+      else {
+        const list = [p];
+        groups.set(p.parent_id, list);
+        out.push({ key: p.parent_id, product: p, choices: list });
+      }
+    }
+    return out;
+  }, [products]);
+  const [chooser, setChooser] = useState<{ name: string; choices: PosProduct[] } | null>(null);
+  const openChoices = async (first: PosProduct, local: PosProduct[]) => {
+    const name = first.parent_name ?? first.name;
+    setChooser({ name, choices: local });
+    if (!register || !first.parent_id) return;
+    try {
+      // A search may have matched only some of them; the picker always lists every choice.
+      const r = await posFetch<{ products: PosProduct[] }>(`/api/pos/products?parent=${encodeURIComponent(first.parent_id)}&register_id=${encodeURIComponent(register.id)}&categories=0`);
+      setChooser((cur) => (cur && cur.name === name ? { name, choices: r.products } : cur));
+    } catch {
+      /* offline: the choices already on screen */
+    }
+  };
   const setQty = (key: string, qty: number) => setCart((c) => (qty <= 0 ? c.filter((x) => x.key !== key) : c.map((x) => (x.key === key ? { ...x, qty } : x))));
 
   const lookupBarcode = async (code: string) => {
@@ -517,15 +545,20 @@ export function PosTerminal() {
             <Empty title={q ? "No matching products" : "No products to sell yet"} text={q ? "Nothing matches that search." : "Add products in Inventory and they appear here."} action={q ? <Button type="button" variant="outline" className="h-12" onClick={() => setQ("")}>Clear search</Button> : <Button asChild variant="outline" className="h-12"><Link href="/inventory">Open inventory</Link></Button>} />
           ) : (
             <ul className="grid grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4" aria-label="Product grid">
-              {products.map((p) => {
-                const out = p.track_stock && (p.available ?? 0) <= 0;
+              {tiles.map(({ key, product: p, choices }) => {
+                const out = choices ? choices.every((c) => c.track_stock && (c.available ?? 0) <= 0) : p.track_stock && (p.available ?? 0) <= 0;
+                const price = choices ? Math.min(...choices.map((c) => c.unit_price_minor)) : p.unit_price_minor;
+                const varies = choices?.some((c) => c.unit_price_minor !== price) ?? false;
                 return (
-                  <li key={p.id}>
-                    <button type="button" onClick={() => addProduct(p)} className={`flex min-h-24 w-full flex-col justify-between rounded-xl border p-3 text-left active:scale-[0.98] motion-reduce:transform-none ${p.quick_key ? "border-primary/40 bg-primary/5" : "border-border"} ${out ? "opacity-60" : ""}`}>
-                      <span className="line-clamp-2 text-sm font-medium">{p.name}</span>
-                      <span className="mt-2 flex items-end justify-between text-xs text-muted-foreground">
-                        <span className="text-base font-semibold text-foreground tabular-nums">{formatMoney(p.unit_price_minor, p.currency)}</span>
-                        {p.track_stock && <span>{out ? "Out" : `${p.available} left`}</span>}
+                  <li key={key}>
+                    <button type="button" aria-haspopup={choices ? "dialog" : undefined} onClick={() => (choices ? void openChoices(p, choices) : addProduct(p))} className={`flex min-h-24 w-full flex-col justify-between rounded-xl border p-3 text-left active:scale-[0.98] motion-reduce:transform-none ${p.quick_key ? "border-primary/40 bg-primary/5" : "border-border"} ${out ? "opacity-60" : ""}`}>
+                      <span className="line-clamp-2 text-sm font-medium">{choices ? (p.parent_name ?? p.name) : p.name}</span>
+                      <span className="mt-2 flex items-end justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="text-base font-semibold text-foreground tabular-nums">
+                          {varies && <span className="me-1 text-xs font-normal text-muted-foreground">from</span>}
+                          {formatMoney(price, p.currency)}
+                        </span>
+                        {choices ? <span>{out ? "Out" : "Choose"}</span> : p.track_stock && <span>{out ? "Out" : `${p.available} left`}</span>}
                       </span>
                     </button>
                   </li>
@@ -587,6 +620,26 @@ export function PosTerminal() {
             refocus();
           }}
         />
+      )}
+      {chooser && (
+        <Dialog title={chooser.name} onClose={() => setChooser(null)}>
+          <ul className="grid gap-2 sm:grid-cols-2" aria-label={`Choices for ${chooser.name}`}>
+            {chooser.choices.map((c) => {
+              const out = c.track_stock && (c.available ?? 0) <= 0;
+              return (
+                <li key={c.id}>
+                  <button type="button" onClick={() => { setChooser(null); addProduct(c); }} className={`flex min-h-16 w-full items-center justify-between gap-3 rounded-xl border border-border p-3 text-left active:scale-[0.98] motion-reduce:transform-none ${out ? "opacity-60" : ""}`}>
+                    <span className="min-w-0 break-words text-sm font-medium">{c.option_label || c.name}</span>
+                    <span className="shrink-0 text-right text-xs text-muted-foreground">
+                      <span className="block text-base font-semibold text-foreground tabular-nums">{formatMoney(c.unit_price_minor, c.currency)}</span>
+                      {c.track_stock && <span>{out ? "Out" : `${c.available} left`}</span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </Dialog>
       )}
       {dialog === "customer" && <CustomerDialog currency={currency} onClose={() => setDialog(null)} onPick={(c) => { setCustomer(c); setDialog(null); }} />}
       {dialog === "parked" && <ParkedDialog registerId={register.id} currency={currency} onClose={() => setDialog(null)} onResume={resume} />}

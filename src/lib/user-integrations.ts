@@ -1,5 +1,8 @@
+import { createHash, randomInt } from "crypto";
 import { queryOne } from "@/lib/dsql";
 import { sendEmailUnified } from "@/lib/email-sender";
+import { normalisePhoneNumber, PHONE_DIGITS_SQL, samePhoneNumber } from "@/lib/phone-number";
+import { rateLimitAsync } from "@/lib/request-limits";
 
 export type UserIntegrations = {
   user_id: string;
@@ -149,6 +152,22 @@ export async function upsertUserIntegrations(
     ? (patch.upload_post_profile?.trim() || null)
     : (existing?.upload_post_profile ?? null);
 
+  // A number belongs to one workspace only: incoming texts and calls are routed by it.
+  let fromNumber = existing?.twilio_from_number ?? null;
+  if (patch.twilio_from_number !== undefined && patch.twilio_from_number !== fromNumber) {
+    const incoming = patch.twilio_from_number?.trim() ?? "";
+    const tidy = normalisePhoneNumber(incoming);
+    if (incoming && !tidy) return null;
+    if (tidy && !samePhoneNumber(tidy, fromNumber)) {
+      const holder = await queryOne<{ user_id: string }>(
+        `SELECT user_id FROM user_integrations WHERE ${PHONE_DIGITS_SQL} = $1 AND user_id <> $2 LIMIT 1`,
+        [tidy.slice(1), userId]
+      );
+      if (holder) return null;
+    }
+    fromNumber = tidy;
+  }
+
   const slackConnectedAt = slackUrl && !existing?.slack_webhook_url
     ? new Date().toISOString()
     : (existing?.slack_connected_at ?? (slackUrl ? new Date().toISOString() : null));
@@ -162,7 +181,7 @@ export async function upsertUserIntegrations(
        WHERE user_id = $1 RETURNING *`,
       [
         userId, slackUrl, slackChannel, slackConnectedAt, emailFromName,
-        patch.twilio_from_number !== undefined ? patch.twilio_from_number : (existing.twilio_from_number ?? null),
+        fromNumber,
         patch.messaging_auto_reply !== undefined ? patch.messaging_auto_reply : (existing.messaging_auto_reply ?? false),
         uploadPostProfile,
       ]
@@ -176,7 +195,7 @@ export async function upsertUserIntegrations(
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
     [
       userId, slackUrl, slackChannel, slackConnectedAt, emailFromName,
-      patch.twilio_from_number ?? null,
+      fromNumber,
       patch.messaging_auto_reply ?? false,
       uploadPostProfile,
     ]
@@ -184,33 +203,40 @@ export async function upsertUserIntegrations(
 }
 
 function generateOtp(): string {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(randomInt(100000, 1000000));
 }
 
-/** Resend sandbox keys only allow sending to the Resend account owner's email. */
-function humanizeResendError(message: string): string {
-  const ownerMatch = message.match(/your own email address \(([^)]+)\)/i);
-  if (ownerMatch) {
-    return `Resend is in test mode — codes can only be sent to ${ownerMatch[1]} until your team verifies a domain at resend.com/domains. For now, use that email to test, or ask your admin to verify your company domain.`;
-  }
-  if (message.includes("verify a domain")) {
-    return "Your KernelHub admin needs to verify a sending domain in Resend before emails can go to any address.";
-  }
-  return message;
+/** Wrong codes allowed before a new one has to be sent. */
+export const EMAIL_CODE_MAX_TRIES = 5;
+
+const HOUR = 60 * 60 * 1000;
+const CANNOT_SEND = "We could not send a code to that address. Ask the team that runs KernelHub to check the email setup.";
+
+/** Codes go to addresses nobody has proved yet, so both the sender and the inbox are limited. */
+async function mayEmailCode(userId: string, address: string): Promise<boolean> {
+  const inbox = createHash("sha256").update(address).digest("hex").slice(0, 32);
+  const workspace = await rateLimitAsync(`email-code:ws:${userId}`, 5, HOUR);
+  if (!workspace.allowed) return false;
+  const hourly = await rateLimitAsync(`email-code:to:${inbox}`, 3, HOUR);
+  if (!hourly.allowed) return false;
+  return (await rateLimitAsync(`email-code:to-day:${inbox}`, 10, 24 * HOUR)).allowed;
 }
 
 export async function startEmailVerification(
   userId: string,
   email: string,
   fromName?: string | null
-): Promise<{ ok: boolean; error?: string; simulated?: boolean; code?: string }> {
+): Promise<{ ok: boolean; error?: string; limited?: boolean; simulated?: boolean; code?: string }> {
   if (!isPlatformEmailAvailable()) {
-    return { ok: false, error: "Platform email is not configured yet." };
+    return { ok: false, error: "Email is not switched on yet." };
   }
 
   const normalized = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized)) {
+  if (normalized.length > 254 || !/^[^\s@<>"',;]+@[^\s@<>"',;]+\.[^\s@<>"',;]+$/.test(normalized)) {
     return { ok: false, error: "Enter a valid email address." };
+  }
+  if (!(await mayEmailCode(userId, normalized))) {
+    return { ok: false, limited: true, error: "Too many codes have been sent. Please wait an hour and try again." };
   }
 
   const code = generateOtp();
@@ -219,50 +245,49 @@ export async function startEmailVerification(
 
   let simulated = false;
 
+  // No sender name here: the address has not agreed to hear from this workspace.
   const emailRes = await sendEmailUnified({
     to: normalized,
     subject: `${code} is your KernelHub verification code`,
     html: `<div style="font-family:sans-serif;line-height:1.6;max-width:420px">
       <h2>Verify your email</h2>
-      <p>Enter this code in KernelHub to confirm <strong>${normalized}</strong>:</p>
+      <p>Enter this code in KernelHub to confirm <strong>${normalized.replace(/&/g, "&amp;")}</strong>:</p>
       <p style="font-size:28px;font-weight:bold;letter-spacing:4px;margin:24px 0">${code}</p>
       <p style="color:#888;font-size:12px">Expires in 10 minutes. If you didn't request this, ignore this email.</p>
     </div>`,
-    fromName,
   });
 
   if (!emailRes.success) {
     const raw = emailRes.detail ?? emailRes.message;
     console.log("[startEmailVerification] Email sending failed:", raw);
-    const isSandboxError = /your own email address/i.test(raw) || 
-      /verify a domain/i.test(raw) || 
+    const isSandboxError = /your own email address/i.test(raw) ||
+      /verify a domain/i.test(raw) ||
       /sandbox/i.test(raw);
-
-    if (isSandboxError) {
-      console.log("[startEmailVerification] Sandbox error matched, simulating success.");
-      simulated = true;
-    } else {
-      return { ok: false, error: humanizeResendError(raw) };
-    }
+    // Showing the code on screen is a developer's shortcut. On a live server it would let anyone "prove" any address.
+    if (!isSandboxError || process.env.NODE_ENV === "production") return { ok: false, error: CANNOT_SEND };
+    simulated = true;
   }
 
-  if (existing) {
-    await queryOne(
-      `UPDATE user_integrations SET
-         email_pending = $2, email_verify_code = $3, email_verify_expires = $4,
-         email_from_name = COALESCE($5, email_from_name), email_verified = false,
-         updated_at = NOW()
-       WHERE user_id = $1`,
-      [userId, normalized, code, expires, fromName?.trim() || null]
-    ).catch(() => null);
-  } else {
-    await queryOne(
-      `INSERT INTO user_integrations
-         (user_id, email_pending, email_verify_code, email_verify_expires, email_from_name, email_verified)
-       VALUES ($1, $2, $3, $4, $5, false)`,
-      [userId, normalized, code, expires, fromName?.trim() || null]
-    ).catch(() => null);
-  }
+  const saved = await (existing
+    ? queryOne(
+        `UPDATE user_integrations SET
+           email_pending = $2, email_verify_code = $3, email_verify_expires = $4, email_verify_attempts = 0,
+           email_from_name = COALESCE($5, email_from_name), email_verified = false,
+           updated_at = NOW()
+         WHERE user_id = $1 RETURNING user_id`,
+        [userId, normalized, code, expires, fromName?.trim() || null]
+      )
+    : queryOne(
+        `INSERT INTO user_integrations
+           (user_id, email_pending, email_verify_code, email_verify_expires, email_from_name, email_verified, email_verify_attempts)
+         VALUES ($1, $2, $3, $4, $5, false, 0) RETURNING user_id`,
+        [userId, normalized, code, expires, fromName?.trim() || null]
+      )
+  ).catch((err) => {
+    console.error("[startEmailVerification] could not save the code:", err);
+    return null;
+  });
+  if (!saved) return { ok: false, error: "Could not start the check. Please try again." };
 
   return { ok: true, simulated, code };
 }
@@ -271,10 +296,20 @@ export async function confirmEmailVerification(
   userId: string,
   code: string
 ): Promise<{ ok: boolean; row?: UserIntegrations | null; error?: string }> {
-  const row = await getUserIntegrations(userId);
-  if (!row?.email_pending || !row.email_verify_code) {
-    return { ok: false, error: "No verification in progress. Send a new code first." };
+  // The try is counted before the code is looked at, so guesses sent at the same moment are counted too.
+  const row = await queryOne<{ email_pending: string | null; email_verify_code: string; email_verify_expires: string | null }>(
+    `UPDATE user_integrations SET email_verify_attempts = COALESCE(email_verify_attempts, 0) + 1, updated_at = NOW()
+     WHERE user_id = $1 AND email_verify_code IS NOT NULL AND COALESCE(email_verify_attempts, 0) < $2
+     RETURNING email_pending, email_verify_code, email_verify_expires`,
+    [userId, EMAIL_CODE_MAX_TRIES]
+  );
+  if (!row) {
+    const current = await getUserIntegrations(userId);
+    return current?.email_verify_code
+      ? { ok: false, error: "Too many wrong tries. Send a new code." }
+      : { ok: false, error: "No verification in progress. Send a new code first." };
   }
+  if (!row.email_pending) return { ok: false, error: "No verification in progress. Send a new code first." };
   if (row.email_verify_code !== code.trim()) {
     return { ok: false, error: "Incorrect code. Check your email and try again." };
   }
@@ -291,8 +326,8 @@ export async function confirmEmailVerification(
        email_verified = true,
        email_connected_at = NOW(),
        updated_at = NOW()
-     WHERE user_id = $1 RETURNING *`,
-    [userId]
+     WHERE user_id = $1 AND email_verify_code = $2 RETURNING *`,
+    [userId, row.email_verify_code]
   ).catch(() => null);
 
   if (!updated) return { ok: false, error: "Could not save verified email." };

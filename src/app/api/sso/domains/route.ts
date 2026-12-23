@@ -63,14 +63,19 @@ export async function POST(req: NextRequest) {
   const parsed = await parseBody(req, Body, 2_048);
   if (!parsed.ok) return parsed.res;
   try {
-    if (!(await canClaimSsoDomain(scope, parsed.data.domain))) {
+    if (!canClaimSsoDomain(scope, parsed.data.domain)) {
       return NextResponse.json(
-        { error: "forbidden", detail: "You can only claim a domain that you or an active member of this workspace signs in with." },
+        { error: "forbidden", detail: "You can only add a domain that your own sign-in email is on." },
         { status: 403 }
       );
     }
-    const taken = await queryOne<{ user_id: string }>(`SELECT user_id FROM sso_domains WHERE domain = $1`, [parsed.data.domain]);
-    if (taken && taken.user_id !== scope.dataId) return NextResponse.json({ error: "conflict", detail: "That domain is already claimed by another workspace." }, { status: 409 });
+    let taken = await queryOne<{ user_id: string; verified_at: string | null }>(`SELECT user_id, verified_at FROM sso_domains WHERE domain = $1`, [parsed.data.domain]);
+    if (taken && taken.user_id !== scope.dataId) {
+      if (taken.verified_at) return NextResponse.json({ error: "conflict", detail: "That domain is already in use by another workspace." }, { status: 409 });
+      // Nobody has proved this domain, so an earlier request does not keep it from someone else.
+      await query(`DELETE FROM sso_domains WHERE domain = $1 AND user_id = $2 AND verified_at IS NULL`, [parsed.data.domain, taken.user_id]);
+      taken = null;
+    }
     if (taken) {
       await query(`UPDATE sso_domains SET provider_id = $3 WHERE domain = $1 AND user_id = $2`, [parsed.data.domain, scope.dataId, parsed.data.providerId ?? null]);
     } else {

@@ -42,6 +42,7 @@ export const shop_es: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} está agotado",
   "public.shop.catalog.add": "Añadir al carrito",
   "public.shop.catalog.added": "Añadido",
+  "public.shop.catalog.notOffered": "No disponible",
   "public.shop.catalog.terms": "Términos y condiciones",
   "public.shop.catalog.inCart.one": "{count} artículo en su carrito",
   "public.shop.catalog.inCart.other": "{count} artículos en su carrito",

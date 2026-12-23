@@ -47,6 +47,7 @@ function leaseFields(units: UnitDTO[], app?: ApplicationDTO): FormField[] {
     { key: "late_fee_bp", label: "Late fee (% of what is owed)", type: "percent", initial: "0" },
     { key: "late_grace_days", label: "Days before a late fee", type: "number", initial: "5" },
     { key: "notice_days", label: "Notice period (days)", type: "number", initial: "30" },
+    { key: "auto_bill", label: "Raise rent invoices automatically each period", type: "checkbox", initial: true },
     { key: "auto_send", label: "Email invoices to the tenant", type: "checkbox", initial: true },
     { key: "notes", label: "Notes", type: "textarea" },
   ];
@@ -156,7 +157,7 @@ function LeaseDrawer({ id, notify, onClose, reload, onOpen }: { id: string; noti
   return (
     <SideDrawer title={`${l.number}: ${l.unit_name}`} onClose={onClose}>
       <div className="space-y-6 p-4">
-        <Facts items={[["Status", <StatusPill key="s" status={l.status} map={STATUS} />], ["Tenant", <bdi key="t">{l.tenant_name ?? "—"}</bdi>], ["Starts", day(l.start_date)], ["Ends", l.end_date ? day(l.end_date) : "Open ended"], ["Rent", `${money(l.rent_minor, l.currency)} ${l.frequency}`], ["Late fee", l.late_fee_kind === "none" ? "None" : l.late_fee_kind === "fixed" ? `${money(l.late_fee_minor, l.currency)} after ${l.late_grace_days} days` : `${l.late_fee_bp / 100}% after ${l.late_grace_days} days`], ["Give notice by", day(dates.notice_by)], ["Days left", dates.days_to_end ?? "—"]]} />
+        <Facts items={[["Status", <StatusPill key="s" status={l.status} map={STATUS} />], ["Tenant", <bdi key="t">{l.tenant_name ?? "—"}</bdi>], ["Starts", day(l.start_date)], ["Ends", l.end_date ? day(l.end_date) : "Open ended"], ["Rent", `${money(l.rent_minor, l.currency)} ${l.frequency}`], ["Rent invoices", l.auto_bill ? "Raised automatically" : "Off"], ["Late fee", l.late_fee_kind === "none" ? "None" : l.late_fee_kind === "fixed" ? `${money(l.late_fee_minor, l.currency)} after ${l.late_grace_days} days` : `${l.late_fee_bp / 100}% after ${l.late_grace_days} days`], ["Give notice by", day(dates.notice_by)], ["Days left", dates.days_to_end ?? "—"]]} />
         <div className="flex flex-wrap gap-2">
           {l.status === "draft" && <Button size="sm" touch onClick={() => setForm("send")}>Send for signature</Button>}
           {["draft", "out_for_signature"].includes(l.status) && <Button size="sm" variant="outline" touch onClick={() => setForm("signed")}>Signed on paper</Button>}
@@ -166,6 +167,7 @@ function LeaseDrawer({ id, notify, onClose, reload, onOpen }: { id: string; noti
           {running && <Button size="sm" variant="outline" touch onClick={() => setForm("notice")}>Notice</Button>}
           {running && l.end_date && <Button size="sm" variant="outline" touch onClick={() => setForm("renew")}>Renew</Button>}
           {running && <Button size="sm" variant="ghost" touch onClick={() => setForm("end")}>End lease</Button>}
+          {!["ended", "cancelled"].includes(l.status) && <Button size="sm" variant="outline" touch disabled={busy} onClick={async () => { if (!l.auto_bill || await confirmDialog({ title: "Stop automatic rent invoices?", body: "No new rent invoices are raised for this lease. Invoices already raised stay, and late fees still apply to them.", confirmLabel: "Stop", cancelLabel: "Keep on" })) await act({ action: "billing", on: !l.auto_bill }, l.auto_bill ? "Automatic rent invoices are off" : "Automatic rent invoices are on"); }}>{l.auto_bill ? "Stop rent invoices" : "Start rent invoices"}</Button>}
           {["draft", "out_for_signature", "signed"].includes(l.status) && <Button size="sm" variant="ghost" touch disabled={busy} onClick={async () => { if (await confirmDialog({ title: `Cancel lease ${l.number}?`, confirmLabel: "Cancel lease", cancelLabel: "Keep", tone: "danger" })) await act({ action: "cancel" }, "Lease cancelled"); }}>Cancel</Button>}
           {l.contract_id && <Button asChild size="sm" variant="ghost" touch><a href={`/contracts?id=${l.contract_id}`}>Contract</a></Button>}
         </div>
@@ -182,7 +184,7 @@ function LeaseDrawer({ id, notify, onClose, reload, onOpen }: { id: string; noti
         <section aria-labelledby="ch-h">
           <h3 id="ch-h" className="mb-2 text-sm font-semibold">Charges</h3>
           {charges.length === 0 ? <p className="text-sm text-muted-foreground">Nothing charged yet.</p> : <ul className="divide-y divide-border text-sm">{charges.slice(0, 12).map((c) => <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span className="min-w-0"><span className="block truncate">{c.description}</span><span className="text-xs text-muted-foreground">Due {day(c.due_date)}</span></span><span className="flex items-center gap-2 tabular-nums">{money(c.amount_minor, c.currency)} <StatusPill status={c.invoice_status ?? c.status} map={STATUS} /></span></li>)}</ul>}
-          {running && schedule.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Next: {schedule.filter((p) => p.due > today()).slice(0, 3).map((p) => `${day(p.due)} ${money(p.amount_minor, l.currency)}${p.prorated ? " (part)" : ""}`).join(" · ") || "nothing planned"}</p>}
+          {running && l.auto_bill && schedule.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Next: {schedule.filter((p) => p.due > today()).slice(0, 3).map((p) => `${day(p.due)} ${money(p.amount_minor, l.currency)}${p.prorated ? " (part)" : ""}`).join(" · ") || "nothing planned"}</p>}
         </section>
         <section aria-labelledby="in-h">
           <div className="mb-2 flex items-center justify-between"><h3 id="in-h" className="text-sm font-semibold">Inspections</h3><Button size="sm" variant="outline" touch onClick={() => setForm("inspect")}><Plus className="h-4 w-4" aria-hidden /> Inspection</Button></div>

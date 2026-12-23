@@ -42,6 +42,7 @@ export const shop_fr: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} est épuisé",
   "public.shop.catalog.add": "Ajouter au panier",
   "public.shop.catalog.added": "Ajouté",
+  "public.shop.catalog.notOffered": "Indisponible",
   "public.shop.catalog.terms": "Conditions générales",
   "public.shop.catalog.inCart.one": "{count} article dans votre panier",
   "public.shop.catalog.inCart.other": "{count} articles dans votre panier",

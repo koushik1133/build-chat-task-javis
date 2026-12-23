@@ -96,7 +96,7 @@ export async function POST(req: Request, { params }: Ctx) {
 
     // data is stored as TEXT in DSQL (JSON.stringify)
     const result = await queryOne<{ id: string }>(
-      "INSERT INTO site_leads (site_id, user_id, data) VALUES ($1, $2, $3) RETURNING id",
+      "INSERT INTO site_leads (site_id, user_id, data, status) VALUES ($1, $2, $3, 'new') RETURNING id",
       [siteId, site.user_id, JSON.stringify(data)]
     );
 

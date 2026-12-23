@@ -11,8 +11,9 @@ import { pdf } from "./source/pdf";
 import { visits } from "./source/visits";
 import { securityMail } from "./source/security";
 import { payflexMail } from "./source/payflex";
+import { classpayMail } from "./source/classpay";
 
-export const en = { ...email, ...moments, ...visits, ...notify, ...pdf, ...payflexMail, ...securityMail } as const;
+export const en = { ...email, ...moments, ...visits, ...notify, ...pdf, ...payflexMail, ...securityMail, ...classpayMail } as const;
 
 type Key = keyof typeof en;
 /** Extra CLDR plural forms a locale may define for any `<base>.other` key (ar uses zero/two/few/many). */

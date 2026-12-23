@@ -12,6 +12,7 @@ import { Pill } from "@/components/ui/pill";
 import { CustomerPicker, type PickedCustomer } from "@/components/billing/customer-picker";
 import { api } from "@/components/finance/shared";
 import { sessionStart } from "./session-start";
+import { TuitionDialog } from "./tuition-dialog";
 import type { EnrolmentDTO, SeriesView, Skipped } from "@/lib/scheduling/enrolments";
 
 type Notice = { tone: "success" | "error" | "warn"; text: string };
@@ -98,6 +99,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
   const [enrolling, setEnrolling] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [billing, setBilling] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setError(null);
@@ -112,7 +114,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
   }, [load]);
 
   async function remove(p: EnrolmentDTO) {
-    const ok = await confirmDialog({ title: `Remove ${p.name} from the timetable?`, body: `Their ${p.upcoming_seats} seat${p.upcoming_seats === 1 ? "" : "s"} in sessions still to come are released. Sessions that already started keep their attendance.`, confirmLabel: "Remove", tone: "danger" });
+    const ok = await confirmDialog({ title: `Remove ${p.name} from the timetable?`, body: `Their ${p.upcoming_seats} seat${p.upcoming_seats === 1 ? "" : "s"} in sessions still to come are released. Sessions that already started keep their attendance. Automatic billing stops, and unpaid invoices for later weeks or months are cancelled.`, confirmLabel: "Remove", tone: "danger" });
     if (!ok) return;
     setBusy(p.id);
     try {
@@ -159,6 +161,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
                     {p.from_at ? ` · from ${day(p.from_at)}` : ""}{p.to_at ? ` · until ${day(new Date(new Date(p.to_at).getTime() - 1).toISOString())}` : ""}
                   </p>
                 </div>
+                <Button size="sm" variant="outline" touch onClick={() => setBilling(p.id)} aria-label={`Automatic billing for ${p.name}`}>Billing</Button>
                 <Button size="sm" variant="ghost" touch disabled={busy === p.id} onClick={() => void remove(p)} aria-label={`Remove ${p.name} from the timetable`}>
                   {busy === p.id ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <UserMinus className="h-4 w-4" aria-hidden />}
                   <span className="ms-1">Remove</span>
@@ -168,6 +171,7 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
           </ul>
         )}
       </div>
+      {billing && <TuitionDialog enrolmentId={billing} onClose={() => setBilling(null)} onSaved={(text) => { setBilling(null); onNotice({ tone: "success", text }); }} />}
       {enrolling && (
         <EnrolDialog
           series={series}

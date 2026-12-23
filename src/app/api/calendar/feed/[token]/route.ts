@@ -3,6 +3,7 @@ import { query } from "@/lib/dsql";
 import { publicRateLimit } from "@/lib/money/http";
 import { resolveShareToken } from "@/lib/share-tokens";
 import { bookingSummary, buildIcs } from "@/lib/calsync/ics";
+import { feedLinkStillAllowed } from "@/lib/calsync/feed-links";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
   if (limited) return limited;
   try {
     const share = await resolveShareToken("calfeed", (await ctx.params).token);
-    if (!share) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    if (!share || !(await feedLinkStillAllowed(share.user_id, share.recipient))) return NextResponse.json({ error: "not_found" }, { status: 404 });
     const calendarId = share.entity_id.startsWith("cal:") ? share.entity_id.split(":")[2] ?? null : null;
     const rows = await query<{ id: string; name: string; starts_at: string; ends_at: string; status: string; updated_at: string | null }>(
       `SELECT id, name, starts_at, ends_at, status, updated_at FROM bookings

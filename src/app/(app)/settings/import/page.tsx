@@ -43,6 +43,7 @@ const EXPORTS: Array<{ key: string; label: string; hint: string }> = [
   { key: "invoices", label: "Invoices", hint: "Invoices with line items" },
   { key: "tickets", label: "Tickets", hint: "Helpdesk tickets" },
   { key: "records", label: "Records", hint: "Custom record types (filter by type slug)" },
+  { key: "products", label: "Products", hint: "Prices, barcodes, stock and options" },
 ];
 
 const TYPE_LABEL: Record<ImportField["type"], string> = {

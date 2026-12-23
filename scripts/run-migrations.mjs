@@ -18,6 +18,7 @@ import { readFileSync, existsSync } from "fs";
 import { createHash } from "crypto";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { countsAsApplied, plainAddColumn, supersededStatements } from "./upgrade-rules.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -167,6 +168,7 @@ for (const e of entries) {
 }
 
 let ok = 0, skip = 0, fail = 0;
+const replaced = isLocal ? new Set() : supersededStatements(statements);
 
 for (const [idx, rawStmt] of statements.entries()) {
   if (entries[idx].base) {
@@ -178,12 +180,19 @@ for (const [idx, rawStmt] of statements.entries()) {
       continue;
     }
   }
-  // Local Postgres has no CREATE [UNIQUE] INDEX ASYNC — strip the DSQL-only keyword.
-  const stmt = isLocal ? rawStmt.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : rawStmt;
+  // Local Postgres has no CREATE [UNIQUE] INDEX ASYNC — strip the DSQL-only keyword. A hosted database gets
+  // added columns without defaults (see upgrade-rules.mjs).
+  const stmt = isLocal ? rawStmt.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : plainAddColumn(rawStmt);
   const hash = hashOf(rawStmt);
   const preview = stmt.replace(/\s+/g, " ").slice(0, 80);
   if (applied.has(hash)) {
     console.log(`  ⟳  ${preview}`);
+    skip++;
+    continue;
+  }
+  if (replaced.has(idx)) {
+    await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]);
+    console.log(`  ⟳  (replaced later) ${preview}`);
     skip++;
     continue;
   }
@@ -201,7 +210,7 @@ for (const [idx, rawStmt] of statements.entries()) {
     const msg = err?.message ?? String(err);
     // DSQL returns "column already exists" for ADD COLUMN IF NOT EXISTS — safe to skip. "Does not exist" is only
     // harmless when dropping: anywhere else the change did not happen, so it must not be recorded as applied.
-    if (msg.includes("already exists") || (/^DROP\b/i.test(stmt) && msg.includes("does not exist"))) {
+    if (countsAsApplied(stmt, msg)) {
       await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => {});
       console.log(`  ⟳  ${preview}`);
       skip++;

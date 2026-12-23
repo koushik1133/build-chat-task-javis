@@ -1,4 +1,4 @@
-import { query } from "@/lib/dsql";
+import { query, queryOne } from "@/lib/dsql";
 import { getInvoice, recordPayment } from "@/lib/money/invoices";
 import type { LineItem } from "@/lib/money/items";
 import { tableExists } from "@/lib/table-exists";
@@ -64,11 +64,15 @@ export async function applyDiscounts(dataId: string, input: ApplyInput): Promise
   if (codes.length > 0 && subtotal > 0) {
     const ids = [...new Set(goods.map((g) => g.product_id).filter((x): x is string => Boolean(x)))];
     const kinds = new Map<string, string>();
+    const parents = new Map<string, string>();
     if (ids.length > 0) {
-      const rows = await query<{ id: string; kind: string }>(`SELECT id, kind FROM products WHERE user_id = $1 AND id = ANY($2)`, [dataId, ids]).catch(() => []);
-      for (const r of rows) kinds.set(r.id, r.kind);
+      const rows = await query<{ id: string; kind: string; parent_id: string | null }>(`SELECT id, kind, parent_id FROM products WHERE user_id = $1 AND id = ANY($2)`, [dataId, ids]).catch(() => []);
+      for (const r of rows) {
+        kinds.set(r.id, r.kind);
+        if (r.parent_id) parents.set(r.id, r.parent_id);
+      }
     }
-    const items: DiscountItem[] = goods.map((g) => ({ product_id: g.product_id ?? null, kind: g.product_id ? (kinds.get(g.product_id) ?? null) : null, line_minor: Math.floor(g.qty * g.unit_minor + 0.5) }));
+    const items: DiscountItem[] = goods.map((g) => ({ product_id: g.product_id ?? null, parent_id: g.product_id ? (parents.get(g.product_id) ?? null) : null, kind: g.product_id ? (kinds.get(g.product_id) ?? null) : null, line_minor: Math.floor(g.qty * g.unit_minor + 0.5) }));
     const valid: Array<{ voucher: VoucherDTO; discountMinor: number; free: boolean }> = [];
     for (const code of codes) {
       const r = await validateVoucher(dataId, code, { currency: input.currency, subtotalMinor: subtotal, items, contactId: input.contactId ?? null, now: input.now });
@@ -169,13 +173,22 @@ export async function applyGiftCardToInvoice(dataId: string, invoiceId: string, 
   const outstanding = inv.outstanding_minor;
   const want = Math.min(outstanding, maxMinor ?? outstanding);
   if (want <= 0) return { applied: 0, invoiceStatus: inv.status };
-  const ref = { refKind: "invoice", refId: `${invoiceId}:${card.id}` };
+  // One reference per application: after a refund the same card can pay this invoice again. Only finished ones count
+  // (a payment recorded, or the card given its money back), so an interrupted application is picked up, not repeated.
+  const base = `${invoiceId}:${card.id}`;
+  const earlier = await queryOne<{ n: string | number }>(
+    `SELECT (SELECT COUNT(*) FROM gift_card_ledger l JOIN invoice_payments p ON p.provider_ref = l.id AND p.invoice_id = $3 WHERE l.user_id = $1 AND l.gift_card_id = $2 AND l.kind = 'redeem')
+          + (SELECT COUNT(*) FROM gift_card_ledger r WHERE r.user_id = $1 AND r.gift_card_id = $2 AND r.kind = 'refund' AND r.ref_kind = 'invoice_rollback' AND r.ref_id LIKE $4) AS n`,
+    [dataId, card.id, invoiceId, `${base}%`]
+  );
+  const times = Number(earlier?.n ?? 0);
+  const ref = { refKind: "invoice", refId: times > 0 ? `${base}:${times}` : base };
   const res = await redeemGiftCard(dataId, card.id, want, ref);
   try {
     const paid = await recordPayment({ invoiceId, provider: "gift_card", providerRef: res.id, amountMinor: res.applied, currency: inv.currency });
     return { applied: res.applied, invoiceStatus: paid.status };
   } catch (err) {
-    await refundToGiftCard(dataId, card.id, res.applied, { refKind: "invoice_rollback", refId: `${invoiceId}:${card.id}` }).catch(() => undefined);
+    await refundToGiftCard(dataId, card.id, res.applied, { refKind: "invoice_rollback", refId: ref.refId }).catch(() => undefined);
     throw err;
   }
 }

@@ -4,6 +4,8 @@ import type { Area } from "@/lib/auth/roles";
 /** Which areas the caller may open, and the workspace's business type. */
 export interface ShellMenu {
   can: Partial<Record<Area, boolean>>;
+  /** Which of them the caller may also change. */
+  edit?: Partial<Record<Area, boolean>>;
   businessType: string | null;
 }
 export interface ShellOrg {

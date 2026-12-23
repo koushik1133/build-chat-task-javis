@@ -5,7 +5,7 @@ import { listInspections, type InspectionDTO } from "./inspections";
 import { leaseDates, listLeases } from "./leasing";
 import { listMaintenance } from "./maintenance";
 import { listCharges, tenantStatement, type StatementLine } from "./rent";
-import { ymd } from "./pure";
+import { addDays, rentPeriods, ymd } from "./pure";
 
 /** What a tenant sees in the customer portal: their own leases only, no internal notes, costs or approvals. */
 
@@ -26,6 +26,8 @@ export interface PortalRental {
   balance_minor: number;
   charges: PortalRentalCharge[];
   statement: StatementLine[];
+  /** The next rent bill that will be raised automatically, or null. */
+  next_bill: { due_date: string; amount_minor: number } | null;
 }
 export interface PortalRepair { id: string; title: string; description: string | null; status: string; created_at: string; completed_at: string | null; photos: number }
 export interface PortalInspection { id: string; kind: string; unit_name: string; status: string; completed_at: string | null; items: InspectionDTO["items"]; notes: string | null; tenant_signed_at: string | null }
@@ -52,7 +54,11 @@ export async function portalRental(dataId: string, contactId: string): Promise<P
       const open = c.outstanding_minor > 0 && c.invoice_id;
       list.push({ id: c.id, description: c.description ?? c.kind, due_date: c.due_date, amount_minor: c.amount_minor, outstanding_minor: c.outstanding_minor, status: c.invoice_status ?? c.status, pay_path: open && c.invoice_id ? (await issueShareToken(dataId, "invoice", c.invoice_id, 2)).path : null });
     }
+    // Billed periods are already in the charges above; this is the first one still to be raised.
+    const billed = new Set(charges.filter((c) => c.kind === "rent").map((c) => c.period_key));
+    const next = l.auto_bill && ["active", "notice"].includes(l.status) ? rentPeriods(l, addDays(today, 70)).find((p) => p.due >= today && !billed.has(p.key)) : undefined;
     out.push({
+      next_bill: next ? { due_date: next.due, amount_minor: next.amount_minor } : null,
       id: l.id, number: l.number, unit_name: l.unit_name, property_name: l.property_name, status: l.status, start_date: l.start_date, end_date: l.end_date, notice_by: leaseDates(l, today).notice_by, rent_minor: l.rent_minor, frequency: l.frequency, currency: l.currency,
       deposit_held_minor: Math.max(0, Number(dep?.held ?? 0)), balance_minor: st.balance_minor, charges: list, statement: st.lines.slice(-60),
     });

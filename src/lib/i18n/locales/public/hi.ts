@@ -21,8 +21,9 @@ import { scheduling_hi } from "./tr/scheduling.hi";
 import { shop_hi } from "./tr/shop.hi";
 import { widget_hi } from "./tr/widget.hi";
 import { visit_hi } from "./tr/visit.hi";
+import { classpayTr } from "./tr/classpay";
 
-export const hi: Partial<PublicMessages> = {
+export const hi: Partial<PublicMessages> = { ...classpayTr.hi,
   ...dine_hi,
   ...booking_hi,
   ...careers_hi,

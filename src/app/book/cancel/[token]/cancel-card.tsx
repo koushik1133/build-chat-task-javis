@@ -4,9 +4,11 @@ import { useState } from "react";
 import { Check, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useT } from "@/components/i18n/provider";
+import { fmtMinorMoney } from "@/lib/money/minor";
 
-export function CancelBookingCard({ token }: { token: string }) {
+export function CancelBookingCard({ token, money = null }: { token: string; money?: { amountMinor: number; currency: string; refunded: boolean } | null }) {
   const t = useT();
+  const amount = money ? fmtMinorMoney(money.amountMinor, money.currency) : "";
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
   const [message, setMessage] = useState<string | null>(null);
 
@@ -40,6 +42,7 @@ export function CancelBookingCard({ token }: { token: string }) {
             </div>
             <h1 className="text-xl font-semibold">{t("public.booking.cancel.doneTitle")}</h1>
             <p className="mt-2 text-sm text-muted-foreground">{t("public.booking.cancel.doneText")}</p>
+            {money && <p className="mt-2 text-sm">{t(money.refunded ? "public.booking.cancel.moneyReturned" : "public.booking.cancel.moneyKept", { amount })}</p>}
           </div>
         ) : (
           <>
@@ -48,6 +51,7 @@ export function CancelBookingCard({ token }: { token: string }) {
             </div>
             <h1 className="text-xl font-semibold">{t("public.booking.cancel.title")}</h1>
             <p className="mt-2 text-sm text-muted-foreground">{t("public.booking.cancel.text")}</p>
+            {money && <p className="mt-2 text-sm font-medium">{t(money.refunded ? "public.booking.cancel.moneyBack" : "public.booking.cancel.moneyKept", { amount })}</p>}
             {message && (
               <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">
                 {message}

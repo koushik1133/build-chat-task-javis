@@ -20,7 +20,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!booking) {
       const seat = await cancelSeatByToken(token);
       if (!seat) return NextResponse.json({ error: "not_found" }, { status: 404 });
-      return NextResponse.json({ ok: true, seat: { id: seat.id, status: seat.status } });
+      const money = seat.money ? { money: { amount_minor: seat.money.paid_minor, currency: seat.money.currency, refunded: seat.money.refunded } } : {};
+      return NextResponse.json({ ok: true, seat: { id: seat.id, status: seat.status }, ...money });
     }
     return NextResponse.json({ ok: true, booking: { id: booking.id, startsAt: booking.starts_at, status: booking.status } });
   } catch (err) {

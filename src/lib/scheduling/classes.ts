@@ -14,6 +14,7 @@ import { getBookingType, orgTimezone, upsertBookingContact, type BookingTypeRow 
 import { loadTypeConfig, releaseAllocations, resourceConflicts, setAllocations, staffConflicts } from "./availability";
 import { REFUND_CREDIT_SQL, consumeCredit, consumeCreditForEmail, refundCredit } from "./packs";
 import { cancelDecision, type CancelActor } from "./cancel-rules";
+import type { ClassPaymentStart, RosterPayment, SeatMoney } from "./class-payments";
 import { seatTerms, type AccessRule } from "./class-access-pure";
 import { WAITLIST_OFFER_MINUTES, planPromotions, type SeatStatus, type SessionStatus, type WaitlistStatus } from "./pure";
 import { RECURRENCE_FREQS, generateOccurrences, validateRule, type RecurrenceRule } from "./recurrence";
@@ -63,6 +64,10 @@ export interface SeatRow {
   fee_invoice_id: string | null;
   created_at: string;
   updated_at: string;
+  /** Roster only: where the online payment for this place stands. */
+  payment?: RosterPayment | null;
+  /** After a cancellation: what happened to money paid online. */
+  money?: SeatMoney | null;
 }
 
 export interface WaitlistRow {
@@ -289,7 +294,9 @@ export async function sessionRoster(dataId: string, sessionId: string): Promise<
     query<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND status <> 'cancelled' ORDER BY created_at ASC`, [dataId, sessionId]),
     query<WaitlistRow>(`SELECT ${WAIT_COLS} FROM waitlist_entries WHERE user_id = $1 AND session_id = $2 AND status IN ('waiting','offered') ORDER BY position ASC, created_at ASC`, [dataId, sessionId]),
   ]);
-  return { session, seats, waitlist };
+  const { paymentsForSession } = await import("./class-payments");
+  const paid = await paymentsForSession(dataId, sessionId);
+  return { session, seats: seats.map((s) => ({ ...s, payment: paid.get(s.id) ?? null })), waitlist };
 }
 
 /* ---------- seats ---------- */
@@ -314,6 +321,8 @@ export interface BookedSeat {
   cancelToken: string;
   packId: string | null;
   contactCreated: boolean;
+  /** The place is held until this is paid. */
+  payment?: ClassPaymentStart;
 }
 
 async function releaseSeatCount(dataId: string, sessionId: string): Promise<void> {
@@ -364,6 +373,9 @@ async function memberCover(dataId: string, rule: AccessRule, input: SeatInput, c
  * Take one seat. Throws ClassError `full` (409) when the conditional update finds no seat,
  * `already_booked` (409) for a repeat booking, `payment_required` (402) on pay-first classes without a credit.
  * `heldByOffer` books into a seat reserved by this person's waitlist offer.
+ *
+ * A customer (public form or waitlist offer) booking a class with online payment, without a membership or a
+ * credit that covers it, gets the seat held and `payment` to pay it with (see class-payments).
  */
 export async function bookSeat(dataId: string, sessionId: string, input: SeatInput, opts: { heldByOffer?: boolean } = {}): Promise<BookedSeat> {
   const name = input.name?.trim();
@@ -375,7 +387,12 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
   if (input.source === "public" && new Date(session.starts_at).getTime() <= Date.now()) throw new ClassError("closed", "This session is not open for booking.", 409);
   if (input.contactId && !opts.heldByOffer) await assertContact(dataId, input.contactId);
   const email = input.email?.trim().toLowerCase() || null;
-  if (email) {
+  const online = (input.source === "public" || input.source === "waitlist") && !input.waivePayment;
+  const payments = online ? await import("./class-payments") : null;
+  // An unproven public form that leads to a payment page must answer the same for every address, so it does not
+  // refuse a repeat one. If both get paid, the second payment goes back.
+  const open = input.source === "public" && !input.provenEmail && payments ? Boolean(await payments.classPayPlan(dataId, session.booking_type_id)) : false;
+  if (email && !open) {
     const dup = await queryOne<{ id: string }>(`SELECT id FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND LOWER(email) = $3 AND status IN ('booked','attended')`, [dataId, sessionId, email]);
     if (dup) throw new ClassError("already_booked", "You already have a seat in this session.", 409);
   }
@@ -403,7 +420,8 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     const terms = seatTerms(rule, Boolean(cover));
     if (!terms.allowed && !input.waivePayment) throw new ClassError("members_only", "This class is for members. Sign up for a membership to book it.", 403);
     const packId = terms.included ? null : await spendableCredit(dataId, input, contactId, session.booking_type_id);
-    if (!packId && !terms.included && cfg.requiresPayment && !input.waivePayment) throw new ClassError("payment_required", "This class needs a session pack. Buy a pack to book.", 402);
+    const plan = !packId && !terms.included && payments ? await payments.classPayPlan(dataId, session.booking_type_id, terms.discountBp, contactId) : null;
+    if (!packId && !terms.included && !plan && cfg.requiresPayment && !input.waivePayment) throw new ClassError("payment_required", "This class needs a session pack. Buy a pack to book.", 402);
 
     const id = randomUUID();
     const cancelToken = newToken();
@@ -431,11 +449,23 @@ export async function bookSeat(dataId: string, sessionId: string, input: SeatInp
     const seat = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE id = $1`, [id]);
     if (!seat) throw new Error("seat insert failed");
 
-    if (seat.email && !input.quiet) {
+    let payment: ClassPaymentStart | undefined;
+    if (plan && payments) {
+      try {
+        payment = await payments.holdSeatForPayment(dataId, session, id, plan, cancelToken);
+      } catch (err) {
+        await cancelSeat(dataId, id, "The payment could not be started", { actor: "system" });
+        throw err;
+      }
+      // The address already had a place: its owner is told by email, never on the page.
+      if (open && email && (await queryOne(`SELECT id FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND LOWER(email) = $3 AND status = 'booked' AND id <> $4 LIMIT 1`, [dataId, sessionId, email, id]))) {
+        await resendSeatEmail(dataId, sessionId, email).catch((err) => console.error("[classes] booking email failed:", err));
+      }
+    } else if (seat.email && !input.quiet) {
       await emailSeat(dataId, session, seat, cancelToken, { creditUsed: Boolean(packId), offerCredit: input.source === "public" && !terms.included });
     }
-    await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source, membership: terms.included, memberDiscountBp: terms.discountBp } });
-    return { seat, cancelToken, packId, contactCreated: upserted?.created ?? false };
+    await emitEvent(dataId, { type: "class.booked", entity: "class_booking", entityId: id, data: { sessionId, bookingTypeId: session.booking_type_id, name: seat.name, contactId, packId, source: input.source, membership: terms.included, memberDiscountBp: terms.discountBp, awaitingPayment: Boolean(payment) } });
+    return { seat, cancelToken, packId, contactCreated: upserted?.created ?? false, ...(payment ? { payment } : {}) };
   } catch (err) {
     // Once the seat row exists it owns the count (and its credit): a failed email or event must not free it.
     if (!seated) await releaseSeatCount(dataId, sessionId).catch(() => undefined);
@@ -479,6 +509,17 @@ export async function resendSeatEmail(dataId: string, sessionId: string, address
   const roomForOthers = Number(session.booked_count) + Number(held?.n ?? 0) < Number(session.capacity);
   const seat = await queryOne<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND LOWER(email) = $3 AND status = 'booked' ORDER BY created_at ASC LIMIT 1`, [dataId, sessionId, address.trim().toLowerCase()]);
   if (seat) {
+    // A place still waiting for its money gets its pay link again, not a confirmation.
+    const { paymentLinkForSeat } = await import("./class-payments");
+    const link = await paymentLinkForSeat(dataId, seat.id).catch(() => null);
+    if (link) {
+      const i18n = await getRecipientI18n(dataId, { email: seat.email ?? address });
+      const type = await getBookingType(dataId, session.booking_type_id);
+      const when = fmtWhen(session.starts_at, type ? await calendarTimezone(dataId, type) : "UTC", i18n);
+      const vars = { name: seat.name, class: type?.name ?? emailText("email.class.nameInline", i18n.locale), when, url: link.url };
+      await enqueueNotification(dataId, { channel: "email", recipient: seat.email ?? address, subject: emailText("email.classHold.subject", i18n.locale, vars), body: emailText("email.classHold.again", i18n.locale, vars), data: { classBookingId: seat.id, sessionId, kind: "class.classHold", locale: i18n.locale } });
+      return { roomForOthers };
+    }
     const cancelToken = newToken();
     await query(`UPDATE class_bookings SET cancel_token_hash = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, seat.id, sha(cancelToken)]);
     await emailSeat(dataId, session, seat, cancelToken, { creditUsed: Boolean(seat.pack_id), offerCredit: false });
@@ -523,9 +564,21 @@ export async function cancelSeat(dataId: string, seatId: string, reason?: string
     if (actor === "customer" && now2?.status === "booked") throw new ClassError("class_started", "This class has already started, so the booking can no longer be cancelled online. Please contact the organiser.", 409);
     return now2;
   }
+  const money = await settleMoney(dataId, seat.id, { actor, mayRefund: decision.refundCredit, startsAt: new Date(facts.starts_at), now });
   await emitEvent(dataId, { type: "class.cancelled", entity: "class_booking", entityId: seat.id, data: { sessionId: seat.session_id, name: seat.name, reason: reason ?? null, by: actor, creditReturned: Boolean(seat.pack_id && decision.refundCredit) } });
   await promoteWaitlist(dataId, seat.session_id).catch((err) => console.error("[classes] waitlist promotion failed:", err));
-  return seat;
+  return money ? { ...seat, money } : seat;
+}
+
+/** Money paid online for a cancelled seat. The cancellation stands whatever happens here. */
+async function settleMoney(dataId: string, seatId: string, o: { actor: CancelActor; mayRefund: boolean; startsAt: Date; now: Date }): Promise<SeatMoney | null> {
+  try {
+    const { settleCancelledSeat } = await import("./class-payments");
+    return await settleCancelledSeat(dataId, seatId, o);
+  } catch (err) {
+    console.error(`[classes] payment of cancelled seat ${seatId} not settled:`, err);
+    return null;
+  }
 }
 
 export async function cancelSeatByToken(token: string): Promise<SeatRow | null> {
@@ -551,6 +604,8 @@ export async function cancelSession(dataId: string, sessionId: string, reason?: 
   await query(`UPDATE class_sessions SET booked_count = 0, waitlist_count = 0 WHERE user_id = $1 AND id = $2`, [dataId, sessionId]);
   const type = await getBookingType(dataId, session.booking_type_id);
   const timezone = type ? await calendarTimezone(dataId, type) : "UTC";
+  // The business cancelled: whatever was paid online goes back.
+  for (const seat of seats) await settleMoney(dataId, seat.id, { actor: "system", mayRefund: true, startsAt: new Date(session.starts_at), now: new Date() });
   for (const seat of seats) {
     if (!seat.email) continue;
     const i18n = await getRecipientI18n(dataId, { contactId: seat.contact_id, email: seat.email });
@@ -854,8 +909,11 @@ export async function remindUpcomingClasses(now = new Date(), limit = 100): Prom
     const type = await getBookingType(s.user_id, s.booking_type_id);
     const timezone = type ? await calendarTimezone(s.user_id, type) : "UTC";
     const seats = await query<SeatRow>(`SELECT ${SEAT_COLS} FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND status = 'booked' AND email IS NOT NULL LIMIT 1000`, [s.user_id, s.id]);
+    const { paymentsForSession } = await import("./class-payments");
+    const unpaid = await paymentsForSession(s.user_id, s.id);
     for (const seat of seats) {
-      if (!seat.email) continue;
+      // A place that is not paid for yet is not reminded: it may still be given back.
+      if (!seat.email || unpaid.get(seat.id)?.status === "awaiting") continue;
       const i18n = await getRecipientI18n(s.user_id, { contactId: seat.contact_id, email: seat.email });
       const vars = { name: seat.name, when: fmtWhen(s.starts_at, timezone, i18n) };
       const subject = renderEmail("classReminder", i18n.locale, { ...vars, class: type?.name ?? emailText("email.class.name", i18n.locale) }).subject;

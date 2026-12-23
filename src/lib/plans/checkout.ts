@@ -134,7 +134,8 @@ async function createInvoiceAndCheckout(
     token,
   });
   // One live checkout per org: a stale cheap proration invoice must not be payable after the period moved on.
-  await query(`UPDATE plan_invoices SET status = 'void' WHERE user_id = $1 AND status = 'open'`, [dataId]);
+  // A declined one is replaced too: its page can still take a payment.
+  await query(`UPDATE plan_invoices SET status = 'void' WHERE user_id = $1 AND status IN ('open', 'failed')`, [dataId]);
   await query(
     `INSERT INTO plan_invoices (id, user_id, subscription_id, kind, plan_key, billing_interval, seats, period_start, period_end, amount_minor, currency, status, provider, provider_ref, token_hash)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'open',$12,$13,$14)`,

@@ -428,7 +428,7 @@ export async function refundTicket(dataId: string, ticketId: string, opts: { rea
     const { getOrder, refundOrder } = await import("@/lib/storefront/orders");
     const order = await getOrder(dataId, t.order_id);
     if (amount > 0 && order?.invoice_id && (order.status === "paid" || order.status === "fulfilled")) {
-      refunded = await refundOrder(dataId, order, { amount_minor: amount, reason: opts.reason ?? `Ticket ${formatTicketCode(t.code)} refunded` });
+      refunded = await refundOrder(dataId, order, { amount_minor: amount, reason: opts.reason ?? `Ticket ${formatTicketCode(t.code)} refunded`, keepTickets: true });
     }
   } catch (err) {
     await query(`UPDATE event_tickets SET status = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'refunded'`, [ticketId, dataId, t.status]).catch((e) => console.error("[ticketing] refund claim release failed:", e));

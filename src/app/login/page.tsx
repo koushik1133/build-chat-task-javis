@@ -1,6 +1,7 @@
 "use client";
 
 import { isSafeRelativePath } from "@/lib/safe-next";
+import { signInErrorMessage } from "@/lib/auth/sign-in-errors";
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Sparkles, Loader2, Mail, Eye, EyeOff, UserPlus, LogIn, ShieldCheck } from "lucide-react";
@@ -83,7 +84,8 @@ function LoginForm() {
   useEffect(() => {
     let active = true;
     const urlError = searchParams.get("error");
-    if (urlError && urlError !== "missing_code") setError(decodeURIComponent(urlError));
+    const message = signInErrorMessage(urlError);
+    if (message) setError(message);
 
     const supabase = createClient();
 

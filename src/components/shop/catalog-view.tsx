@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { Check, Loader2, PackageOpen, Plus, ShoppingCart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Banner, Empty, ErrorState } from "@/components/ui/feedback";
+import { Select } from "@/components/ui/input";
 import { renderMarkdown } from "@/lib/privacy/markdown";
 import { useT, useTn } from "@/components/i18n/provider";
 import { CatalogSkeleton, PageState, ProductImage, SHOP_WIDTH, ShopNav, StickyBar, StockBadge, TaxNote, TrustStrip, useCart, useMoney, useShop, type ShopItem } from "@/components/shop/shop-ui";
@@ -22,6 +23,8 @@ export function ShopCatalogView() {
   const [added, setAdded] = useState<string | null>(null);
   const [announce, setAnnounce] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  /** What the shopper has chosen on each product with options, by product id. */
+  const [picks, setPicks] = useState<Record<string, Record<string, string>>>({});
   const base = `/shop/${encodeURIComponent(org)}`;
 
   async function add(item: ShopItem) {
@@ -78,20 +81,44 @@ export function ShopCatalogView() {
           />
         ) : (
           <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label={t("public.shop.catalog.products")}>
-            {items.map((item) => {
+            {items.map((product) => {
+              // A product with options: what is priced, stocked and added is the combination the shopper has chosen.
+              const variants = product.variants ?? [];
+              const chosen = picks[product.id] ?? (variants.find((v) => v.in_stock) ?? variants[0])?.values ?? {};
+              const variant = variants.find((v) => (product.options ?? []).every((o) => v.values[o.name] === chosen[o.name]));
+              const item: ShopItem = !product.variants
+                ? product
+                : variant
+                  ? { ...product, ...variant, name: `${product.name} (${(product.options ?? []).map((o) => variant.values[o.name]).join(" / ")})` }
+                  : { ...product, in_stock: false };
+              const missing = Boolean(product.variants) && !variant;
               const isBusy = busy === item.id;
               const isAdded = added === item.id;
               return (
-                <li key={item.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
-                  <ProductImage src={item.image_url} alt={item.image_url ? item.name : ""} className="aspect-[4/3] w-full" />
+                <li key={product.id} className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
+                  <ProductImage src={product.image_url} alt={product.image_url ? product.name : ""} className="aspect-[4/3] w-full" />
                   <div className="flex flex-1 flex-col gap-2 p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <h2 className="min-w-0 break-words text-base font-medium leading-snug">{item.name}</h2>
+                      <h2 className="min-w-0 break-words text-base font-medium leading-snug">{product.name}</h2>
                       <span className="shrink-0">
-                        <StockBadge item={item} />
+                        {!missing && <StockBadge item={item} />}
                       </span>
                     </div>
-                    {item.description && <p className="line-clamp-2 text-sm text-muted-foreground">{item.description}</p>}
+                    {product.description && <p className="line-clamp-2 text-sm text-muted-foreground">{product.description}</p>}
+                    {product.options && (
+                      <div className="flex flex-wrap gap-2">
+                        {product.options.map((o) => (
+                          <label key={o.name} className="min-w-[7rem] flex-1 text-xs text-muted-foreground">
+                            <span className="mb-1 block">{o.name}</span>
+                            <Select value={chosen[o.name] ?? ""} onChange={(e) => setPicks((cur) => ({ ...cur, [product.id]: { ...chosen, [o.name]: e.target.value } }))}>
+                              {o.values.map((v) => (
+                                <option key={v} value={v}>{v}</option>
+                              ))}
+                            </Select>
+                          </label>
+                        ))}
+                      </div>
+                    )}
                     <div className="mt-auto flex items-center justify-between gap-3 pt-2">
                       <p className="text-lg font-semibold tabular-nums">
                         {money(item.price_minor, item.currency)}
@@ -104,11 +131,11 @@ export function ShopCatalogView() {
                         variant={isAdded ? "secondary" : "default"}
                         disabled={!item.in_stock || isBusy}
                         onClick={() => void add(item)}
-                        aria-label={t(item.in_stock ? "public.shop.catalog.addAria" : "public.shop.catalog.soldOutAria", { name: item.name })}
+                        aria-label={missing ? `${product.name}: ${t("public.shop.catalog.notOffered")}` : t(item.in_stock ? "public.shop.catalog.addAria" : "public.shop.catalog.soldOutAria", { name: item.name })}
                         aria-busy={isBusy || undefined}
                       >
                         {isBusy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : isAdded ? <Check className="h-4 w-4" aria-hidden /> : <Plus className="h-4 w-4" aria-hidden />}
-                        {t(!item.in_stock ? "public.shop.stock.soldOut" : isAdded ? "public.shop.catalog.added" : "public.shop.catalog.add")}
+                        {t(missing ? "public.shop.catalog.notOffered" : !item.in_stock ? "public.shop.stock.soldOut" : isAdded ? "public.shop.catalog.added" : "public.shop.catalog.add")}
                       </Button>
                     </div>
                   </div>

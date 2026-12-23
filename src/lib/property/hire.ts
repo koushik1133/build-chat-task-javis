@@ -70,7 +70,7 @@ export async function getHireItem(dataId: string, id: string): Promise<HireItemD
 }
 
 export async function createHireItem(dataId: string, input: z.infer<typeof HireItemInput>): Promise<HireItemDTO> {
-  if (input.product_id && !(await queryOne(`SELECT id FROM products WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, [dataId, input.product_id]))) throw notFound("Product");
+  if (input.product_id && !(await queryOne(`SELECT id FROM products WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL AND options IS NULL`, [dataId, input.product_id]))) throw notFound("Product");
   if (!input.hourly_minor && !input.daily_minor) throw new PropertyError("rate_required", "Set an hourly or a daily rate");
   const id = randomUUID();
   const currency = await resolveCurrency(dataId, input.currency);

@@ -61,7 +61,7 @@ describe("run-migrations.mjs", () => {
     dir = mkdtempSync(join(tmpdir(), "migrate-guard-"));
     mkdirSync(join(dir, "scripts"));
     mkdirSync(join(dir, "aws"));
-    for (const f of ["scripts/run-migrations.mjs", "aws/schema.sql", "aws/migrations.sql"]) copyFileSync(join(process.cwd(), f), join(dir, f));
+    for (const f of ["scripts/run-migrations.mjs", "scripts/upgrade-rules.mjs", "aws/schema.sql", "aws/migrations.sql"]) copyFileSync(join(process.cwd(), f), join(dir, f));
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

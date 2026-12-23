@@ -8,7 +8,7 @@ import { tableExists } from "@/lib/table-exists";
 import { formatMoney, parseItems, type LineItem } from "@/lib/money/items";
 import { parseBreakdown, type TaxBreakdownRow } from "@/lib/money/tax";
 import { getInvoice, listPayments, recomputeInvoiceStatus, voidInvoice, type PaymentRow } from "@/lib/money/invoices";
-import { refundPayment } from "@/lib/money/credit-notes";
+import { refundPayment, settleOldStoreCredit } from "@/lib/money/credit-notes";
 import { consumeForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { canTransition, formatAddress, ORDER_STATUS_LABEL, parseShippingAddress, type OrderStatus, type ShippingAddress } from "./pure";
@@ -246,8 +246,8 @@ export async function insertOrder(dataId: string, input: CreateOrderInput): Prom
   const number = await nextDocNumber(dataId, "order");
   await query(
     `INSERT INTO orders (id, user_id, number, status, customer_name, customer_email, customer_phone, shipping_address, items, subtotal_minor, tax_minor, shipping_minor, total_minor,
-       currency, tax_breakdown, contact_id, cart_id, consent_marketing, notes)
-     VALUES ($1, $2, $3, 'pending_payment', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+       currency, tax_breakdown, contact_id, cart_id, consent_marketing, notes, auto_expire)
+     VALUES ($1, $2, $3, 'pending_payment', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, TRUE)`,
     [
       id, dataId, number, input.customer_name.trim().slice(0, 200), input.customer_email.trim().toLowerCase(), input.customer_phone?.trim() || null,
       input.shipping_address ? JSON.stringify(input.shipping_address) : null, JSON.stringify(input.items), input.subtotal_minor, input.tax_minor, input.shipping_minor, input.total_minor,
@@ -514,36 +514,51 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
       await restockSoldGoods(dataId, { invoiceId: order.invoice_id, orderId: id, ref: { kind: "order", id }, actorId: opts.actorId ?? null, note: "Order cancelled: restocked" }).catch((err) => console.error(`[orders] restock failed for ${id}:`, err));
     }
   }
+  await unwindTickets(dataId, id);
   const fresh = (await getOrder(dataId, id)) ?? order;
   void emitEvent(dataId, { type: "order.cancelled", entity: "order", entityId: id, data: { number: order.number, previous_status: order.status, refunded_minor: refunded, released, reason: opts.reason ?? null, customer_email: order.customer_email, contact_id: order.contact_id } });
   return { order: fresh, released, refunded_minor: refunded };
 }
 
 /** Refund up to `amount_minor` (default: everything refundable) across the linked invoice's payments via the existing refund path. */
-export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void; taxBasis?: { subtotal_minor: number; tax_minor: number } } = {}): Promise<number> {
+export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void; returned?: LineItem[]; /** Set when the caller deals with the tickets itself (one ticket refunded). */ keepTickets?: boolean } = {}): Promise<number> {
   if (!order.invoice_id) throw new Error("Order has no invoice to refund");
   const inv = await getInvoice(dataId, order.invoice_id);
   if (!inv) throw new Error("Invoice not found");
+  await settleOldStoreCredit(dataId, inv.id);
   const payments = (await listPayments(inv.id)).filter((p) => p.status === "succeeded");
   let remaining = opts.amount_minor ?? payments.reduce((s, p) => s + Number(p.amount_minor) - Number(p.refunded_minor ?? 0), 0);
   if (!Number.isInteger(remaining) || remaining <= 0) return 0;
+  // Refused as a whole: a gift card from this sale that was already spent must not stop the refund half way.
+  const { soldCardsOf, cardValueToTake } = await import("@/lib/engagement/sold-cards");
+  const received = payments.reduce((s, p) => s + Number(p.amount_minor) - Number(p.refunded_minor ?? 0), 0);
+  cardValueToTake(await soldCardsOf(dataId, inv.id), received, Math.min(remaining, received), inv.currency);
   let done = 0;
   for (const p of payments) {
     if (remaining <= 0) break;
     const refundable = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
     if (refundable <= 0) continue;
     const amount = Math.min(refundable, remaining);
-    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent, taxBasis: opts.taxBasis });
+    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent, returned: opts.returned });
     remaining -= amount;
     done += amount;
   }
-  if (done > 0) {
-    // A full refund closes the order; a partial one leaves it where it is.
-    const fresh = await getOrder(dataId, order.id);
-    const totalRefunded = (await listPayments(inv.id)).reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0);
-    if (fresh && totalRefunded >= fresh.total_minor && canTransition(fresh.status, "refunded")) {
-      await setStatus(dataId, order.id, fresh.status, "refunded", { cancelled_at: new Date().toISOString() });
-    }
-  }
+  if (done > 0 && (await closeIfFullyRefunded(dataId, order.id, inv.id)) && !opts.keepTickets) await unwindTickets(dataId, order.id);
   return done;
+}
+
+/** A full refund (in money or store credit) closes the order; a partial one leaves it where it is. True when it closed. */
+export async function closeIfFullyRefunded(dataId: string, orderId: string, invoiceId: string): Promise<boolean> {
+  const fresh = await getOrder(dataId, orderId);
+  const totalRefunded = (await listPayments(invoiceId)).reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0);
+  if (!fresh || totalRefunded < fresh.total_minor || !canTransition(fresh.status, "refunded")) return false;
+  return setStatus(dataId, orderId, fresh.status, "refunded", { cancelled_at: new Date().toISOString() });
+}
+
+/** A ticket order that is cancelled or fully refunded also gives its seats back and voids its tickets. */
+async function unwindTickets(dataId: string, orderId: string): Promise<void> {
+  const row = await queryOne<{ channel: string | null }>(`SELECT channel FROM orders WHERE id = $1 AND user_id = $2`, [orderId, dataId]).catch(() => null);
+  if (row?.channel !== "events") return;
+  const { unwindTicketOrder } = await import("@/lib/ticketing/unwind");
+  await unwindTicketOrder(dataId, orderId);
 }

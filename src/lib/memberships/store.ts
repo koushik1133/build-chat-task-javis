@@ -14,6 +14,8 @@ export interface SubRow {
   quantity: number;
   start_at: string | Date;
   trial_ends_at: string | Date | null;
+  /** Set when how often it is billed changed: billing days are counted from then. */
+  billing_anchor_at?: string | Date | null;
   current_period_start: string | Date | null;
   current_period_end: string | Date | null;
   next_charge_at: string | Date | null;
@@ -35,7 +37,7 @@ export interface SubRow {
 }
 
 export const SUB_COLS =
-  "id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at, cancel_at_period_end, cancelled_at, pause_until, payment_ref, provider, payment_account_id, failed_attempts, last_failure_at, last_invoice_id, pending_adjustment_minor, trial_reminder_at, join_token_hash, created_at, updated_at";
+  "id, user_id, plan_id, contact_id, status, quantity, start_at, trial_ends_at, current_period_start, current_period_end, next_charge_at, cancel_at_period_end, cancelled_at, pause_until, payment_ref, provider, payment_account_id, failed_attempts, last_failure_at, last_invoice_id, pending_adjustment_minor, trial_reminder_at, join_token_hash, billing_anchor_at, created_at, updated_at";
 
 const iso = (v: string | Date | null): string | null => (v === null || v === undefined ? null : new Date(v).toISOString());
 

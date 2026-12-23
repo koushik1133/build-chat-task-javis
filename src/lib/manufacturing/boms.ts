@@ -266,7 +266,9 @@ export async function loadActiveBomGraph(dataId: string): Promise<Map<string, Bo
 
 async function assertProducts(dataId: string, productId: string, lines: ReadonlyArray<{ component_product_id: string }>): Promise<{ name: string }> {
   const ids = [...new Set([productId, ...lines.map((l) => l.component_product_id)])];
-  const rows = await query<{ id: string; name: string }>(`SELECT id, name FROM products WHERE user_id = $1 AND id = ANY($2::text[]) AND deleted_at IS NULL`, [dataId, ids]);
+  const rows = await query<{ id: string; name: string; options: string | null }>(`SELECT id, name, options FROM products WHERE user_id = $1 AND id = ANY($2::text[]) AND deleted_at IS NULL`, [dataId, ids]);
+  const group = rows.find((r) => r.options);
+  if (group) throw new MfgError("invalid", `"${group.name}" comes in options. Choose which one first.`);
   const found = new Map(rows.map((r) => [r.id, r.name]));
   const product = found.get(productId);
   if (!product) throw new MfgError("not_found", "Product not found");
@@ -438,6 +440,7 @@ export async function getProductFlags(dataId: string, productId: string): Promis
 export async function setProductFlags(dataId: string, productId: string, flags: ProductFlags): Promise<{ id: string; is_kit: boolean; tracking: "none" | "lot" | "serial" }> {
   const cur = await getProductFlags(dataId, productId);
   if (!cur) throw new MfgError("not_found", "Product not found");
+  if (await queryOne<{ id: string }>(`SELECT id FROM products WHERE id = $1 AND user_id = $2 AND options IS NOT NULL`, [productId, dataId])) throw new MfgError("invalid", "This product comes in options. Choose which one first.");
   const next = { is_kit: flags.is_kit ?? cur.is_kit, tracking: flags.tracking ?? cur.tracking };
   if (next.is_kit && next.tracking !== "none") throw new MfgError("invalid", "A kit has no stock of its own, so it cannot be lot or serial tracked; track its components instead");
   await query(`UPDATE products SET is_kit = $3, tracking = $4, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [productId, dataId, next.is_kit, next.tracking === "none" ? null : next.tracking]);

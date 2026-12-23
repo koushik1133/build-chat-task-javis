@@ -21,8 +21,9 @@ import { scheduling_ja } from "./tr/scheduling.ja";
 import { shop_ja } from "./tr/shop.ja";
 import { widget_ja } from "./tr/widget.ja";
 import { visit_ja } from "./tr/visit.ja";
+import { classpayTr } from "./tr/classpay";
 
-export const ja: Partial<PublicMessages> = {
+export const ja: Partial<PublicMessages> = { ...classpayTr.ja,
   ...dine_ja,
   ...booking_ja,
   ...careers_ja,

@@ -40,7 +40,7 @@ const iso = (d: Date): string => d.toISOString();
 const toDate = (v: string | Date): Date => new Date(v);
 
 function anchorDayOf(sub: SubRow): number {
-  return toDate(sub.trial_ends_at ?? sub.start_at).getUTCDate();
+  return toDate(sub.billing_anchor_at ?? sub.trial_ends_at ?? sub.start_at).getUTCDate();
 }
 
 async function getChargeForPeriod(subId: string, periodStart: Date): Promise<ChargeRow | null> {

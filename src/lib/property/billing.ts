@@ -1,4 +1,5 @@
 import { query, queryOne, withRetry } from "@/lib/dsql";
+import { chargedWorking } from "@/lib/money/charged";
 import { createCreditNote, refundPayment } from "@/lib/money/credit-notes";
 import { createInvoice, getInvoice, listPayments, sendInvoice, type InvoiceDTO } from "@/lib/money/invoices";
 import type { LineItem } from "@/lib/money/items";
@@ -83,7 +84,10 @@ export async function refundInvoice(dataId: string, invoiceId: string, amount: n
 
 /** Credit exactly `gross` of an invoice, split into net and tax, so the books show what was really earned. */
 export async function creditGross(dataId: string, invoiceId: string, gross: number, taxBp: number, label: string): Promise<void> {
-  const inclusive = (await getBillingSettings(dataId)).prices_include_tax;
+  // As the invoice's own prices were, even if "prices include tax" was switched since it was made.
+  const inv = await getInvoice(dataId, invoiceId);
+  const working = inv ? await chargedWorking(dataId, inv) : null;
+  const inclusive = working ? working.inclusive : (await getBillingSettings(dataId)).prices_include_tax;
   const items: LineItem[] = [];
   if (taxBp <= 0 || inclusive) items.push({ description: label, qty: 1, unit_minor: gross, tax_rate_bp: Math.max(0, taxBp) });
   else {

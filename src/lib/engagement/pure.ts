@@ -168,6 +168,8 @@ export const VOUCHER_MESSAGES: Record<VoucherRejection, string> = {
 
 export interface DiscountItem {
   product_id?: string | null;
+  /** Set when the product is one choice of a product with options: a code for the main product covers it. */
+  parent_id?: string | null;
   kind?: string | null;
   /** Line subtotal (qty x unit), before tax. */
   line_minor: number;
@@ -193,7 +195,7 @@ export function eligibleSubtotal(v: Pick<VoucherLike, "applies_to" | "applies_co
   const cfg = v.applies_config ?? {};
   if (v.applies_to === "products") {
     const ids = new Set(cfg.product_ids ?? []);
-    return items.filter((i) => i.product_id && ids.has(i.product_id)).reduce((s, i) => s + Math.max(0, i.line_minor), 0);
+    return items.filter((i) => (i.product_id && ids.has(i.product_id)) || (i.parent_id && ids.has(i.parent_id))).reduce((s, i) => s + Math.max(0, i.line_minor), 0);
   }
   const kinds = new Set((cfg.kinds ?? []).map((k) => k.toLowerCase()));
   return items.filter((i) => i.kind && kinds.has(i.kind.toLowerCase())).reduce((s, i) => s + Math.max(0, i.line_minor), 0);

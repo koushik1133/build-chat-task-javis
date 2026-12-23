@@ -176,14 +176,13 @@ describe("credit note guards", () => {
   it("refund: a provider failure releases the claim so the amount stays refundable", async () => {
     invoices.getInvoice.mockResolvedValue(inv);
     invoices.listPayments.mockResolvedValue([{ id: "p1", provider: "stripe", provider_ref: "cs_1", amount_minor: 1000, currency: "USD", status: "succeeded", refunded_minor: 100 }]);
-    db.query.mockResolvedValueOnce([{ id: "p1" }]); // claim
+    db.query.mockImplementation(async (sql: string) => (/UPDATE invoice_payments SET refunded_minor/.test(sql) ? [{ id: "p1" }] : []));
     refund.mockImplementationOnce(async (input: { afterOpen?: () => Promise<void> }) => {
       await input.afterOpen?.();
       throw new Error("Stripe refunds are not wired yet");
     });
-    db.query.mockResolvedValueOnce([{ id: "p1" }]); // release
     await expect(refundPayment("org1", "inv1", { paymentId: "p1", amount_minor: 200 })).rejects.toThrow(/not wired/);
-    const [releaseSql, releaseParams] = db.query.mock.calls[1];
+    const [releaseSql, releaseParams] = db.query.mock.calls.filter(([sql]) => /UPDATE invoice_payments SET refunded_minor/.test(sql))[1];
     expect(releaseSql).toMatch(/SET refunded_minor = COALESCE\(refunded_minor, 0\) - \$2/);
     expect(releaseParams).toEqual(["p1", 200, 300]);
     expect(db.query.mock.calls.some(([sql]) => /credit_notes SET status = 'refunded'/.test(sql))).toBe(false);

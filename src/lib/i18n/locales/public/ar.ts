@@ -21,8 +21,9 @@ import { scheduling_ar } from "./tr/scheduling.ar";
 import { shop_ar } from "./tr/shop.ar";
 import { widget_ar } from "./tr/widget.ar";
 import { visit_ar } from "./tr/visit.ar";
+import { classpayTr } from "./tr/classpay";
 
-export const ar: Partial<PublicMessages> = {
+export const ar: Partial<PublicMessages> = { ...classpayTr.ar,
   ...dine_ar,
   ...documentsAr,
   ...booking_ar,

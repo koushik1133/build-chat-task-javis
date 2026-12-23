@@ -40,6 +40,7 @@ export const shop_id: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} habis terjual",
   "public.shop.catalog.add": "Tambah ke keranjang",
   "public.shop.catalog.added": "Ditambahkan",
+  "public.shop.catalog.notOffered": "Tidak tersedia",
   "public.shop.catalog.terms": "Syarat dan ketentuan",
   "public.shop.catalog.inCart.other": "{count} barang di keranjang Anda",
   "public.shop.catalog.viewCart": "Lihat keranjang",

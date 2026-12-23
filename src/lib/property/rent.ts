@@ -83,10 +83,12 @@ export async function listCharges(dataId: string, opts: { leaseId?: string | nul
 interface LeaseTerms {
   id: string; number: string; property_id: string; unit_id: string; contact_id: string; unit_name: string; timezone: string; currency: string; start_date: string; end_date: string | null; frequency: string; rent_day: number; rent_minor: string;
   late_fee_kind: string; late_fee_minor: string; late_fee_bp: number; late_grace_days: number; auto_send: boolean; status: string;
+  /** Automatic rent invoices: null or true = on. */
+  auto_bill: boolean | null; auto_bill_from: string | null;
 }
 async function leaseTerms(dataId: string, id: string): Promise<LeaseTerms | null> {
   return queryOne<LeaseTerms>(
-    `SELECT l.id, l.number, l.property_id, l.unit_id, l.contact_id, u.name AS unit_name, p.timezone, l.currency, l.start_date::text AS start_date, l.end_date::text AS end_date, l.frequency, l.rent_day, l.rent_minor, l.late_fee_kind, l.late_fee_minor, l.late_fee_bp, l.late_grace_days, l.auto_send, l.status
+    `SELECT l.id, l.number, l.property_id, l.unit_id, l.contact_id, u.name AS unit_name, p.timezone, l.currency, l.start_date::text AS start_date, l.end_date::text AS end_date, l.frequency, l.rent_day, l.rent_minor, l.late_fee_kind, l.late_fee_minor, l.late_fee_bp, l.late_grace_days, l.auto_send, l.status, l.auto_bill, l.auto_bill_from::text AS auto_bill_from
        FROM prop_leases l JOIN prop_units u ON u.id = l.unit_id AND u.user_id = l.user_id JOIN prop_properties p ON p.id = l.property_id AND p.user_id = l.user_id WHERE l.user_id = $1 AND l.id = $2`,
     [dataId, id]
   );
@@ -95,12 +97,14 @@ async function leaseTerms(dataId: string, id: string): Promise<LeaseTerms | null
 /** Rent charges due up to the lead time. The unique (lease, kind, period) key makes a second run a no-op. */
 export async function generateRentCharges(dataId: string, leaseId: string, now: Date = new Date()): Promise<number> {
   const l = await leaseTerms(dataId, leaseId);
-  if (!l || !["active", "notice"].includes(l.status)) return 0;
+  if (!l || !["active", "notice"].includes(l.status) || l.auto_bill === false) return 0;
   const through = addDays(todayIn(l.timezone, now), RENT_LEAD_DAYS);
   const terms = { start_date: l.start_date, end_date: l.end_date, frequency: l.frequency === "weekly" ? ("weekly" as const) : ("monthly" as const), rent_day: Number(l.rent_day), rent_minor: Number(l.rent_minor) };
   const have = new Set((await query<{ period_key: string }>(`SELECT period_key FROM prop_charges WHERE user_id = $1 AND lease_id = $2 AND kind = 'rent'`, [dataId, leaseId])).map((r) => r.period_key));
   let made = 0;
   for (const p of rentPeriods(terms, through)) {
+    // Billing was switched back on: what fell due while it was off is not billed after the fact.
+    if (l.auto_bill_from && p.due < l.auto_bill_from) continue;
     if (have.has(p.key)) {
       // Notice can shorten a period that is planned but not invoiced yet.
       await query(`UPDATE prop_charges SET period_end = $4, amount_minor = $5, updated_at = NOW() WHERE user_id = $1 AND lease_id = $2 AND kind = 'rent' AND period_key = $3 AND status = 'scheduled' AND amount_minor <> $5`, [dataId, leaseId, p.key, p.end, p.amount_minor]);
@@ -113,6 +117,26 @@ export async function generateRentCharges(dataId: string, leaseId: string, now: 
     made += r.length;
   }
   return made;
+}
+
+/**
+ * Switch a tenancy's automatic rent invoices on or off. Off: nothing new is raised (rent already invoiced stays
+ * owed, late fees included). On: billing starts with the next due date; the time it was off is not billed.
+ */
+export async function setRentBilling(dataId: string, leaseId: string, on: boolean, now: Date = new Date()): Promise<void> {
+  const l = await leaseTerms(dataId, leaseId);
+  if (!l) throw notFound("Lease");
+  if ((l.auto_bill !== false) === on) return;
+  if (!on) {
+    await query(`UPDATE prop_leases SET auto_bill = FALSE, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [leaseId, dataId]);
+    // Planned but not invoiced yet: removed, so switching on again plans from the right day.
+    await query(`DELETE FROM prop_charges WHERE user_id = $1 AND lease_id = $2 AND kind = 'rent' AND status = 'scheduled'`, [dataId, leaseId]);
+    return;
+  }
+  // Only a running tenancy had time it could have been billed for. One not started yet bills from its own start.
+  const from = ["active", "notice"].includes(l.status) ? todayIn(l.timezone, now) : null;
+  await query(`UPDATE prop_leases SET auto_bill = TRUE, auto_bill_from = $3, billed_through = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [leaseId, dataId, from]);
+  await generateRentCharges(dataId, leaseId, now);
 }
 
 /**
@@ -280,7 +304,7 @@ export async function runRent(now: Date = new Date(), limit = 200): Promise<{ pl
   const out = { planned: 0, invoiced: 0 };
   const horizon = addDays(ymd(now), RENT_LEAD_DAYS + 1);
   const leases = await query<{ id: string; user_id: string }>(
-    `SELECT id, user_id FROM prop_leases WHERE status IN ('active', 'notice') AND (billed_through IS NULL OR billed_through < $1::date) ORDER BY updated_at ASC, id ASC LIMIT $2`,
+    `SELECT id, user_id FROM prop_leases WHERE status IN ('active', 'notice') AND (auto_bill IS NULL OR auto_bill = TRUE) AND (billed_through IS NULL OR billed_through < $1::date) ORDER BY updated_at ASC, id ASC LIMIT $2`,
     [horizon, limit]
   );
   for (const l of leases) {
@@ -293,7 +317,8 @@ export async function runRent(now: Date = new Date(), limit = 200): Promise<{ pl
     }
   }
   const due = await query<{ id: string; user_id: string }>(
-    `SELECT id, user_id FROM prop_charges WHERE (status = 'scheduled' OR (status = 'invoicing' AND updated_at < NOW() - INTERVAL '10 minutes')) AND amount_minor > 0 AND due_date <= $1::date ORDER BY updated_at ASC, due_date ASC, id ASC LIMIT $2`,
+    `SELECT id, user_id FROM prop_charges WHERE (status = 'scheduled' OR (status = 'invoicing' AND updated_at < NOW() - INTERVAL '10 minutes')) AND amount_minor > 0 AND due_date <= $1::date
+        AND NOT (kind = 'rent' AND EXISTS (SELECT 1 FROM prop_leases l WHERE l.id = prop_charges.lease_id AND l.user_id = prop_charges.user_id AND l.auto_bill = FALSE)) ORDER BY updated_at ASC, due_date ASC, id ASC LIMIT $2`,
     [horizon, limit]
   );
   for (const c of due) {

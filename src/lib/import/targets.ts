@@ -4,6 +4,8 @@ import { parseContactLanguage } from "@/lib/crm/contact-language";
 import type { Area } from "@/lib/auth/roles";
 import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 import { OPENING_STOCK_NOTE } from "@/lib/ledger/rules";
+import { parseOptionValues } from "@/lib/inventory/options.shared";
+import { choiceKey, importChoiceRows, isChoiceRow, OPTION_FIELDS, rowChoices, wholeStock } from "./product-options";
 
 /**
  * Import targets: what a CSV can land in, which fields exist, how rows are
@@ -26,6 +28,8 @@ export interface ImportField {
   /** Header names (normalised) that mean this field. */
   synonyms: string[];
   description?: string;
+  /** Never guessed from a heading that merely resembles it. */
+  exactHeaderOnly?: boolean;
 }
 
 export type NormalisedRow = Record<string, string | number | boolean | string[] | null>;
@@ -258,7 +262,11 @@ const products: ImportTarget = {
   table: "products",
   area: "billing",
   dedupeKey: ["sku"],
-  fallbackKey: { label: "name+kind+price", of: (row) => productNameKey(row.name, row.kind, row.unit_price_minor) },
+  // A row for one choice of a product (size, colour …) is known by the product's name and its choices.
+  fallbackKey: {
+    label: "name+kind+price",
+    of: (row) => (isChoiceRow(row) ? choiceKey(row.name, rowChoices(row).map((c) => c.value)) : productNameKey(row.name, row.kind, row.unit_price_minor)),
+  },
   fields: [
     { key: "sku", label: "SKU", type: "string", synonyms: ["sku", "code", "product code", "item code", "part number", "id"] },
     { key: "name", label: "Name", type: "string", required: true, synonyms: ["name", "product", "product name", "item", "title", "service"] },
@@ -271,18 +279,24 @@ const products: ImportTarget = {
     { key: "reorder_point", label: "Reorder level", type: "number", synonyms: ["reorder level", "reorder point", "reorder", "low stock", "min stock", "minimum stock", "par level"] },
     { key: "barcode", label: "Barcode", type: "string", synonyms: ["barcode", "bar code", "ean", "upc", "gtin", "isbn"], description: "What the till scanner reads. One product per barcode." },
     { key: "pos_category", label: "Till category", type: "string", synonyms: ["category", "till category", "department", "product group"], description: "The tab it sits under at the till." },
+    ...OPTION_FIELDS,
   ],
   async existingKeys(dataId) {
-    const rows = await query<{ sku: string | null; name: string | null; kind: string | null; unit_price_minor: string | number | null; deleted_at: string | null }>(
-      `SELECT sku, name, kind, unit_price_minor, deleted_at FROM products WHERE user_id = $1`,
+    const rows = await query<{ id?: string; parent_id?: string | null; option_values?: string | null; sku: string | null; name: string | null; kind: string | null; unit_price_minor: string | number | null; deleted_at: string | null }>(
+      `SELECT id, parent_id, option_values, sku, name, kind, unit_price_minor, deleted_at FROM products WHERE user_id = $1`,
       [dataId]
     );
+    const nameOf = new Map(rows.map((r) => [r.id, r.name]));
     // A deleted product still holds its SKU, but its name is free to be imported again.
-    const keys = rows.flatMap((r) => [plain(r.sku), r.deleted_at ? null : productNameKey(r.name, r.kind, r.unit_price_minor)]);
+    const keys = rows.flatMap((r) => [
+      plain(r.sku),
+      r.deleted_at ? null : r.parent_id ? choiceKey(nameOf.get(r.parent_id), Object.values(parseOptionValues(r.option_values) ?? {})) : productNameKey(r.name, r.kind, r.unit_price_minor),
+    ]);
     return new Set(keys.filter((k): k is string => Boolean(k)));
   },
-  async insert(dataId, rows) {
+  async insert(dataId, all) {
     const fallback = await getWorkspaceCurrency(dataId);
+    const rows = all.filter((r) => !isChoiceRow(r));
     const plans = rows.map((r) => productPlan(r, fallback));
     const ids = plans.map(() => randomUUID());
     // A scanner must land on one product. Thrown before anything is written; the caller retries row by row, so only the clash is refused.
@@ -293,7 +307,7 @@ const products: ImportTarget = {
       const twice = codes.find((c, i) => codes.indexOf(c) !== i);
       if (twice) throw new Error(`Barcode ${twice} is on two rows`);
     }
-    await insertRows(
+    if (plans.length) await insertRows(
       "products",
       ["id", "user_id", "sku", "name", "kind", "unit_price_minor", "cost_minor", "currency", "track_stock", "stock_on_hand", "reorder_point", "barcode", "pos_category", "tax_rate_bp"],
       plans.map((p, i) => [ids[i], dataId, p.sku, p.name, p.kind, p.price, p.cost, p.currency, p.track, p.qty, p.reorder, p.barcode, p.category, p.taxBp])
@@ -309,6 +323,24 @@ const products: ImportTarget = {
         await query(`DELETE FROM products WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, ids]).catch(() => undefined);
         throw err;
       }
+    }
+    const choices = all.filter(isChoiceRow);
+    if (choices.length === 0) return;
+    try {
+      await importChoiceRows(
+        dataId,
+        choices.map((r) => {
+          const p = productPlan(r, fallback);
+          return { name: p.name, choices: rowChoices(r), sku: p.sku, barcode: p.barcode, price: p.price, cost: p.cost, stock: wholeStock(r), reorder: p.reorder, kind: p.kind, currency: p.currency, taxBp: p.taxBp, category: p.category };
+        })
+      );
+    } catch (err) {
+      // The same rows will be tried one at a time: take back the plain products so they are not added twice.
+      if (ids.length) {
+        await query(`DELETE FROM stock_movements WHERE user_id = $1 AND product_id = ANY($2::text[])`, [dataId, ids]).catch(() => undefined);
+        await query(`DELETE FROM products WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, ids]).catch(() => undefined);
+      }
+      throw err;
     }
   },
 };

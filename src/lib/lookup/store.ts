@@ -171,6 +171,8 @@ export async function lookupItems(dataId: string, kind: LookupKind, opts: { q?: 
   const params: unknown[] = [dataId];
   let where = src.where;
   let limit = Math.min(Math.max(opts.limit ?? 8, 1), 20);
+  // A product with options is not something to pick (its choices are), but one already referred to still shows its name.
+  if (kind === "product" && !opts.ids) where += " AND p.options IS NULL";
   if (opts.ids) {
     const ids = opts.ids.filter(Boolean).slice(0, 100);
     if (ids.length === 0) return [];

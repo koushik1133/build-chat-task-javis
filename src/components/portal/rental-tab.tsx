@@ -87,6 +87,7 @@ export function RentalTab({ token }: { token: string }) {
             <div><dt className="text-xs text-muted-foreground">{t("public.portal.rental.depositHeld")}</dt><dd className="tabular-nums">{f.money(l.deposit_held_minor, l.currency)}</dd></div>
             <div><dt className="text-xs text-muted-foreground">{t("public.portal.rental.balance")}</dt><dd className="font-semibold tabular-nums">{f.money(Math.max(0, l.balance_minor), l.currency)}</dd></div>
           </dl>
+          {l.next_bill && <p className="mt-2 text-sm text-muted-foreground">{t("public.portal.rental.nextBill", { amount: f.money(l.next_bill.amount_minor, l.currency), date: f.dateOnly(l.next_bill.due_date) })}</p>}
           {l.charges.length > 0 && (
             <>
               <h3 className="mb-1 mt-4 flex items-center gap-2 text-sm font-semibold"><Receipt className="h-4 w-4" aria-hidden /> {t("public.portal.rental.charges")}</h3>

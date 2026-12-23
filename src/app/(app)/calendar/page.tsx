@@ -441,7 +441,7 @@ export default function CalendarPage() {
   );
 }
 
-/** Copies a private ICS subscription link (creates one on first use; rotate it from Settings > Calendar sync). */
+/** Copies a new private ICS subscription link. It replaces the caller's earlier one. */
 function SubscribeIcs() {
   const [state, setState] = useState<"idle" | "busy" | "copied" | "error">("idle");
   async function copy() {
@@ -458,7 +458,7 @@ function SubscribeIcs() {
     setTimeout(() => setState("idle"), 2500);
   }
   return (
-    <button type="button" onClick={() => void copy()} disabled={state === "busy"} aria-live="polite" title="Copy a link that shows these bookings in your own calendar app" className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary/60 disabled:opacity-60 sm:min-h-8">
+    <button type="button" onClick={() => void copy()} disabled={state === "busy"} aria-live="polite" title="Copy a link that shows these bookings in your own calendar app. It replaces your earlier link." className="inline-flex min-h-11 items-center rounded-md border border-border px-3 text-xs font-medium hover:bg-secondary/60 disabled:opacity-60 sm:min-h-8">
       {state === "copied" ? "Link copied" : state === "error" ? "Could not create link" : "Sync to my calendar"}
     </button>
   );

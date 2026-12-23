@@ -1,3 +1,4 @@
+import { revokeUnnamedFeedLinks } from "@/lib/calsync/feed-links";
 import { query, queryOne } from "@/lib/dsql";
 import { ROLES, isRole, type Role } from "@/lib/auth/roles";
 import { AlreadyMemberError, createInvite, sendInviteEmail } from "@/lib/team";
@@ -178,6 +179,7 @@ async function persistUser(ctx: ScimContext, row: MembershipRow, next: Patchable
   if (wasActive && !next.active) sets.push(`status = 'removed'`, `invite_token_hash = NULL`);
   if (!wasActive && next.active) sets.push(row.user_id ? `status = 'active'` : `status = 'invited'`);
   if (sets.length > 1) await query(`UPDATE memberships SET ${sets.join(", ")} WHERE id = $1`, params);
+  if (wasActive && !next.active) await revokeUnnamedFeedLinks(ctx.dataId);
 }
 
 export async function replaceScimUser(ctx: ScimContext, id: string, body: ScimUserInput, baseUrl: string): Promise<ScimUser | null> {
@@ -214,6 +216,7 @@ export async function deleteScimUser(ctx: ScimContext, id: string): Promise<bool
   if (!row) return false;
   if (row.role === "owner") throw new ScimRequestError(403, "The workspace owner cannot be removed through SCIM.", "mutability");
   await query(`UPDATE memberships SET status = 'removed', invite_token_hash = NULL, updated_at = NOW() WHERE id = $1`, [row.id]);
+  await revokeUnnamedFeedLinks(ctx.dataId);
   return true;
 }
 

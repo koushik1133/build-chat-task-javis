@@ -42,6 +42,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const Comp = asChild ? Slot : "button";
     return (
       <Comp
+        data-button=""
         ref={ref}
         className={cn(buttonVariants({ variant, size, touch }), className)}
         {...props}

@@ -17,7 +17,7 @@ const actor = (ctx: { agentId: string | null; runId: string }) => (ctx.agentId ?
 
 async function resolveProduct(dataId: string, ref: string): Promise<{ id: string; name: string } | null> {
   const rows = await query<{ id: string; name: string }>(
-    `SELECT id, name FROM products WHERE user_id = $1 AND deleted_at IS NULL AND (id = $2 OR sku = $2 OR LOWER(name) = LOWER($2)) LIMIT 1`,
+    `SELECT id, name FROM products WHERE user_id = $1 AND deleted_at IS NULL AND options IS NULL AND (id = $2 OR sku = $2 OR LOWER(name) = LOWER($2)) LIMIT 1`,
     [dataId, ref]
   );
   return rows[0] ?? null;

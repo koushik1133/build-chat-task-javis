@@ -52,7 +52,8 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       const evidence = { ip: clientIp(req), ua: req.headers.get("user-agent"), text_version: "booking:classes" };
       for (const purpose of ["marketing_email", "marketing_sms"] as const) void recordConsent(org.dataId, { kind: "contact", id: booked.seat.contact_id }, purpose, r.marketing ? "granted" : "withdrawn", "form", evidence).catch(() => undefined);
     }
-    return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status, usedCredit: Boolean(booked.packId) }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class` }, { status: 201, headers: NO_STORE });
+    const payment = booked.payment ? { payment: { url: booked.payment.url, amount_minor: booked.payment.amountMinor, currency: booked.payment.currency } } : {};
+    return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status, usedCredit: Boolean(booked.packId) }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class`, ...payment }, { status: 201, headers: NO_STORE });
   } catch (err) {
     return schedulingError(err, "book.confirm.POST");
   }

@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/pos/products?barcode=   exact barcode / SKU (scanner fast path) → { product } or 404
  * GET /api/pos/products?q=&category=&quick=1&register_id=   → { products, categories }
+ * GET /api/pos/products?parent=   every choice of one product with options
  */
 export async function GET(req: NextRequest) {
   try {
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ product }, { headers: NO_STORE });
     }
     const [products, categories] = await Promise.all([
-      searchPosProducts(scope.dataId, { q: sp.get("q"), category: sp.get("category"), quickOnly: sp.get("quick") === "1", locationId, limit: Number(sp.get("limit")) || 120 }),
+      searchPosProducts(scope.dataId, { q: sp.get("q"), category: sp.get("category"), quickOnly: sp.get("quick") === "1", parentId: sp.get("parent")?.slice(0, 100), locationId, limit: Number(sp.get("limit")) || 120 }),
       sp.get("categories") === "0" ? Promise.resolve([] as string[]) : posCategories(scope.dataId),
     ]);
     return NextResponse.json({ products, categories }, { headers: NO_STORE });

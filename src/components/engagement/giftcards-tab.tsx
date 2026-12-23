@@ -68,12 +68,14 @@ function History({ card, onClose }: { card: GiftCardDTO; onClose: () => void }) 
     <Dialog title={`Card ending ${card.code_last4}`} onClose={onClose}>
       {!rows ? <Loading label="Loading history…" /> : (
         <ul className="divide-y divide-border text-sm">
-          {rows.map((r) => <li key={r.id} className="flex justify-between gap-3 py-2"><span className="capitalize">{r.kind}<span className="block text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</span></span><span className="text-right tabular-nums">{formatMoney(r.amount_minor, card.currency)}<span className="block text-xs text-muted-foreground">Balance {formatMoney(r.balance_after, card.currency)}</span></span></li>)}
+          {rows.map((r) => <li key={r.id} className="flex justify-between gap-3 py-2"><span className="capitalize">{r.kind === "sale_refund" ? "Purchase refunded" : r.kind}<span className="block text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</span></span><span className="text-right tabular-nums">{formatMoney(r.amount_minor, card.currency)}<span className="block text-xs text-muted-foreground">Balance {formatMoney(r.balance_after, card.currency)}</span></span></li>)}
         </ul>
       )}
     </Dialog>
   );
 }
+
+const ISSUED = { manual: "Issued by hand", storefront: "Sold", store_credit: "Store credit" } as const;
 
 export function GiftCardsTab() {
   const [cards, setCards] = useState<GiftCardDTO[] | null>(null);
@@ -94,7 +96,7 @@ export function GiftCardsTab() {
         <TableScroller label="Gift cards">
           <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Card</th><th className={TH}>Balance</th><th className={TH}>Status</th><th className={TH}>Issued</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody className="divide-y divide-border">{cards.map((c) => (
-              <tr key={c.id}><td className="px-3 py-2 font-mono">•••• {c.code_last4}<div className="font-sans text-xs text-muted-foreground">{c.recipient_email ?? c.issued_via}</div></td><td className="px-3 py-2 tabular-nums">{formatMoney(c.balance_minor, c.currency)} <span className="text-xs text-muted-foreground">of {formatMoney(c.initial_minor, c.currency)}</span></td><td className="px-3 py-2"><Pill tone={TONE[c.status]}>{c.status.charAt(0).toUpperCase() + c.status.slice(1)}</Pill></td><td className="px-3 py-2">{new Date(c.created_at).toLocaleDateString()}</td>
+              <tr key={c.id}><td className="px-3 py-2 font-mono">•••• {c.code_last4}<div className="font-sans text-xs text-muted-foreground">{c.recipient_email ?? ISSUED[c.issued_via]}</div></td><td className="px-3 py-2 tabular-nums">{formatMoney(c.balance_minor, c.currency)} <span className="text-xs text-muted-foreground">of {formatMoney(c.initial_minor, c.currency)}</span></td><td className="px-3 py-2"><Pill tone={TONE[c.status]}>{c.status.charAt(0).toUpperCase() + c.status.slice(1)}</Pill></td><td className="px-3 py-2">{new Date(c.created_at).toLocaleDateString()}</td>
                 <td className="space-x-1 px-3 py-2 text-right"><Button size="sm" variant="outline" touch onClick={() => setHist(c)}>History</Button>{c.status === "active" && <Button size="sm" variant="ghost" touch onClick={() => void voidCard(c)}>Void</Button>}</td></tr>
             ))}</tbody></table>
         </TableScroller>

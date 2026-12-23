@@ -77,6 +77,19 @@ export async function enqueueNotification(dataId: string, input: EnqueueInput, r
   return id;
 }
 
+/**
+ * An in-app row is the alert itself, and the bell lists only delivered ones. For news that should not wait for the
+ * next background run. A row held back for later (quiet hours) or skipped is left alone.
+ */
+export async function deliverInAppNow(dataId: string, id: string): Promise<void> {
+  if (id.startsWith(SKIPPED_PREFIX)) return;
+  await query(
+    `UPDATE notification_outbox SET status = 'sent', sent_at = NOW(), attempts = 1
+      WHERE id = $1 AND user_id = $2 AND channel = 'in_app' AND status = 'queued' AND scheduled_at <= NOW() + INTERVAL '1 minute'`,
+    [id, dataId]
+  );
+}
+
 export function parseOutboxData(row: Pick<OutboxRow, "data">): Record<string, unknown> | null {
   if (!row.data) return null;
   try {

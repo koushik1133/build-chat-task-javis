@@ -50,8 +50,8 @@ describe("sweepAbandonedOrders", () => {
 
   function wire(opts: { claimWins?: boolean; paidRows?: number } = {}) {
     db.query.mockImplementation(async (sql: string) => {
-      if (/FROM orders WHERE status = 'pending_payment' AND channel IS NULL/.test(sql)) return [{ user_id: "org1", oldest: "2026-12-21T09:00:00Z" }];
-      if (/FROM orders WHERE user_id = \$1 AND status = 'pending_payment'/.test(sql)) return [{ id: "o1", invoice_id: "inv-o1" }];
+      if (/FROM orders WHERE auto_expire IS TRUE AND status = 'pending_payment' AND channel IS NULL/.test(sql)) return [{ user_id: "org1", oldest: "2026-12-21T09:00:00Z" }];
+      if (/FROM orders WHERE user_id = \$1 AND auto_expire IS TRUE AND status = 'pending_payment'/.test(sql)) return [{ id: "o1", invoice_id: "inv-o1" }];
       if (/UPDATE orders SET status = 'cancelled'/.test(sql)) return opts.claimWins === false ? [] : [{ id: "o1" }];
       return [];
     });

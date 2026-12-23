@@ -13,7 +13,7 @@ import { CopilotDrawer } from "@/components/copilot-drawer";
 import { HelpMenu } from "@/components/help-menu";
 import { SearchButton } from "@/components/search-button";
 import { PageAccess } from "@/components/page-access";
-import { useViewOnly } from "@/lib/nav/use-shell";
+import { useViewOnlyControls } from "@/lib/nav/use-shell";
 import { watchForSignOut } from "@/lib/nav/signed-out";
 import { GlobalShortcuts } from "@/components/global-shortcuts";
 import { BUSINESS_TYPE_EVENT, CHATS_CHANGED_EVENT, FAVORITES_CHANGED_EVENT, forgetShell, refreshChats, refreshFavorites, refreshMenu, startShell } from "@/lib/nav/shell-store";
@@ -81,11 +81,11 @@ export function AppShell({
     };
   }, [mobileOpen]);
 
-  // A view-only role can change nothing, so it is not offered buttons that add things (see globals.css).
-  const viewOnly = useViewOnly();
+  // Controls that change something are not offered to someone who may only look (see lib/nav/view-only.ts).
+  useViewOnlyControls();
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden" data-view-only={viewOnly || undefined}>
+    <div className="flex h-[100dvh] w-screen overflow-hidden">
       {mobileOpen && (
         <button
           type="button"
@@ -104,7 +104,7 @@ export function AppShell({
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="relative z-[35] flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-card px-3 sm:px-4">
+        <header data-own-action className="relative z-[35] flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-card px-3 sm:px-4">
           <button
             type="button"
             aria-label="Open navigation"

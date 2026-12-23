@@ -27,6 +27,7 @@ vi.mock("@/lib/money/invoices", () => ({
   listPayments: vi.fn(async () => [{ status: "succeeded", amount_minor: 10000, refunded_minor: 0 }]),
 }));
 
+import { listPayments } from "@/lib/money/invoices";
 import { markReturnReceived, normalizeReturnLines, refundReturn } from "@/lib/shipping/returns";
 
 const ret = (over: Record<string, unknown> = {}) => ({ id: "r1", user_id: "org1", order_id: "o1", contact_id: null, status: "received", reason: "x", items: JSON.stringify([{ product_id: "p1", description: "Mug", qty: 1 }]), resolution: "refund", notes: null, refund_minor: 0, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z", ...over });
@@ -62,11 +63,9 @@ describe("units already returned", () => {
 describe("refund after store credit", () => {
   it("never gives back more than was paid, counting gift card credit", async () => {
     db.queryOne.mockImplementation(async (sql: string) => (/FROM return_requests/.test(sql) ? ret() : { number: "ORD-1" }));
-    db.query.mockImplementation(async (sql: string) => {
-      if (/resolution = 'store_credit'/.test(sql)) return [{ refund_minor: 8000 }];
-      if (/^UPDATE return_requests/.test(sql)) return [{ id: "r1" }];
-      return [];
-    });
+    db.query.mockImplementation(async (sql: string) => (/^UPDATE return_requests/.test(sql) ? [{ id: "r1" }] : []));
+    // Store credit given earlier is recorded against the payment, like money paid back.
+    vi.mocked(listPayments).mockResolvedValueOnce([{ status: "succeeded", amount_minor: 10000, refunded_minor: 8000 }] as never);
     await refundReturn("org1", "r1", { amount_minor: 10000 });
     expect(orders.refundOrder).toHaveBeenCalledWith("org1", expect.anything(), expect.objectContaining({ amount_minor: 2000 }));
   });

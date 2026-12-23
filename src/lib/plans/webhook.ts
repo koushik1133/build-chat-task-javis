@@ -1,6 +1,9 @@
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
+import { logger } from "@/lib/log/logger";
+import { fmtMoney } from "@/lib/money/format";
+import { notifyTeam } from "@/lib/payments/notify";
 import { postLedger } from "@/lib/credits/ledger";
 import type { PaymentEvent } from "@/lib/payments/types";
 import { PLANS, isBillingInterval, isPlanKey, periodAmountMinor, type BillingInterval } from "./catalog";
@@ -138,22 +141,52 @@ export async function handlePlanPaymentEvent(providerId: string, evt: PaymentEve
     return { invoiceId: inv.id, status: "failed", activated: false };
   }
   const expected = Number(inv.amount_minor);
-  if (evt.amountMinor < expected) return { invoiceId: inv.id, status: "ignored", activated: false, reason: `amount ${evt.amountMinor} < ${expected}` };
-  if (evt.currency && evt.currency.toUpperCase() !== inv.currency.toUpperCase()) return { invoiceId: inv.id, status: "ignored", activated: false, reason: `currency ${evt.currency} ≠ ${inv.currency}` };
+  const wrong =
+    evt.amountMinor < expected ? { reason: `amount ${evt.amountMinor} < ${expected}`, why: "it was less than the price" }
+    : evt.currency && evt.currency.toUpperCase() !== inv.currency.toUpperCase() ? { reason: `currency ${evt.currency} ≠ ${inv.currency}`, why: "it was in a different currency" }
+    : null;
+  if (wrong) {
+    await recordUnapplied(inv, evt, wrong.why);
+    return { invoiceId: inv.id, status: "ignored", activated: false, reason: wrong.reason };
+  }
 
+  // A second try at a checkout that had failed still counts.
   const flipped = await queryOne<{ id: string }>(
-    `UPDATE plan_invoices SET status = 'paid', paid_at = NOW(), provider_ref = COALESCE(provider_ref, $2) WHERE id = $1 AND status = 'open' RETURNING id`,
+    `UPDATE plan_invoices SET status = 'paid', paid_at = NOW(), provider_ref = COALESCE(provider_ref, $2) WHERE id = $1 AND status IN ('open', 'failed') RETURNING id`,
     [inv.id, evt.providerRef || null]
   );
-  if (!flipped && inv.status !== "paid") return { invoiceId: inv.id, status: "ignored", activated: false, reason: `invoice is ${inv.status}` };
   if (flipped) {
-    await applyPaidInvoice(inv, providerId);
-    return { invoiceId: inv.id, status: "paid", activated: true };
+    const applied = await applyPaidInvoice(inv, providerId);
+    if (!applied) await recordUnapplied(inv, evt, "it was for a billing period that has ended");
+    return { invoiceId: inv.id, status: "paid", activated: Boolean(applied) };
+  }
+  if (inv.status !== "paid") {
+    // A checkout that a newer one replaced was paid anyway: the money is taken, so it is kept on the invoice.
+    const late = await queryOne<{ id: string }>(
+      `UPDATE plan_invoices SET status = 'paid', paid_at = NOW(), provider_ref = COALESCE(provider_ref, $2) WHERE id = $1 AND status = 'void' RETURNING id`,
+      [inv.id, evt.providerRef || null]
+    );
+    if (late) await recordUnapplied(inv, evt, "it was made on an old checkout page that had been replaced");
+    return { invoiceId: inv.id, status: "ignored", activated: false, reason: `invoice is ${inv.status}` };
   }
   // Replay: re-run only the idempotent credit grant so a crash after the flip self-heals.
   const sub = await findSubscription(inv.user_id);
   if (sub) await grantCreditsFor(sub).catch(() => undefined);
   return { invoiceId: inv.id, status: "paid", activated: false };
+}
+
+/** Money taken for a plan that changed nothing: noted on the invoice and said out loud, so it is refunded or applied. */
+async function recordUnapplied(inv: PlanInvoiceRow, evt: PaymentEvent, why: string): Promise<void> {
+  // Once per invoice, however often the provider says it again.
+  const noted = await queryOne<{ id: string }>(`UPDATE plan_invoices SET unapplied_reason = $2, unapplied_at = NOW() WHERE id = $1 AND unapplied_reason IS NULL RETURNING id`, [inv.id, why]);
+  if (!noted) return;
+  logger.error("plan payment taken but not applied", { plan_invoice_id: inv.id, workspace: inv.user_id, why, amount_minor: evt.amountMinor, currency: evt.currency ?? inv.currency, provider: inv.provider, provider_ref: evt.providerRef });
+  const amount = fmtMoney(evt.amountMinor, (evt.currency ?? inv.currency).toUpperCase());
+  await notifyTeam(inv.user_id, "A plan payment was not applied", `We received ${amount} for your plan, but ${why}, so your plan has not changed. It will be refunded or applied; contact support if you do not hear from us.`, { href: "/settings/plan" });
+  const operator = process.env.OPERATOR_ORG_ID?.trim();
+  if (!operator) return;
+  const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1 LIMIT 1`, [inv.user_id]).catch(() => null);
+  await notifyTeam(operator, "A plan payment needs to be refunded or applied", `${org?.name ?? "A workspace"} paid ${amount}, but ${why}. Payment reference: ${evt.providerRef || "not given"}.`, { href: "/settings/system" });
 }
 
 async function handleProviderRenewal(providerId: string, evt: PaymentEvent): Promise<PlanPaymentResult | null> {

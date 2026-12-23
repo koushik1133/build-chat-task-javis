@@ -73,22 +73,20 @@ export default function ConnectionsPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  async function saveMessaging() {
+  async function saveMessaging(removeNumber = false) {
     setSavingMessaging(true);
     setTestResults(r => ({ ...r, messaging: "Saving..." }));
     const res = await fetch("/api/integrations", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        twilio_from_number: twilioNumber,
-        messaging_auto_reply: autoReply,
-      }),
+      body: JSON.stringify(removeNumber ? { twilio_from_number: "" } : { messaging_auto_reply: autoReply }),
     }).then(r => r.json()).catch(() => null);
 
     if (res?.integrations) {
       const i = res.integrations as Integrations;
       setData(i);
-      setTestResults(r => ({ ...r, messaging: "✓ Settings saved successfully." }));
+      setTwilioNumber(i.twilio_from_number ?? "");
+      setTestResults(r => ({ ...r, messaging: removeNumber ? "✓ Number removed." : "✓ Settings saved successfully." }));
     } else {
       setTestResults(r => ({ ...r, messaging: "✗ Failed to save messaging settings." }));
     }
@@ -296,9 +294,6 @@ export default function ConnectionsPage() {
             </div>
           ) : (
             <>
-              <p className="text-[11px] text-muted-foreground/80 mb-3 italic">
-                (Note: You will receive verification and alert emails from <strong>shagantikoushik@gmail.com</strong> because we did not buy a custom domain yet. Later, it will change to a genuine address like <strong>noreply@kernelhub.com</strong>)
-              </p>
               {data?.email_verified ? (
                 <div className="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-950/30 p-3 mb-3">
                   <p className="text-xs font-medium text-green-800 dark:text-green-200 flex items-center gap-1">
@@ -400,22 +395,15 @@ export default function ConnectionsPage() {
         <ConnectionCard
           icon={MessageSquare}
           title="WhatsApp & SMS"
-          subtitle="Configure Twilio to auto-reply to incoming texts using AI"
+          subtitle="Let the assistant answer incoming texts"
           connected={!!data?.twilio_from_number}
           connectedLabel={data?.twilio_from_number ? data.twilio_from_number : "Connected"}
         >
-          <div className="rounded-lg bg-secondary/50 p-3 mb-4 space-y-2">
-            <p className="text-xs font-semibold">How to connect Twilio Sandbox</p>
-            <ol className="text-xs text-muted-foreground space-y-1.5 list-decimal list-inside">
-              <li>Open Twilio Sandbox for WhatsApp</li>
-              <li>Set the Webhook URL to: <code className="bg-white/50 dark:bg-black/20 px-1 rounded">https://your-domain/api/integrations/whatsapp/webhook</code></li>
-              <li>Enter your Twilio Sandbox number below (e.g. +14155238886)</li>
-            </ol>
-          </div>
-          <Field label="Twilio From Number (or Sandbox Number)">
-            <input aria-label="+14155238886" value={twilioNumber} onChange={e => setTwilioNumber(e.target.value)}
-              placeholder="+14155238886" className={inputCls} />
-          </Field>
+          <p className="rounded-lg bg-secondary/50 p-3 mb-4 text-xs text-muted-foreground">
+            {twilioNumber
+              ? <>Your business number is <strong className="text-foreground">{twilioNumber}</strong>.</>
+              : "No number is connected yet. The team that runs KernelHub connects business numbers. Ask them to add yours."}
+          </p>
           <div className="mb-4 mt-2 flex items-center gap-2">
             <input 
               type="checkbox" 
@@ -429,11 +417,15 @@ export default function ConnectionsPage() {
             </label>
           </div>
           <div className="flex gap-2">
-            <Button size="sm" onClick={saveMessaging} disabled={savingMessaging || !twilioNumber.trim()} aria-describedby={twilioNumber.trim() ? undefined : "messaging-why"}>
+            <Button size="sm" onClick={() => void saveMessaging()} disabled={savingMessaging || !twilioNumber}>
               {savingMessaging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save Messaging Settings"}
             </Button>
+            {twilioNumber && (
+              <Button size="sm" variant="outline" onClick={() => void saveMessaging(true)} disabled={savingMessaging}>
+                Remove number
+              </Button>
+            )}
           </div>
-          {!twilioNumber.trim() && <p id="messaging-why" className="mt-2 text-xs text-muted-foreground">Enter your number above to save these settings.</p>}
           {testResults.messaging && <TestResult msg={testResults.messaging} />}
         </ConnectionCard>
 

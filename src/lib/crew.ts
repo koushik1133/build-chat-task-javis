@@ -181,6 +181,11 @@ export async function resolveCrewToken(token: string): Promise<CrewToken | null>
   const extra = await queryOne<{ label: string | null; staff_id: string | null }>(`SELECT label, staff_id FROM share_tokens WHERE id = $1`, [row.id]).catch(
     async () => (await queryOne<{ label: string | null }>(`SELECT label FROM share_tokens WHERE id = $1`, [row.id]).catch(() => null)) as { label: string | null; staff_id?: string | null } | null
   );
+  // A link made for one person stops with them: without this it would fall back to showing everyone's day.
+  if (extra?.staff_id) {
+    const person = await queryOne<{ id: string }>(`SELECT id FROM staff_profiles WHERE user_id = $1 AND id = $2 AND active = TRUE`, [row.user_id, extra.staff_id]);
+    if (!person) return null;
+  }
   return { ...row, label: extra?.label ?? null, staff_id: extra?.staff_id ?? null };
 }
 
@@ -251,8 +256,8 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
   }
 
   const [jobs, products] = await Promise.all([
-    crewJobs(dataId, staff?.id ?? null, start, end),
-    query<CrewProduct>(`SELECT id, name, sku FROM products WHERE user_id = $1 AND deleted_at IS NULL AND active = TRUE AND kind <> 'service' ORDER BY name ASC LIMIT 200`, [dataId]).catch(() => [] as CrewProduct[]),
+    crewJobs(dataId, staff?.id ?? t.staff_id, start, end),
+    query<CrewProduct>(`SELECT id, name, sku FROM products WHERE user_id = $1 AND deleted_at IS NULL AND active = TRUE AND kind <> 'service' AND options IS NULL ORDER BY name ASC LIMIT 200`, [dataId]).catch(() => [] as CrewProduct[]),
   ]);
 
   return {

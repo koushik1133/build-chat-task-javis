@@ -2,6 +2,7 @@ import { query } from "@/lib/dsql";
 import type { Area } from "@/lib/auth/roles";
 import { tableExists } from "@/lib/table-exists";
 import { toCsv } from "./csv";
+import { fetchProductExportRows, PRODUCT_EXPORT_COLUMNS } from "./products";
 
 /**
  * Generic entity export. Every entity has a column whitelist (never SELECT *),
@@ -23,9 +24,11 @@ export interface ExportEntity {
   where?: string;
   /** Soft-delete column to exclude. */
   deletedColumn?: string;
+  /** For a list that is not one table: returns rows with exactly `columns`. */
+  fetch?: (dataId: string, range: { from: Date | null; to: Date | null; limit: number }) => Promise<Array<Record<string, unknown>>>;
 }
 
-export const EXPORT_ENTITY_KEYS = ["contacts", "leads", "tasks", "bookings", "quotes", "invoices", "tickets", "records"] as const;
+export const EXPORT_ENTITY_KEYS = ["contacts", "leads", "tasks", "bookings", "quotes", "invoices", "tickets", "records", "products"] as const;
 export type ExportEntityKey = (typeof EXPORT_ENTITY_KEYS)[number];
 
 export function isExportEntityKey(v: unknown): v is ExportEntityKey {
@@ -107,6 +110,15 @@ export const EXPORT_ENTITIES: Record<ExportEntityKey, ExportEntity> = {
     dateColumn: "created_at",
     deletedColumn: "deleted_at",
   },
+  products: {
+    key: "products",
+    label: "Products",
+    table: "products",
+    area: "billing",
+    columns: PRODUCT_EXPORT_COLUMNS,
+    dateColumn: "created_at",
+    fetch: fetchProductExportRows,
+  },
 };
 
 export interface ExportOptions {
@@ -141,6 +153,7 @@ export async function fetchExportRows(dataId: string, entity: ExportEntity, opts
   if (entity.deletedColumn) where.push(`${entity.deletedColumn} IS NULL`);
   const from = parseDateParam(opts.from);
   const to = parseDateParam(opts.to, true);
+  if (entity.fetch) return entity.fetch(dataId, { from, to, limit: Math.max(1, Math.min(EXPORT_ROW_LIMIT, opts.limit ?? EXPORT_ROW_LIMIT)) });
   if (from) {
     values.push(from.toISOString());
     where.push(`${entity.dateColumn} >= $${values.length}`);

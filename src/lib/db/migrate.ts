@@ -2,6 +2,7 @@ import { readFileSync } from "fs";
 import { createHash } from "crypto";
 import { join } from "path";
 import { query } from "@/lib/dsql";
+import { countsAsApplied, plainAddColumn, supersededStatements } from "../../../scripts/upgrade-rules.mjs";
 
 /**
  * In-app schema migrations (the same statements and hashes as scripts/run-migrations.mjs).
@@ -120,14 +121,16 @@ export interface MigrationRun {
   budgetExhausted: boolean;
 }
 
+/** How many failures one call reports. All other statements are still tried. */
+const REPORTED_FAILURES = 20;
+
 /**
  * Apply pending statements until the time budget runs out. Safe to call repeatedly and
- * concurrently-ish: "already exists" / "does not exist" errors are treated as applied,
- * exactly like the CLI runner.
+ * concurrently-ish: "already exists" (and "does not exist" when dropping) is treated as applied,
+ * exactly like the CLI runner. A statement that fails does not stop the ones after it.
  */
-export async function runPendingMigrations(opts: { budgetMs?: number; maxFailures?: number } = {}): Promise<MigrationRun> {
+export async function runPendingMigrations(opts: { budgetMs?: number } = {}): Promise<MigrationRun> {
   const budgetMs = Math.max(2000, opts.budgetMs ?? 40_000);
-  const maxFailures = opts.maxFailures ?? 5;
   const deadline = Date.now() + budgetMs;
   const entries = loadStatementEntries();
   const statements = entries.map((e) => e.sql);
@@ -146,25 +149,24 @@ export async function runPendingMigrations(opts: { budgetMs?: number; maxFailure
 
   const out: MigrationRun = { applied: 0, skipped: 0, failed: [], remaining: 0, total: statements.length, budgetExhausted: false };
   const local = isLocalHost();
+  const replaced = local ? new Set<number>() : supersededStatements(statements);
 
   for (let i = 0; i < statements.length; i++) {
     const raw = statements[i];
     const hash = hashStatement(raw);
     if (done.has(hash)) continue;
-    if (entries[i].base) {
-      const idxTable = baseIndexTable(raw);
-      if (idxTable && baseExisting.has(idxTable)) {
-        await query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => undefined);
-        done.add(hash);
-        out.skipped++;
-        continue;
-      }
+    const idxTable = entries[i].base ? baseIndexTable(raw) : null;
+    if (replaced.has(i) || (idxTable && baseExisting.has(idxTable))) {
+      await query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => undefined);
+      done.add(hash);
+      out.skipped++;
+      continue;
     }
     if (Date.now() > deadline) {
       out.budgetExhausted = true;
       break;
     }
-    const stmt = local ? raw.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : raw;
+    const stmt = local ? raw.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : plainAddColumn(raw);
     const preview = normalise(stmt).slice(0, 90);
     try {
       const res = await query<{ job_id?: string }>(stmt);
@@ -183,13 +185,12 @@ export async function runPendingMigrations(opts: { budgetMs?: number; maxFailure
       const msg = err instanceof Error ? err.message : String(err);
       const cause = err && typeof err === "object" && "cause" in err ? String((err as { cause?: { message?: string } }).cause?.message ?? "") : "";
       const text = `${msg} ${cause}`;
-      if (/already exists|does not exist/i.test(text)) {
+      if (countsAsApplied(stmt, text)) {
         await query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => undefined);
         done.add(hash);
         out.skipped++;
       } else {
-        out.failed.push({ statement: preview, error: text.trim().slice(0, 300) });
-        if (out.failed.length >= maxFailures) break;
+        if (out.failed.length < REPORTED_FAILURES) out.failed.push({ statement: preview, error: text.trim().slice(0, 300) });
       }
     }
   }

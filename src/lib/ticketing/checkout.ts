@@ -243,7 +243,8 @@ async function settleLatePayment(dataId: string, orderId: string, invoiceId: str
     const left = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
     if (p.status !== "succeeded" || left <= 0) continue;
     try {
-      await refundPayment(dataId, invoiceId, { paymentId: p.id, amount_minor: left, reason: "Tickets were no longer available" });
+      // Nothing was sold, so there is nothing to credit: the invoice is voided below.
+      await refundPayment(dataId, invoiceId, { paymentId: p.id, amount_minor: left, reason: "Tickets were no longer available", also_credit: false });
     } catch (err) {
       refunded = false;
       console.error(`[ticketing] late payment ${p.id} on ${orderId} could not be refunded:`, err);

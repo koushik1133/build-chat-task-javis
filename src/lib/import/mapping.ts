@@ -130,6 +130,7 @@ export function heuristicMapping(headers: string[], sampleRows: string[][], targ
   for (const field of target.fields) {
     for (const col of columns) {
       const name = nameScore(col.header, field);
+      if (field.exactHeaderOnly && name < 0.9) continue;
       // Any small number looks like a percentage, so only a heading that says so is taken for one:
       // "Price incl tax" must never be read as the tax rate.
       if (field.type === "percent" && (name < 0.9 || !holdsRates(col.header, col.values))) continue;

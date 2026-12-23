@@ -13,6 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+import { plainAddColumn } from "./upgrade-rules.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const apply = process.argv.includes("--apply");
@@ -149,7 +150,7 @@ const failures = [];
 if (apply && missing.fix.length) {
   console.log(`Creating what is missing (${missing.fix.length} statements)…`);
   for (const raw of missing.fix) {
-    const sql = isLocal ? raw.replace(/INDEX\s+ASYNC/i, "INDEX") : raw;
+    const sql = isLocal ? raw.replace(/INDEX\s+ASYNC/i, "INDEX") : plainAddColumn(raw);
     try {
       await client.query(sql);
     } catch (err) {

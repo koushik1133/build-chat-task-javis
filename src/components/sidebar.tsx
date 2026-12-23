@@ -193,6 +193,7 @@ export function Sidebar({
 
   return (
     <aside
+      data-own-action
       className={cn(
         "fixed inset-y-0 start-0 z-50 flex h-[100dvh] w-[min(17.5rem,88vw)] flex-col border-e border-border bg-card shadow-xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:w-60 lg:translate-x-0 lg:shadow-none",
         mobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full lg:translate-x-0 rtl:lg:translate-x-0"
@@ -311,7 +312,7 @@ export function Sidebar({
         </div>
 
 
-        <div className="mt-4 px-3">
+        <div className="mt-4 px-3" data-edit-area="knowledge">
           <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground">
             <span>Recent chats</span>
             <NavLink
@@ -325,7 +326,7 @@ export function Sidebar({
           </div>
         </div>
 
-        <div className="px-2 pb-2">
+        <div className="px-2 pb-2" data-edit-area="knowledge">
           {chats.length === 0 ? (
             <p className="px-2 text-xs text-muted-foreground">No chats yet.</p>
           ) : (

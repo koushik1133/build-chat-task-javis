@@ -25,8 +25,9 @@ import { property } from "./source/property";
 import { payflex } from "./source/payflex";
 import { clock } from "./source/clock";
 import { visit } from "./source/visit";
+import { classpay } from "./source/classpay";
 
-export const en = { ...common, ...chrome, ...documents, ...portal, ...booking, ...engage, ...shop, ...crew, ...widget, ...scheduling, ...events, ...learn, ...forms, ...give, ...careers, ...expenses, ...property, ...payflex, ...clock, ...dine, ...visit } as const;
+export const en = { ...common, ...chrome, ...documents, ...portal, ...booking, ...engage, ...shop, ...crew, ...widget, ...scheduling, ...events, ...learn, ...forms, ...give, ...careers, ...expenses, ...property, ...payflex, ...clock, ...dine, ...visit, ...classpay } as const;
 
 type Key = keyof typeof en;
 /** Extra CLDR plural forms a locale may define for any `<base>.other` key (ar uses zero/two/few/many). */

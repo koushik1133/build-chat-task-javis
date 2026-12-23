@@ -40,11 +40,11 @@ export interface GiftCardDTO {
   recipient_email: string | null;
   message: string | null;
   expires_at: string | null;
-  issued_via: "manual" | "storefront";
+  issued_via: "manual" | "storefront" | "store_credit";
   order_id: string | null;
   created_at: string;
 }
-interface Row { id: string; code_last4: string; initial_minor: string | number; balance_minor: string | number; currency: string; status: GiftCardStatus; purchaser_contact_id: string | null; recipient_email: string | null; message: string | null; expires_at: string | Date | null; issued_via: "manual" | "storefront"; order_id: string | null; created_at: string | Date }
+interface Row { id: string; code_last4: string; initial_minor: string | number; balance_minor: string | number; currency: string; status: GiftCardStatus; purchaser_contact_id: string | null; recipient_email: string | null; message: string | null; expires_at: string | Date | null; issued_via: GiftCardDTO["issued_via"]; order_id: string | null; created_at: string | Date }
 const COLS = "id, code_last4, initial_minor, balance_minor, currency, status, purchaser_contact_id, recipient_email, message, expires_at, issued_via, order_id, created_at";
 const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
 export const toGiftCardDTO = (r: Row): GiftCardDTO => ({ ...r, initial_minor: Number(r.initial_minor), balance_minor: Number(r.balance_minor), expires_at: iso(r.expires_at), created_at: iso(r.created_at) ?? "" });
@@ -56,7 +56,7 @@ export interface IssueInput {
   recipientEmail?: string | null;
   message?: string | null;
   expiresAt?: string | null;
-  issuedVia: "manual" | "storefront";
+  issuedVia: GiftCardDTO["issued_via"];
   orderId?: string | null;
   /** Idempotency for storefront issuance: one card per (order, line index). */
   refId?: string | null;

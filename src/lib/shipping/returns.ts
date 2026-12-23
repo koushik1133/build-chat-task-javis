@@ -9,8 +9,9 @@ import { getBranding } from "@/lib/branding";
 import { appOrigin } from "@/lib/share-tokens";
 import { restockSoldGoods, type ReturnCondition } from "@/lib/inventory/restock";
 import { getInvoice, listPayments } from "@/lib/money/invoices";
+import { refundToStoreCredit, settleOldStoreCredit } from "@/lib/money/credit-notes";
 import { formatMoney } from "@/lib/money/items";
-import { getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
+import { closeIfFullyRefunded, getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
 import { getStorefront } from "@/lib/storefront/settings";
 import { emailText, renderEmail } from "@/lib/i18n/email";
 import { formatMoney as formatLocaleMoney } from "@/lib/i18n/format";
@@ -145,12 +146,6 @@ async function alreadyReturned(dataId: string, orderId: string): Promise<Map<str
     for (const l of parseJson<ReturnLine[]>(r.items, [])) used.set(l.product_id ?? l.description, (used.get(l.product_id ?? l.description) ?? 0) + l.qty);
   }
   return used;
-}
-
-/** Store credit already handed out for an order: gift cards, so the payments themselves do not show it as given back. */
-async function storeCreditGiven(dataId: string, orderId: string): Promise<number> {
-  const rows = await query<{ refund_minor: string | number }>(`SELECT refund_minor FROM return_requests WHERE user_id = $1 AND order_id = $2 AND resolution = 'store_credit' AND status IN ('refunded','closed')`, [dataId, orderId]);
-  return rows.reduce((s, r) => s + Number(r.refund_minor), 0);
 }
 
 /** Validate lines against the order: must exist, and quantity ≤ ordered − already in an open/finished return. */
@@ -334,6 +329,14 @@ export function returnedValue(order: OrderDTO, lines: ReturnLine[]): { total_min
   return inclusive ? { total_minor: goods, tax_minor: Math.min(tax, goods) } : { total_minor: goods + tax, tax_minor: tax };
 }
 
+/** The order's own lines for what came back, with the quantity returned. */
+function returnedItems(order: OrderDTO, lines: ReturnLine[]): OrderDTO["items"] {
+  return lines.flatMap((l) => {
+    const match = order.items.find((o) => o.unit_minor > 0 && (l.product_id ? o.product_id === l.product_id : o.description === l.description));
+    return match ? [{ ...match, qty: Math.min(l.qty, match.qty) }] : [];
+  });
+}
+
 /** Suggested refund: the returned lines as they were paid for, tax included. */
 export function suggestedRefund(order: OrderDTO, lines: ReturnLine[]): number {
   return returnedValue(order, lines).total_minor;
@@ -344,18 +347,18 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
   if (ret.status === "refunded") return { ret, refunded_minor: ret.refund_minor };
   if (ret.status !== "received") throw new ShippingError("conflict", `Return is ${ret.status}; mark it received before refunding`, 409);
   const resolution = opts.resolution ?? ret.resolution;
-  const value = returnedValue(order, ret.items);
-  const requested = opts.amount_minor ?? value.total_minor;
+  const requested = opts.amount_minor ?? suggestedRefund(order, ret.items);
+  if (order.invoice_id) await settleOldStoreCredit(dataId, order.invoice_id);
   const { paid, refunded } = await refundableMinor(order, dataId);
-  const amount = resolution === "exchange" ? 0 : cappedRefund(requested, paid, refunded + (await storeCreditGiven(dataId, order.id)));
+  const amount = resolution === "exchange" ? 0 : cappedRefund(requested, paid, refunded);
+  // The credit note takes its tax from the goods that came back, each at its own rate.
+  const returned = returnedItems(order, ret.items);
   if (resolution === "refund") {
     if (amount <= 0) throw new ShippingError("invalid", "Nothing left to refund on this order", 409);
     // The conditional move first: a double click must not refund twice.
     if (!(await move(dataId, id, ["received"], "refunded", { refund_minor: amount, resolution }))) throw new ShippingError("conflict", "Return changed; reload and try again", 409);
     try {
-      // The credit note takes its tax from the goods that came back, not the order's average rate.
-      const taxBasis = value.total_minor > 0 ? { subtotal_minor: value.total_minor - value.tax_minor, tax_minor: value.tax_minor } : undefined;
-      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}`, onSent: opts.onSent, taxBasis });
+      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}`, onSent: opts.onSent, returned });
       if (done !== amount) await query(`UPDATE return_requests SET refund_minor = $3 WHERE id = $1 AND user_id = $2`, [id, dataId, done]);
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);
@@ -365,9 +368,18 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
     if (!(await move(dataId, id, ["received"], "refunded", { refund_minor: amount, resolution, notes: appendNote(ret.notes, `Store credit of ${formatMoney(amount, order.currency)} issued as a gift card`) }))) throw new ShippingError("conflict", "Return changed; reload and try again", 409);
     try {
       const { issueGiftCard } = await import("@/lib/engagement/giftcards");
-      if (amount <= 0) throw new ShippingError("invalid", "Nothing left to credit on this order", 409);
-      // refId per return: replays return the existing card instead of minting another.
-      await issueGiftCard(dataId, { amountMinor: amount, currency: order.currency, purchaserContactId: order.contact_id ?? null, recipientEmail: order.customer_email ?? null, message: `Store credit for return of ${order.number}`, issuedVia: "manual", orderId: order.id, refId: `credit:return:${id}` });
+      if (amount <= 0 || !order.invoice_id) throw new ShippingError("invalid", "Nothing left to credit on this order", 409);
+      // Recorded like a refund (the sale is credited and the money cannot be given back again), with a card instead of cash.
+      await refundToStoreCredit(dataId, order.invoice_id, {
+        amount_minor: amount,
+        reason: `Return ${id.slice(0, 8)}`,
+        returned,
+        // refId per return: replays return the existing card instead of minting another.
+        issue: async () => {
+          await issueGiftCard(dataId, { amountMinor: amount, currency: order.currency, purchaserContactId: order.contact_id ?? null, recipientEmail: order.customer_email ?? null, message: `Store credit for return of ${order.number}`, issuedVia: "store_credit", orderId: order.id, refId: `storecredit:return:${id}` });
+        },
+      });
+      await closeIfFullyRefunded(dataId, order.id, order.invoice_id);
       opts.onSent?.();
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);

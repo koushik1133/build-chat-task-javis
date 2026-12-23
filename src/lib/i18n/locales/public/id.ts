@@ -21,8 +21,9 @@ import { scheduling_id } from "./tr/scheduling.id";
 import { shop_id } from "./tr/shop.id";
 import { widget_id } from "./tr/widget.id";
 import { visit_id } from "./tr/visit.id";
+import { classpayTr } from "./tr/classpay";
 
-export const id: Partial<PublicMessages> = {
+export const id: Partial<PublicMessages> = { ...classpayTr.id,
   ...dine_id,
   ...booking_id,
   ...careers_id,

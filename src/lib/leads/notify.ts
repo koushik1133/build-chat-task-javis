@@ -1,4 +1,4 @@
-import { enqueueNotification } from "@/lib/notifications/outbox";
+import { deliverInAppNow, enqueueNotification } from "@/lib/notifications/outbox";
 import { parseLeadData } from "./parse";
 
 /**
@@ -10,7 +10,8 @@ export async function notifyNewEnquiry(dataId: string, lead: { id: string; data:
     const fields = parseLeadData(lead.data);
     const who = (fields.name ?? fields.email ?? fields.phone ?? "Someone").slice(0, 120);
     const href = `/leads?lead=${encodeURIComponent(lead.id)}`;
-    await enqueueNotification(dataId, { channel: "in_app", recipient: dataId, subject: "New website enquiry", body: `${who} sent a message.`, data: { kind: "lead.captured", category: "system", href, url: href } });
+    const id = await enqueueNotification(dataId, { channel: "in_app", recipient: dataId, subject: "New website enquiry", body: `${who} sent a message.`, data: { kind: "lead.captured", category: "system", href, url: href } });
+    await deliverInAppNow(dataId, id);
   } catch (err) {
     console.error("[leads] notification failed:", err);
   }

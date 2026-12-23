@@ -9,6 +9,7 @@ import { availabilityFor, ensureLevelRow } from "./levels";
 import { planAllocation } from "./locations-pure";
 import { ledgerHints } from "@/lib/manufacturing/ledger-hooks";
 import { consumeLots } from "@/lib/manufacturing/lots";
+import { assertNotGroups } from "./variants";
 
 /**
  * Stock ledger. Every change to `products.stock_on_hand` / `stock_reserved`
@@ -352,6 +353,7 @@ export async function adjustStock(dataId: string, productId: string, input: Adju
   if (!Number.isFinite(qty) || qty === 0) throw new Error("qty must be a non-zero integer");
   if ((input.kind === "receive" || input.kind === "consume") && qty < 0) throw new Error(`${input.kind} qty must be positive`);
   const delta = input.kind === "consume" ? -qty : qty;
+  await assertNotGroups(dataId, [productId]);
   const loc = await resolveLocation(dataId, input.location_id);
   await withRetry(async () => {
     const ok = await moveStock(dataId, productId, loc, { onHand: delta, reserved: 0, setTrack: true });
@@ -677,6 +679,7 @@ export async function checkoutEquipment(dataId: string, input: CheckoutInput, ac
   if (qty <= 0) throw new Error("qty must be a positive integer");
   const p = await getProduct(dataId, input.product_id);
   if (!p) throw new Error("Product not found");
+  await assertNotGroups(dataId, [p.id]);
   const loc = p.track_stock ? await resolveLocation(dataId, null) : null;
   if (p.track_stock) await reserveOne(dataId, p.id, qty, loc);
   const id = randomUUID();

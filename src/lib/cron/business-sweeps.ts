@@ -5,6 +5,7 @@ import { runContractSweep } from "@/lib/contracts/sweep";
 import { fundraisingTick } from "@/lib/fundraising/cron";
 import { processLearningEvents, sendDripNotifications } from "@/lib/learning/cron";
 import { processLedgerEvents } from "@/lib/ledger/posting";
+import { catchUpRefunds } from "@/lib/money/credit-notes";
 import { runPaymentPlansTick } from "@/lib/payment-plans/cron";
 import { runPaymentsTick } from "@/lib/payments/cron";
 import { runPropertySweep } from "@/lib/property/cron";
@@ -13,6 +14,8 @@ import { reconcileOffers } from "@/lib/recruiting/offers";
 import { runReputationTick } from "@/lib/reputation/cron";
 import { restaurantTick } from "@/lib/restaurant/cron";
 import { runSalesPrune, runSalesScoring, runSalesTick } from "@/lib/sales/cron";
+import { releaseUnpaidClassPlaces } from "@/lib/scheduling/class-payments";
+import { runTuition } from "@/lib/scheduling/tuition";
 import { expireWaitlistOffers, remindUpcomingClasses } from "@/lib/scheduling/classes";
 import { seatAllEnrolments } from "@/lib/scheduling/enrolments";
 import { remindUpcomingJobs } from "@/lib/scheduling/jobs";
@@ -36,17 +39,20 @@ export function businessSteps(): SweepStep[] {
   return [
     { name: "ticketing", run: () => runTicketingSweep() },
     { name: "waitlist_offers", run: () => expireWaitlistOffers() },
+    { name: "class_holds", run: () => releaseUnpaidClassPlaces() },
     { name: "recruiting_offers", run: () => reconcileOffers(200) },
     { name: "recruiting_interviews", run: () => syncInterviewBookings(200) },
     { name: "learning_events", run: () => processLearningEvents(200) },
     { name: "fundraising", run: () => fundraisingTick() },
     { name: "restaurant", run: () => restaurantTick() },
     { name: "property", run: () => runPropertySweep() },
+    { name: "tuition", run: () => runTuition(), everyMs: 15 * MINUTE_MS },
     { name: "payments", run: () => runPaymentsTick(), everyMs: 5 * MINUTE_MS },
     { name: "payment_plans", run: () => runPaymentPlansTick(100), everyMs: 5 * MINUTE_MS },
     { name: "reputation", run: () => runReputationTick(100), everyMs: 10 * MINUTE_MS },
     { name: "sales", run: () => runSalesTick() },
     { name: "bank_feeds", run: () => syncDueBankFeeds(20), everyMs: 15 * MINUTE_MS },
+    { name: "refund_catch_up", run: () => catchUpRefunds(), everyMs: HOUR_MS },
     // Last of the per-tick steps so entries include events emitted above.
     { name: "ledger", run: () => processLedgerEvents(200) },
     { name: "learning_drip", run: () => sendDripNotifications(200), everyMs: HOUR_MS },

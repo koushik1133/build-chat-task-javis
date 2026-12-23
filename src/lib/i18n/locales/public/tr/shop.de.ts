@@ -42,6 +42,7 @@ export const shop_de: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} ist ausverkauft",
   "public.shop.catalog.add": "In den Warenkorb",
   "public.shop.catalog.added": "Hinzugefügt",
+  "public.shop.catalog.notOffered": "Nicht verfügbar",
   "public.shop.catalog.terms": "Geschäftsbedingungen",
   "public.shop.catalog.inCart.one": "{count} Artikel in Ihrem Warenkorb",
   "public.shop.catalog.inCart.other": "{count} Artikel in Ihrem Warenkorb",

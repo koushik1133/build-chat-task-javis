@@ -265,6 +265,8 @@ export interface RefundForPosting extends PaymentForPosting {
   cumulative_minor: number;
   /** Refunded total already in the books: the posting key, so two racing syncs can never both post the same slice. */
   from_minor?: number;
+  /** The part of `amount_minor` given back as store credit: owed to the gift card, no money left. */
+  store_credit_minor?: number;
 }
 
 export function refundEntry(r: RefundForPosting): RuleEntry | null {
@@ -272,7 +274,10 @@ export function refundEntry(r: RefundForPosting): RuleEntry | null {
   const memo = `Refund on ${r.invoice_number}${r.provider ? ` (${r.provider})` : ""}`;
   return {
     source_kind: "refund", source_id: r.id, source_event_id: r.from_minor === undefined ? `cum:${r.cumulative_minor}` : `from:${r.from_minor}`, entry_date: r.date, currency: r.currency, memo,
-    lines: settlementLines({ cash: cashAccountFor(r.provider), party: "ar", amount: r.amount_minor, direction: "refund", fx: r.fx, memo, contact_id: r.contact_id }),
+    lines: [
+      ...settlementLines({ cash: cashAccountFor(r.provider), party: "ar", amount: r.amount_minor - (r.store_credit_minor ?? 0), direction: "refund", fx: r.fx, memo, contact_id: r.contact_id }),
+      ...settlementLines({ cash: "gift_card_liability", party: "ar", amount: r.store_credit_minor ?? 0, direction: "refund", fx: r.fx, memo: `Store credit on ${r.invoice_number}`, contact_id: r.contact_id }),
+    ],
   };
 }
 
@@ -444,6 +449,13 @@ export function giftCardEntry(g: GiftCardLedgerForPosting): RuleEntry | null {
     memo = "Gift card voided (balance released)";
     const released = Math.abs(g.amount_minor);
     lines = [line("gift_card_liability", "debit", released, { memo }), line(g.sold ? "other_income" : "promotions", "credit", released, { memo })];
+  } else if (g.kind === "sale_refund") {
+    // A sold card's price went back to the buyer: the credit note on the sale is met by the card, not by a discount.
+    memo = g.amount_minor < 0 ? "Gift card returned by its buyer" : "Gift card restored";
+    const value = Math.abs(g.amount_minor);
+    lines = g.amount_minor < 0
+      ? [line("gift_card_liability", "debit", value, { memo }), line("discounts", "credit", value, { memo })]
+      : [line("discounts", "debit", value, { memo }), line("gift_card_liability", "credit", value, { memo })];
   } else {
     // redeem / refund move through invoice payments (provider gift_card) and are posted there.
     return null;

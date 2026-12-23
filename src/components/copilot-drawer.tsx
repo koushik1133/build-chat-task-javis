@@ -312,6 +312,7 @@ function CopilotPanel({ label, onClose, children }: { label: string; onClose: ()
   // The launcher sits in the top bar's stacking context, so the panel is drawn on the body.
   return createPortal(
     <div
+      data-edit-area="knowledge"
       className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();

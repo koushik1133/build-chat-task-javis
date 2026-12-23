@@ -378,6 +378,7 @@ export const LeaseInput = z
     late_grace_days: z.number().int().min(0).max(60).optional(),
     notice_days: z.number().int().min(0).max(730).optional(),
     auto_send: z.boolean().optional(),
+    auto_bill: z.boolean().optional(),
     notes: Text(5000),
   })
   .strict()
@@ -394,6 +395,7 @@ export const LeaseAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("renew"), end_date: Day, rent_minor: Money.optional() }).strict(),
   z.object({ action: z.literal("end"), ended_on: Day }).strict(),
   z.object({ action: z.literal("request_deposit") }).strict(),
+  z.object({ action: z.literal("billing"), on: z.boolean() }).strict(),
 ]);
 export type LeaseActionInput = z.infer<typeof LeaseAction>;
 

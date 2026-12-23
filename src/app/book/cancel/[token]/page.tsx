@@ -4,11 +4,12 @@ import { PublicI18n } from "@/components/i18n/public-i18n";
 import { hashCancelToken } from "@/lib/calendar/booking";
 import { queryOne } from "@/lib/dsql";
 import { getPublicT } from "@/lib/i18n/public-server";
+import { classCancelPreview } from "@/lib/scheduling/class-payments";
 import { CancelBookingCard } from "./cancel-card";
 
 type Props = {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ lang?: string | string[] }>;
+  searchParams: Promise<{ lang?: string | string[]; kind?: string | string[] }>;
 };
 
 const firstParam = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -34,9 +35,11 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 export default async function CancelBookingPage({ params, searchParams }: Props) {
   const [{ token }, sp] = await Promise.all([params, searchParams]);
   const i18n = await cancelI18n(token, firstParam(sp.lang));
+  // A class place paid online: say what happens to the money before they press the button.
+  const money = firstParam(sp.kind) === "class" ? await classCancelPreview(token).catch(() => null) : null;
   return (
     <PublicI18n i18n={i18n}>
-      <CancelBookingCard token={token} />
+      <CancelBookingCard token={token} money={money ? { amountMinor: money.paid_minor, currency: money.currency, refunded: money.refunded } : null} />
     </PublicI18n>
   );
 }

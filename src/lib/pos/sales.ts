@@ -381,6 +381,7 @@ export async function priceSale(dataId: string, register: RegisterDTO, input: Qu
     if (l.product_id) {
       const p = products.get(l.product_id);
       if (!p || !p.active) throw new PosError(409, "unavailable", `Line ${i + 1}: this product is no longer available`, { product_id: l.product_id });
+      if (p.options) throw new PosError(409, "choose_option", `Line ${i + 1}: "${p.name}" comes in options. Remove it and choose which one.`, { product_id: p.id });
       if (p.currency.toUpperCase() !== register.currency.toUpperCase()) throw new PosError(400, "currency_mismatch", `"${p.name}" is priced in ${p.currency}, this register sells in ${register.currency}`, { product_id: p.id });
       return { product_id: p.id, name: p.name, qty: l.qty, unit_minor: p.unit_price_minor, override_minor: l.override_minor ?? null, discount: l.discount ?? null, tax_rate_bp: p.tax_rate_bp, note: l.note ?? null };
     }

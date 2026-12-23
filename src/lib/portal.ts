@@ -111,6 +111,8 @@ export interface PortalData {
   statement: { balances: StatementBalance[]; hasStatement: boolean };
   /** Phase 14: the contact has (or had) a lease. */
   rental: boolean;
+  /** Classes billed automatically each week or month. */
+  classFees: import("@/lib/scheduling/tuition").PortalClassFee[];
 }
 
 interface Options {
@@ -279,5 +281,6 @@ export async function getPortalData(dataId: string, contactId: string, opts: Opt
     loyalty,
     statement: { balances, hasStatement: balances.length > 0 },
     rental: await safe(async () => (await import("@/lib/property/portal")).hasRental(dataId, contactId), false),
+    classFees: await safe(async () => (await import("@/lib/scheduling/tuition")).portalClassFees(dataId, contactId), []),
   };
 }

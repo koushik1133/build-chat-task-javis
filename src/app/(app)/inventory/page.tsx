@@ -2,7 +2,7 @@
 
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Boxes, Loader2, Package, Pencil, Plus, RefreshCw, Trash2, Undo2, Wrench } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronDown, Loader2,Package, Pencil, Plus, RefreshCw, Trash2, Undo2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
@@ -22,13 +22,29 @@ import { StockBreakdown } from "@/components/inventory/stock-breakdown";
 import type { LocationItem } from "@/components/inventory/types";
 import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { ProductOptionsFields, useProductOptions } from "@/components/inventory/product-options";
+import { variantLabel, type ProductOption } from "@/lib/inventory/options.shared";
 
 interface Product {
   id: string; sku: string | null; name: string; description: string | null; kind: "product" | "service" | "rental"; unit: string;
   unit_price_minor: number; cost_minor: number; currency: string; tax_rate_bp: number; track_stock: boolean;
   stock_on_hand: number; stock_reserved: number; stock_available: number; reorder_point: number; low_stock: boolean; active: boolean;
   barcode?: string | null; pos_quick_key?: boolean; pos_category?: string | null; is_gift_card?: boolean; preferred_supplier_id?: string | null;
+  /** A product with options (size, colour …) and its combinations. */
+  options?: ProductOption[] | null; variants?: Product[]; option_values?: Record<string, string> | null;
 }
+/** What holds stock: each combination of a product with options, otherwise the product itself. */
+const sellable = (p: Product): Product[] => (p.options ? (p.variants ?? []) : [p]);
+const choiceLabel = (p: Product, v: Product): string => variantLabel(p.options ?? [], v.option_values ?? {});
+const choiceCount = (p: Product): string => {
+  const n = p.variants?.length ?? 0;
+  return `${(p.options ?? []).map((o) => o.name).join(", ")} · ${n} choice${n === 1 ? "" : "s"}`;
+};
+const priceRange = (p: Product): string => {
+  const prices = (p.variants ?? []).map((v) => v.unit_price_minor);
+  const low = prices.length ? Math.min(...prices) : p.unit_price_minor;
+  return `${prices.some((x) => x !== low) ? "from " : ""}${fmtMoney(low, p.currency)}`;
+};
 interface Checkout {
   id: string; product_id: string; product_name: string; product_sku: string | null; qty: number; checked_out_to: string | null;
   due_back_at: string | null; returned_at: string | null; created_at: string; overdue: boolean;
@@ -66,7 +82,7 @@ export default function InventoryPage() {
     setError(null);
     try {
       const [p, c, l] = await Promise.all([
-        api<{ products: Product[]; next_cursor: string | null }>(`/api/products?inactive=1&order=created&limit=50${query ? `&q=${encodeURIComponent(query)}` : ""}${lowOnly ? "&low=1" : ""}`, { signal }),
+        api<{ products: Product[]; next_cursor: string | null }>(`/api/products?inactive=1&grouped=1&order=created&limit=50${query ? `&q=${encodeURIComponent(query)}` : ""}${lowOnly ? "&low=1" : ""}`, { signal }),
         api<{ checkouts: Checkout[] }>("/api/equipment", { signal }),
         api<{ locations: LocationItem[] }>("/api/locations", { signal }).catch(() => ({ locations: [] as LocationItem[] })),
       ]);
@@ -97,7 +113,7 @@ export default function InventoryPage() {
     setLoadingMore(true);
     try {
       const p = await api<{ products: Product[]; next_cursor: string | null }>(
-        `/api/products?inactive=1&order=created&limit=50&cursor=${encodeURIComponent(cursor)}${query ? `&q=${encodeURIComponent(query)}` : ""}${lowOnly ? "&low=1" : ""}`
+        `/api/products?inactive=1&grouped=1&order=created&limit=50&cursor=${encodeURIComponent(cursor)}${query ? `&q=${encodeURIComponent(query)}` : ""}${lowOnly ? "&low=1" : ""}`
       );
       setProducts((prev) => {
         const seen = new Set(prev.map((x) => x.id));
@@ -111,7 +127,8 @@ export default function InventoryPage() {
     }
   }, [cursor, loadingMore, query, lowOnly]);
 
-  const lowCount = useMemo(() => products.filter((p) => p.low_stock).length, [products]);
+  const stocked = useMemo(() => products.flatMap(sellable), [products]);
+  const lowCount = useMemo(() => stocked.filter((p) => p.low_stock).length, [stocked]);
   const openCheckouts = useMemo(() => checkouts.filter((c) => !c.returned_at), [checkouts]);
 
   const act = useCallback(
@@ -136,7 +153,7 @@ export default function InventoryPage() {
   const onAdjust = useCallback((p: Product) => setAdjusting(p), []);
   const onDelete = useCallback(
     async (p: Product) => {
-      if (!(await confirmDialog({ title: `Delete “${p.name}”?`, body: "It will no longer be offered on quotes, invoices or the till.", confirmLabel: "Delete", tone: "danger" }))) return;
+      if (!(await confirmDialog({ title: `Delete “${p.name}”?`, body: `It${p.options ? " and all its choices" : ""} will no longer be offered on quotes, invoices or the till.`, confirmLabel: "Delete", tone: "danger" }))) return;
       void act(p.id, async () => {
         await api(`/api/products/${p.id}`, { method: "DELETE" });
         return `Deleted ${p.name}.`;
@@ -276,7 +293,7 @@ export default function InventoryPage() {
         </TabPanel>
       ) : tab === "transfers" ? (
         <TabPanel id="inventory" value="transfers">
-          <TransfersTab locations={locations} products={products} onChanged={() => void load()} onNotice={setNotice} />
+          <TransfersTab locations={locations} products={stocked} onChanged={() => void load()} onNotice={setNotice} />
         </TabPanel>
       ) : (
         <TabPanel id="inventory" value="counts">
@@ -310,7 +327,7 @@ export default function InventoryPage() {
       )}
       {checkingOut && (
         <CheckoutDialog
-          products={products.filter((p) => p.active)}
+          products={stocked.filter((p) => p.active)}
           onClose={() => setCheckingOut(false)}
           onSaved={(msg) => {
             setCheckingOut(false);
@@ -394,7 +411,77 @@ function ProductTable({ products, busyId, onEdit, onAdjust, onDelete }: { produc
   );
 }
 
+/** The combinations under a product with options, each with its own price and stock. */
+function ChoiceToggle({ p, open, onToggle }: { p: Product; open: boolean; onToggle: () => void }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className="inline-flex min-h-8 items-center gap-1 rounded text-xs text-muted-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <ChevronDown className={cn("h-3 w-3", open && "rotate-180")} aria-hidden /> {choiceCount(p)}
+    </button>
+  );
+}
+
+function GroupStock({ p }: { p: Product }) {
+  const tracked = (p.variants ?? []).filter((v) => v.track_stock);
+  if (tracked.length === 0) return <span className="text-muted-foreground">—</span>;
+  const low = tracked.some((v) => v.low_stock);
+  return (
+    <span className={cn("tabular-nums", low && "font-semibold text-amber-800 dark:text-amber-300")}>
+      {tracked.reduce((n, v) => n + v.stock_available, 0)}
+      <span className="text-xs text-muted-foreground"> / {tracked.reduce((n, v) => n + v.stock_on_hand, 0)}</span>
+      {low && (
+        <>
+          <AlertTriangle className="ml-1 inline h-3.5 w-3.5" aria-hidden />
+          <span className="sr-only"> A choice is low on stock</span>
+        </>
+      )}
+    </span>
+  );
+}
+
 const ProductCard = memo(function ProductCard({ p, busy, onEdit, onAdjust, onDelete }: { p: Product; busy: boolean } & RowHandlers) {
+  const [open, setOpen] = useState(false);
+  if (p.options) {
+    return (
+      <li className={cn("rounded-xl border border-border bg-card p-3", !p.active && "opacity-60")} aria-busy={busy || undefined}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate font-medium">
+              {p.name}
+              {!p.active && <span className="ml-2 text-xs font-normal text-muted-foreground">(inactive)</span>}
+            </p>
+            <ChoiceToggle p={p} open={open} onToggle={() => setOpen((o) => !o)} />
+          </div>
+          <span className="shrink-0 font-medium tabular-nums">{priceRange(p)}</span>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+          <span>
+            Stock: <GroupStock p={p} />
+          </span>
+          <RowActions p={p} busy={busy} onEdit={onEdit} onAdjust={onAdjust} onDelete={onDelete} />
+        </div>
+        {open && (
+          <ul className="mt-2 divide-y divide-border border-t border-border">
+            {(p.variants ?? []).map((v) => (
+              <li key={v.id} className={cn("flex flex-wrap items-center justify-between gap-2 py-2 text-sm", !v.active && "opacity-60")}>
+                <div className="min-w-0">
+                  <p className="font-medium">{choiceLabel(p, v)}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {v.sku ?? "No SKU"} · <span className="tabular-nums">{fmtMoney(v.unit_price_minor, v.currency)}</span>
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <StockCell p={v} />
+                  <Button size="sm" variant="outline" touch onClick={() => onAdjust(v)} aria-label={`Stock of ${v.name}`}>
+                    <Boxes className="h-3.5 w-3.5" aria-hidden /> Stock
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </li>
+    );
+  }
   return (
     <li className={cn("rounded-xl border border-border bg-card p-3", !p.active && "opacity-60")} aria-busy={busy || undefined}>
       <div className="flex items-start justify-between gap-2">
@@ -421,6 +508,61 @@ const ProductCard = memo(function ProductCard({ p, busy, onEdit, onAdjust, onDel
 });
 
 const ProductRow = memo(function ProductRow({ p, busy, onEdit, onAdjust, onDelete }: { p: Product; busy: boolean } & RowHandlers) {
+  const [open, setOpen] = useState(false);
+  if (p.options) {
+    return (
+      <>
+        <tr className={cn(!p.active && "opacity-60")} aria-busy={busy || undefined}>
+          <td className="px-3 py-2">
+            <p className="font-medium">
+              {p.name}
+              {!p.active && <span className="ml-2 text-xs font-normal text-muted-foreground">(inactive)</span>}
+            </p>
+            <ChoiceToggle p={p} open={open} onToggle={() => setOpen((o) => !o)} />
+          </td>
+          <td className="px-3 py-2">
+            <KindPill kind={p.kind} />
+          </td>
+          <td className="px-3 py-2 text-right tabular-nums">{priceRange(p)}</td>
+          <td className="px-3 py-2 text-right text-muted-foreground">—</td>
+          <td className="px-3 py-2 text-right">
+            <GroupStock p={p} />
+          </td>
+          <td className="px-3 py-2 text-right text-muted-foreground">—</td>
+          <td className="px-3 py-2 text-right">
+            <RowActions p={p} busy={busy} onEdit={onEdit} onAdjust={onAdjust} onDelete={onDelete} />
+          </td>
+        </tr>
+        {open &&
+          (p.variants ?? []).map((v) => (
+            <tr key={v.id} className={cn("bg-secondary/20", !v.active && "opacity-60")}>
+              <td className="py-2 pe-3 ps-8">
+                <p className="font-medium">
+                  {choiceLabel(p, v)}
+                  {!v.active && <span className="ml-2 text-xs font-normal text-muted-foreground">(not on sale)</span>}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {v.sku ?? "No SKU"}
+                  {v.barcode ? ` · ${v.barcode}` : ""}
+                </p>
+              </td>
+              <td className="px-3 py-2" />
+              <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(v.unit_price_minor, v.currency)}</td>
+              <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{fmtMoney(v.cost_minor, v.currency)}</td>
+              <td className="px-3 py-2 text-right">
+                <StockCell p={v} />
+              </td>
+              <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{v.track_stock ? v.reorder_point : "—"}</td>
+              <td className="px-3 py-2 text-right">
+                <Button size="sm" variant="outline" touch onClick={() => onAdjust(v)} aria-label={`Stock of ${v.name}`}>
+                  <Boxes className="h-3.5 w-3.5" aria-hidden /> Stock
+                </Button>
+              </td>
+            </tr>
+          ))}
+      </>
+    );
+  }
   return (
     <tr className={cn(!p.active && "opacity-60")} aria-busy={busy || undefined}>
       <td className="px-3 py-2">
@@ -451,9 +593,12 @@ const ProductRow = memo(function ProductRow({ p, busy, onEdit, onAdjust, onDelet
 function RowActions({ p, busy, onEdit, onAdjust, onDelete }: { p: Product; busy: boolean } & RowHandlers) {
   return (
     <div className="flex items-center justify-end gap-1">
-      <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onAdjust(p)} title="Receive, consume or correct stock">
-        <Boxes className="h-3.5 w-3.5" aria-hidden /> Stock
-      </Button>
+      {/* A product with options holds no stock itself: each choice has its own Stock button. */}
+      {!p.options && (
+        <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onAdjust(p)} title="Receive, consume or correct stock">
+          <Boxes className="h-3.5 w-3.5" aria-hidden /> Stock
+        </Button>
+      )}
       <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onEdit(p)} aria-label={`Edit ${p.name}`}>
         <Pencil className="h-3.5 w-3.5" aria-hidden />
       </Button>
@@ -524,7 +669,7 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
   const [form, setForm] = useState({
     name: product?.name ?? "", sku: product?.sku ?? "", description: product?.description ?? "", kind: product?.kind ?? "product",
     unit: product?.unit ?? "each", price: fromMinor(product?.unit_price_minor ?? 0, product?.currency ?? workspaceCurrency), cost: fromMinor(product?.cost_minor ?? 0, product?.currency ?? workspaceCurrency),
-    currency: product?.currency ?? workspaceCurrency, tax: ((product?.tax_rate_bp ?? 0) / 100).toString(), track: product?.track_stock ?? false,
+    currency: product?.currency ?? workspaceCurrency, tax: ((product?.tax_rate_bp ?? 0) / 100).toString(), track: product?.options ? (product.variants ?? []).some((v) => v.track_stock) : (product?.track_stock ?? false),
     onHand: String(product?.stock_on_hand ?? 0), reorder: String(product?.reorder_point ?? 0), active: product?.active ?? true,
     barcode: product?.barcode ?? "", posCategory: product?.pos_category ?? "", quickKey: product?.pos_quick_key ?? false, gift: product?.is_gift_card ?? false,
     supplier: product?.preferred_supplier_id ?? "",
@@ -537,9 +682,16 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const choices = useProductOptions(product, form.currency);
+  const grouped = choices.enabled && !form.gift;
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (grouped && choices.error) {
+      setError(choices.error);
+      return;
+    }
+    if (product?.options && !choices.enabled && !(await confirmDialog({ title: "Remove the options?", body: "Each choice and its barcode will be removed. Any choice that still has stock must be set to zero first.", confirmLabel: "Remove", tone: "danger" }))) return;
     setSaving(true);
     setError(null);
     try {
@@ -551,6 +703,8 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
         ...(suppliers.length > 0 ? { preferred_supplier_id: form.supplier || null } : {}),
       };
       if (!product) body.stock_on_hand = Math.max(0, Math.trunc(Number(form.onHand) || 0));
+      if (grouped) Object.assign(body, choices.payload(form.price, form.cost), { barcode: null, is_gift_card: false, ...(product ? {} : { stock_on_hand: 0 }) });
+      else if (product?.options) Object.assign(body, { options: [] });
       const r = await api<{ product: Product }>(product ? `/api/products/${product.id}` : "/api/products", { method: product ? "PATCH" : "POST", body: JSON.stringify(body) });
       onSaved(`${product ? "Updated" : "Added"} ${r.product.name}.`);
     } catch (e) {
@@ -567,7 +721,7 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
           <Field label="Name" required className="sm:col-span-2">
             <Input data-autofocus required maxLength={200} value={form.name} onChange={(e) => set("name", e.target.value)} />
           </Field>
-          <Field label="SKU" hint="Optional">
+          <Field label="SKU" hint={grouped ? "Optional. A code for the product as a whole." : "Optional"}>
             <Input maxLength={64} value={form.sku} onChange={(e) => set("sku", e.target.value)} spellCheck={false} autoComplete="off" />
           </Field>
           <Field label="Kind">
@@ -583,7 +737,7 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
           <Field label="Currency">
             <Input maxLength={3} value={form.currency} onChange={(e) => set("currency", e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" />
           </Field>
-          <Field label="Sell price">
+          <Field label="Sell price" hint={grouped ? "Used for a choice with no price of its own" : undefined}>
             <Input type="number" inputMode="decimal" min={0} step={minorStep(form.currency)} value={form.price} onChange={(e) => set("price", e.target.value)} />
           </Field>
           <Field label="Your cost" hint="Used for job costing">
@@ -596,27 +750,30 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
             <Textarea rows={2} maxLength={4000} value={form.description} onChange={(e) => set("description", e.target.value)} />
           </Field>
         </div>
+        {!form.gift && <ProductOptionsFields state={choices} currency={form.currency} price={form.price} cost={form.cost} track={form.track} />}
         <fieldset className="rounded-lg border border-border p-3">
           <legend className="px-1 text-sm font-medium">Till and barcode</legend>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Barcode" hint="Click here and scan it with your barcode scanner, or type it. The till finds the product by it.">
-              <Input
-                maxLength={100}
-                value={form.barcode}
-                onChange={(e) => set("barcode", e.target.value)}
-                // A scanner ends with Enter: keep it from saving the form half-filled.
-                onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </Field>
+            {!grouped && (
+              <Field label="Barcode" hint="Click here and scan it with your barcode scanner, or type it. The till finds the product by it.">
+                <Input
+                  maxLength={100}
+                  value={form.barcode}
+                  onChange={(e) => set("barcode", e.target.value)}
+                  // A scanner ends with Enter: keep it from saving the form half-filled.
+                  onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }}
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </Field>
+            )}
             <Field label="Till category" hint="Groups the product on a tab at the till, for example Drinks.">
               <Input maxLength={60} value={form.posCategory} onChange={(e) => set("posCategory", e.target.value)} autoComplete="off" />
             </Field>
           </div>
           <div className="mt-3 space-y-2">
             <Checkbox checked={form.quickKey} onChange={(e) => set("quickKey", e.target.checked)} label="Show as a quick key on the till" />
-            <Checkbox checked={form.gift} onChange={(e) => set("gift", e.target.checked)} label="This is a gift card" />
+            {!choices.enabled && <Checkbox checked={form.gift} onChange={(e) => set("gift", e.target.checked)} label="This is a gift card" />}
             {form.gift && <p className="text-sm text-muted-foreground">Selling it issues a gift card with a code and a balance equal to the price. Gift cards are not stock and carry no tax. The code is shown once after the sale, to print or email.</p>}
           </div>
         </fieldset>
@@ -625,19 +782,22 @@ function ProductDialog({ product, onClose, onSaved }: { product: Product | null;
           <Checkbox checked={form.track} onChange={(e) => set("track", e.target.checked)} label="Track stock for this item" />
           {form.track && (
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              {!product && (
+              {grouped && <p className="text-sm text-muted-foreground sm:col-span-2">Stock is counted for each choice, in the list above.</p>}
+              {!grouped && !product && (
                 <Field label="Opening stock">
                   <Input type="number" inputMode="numeric" min={0} step={1} value={form.onHand} onChange={(e) => set("onHand", e.target.value)} />
                 </Field>
               )}
-              {product && (
+              {!grouped && product && (
                 <p className="text-sm text-muted-foreground sm:self-end">
                   On hand {product.stock_on_hand}, held {product.stock_reserved}. Use the Stock button to change counts.
                 </p>
               )}
-              <Field label="Reorder point" hint="Warn when available stock drops to this">
-                <Input type="number" inputMode="numeric" min={0} step={1} value={form.reorder} onChange={(e) => set("reorder", e.target.value)} />
-              </Field>
+              {!grouped && (
+                <Field label="Reorder point" hint="Warn when available stock drops to this">
+                  <Input type="number" inputMode="numeric" min={0} step={1} value={form.reorder} onChange={(e) => set("reorder", e.target.value)} />
+                </Field>
+              )}
               {suppliers.length > 0 && (
                 <Field label="Preferred supplier" hint="Used when you reorder low stock">
                   <Select value={form.supplier} onChange={(e) => set("supplier", e.target.value)}>

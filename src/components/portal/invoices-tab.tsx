@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Receipt } from "lucide-react";
+import { CalendarClock, FileText, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/ui/pill";
 import { useT } from "@/components/i18n/provider";
@@ -17,6 +17,20 @@ export function InvoicesTab({ data, token }: { data: PortalData; token: string }
   const statusLabel = useStatusLabel();
   return (
     <div className="space-y-4">
+      {(data.classFees?.length ?? 0) > 0 && (
+        <Section icon={CalendarClock} title={t("public.portal.fees.title")} id="class-fees">
+          <ul className="divide-y divide-border/60 text-sm">
+            {data.classFees.map((c) => (
+              <li key={c.id} className="py-2">
+                <bdi className="block font-medium">{c.class_name}</bdi>
+                <span className="text-xs text-muted-foreground">
+                  {[t(c.frequency === "weekly" ? "public.portal.fees.weekly" : "public.portal.fees.monthly", { amount: f.money(c.amount_minor, c.currency) }), c.next_due ? t("public.portal.fees.nextBill", { date: f.dateOnly(c.next_due) }) : null].filter(Boolean).join(" · ")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       <Section icon={Receipt} title={t("public.portal.invoices.title")} id="inv-list">
         {data.statement.balances.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/30 px-3 py-2 text-sm">

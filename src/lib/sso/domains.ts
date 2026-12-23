@@ -1,12 +1,12 @@
-import { queryOne } from "@/lib/dsql";
 import type { Scope } from "@/lib/auth/scope";
 
 /**
- * SSO domain claims. Whoever claims `acme.com` decides where every
- * `@acme.com` login is sent by /api/auth/sso, so a claim must be backed by an
- * address on that domain inside the claiming workspace: the caller's own
- * sign-in email or an active member's. Public mailbox providers can never be
- * claimed — a workspace would otherwise capture every Gmail user's SSO attempt.
+ * SSO domain claims. Whoever proves `acme.com` decides where every `@acme.com`
+ * login is sent by /api/auth/sso. Proof is the DNS record; until it is found a
+ * claim is only a request and holds nothing back from other workspaces. Making
+ * one needs the caller's own sign-in email to be on the domain: invited
+ * addresses are typed by the inviter and prove nothing. Public mailbox
+ * providers can never be claimed.
  */
 
 export const PUBLIC_MAIL_DOMAINS: ReadonlySet<string> = new Set([
@@ -26,17 +26,9 @@ export function isPublicMailDomain(domain: string): boolean {
   return PUBLIC_MAIL_DOMAINS.has(domain.trim().toLowerCase());
 }
 
-/** True when `scope`'s workspace may claim `domain` (see module doc). */
-export async function canClaimSsoDomain(scope: Pick<Scope, "orgId" | "email">, domain: string): Promise<boolean> {
+/** True when the signed-in person may ask for `domain` (see module doc). */
+export function canClaimSsoDomain(scope: Pick<Scope, "email">, domain: string): boolean {
   const wanted = domain.trim().toLowerCase();
   if (!wanted || isPublicMailDomain(wanted)) return false;
-  if (emailDomain(scope.email) === wanted) return true;
-  const member = await queryOne<{ id: string }>(
-    `SELECT id FROM memberships
-      WHERE org_id = $1 AND status = 'active' AND invited_email IS NOT NULL
-        AND LOWER(invited_email) LIKE '%@' || $2
-      LIMIT 1`,
-    [scope.orgId, wanted]
-  ).catch(() => null);
-  return Boolean(member);
+  return emailDomain(scope.email) === wanted;
 }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Trash2, UploadCloud, FileText, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { useViewOnly } from "@/lib/nav/use-shell";
 import { timeAgo } from "@/lib/utils";
 
 type FileRow = {
@@ -21,6 +22,7 @@ export function FileUploader() {
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const confirm = useConfirm();
+  const viewOnly = useViewOnly();
 
   async function refresh() {
     const r = await fetch("/api/files").then((r) => r.json());
@@ -60,8 +62,7 @@ export function FileUploader() {
 
   return (
     <div className="space-y-6">
-      <div
-        data-creates
+      {!viewOnly && <div
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
@@ -94,12 +95,12 @@ export function FileUploader() {
           }}
         />
         {error && <p role="alert" className="mt-3 text-xs text-destructive">{error}</p>}
-      </div>
+      </div>}
 
       <div>
         <h2 className="mb-2 text-sm font-semibold">Your files</h2>
         {files.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No files yet. Upload one and the AI chat can answer questions about it.</p>
+          <p className="text-xs text-muted-foreground">{viewOnly ? "No files yet." : "No files yet. Upload one and the AI chat can answer questions about it."}</p>
         ) : (
           <ul className="divide-y divide-border rounded-lg border border-border">
             {files.map((f) => (

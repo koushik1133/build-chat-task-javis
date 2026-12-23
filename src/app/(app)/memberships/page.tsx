@@ -427,8 +427,9 @@ function MemberDrawer({ id, onClose, onChanged, notify }: { id: string; onClose:
   async function act(action: string, body: Record<string, unknown> = {}, okText = "Done.") {
     setBusy(action);
     try {
-      const r = await api<{ proration_minor?: number }>(`/api/memberships/subscriptions/${id}`, { method: "POST", body: JSON.stringify({ action, ...body }) });
-      notify({ tone: "success", text: r.proration_minor ? `${okText} Adjustment of ${fmtMoney(r.proration_minor, d?.subscription.currency ?? "USD")} goes on the next invoice.` : okText });
+      const r = await api<{ proration_minor?: number; new_period?: boolean }>(`/api/memberships/subscriptions/${id}`, { method: "POST", body: JSON.stringify({ action, ...body }) });
+      const adjustment = r.proration_minor ? fmtMoney(r.proration_minor, d?.subscription.currency ?? "USD") : "";
+      notify({ tone: "success", text: r.new_period ? `${okText} A new period starts today and has been billed, with the unused time taken off.` : adjustment ? `${okText} Adjustment of ${adjustment} goes on the next invoice.` : okText });
       await load();
       onChanged();
     } catch (e) {

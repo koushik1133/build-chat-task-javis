@@ -22,6 +22,23 @@ interface PublicSession {
   currency: string | null;
   /** What a membership means for this class; null for an open class. */
   access: PublicAccessInfo | null;
+  /** Set when a place is paid online at booking. */
+  online?: OnlinePay | null;
+}
+
+interface OnlinePay {
+  amountMinor: number;
+  totalMinor: number;
+  currency: string;
+  refundable: boolean;
+  cutoffHours: number;
+  holdMinutes: number;
+  /** A membership or prepaid session may cover it instead. */
+  account: boolean;
+}
+
+interface PayInfo {
+  url: string;
 }
 
 interface Offer {
@@ -32,7 +49,7 @@ interface Offer {
   expiresAt: string | null;
 }
 
-type Result = { tone: "ok" | "error"; text: string };
+type Result = { tone: "ok" | "error"; text: string; payUrl?: string };
 
 function fmtWhen(iso: string, tz?: string): string {
   return new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
@@ -82,6 +99,11 @@ export function ClassesClient({ org, claimToken, confirmToken }: { org: string; 
       {result && (
         <div role="status" className={`mb-4 rounded-lg border p-3 text-sm ${result.tone === "ok" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200" : "border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"}`}>
           {result.text}
+          {result.payUrl && (
+            <a className="ms-2 underline" href={result.payUrl}>
+              {t("public.classes.payButton")}
+            </a>
+          )}
         </div>
       )}
 
@@ -163,17 +185,24 @@ function SeatForm({ org, session, onCancel, onDone }: { org: string; session: Pu
   const full = session.seatsLeft <= 0;
   const base = `seat-${session.id}`;
 
+  const online = full ? null : session.online ?? null;
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    // Which button was pressed: pay now, or use what the account already holds.
+    const useAccount = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "account";
     setBusy(true);
     try {
       const res = await fetch(`/api/book/${encodeURIComponent(org)}/classes`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_id: session.id, name, email, phone: phone || null, waitlist: true, consent: { marketing } }),
+        body: JSON.stringify({ session_id: session.id, name, email, phone: phone || null, waitlist: true, consent: { marketing }, ...(useAccount ? { use_account: true } : {}) }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { status: string }; confirm?: { sent: boolean }; waitlist?: { status: string } };
-      if (res.status === 201 && data.seat) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { status: string }; confirm?: { sent: boolean }; waitlist?: { status: string }; payment?: PayInfo };
+      if (res.status === 201 && data.payment) {
+        onDone({ tone: "ok", text: t("public.classes.toPayment"), payUrl: data.payment.url });
+        window.location.assign(data.payment.url);
+      } else if (res.status === 201 && data.seat) {
         // The cancel link is in the confirmation email: the form cannot know the address is this visitor's.
         onDone({ tone: "ok", text: t("public.classes.booked") });
       } else if (res.status === 202 && data.waitlist) {
@@ -215,10 +244,33 @@ function SeatForm({ org, session, onCancel, onDone }: { org: string; session: Pu
         <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} className="h-4 w-4" />
         {t("public.classes.marketing")}
       </label>
-      <div className="flex gap-2 sm:col-span-2">
+      {online && (
+        <div className="space-y-1 rounded-md border border-border bg-secondary/40 p-3 text-sm sm:col-span-2">
+          <p className="font-medium">{t("public.classes.payNow", { amount: fmtMinorMoney(online.amountMinor, online.currency) })}</p>
+          {online.totalMinor > online.amountMinor && <p>{t("public.classes.payRest", { amount: fmtMinorMoney(online.totalMinor - online.amountMinor, online.currency) })}</p>}
+          <p className="text-muted-foreground">
+            {!online.refundable ? t("public.classes.noRefund") : online.cutoffHours > 0 ? t("public.classes.refundUntil", { hours: online.cutoffHours }) : t("public.classes.refundAny")}
+          </p>
+          <p className="text-muted-foreground">{t("public.classes.heldFor", { minutes: online.holdMinutes })}</p>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2 sm:col-span-2">
         <button type="submit" disabled={busy} className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60">
-          {busy ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : full ? t("public.classes.joinWaitlist") : t("public.classes.confirm")}
+          {busy ? (
+            <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />
+          ) : full ? (
+            t("public.classes.joinWaitlist")
+          ) : online ? (
+            t("public.classes.bookAndPay", { amount: fmtMinorMoney(online.amountMinor, online.currency) })
+          ) : (
+            t("public.classes.confirm")
+          )}
         </button>
+        {online?.account && (
+          <button type="submit" value="account" disabled={busy} className="min-h-11 rounded-md border border-border px-4 text-sm">
+            {t("public.classes.useAccount")}
+          </button>
+        )}
         <button type="button" onClick={onCancel} className="min-h-11 rounded-md border border-border px-4 text-sm">
           {t("public.classes.cancel")}
         </button>
@@ -233,6 +285,7 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
   const [offer, setOffer] = useState<Offer | null>(null);
   const [state, setState] = useState<"loading" | "open" | "expired" | "invalid" | "claimed" | "notMember" | "error">("loading");
   const [busy, setBusy] = useState(false);
+  const [payUrl, setPayUrl] = useState<string | null>(null);
 
   useEffect(() => {
     fetch(`/api/book/${encodeURIComponent(org)}/classes/claim?token=${encodeURIComponent(token)}`, { cache: "no-store" })
@@ -250,7 +303,10 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
     try {
       const res = await fetch(`/api/book/${encodeURIComponent(org)}/classes/claim`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
       if (res.status === 201) {
+        const made = (await res.json().catch(() => ({}))) as { payment?: PayInfo };
+        setPayUrl(made.payment?.url ?? null);
         setState("claimed");
+        if (made.payment) window.location.assign(made.payment.url);
         onClaimed();
       } else {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -277,7 +333,16 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
           </button>
         </>
       )}
-      {state === "claimed" && <p role="status" className="mt-1 text-sm">{t("public.classes.claimed")}</p>}
+      {state === "claimed" && (
+        <p role="status" className="mt-1 text-sm">
+          {payUrl ? t("public.classes.heldPay") : t("public.classes.claimed")}
+          {payUrl && (
+            <a className="ms-2 underline" href={payUrl}>
+              {t("public.classes.payButton")}
+            </a>
+          )}
+        </p>
+      )}
       {state === "notMember" && <p role="status" className="mt-1 text-sm">{(ACCESS_TEXT[locale] ?? ACCESS_TEXT.en).notMember}</p>}
       {state === "expired" && <p role="status" className="mt-1 text-sm">{t("public.classes.offerExpired")}</p>}
       {(state === "invalid" || state === "error") && <p role="status" className="mt-1 text-sm">{state === "invalid" ? t("public.classes.offerInvalid") : t("public.classes.failed")}</p>}
@@ -292,9 +357,10 @@ interface Confirmation {
   startsAt: string;
   timezone: string;
   access?: PublicAccessInfo["mode"];
+  online?: boolean;
 }
 
-type ConfirmState = "loading" | "open" | "seat" | "seatCredit" | "credit" | "member" | "noCredit" | "notMember" | "full" | "duplicate" | "expired" | "invalid" | "error";
+type ConfirmState = "loading" | "open" | "pay" | "seat" | "seatCredit" | "credit" | "member" | "noCredit" | "notMember" | "full" | "duplicate" | "expired" | "invalid" | "error";
 
 /** The link from a booking email: shows what it does and only acts on a press, so link scanners do nothing. */
 function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; onConfirmed: () => void }) {
@@ -303,6 +369,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
   const [view, setView] = useState<Confirmation | null>(null);
   const [state, setState] = useState<ConfirmState>("loading");
   const [cancelPath, setCancelPath] = useState<string | null>(null);
+  const [payUrl, setPayUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const base = `/api/book/${encodeURIComponent(org)}/classes/confirm`;
 
@@ -321,8 +388,13 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
     setBusy(true);
     try {
       const res = await fetch(base, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { usedCredit: boolean }; credit?: { applied: boolean }; member?: { covered: boolean }; cancelPath?: string };
-      if (res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { error?: string; seat?: { usedCredit: boolean }; credit?: { applied: boolean }; member?: { covered: boolean }; cancelPath?: string; payment?: PayInfo };
+      if (res.ok && data.payment) {
+        setCancelPath(data.cancelPath ?? null);
+        setPayUrl(data.payment.url);
+        setState("pay");
+        onConfirmed();
+      } else if (res.ok) {
         setCancelPath(data.cancelPath ?? null);
         setState(data.member ? "member" : data.credit ? "credit" : data.seat?.usedCredit ? "seatCredit" : "seat");
         onConfirmed();
@@ -340,6 +412,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
 
   if (state === "loading") return null;
   const message: Partial<Record<ConfirmState, string>> = {
+    pay: t("public.classes.heldPay"),
     seat: t("public.classes.confirmed"),
     seatCredit: `${t("public.classes.confirmed")} ${t("public.classes.usedCredit")}`,
     credit: t("public.classes.usedCredit"),
@@ -361,13 +434,20 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
       {view && (state === "open" || state === "noCredit" || state === "notMember" || state === "full") && (
         <p className="mt-1 text-sm">
           {view.kind === "seat"
-            ? memberSeatQuestion(view.access, locale, { name: view.name, className: view.className, when }) ?? t("public.classes.confirmSeatBody", { name: view.name, className: view.className, when })
+            ? view.online
+              ? t("public.classes.confirmSeatPayBody", { name: view.name, className: view.className, when })
+              : memberSeatQuestion(view.access, locale, { name: view.name, className: view.className, when }) ?? t("public.classes.confirmSeatBody", { name: view.name, className: view.className, when })
             : t("public.classes.confirmCreditBody", { name: view.name, className: view.className, when })}
         </p>
       )}
       {message[state] && (
         <p role="status" className="mt-1 text-sm">
           {message[state]}
+          {state === "pay" && payUrl && (
+            <a className="ms-2 underline" href={payUrl}>
+              {t("public.classes.payButton")}
+            </a>
+          )}
           {state === "noCredit" && (
             <a className="ms-2 underline" href={`/shop/${encodeURIComponent(org)}`}>
               {t("public.classes.buyPack")}

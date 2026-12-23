@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     const body = await parseBody(req, Body, 1_024);
     if (!body.ok) return body.res;
     const booked = await claimOffer(body.data.token);
-    return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class` }, { status: 201 });
+    return NextResponse.json({ seat: { id: booked.seat.id, status: booked.seat.status }, cancelPath: `/book/cancel/${booked.cancelToken}?kind=class`, ...(booked.payment ? { payment: { url: booked.payment.url, amount_minor: booked.payment.amountMinor, currency: booked.payment.currency } } : {}) }, { status: 201 });
   } catch (err) {
     return schedulingError(err, "book.claim.POST");
   }

@@ -17,7 +17,9 @@ import { ORDER_HOLD, parseExtra } from "./settings";
  * with money in flight (a settled card payment, a charge with no known
  * outcome) is skipped and looked at again on the next tick. Only online shop
  * orders (no sales channel) are touched: event ticket orders keep their own
- * seat-hold expiry and till sales are never pending.
+ * seat-hold expiry and till sales are never pending. Orders placed before this
+ * sweep was switched on (`auto_expire` not set) are left alone: some were paid
+ * outside the app and only a person can tell.
  */
 
 export interface AbandonedOrdersResult {
@@ -58,7 +60,7 @@ async function sweepOwner(dataId: string, limit: number, now: number): Promise<A
   const hold = parseExtra(sf?.settings).order_hold_minutes ?? ORDER_HOLD.default;
   const cutoff = holdCutoff(now, hold).toISOString();
   const rows = await query<{ id: string; invoice_id: string | null }>(
-    `SELECT id, invoice_id FROM orders WHERE user_id = $1 AND status = 'pending_payment' AND channel IS NULL AND created_at < $2 ORDER BY created_at ASC LIMIT $3`,
+    `SELECT id, invoice_id FROM orders WHERE user_id = $1 AND auto_expire IS TRUE AND status = 'pending_payment' AND channel IS NULL AND created_at < $2 ORDER BY created_at ASC LIMIT $3`,
     [dataId, cutoff, limit]
   );
   for (const row of rows) {
@@ -72,7 +74,7 @@ async function sweepOwner(dataId: string, limit: number, now: number): Promise<A
     // but not yet flipped the order to paid) still stops the cancellation.
     const claimed = await withRetry(() =>
       query<{ id: string }>(
-        `UPDATE orders SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'pending_payment' AND channel IS NULL AND created_at < $3 AND NOT ${MONEY_TAKEN_SQL} RETURNING id`,
+        `UPDATE orders SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND auto_expire IS TRUE AND status = 'pending_payment' AND channel IS NULL AND created_at < $3 AND NOT ${MONEY_TAKEN_SQL} RETURNING id`,
         [row.id, dataId, cutoff]
       )
     );
@@ -112,7 +114,7 @@ export async function sweepAbandonedOrders(opts: { owners?: number; perOwner?: n
   // The shortest hold any shop may choose; only shops with an order at least that old can have anything to cancel.
   const oldest = holdCutoff(now, ORDER_HOLD.min).toISOString();
   const owners = await query<{ user_id: string; oldest: string | Date }>(
-    `SELECT user_id, MIN(created_at) AS oldest FROM orders WHERE status = 'pending_payment' AND channel IS NULL AND created_at < $1 GROUP BY user_id ORDER BY oldest ASC LIMIT $2`,
+    `SELECT user_id, MIN(created_at) AS oldest FROM orders WHERE auto_expire IS TRUE AND status = 'pending_payment' AND channel IS NULL AND created_at < $1 GROUP BY user_id ORDER BY oldest ASC LIMIT $2`,
     [oldest, Math.min(Math.max(opts.owners ?? 100, 1), 500)]
   );
   for (const o of owners) {

@@ -40,6 +40,7 @@ export const shop_ja: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} は売り切れです",
   "public.shop.catalog.add": "カートに追加",
   "public.shop.catalog.added": "追加済み",
+  "public.shop.catalog.notOffered": "取り扱いなし",
   "public.shop.catalog.terms": "利用規約",
   "public.shop.catalog.inCart.other": "カートに {count} 点入っています",
   "public.shop.catalog.viewCart": "カートを見る",

@@ -12,7 +12,7 @@ import { Banner } from "@/components/ui/feedback";
  * Cancelling a seat. Before the class starts the session credit simply goes back. After it started the credit is
  * kept unless a reason is written, which is the record that staff chose to give it back.
  */
-export function CancelSeatDialog({ name, started, hasCredit, onClose, onConfirm }: { name: string; started: boolean; hasCredit: boolean; onClose: () => void; onConfirm: (reason: string | null) => Promise<void> }) {
+export function CancelSeatDialog({ name, started, hasCredit, paid = null, onClose, onConfirm }: { name: string; started: boolean; hasCredit: boolean; /** What was paid online for this place. */ paid?: string | null; onClose: () => void; onConfirm: (reason: string | null) => Promise<void> }) {
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,12 +35,12 @@ export function CancelSeatDialog({ name, started, hasCredit, onClose, onConfirm 
         {error && <Banner tone="error">{error}</Banner>}
         {started ? (
           <Banner tone="warn">
-            This class has already started. {hasCredit ? "The session credit is not given back unless you write a reason below." : "The seat is removed from the roster."}
+            This class has already started. {hasCredit ? "The session credit is not given back unless you write a reason below." : paid ? `The ${paid} paid online is not returned unless you write a reason below.` : "The seat is removed from the roster."}
           </Banner>
         ) : (
-          <p className="text-sm text-muted-foreground">{hasCredit ? "The seat is released and the session credit goes back to the customer." : "The seat is released."}</p>
+          <p className="text-sm text-muted-foreground">{hasCredit ? "The seat is released and the session credit goes back to the customer." : paid ? `The seat is released and the ${paid} paid online goes back to the customer.` : "The seat is released."}</p>
         )}
-        <Field label={started && hasCredit ? "Reason (gives the credit back)" : "Reason (optional)"}>
+        <Field label={started && hasCredit ? "Reason (gives the credit back)" : started && paid ? "Reason (returns the money)" : "Reason (optional)"}>
           <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
         </Field>
         <DialogFooter>

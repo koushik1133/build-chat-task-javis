@@ -109,7 +109,7 @@ describe("order status machine", () => {
 describe("catalog view", () => {
   const base = {
     id: "p1", sku: "SKU", name: "Thing", description: "Pricebook text", kind: "product" as const, unit: "each", unit_price_minor: 1200, cost_minor: 0, currency: "USD", tax_rate_bp: 0,
-    track_stock: true, stock_on_hand: 3, stock_reserved: 1, stock_available: 2, reorder_point: 2, low_stock: true, preferred_supplier_id: null, last_cost_minor: null, barcode: null, pos_quick_key: false, pos_category: null, is_gift_card: false, active: true, created_at: "", updated_at: "",
+    track_stock: true, stock_on_hand: 3, stock_reserved: 1, stock_available: 2, reorder_point: 2, low_stock: true, preferred_supplier_id: null, last_cost_minor: null, barcode: null, pos_quick_key: false, pos_category: null, is_gift_card: false, parent_id: null, options: null, option_values: null, active: true, created_at: "", updated_at: "",
     visible: true, sort: 0, description_md: null, image_url: "attachment:abc12345",
   };
   it("maps stock, descriptions and image references", () => {

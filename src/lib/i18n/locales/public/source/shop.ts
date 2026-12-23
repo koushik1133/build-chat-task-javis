@@ -52,6 +52,7 @@ export const shop = {
   "public.shop.catalog.soldOutAria": "{name} is sold out",
   "public.shop.catalog.add": "Add to cart",
   "public.shop.catalog.added": "Added",
+  "public.shop.catalog.notOffered": "Not available",
   "public.shop.catalog.terms": "Terms and conditions",
   "public.shop.catalog.inCart.one": "{count} item in your cart",
   "public.shop.catalog.inCart.other": "{count} items in your cart",

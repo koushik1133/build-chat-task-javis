@@ -40,6 +40,7 @@ export const shop_zh: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} 已售罄",
   "public.shop.catalog.add": "加入购物车",
   "public.shop.catalog.added": "已加入",
+  "public.shop.catalog.notOffered": "暂无此款",
   "public.shop.catalog.terms": "条款与条件",
   "public.shop.catalog.inCart.other": "您的购物车中有 {count} 件商品",
   "public.shop.catalog.viewCart": "查看购物车",

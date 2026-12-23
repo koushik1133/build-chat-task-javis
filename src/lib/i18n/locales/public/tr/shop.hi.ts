@@ -42,6 +42,7 @@ export const shop_hi: Partial<PublicMessages> = {
   "public.shop.catalog.soldOutAria": "{name} बिक चुका है",
   "public.shop.catalog.add": "कार्ट में जोड़ें",
   "public.shop.catalog.added": "जोड़ा गया",
+  "public.shop.catalog.notOffered": "उपलब्ध नहीं",
   "public.shop.catalog.terms": "नियम और शर्तें",
   "public.shop.catalog.inCart.one": "आपके कार्ट में {count} आइटम",
   "public.shop.catalog.inCart.other": "आपके कार्ट में {count} आइटम",

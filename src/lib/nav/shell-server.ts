@@ -13,9 +13,13 @@ import type { FeedItem, ShellFeed, ShellMenu, ShellOrg } from "@/lib/nav/shell-t
 
 export async function loadShellMenu(scope: Scope): Promise<ShellMenu> {
   const can: Partial<Record<Area, boolean>> = {};
-  for (const a of AREAS) can[a] = scope.can(a);
+  const edit: Partial<Record<Area, boolean>> = {};
+  for (const a of AREAS) {
+    can[a] = scope.can(a);
+    edit[a] = scope.can(a, true);
+  }
   const businessType = await getWorkspaceBusinessType(scope.dataId).catch(() => null);
-  return { can, businessType };
+  return { can, edit, businessType };
 }
 
 export async function loadShellOrgs(userId: string): Promise<ShellOrg[]> {

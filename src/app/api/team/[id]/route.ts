@@ -1,3 +1,4 @@
+import { revokeUnnamedFeedLinks } from "@/lib/calsync/feed-links";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
@@ -73,6 +74,7 @@ export async function DELETE(_req: Request, { params }: Ctx) {
     `UPDATE memberships SET status = 'removed', invite_token_hash = NULL, updated_at = NOW() WHERE id = $1`,
     [id]
   );
+  await revokeUnnamedFeedLinks(scope.dataId);
   await recordAudit(scope, { action: "delete", entity: "member", entityId: id, before: { role: target.role }, req: _req });
   return NextResponse.json({ ok: true, id });
 }

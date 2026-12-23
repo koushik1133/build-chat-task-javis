@@ -198,6 +198,7 @@ export async function enrol(dataId: string, input: EnrolInput, actor: string, no
   if (insertedId && row.id !== insertedId) await query(`UPDATE class_enrolments SET status = 'ended', ended_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, insertedId]).catch(() => undefined);
   // New dates on an enrolment that already existed: give back the seats that fall outside them.
   if (!insertedId) await releaseSeats(dataId, row.id, now, (startsAt) => (fromAt !== null && startsAt < fromAt) || (toAt !== null && startsAt >= toAt), "Enrolment dates changed");
+  if (!insertedId) await (await import("./tuition")).tuitionDatesChanged(dataId, row.id).catch((err) => console.error("[enrolments] tuition not updated:", err instanceof Error ? err.message : err));
   const seating = await seatOne(dataId, row, now);
   return { enrolment: toDto(row, await upcomingSeats(dataId, row.id, now)), ...seating };
 }
@@ -283,6 +284,8 @@ export async function unenrol(dataId: string, id: string, actor: string, now: Da
     return { enrolment: toDto(existing), removed: 0, kept: 0 };
   }
   const { removed, kept } = await releaseSeats(dataId, id, now, () => true, "Unenrolled");
+  // Billing stops with the enrolment. A failure here is picked up by the billing job, which looks for ended enrolments.
+  await (await import("./tuition")).endTuition(dataId, id, now).catch((err) => console.error("[enrolments] tuition not stopped:", err instanceof Error ? err.message : err));
   void emitEvent(dataId, { type: "class.unenrolled", entity: "class_enrolment", entityId: id, data: { by: actor, removed, kept } }).catch(() => undefined);
   return { enrolment: toDto(ended[0]), removed, kept };
 }

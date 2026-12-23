@@ -1,0 +1,23 @@
+/** English source strings: paying for classes online, rent bills and class fees (`public` catalog). */
+export const classpay = {
+  "public.classes.payNow": "Pay {amount} now to keep your place.",
+  "public.classes.payRest": "The rest ({amount}) is due at the class.",
+  "public.classes.refundUntil": "You get your money back if you cancel at least {hours} hours before.",
+  "public.classes.refundAny": "You get your money back if you cancel before the class starts.",
+  "public.classes.noRefund": "This payment is not returned if you cancel.",
+  "public.classes.heldFor": "We hold your place for {minutes} minutes while you pay.",
+  "public.classes.bookAndPay": "Book and pay {amount}",
+  "public.classes.useAccount": "Use my membership or prepaid session",
+  "public.classes.toPayment": "Your place is held. Taking you to payment.",
+  "public.classes.heldPay": "Your place is held. Pay to keep it.",
+  "public.classes.payButton": "Pay now",
+  "public.classes.confirmSeatPayBody": "{name}, confirm your seat in {className} on {when}. We use your membership or a prepaid session if you have one; otherwise you pay online.",
+  "public.booking.cancel.moneyBack": "{amount} will be returned to you.",
+  "public.booking.cancel.moneyKept": "The {amount} you paid is not returned.",
+  "public.booking.cancel.moneyReturned": "{amount} is on its way back to you.",
+  "public.portal.rental.nextBill": "Next rent bill: {amount}, due {date}.",
+  "public.portal.fees.title": "Class fees",
+  "public.portal.fees.weekly": "{amount} every week",
+  "public.portal.fees.monthly": "{amount} every month",
+  "public.portal.fees.nextBill": "Next bill: {date}",
+} as const;

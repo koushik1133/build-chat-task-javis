@@ -21,8 +21,9 @@ import { scheduling_de } from "./tr/scheduling.de";
 import { shop_de } from "./tr/shop.de";
 import { widget_de } from "./tr/widget.de";
 import { visit_de } from "./tr/visit.de";
+import { classpayTr } from "./tr/classpay";
 
-export const de: Partial<PublicMessages> = {
+export const de: Partial<PublicMessages> = { ...classpayTr.de,
   ...dine_de,
   ...booking_de,
   ...careers_de,

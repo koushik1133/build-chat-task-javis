@@ -3,7 +3,7 @@ import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { captureContactLanguage } from "@/lib/crm/contact-language";
 import { deleteAttachment, uploadAttachment } from "@/lib/attachments/store";
-import { enqueueNotification } from "@/lib/notifications/outbox";
+import { deliverInAppNow, enqueueNotification } from "@/lib/notifications/outbox";
 import { recordConsent } from "@/lib/privacy/consent";
 import type { ConsentPurpose } from "@/lib/privacy/constants";
 import { FormError } from "./errors";
@@ -218,7 +218,11 @@ export async function runSubmissionActions(dataId: string, submissionId: string,
   const text = summary(form, answers);
   const facts = contactFacts(form.definition, answers);
   const who = facts.full_name ?? facts.email ?? facts.phone ?? "Someone";
-  if (form.settings.notify) await step("notify", async () => enqueueNotification(dataId, { channel: "in_app", recipient: dataId, subject: `New answer: ${form.name}`, body: `${who} sent the form.`, data: { kind: "form_submitted", category: "system", form_id: form.id, submission_id: row.id, href: `/sales?tab=forms&form=${form.id}`, url: `/sales?tab=forms&form=${form.id}` } }));
+  if (form.settings.notify) await step("notify", async () => {
+    const id = await enqueueNotification(dataId, { channel: "in_app", recipient: dataId, subject: `New answer: ${form.name}`, body: `${who} sent the form.`, data: { kind: "form_submitted", category: "system", form_id: form.id, submission_id: row.id, href: `/sales?tab=forms&form=${form.id}`, url: `/sales?tab=forms&form=${form.id}` } });
+    await deliverInAppNow(dataId, id);
+    return id;
+  });
   const ticket = a.ticket;
   if (ticket)
     await step("ticket", async () => {

@@ -9,7 +9,7 @@ import { startSetup, type SavedMethod } from "@/lib/payments/setups";
 import { hashToken } from "@/lib/share-tokens";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { logger } from "@/lib/log/logger";
-import { claimCharge, issueChargeInvoice, onInvoicePaid } from "./billing";
+import { billNow, claimCharge, issueChargeInvoice, onInvoicePaid } from "./billing";
 import { notifyMember, payUrlFor } from "./notify";
 import { emailDate, emailMoney } from "@/lib/money/email-locale";
 import { emailText } from "@/lib/i18n/email";
@@ -384,8 +384,12 @@ export interface ChangeInput {
   quantity?: number;
 }
 
-/** Switch plan and/or quantity. The unused part of the paid period is credited against the new price on the next invoice. */
-export async function changeSubscription(dataId: string, id: string, input: ChangeInput, now: Date = new Date()): Promise<{ subscription: SubscriptionDTO; proration_minor: number }> {
+/**
+ * Switch plan and/or quantity. The unused part of the paid period is credited against the new price on the next
+ * invoice. A change between, say, monthly and yearly cannot share a period: the unused time is credited and a new
+ * period at the new price starts, and is billed, now.
+ */
+export async function changeSubscription(dataId: string, id: string, input: ChangeInput, now: Date = new Date()): Promise<{ subscription: SubscriptionDTO; proration_minor: number; new_period: boolean }> {
   const sub = await mustGet(dataId, id);
   if (!["active", "trialing", "past_due"].includes(sub.status)) throw new MembershipError("cannot_change", "This membership cannot be changed in its current state", 409);
   const oldPlan = await getPlanRowById(sub.plan_id);
@@ -404,8 +408,10 @@ export async function changeSubscription(dataId: string, id: string, input: Chan
   let net = 0;
   // Only a paid, running period earns a proration; during a trial or with an unpaid invoice the new price just applies from the next charge.
   const lastPaid = sub.current_period_start && sub.current_period_end && sub.status === "active" && Number(sub.failed_attempts) === 0;
+  const newPeriod = Boolean(lastPaid) && (newPlan.interval !== oldPlan.interval || Number(newPlan.interval_count) !== Number(oldPlan.interval_count));
+  if (newPeriod && sub.cancel_at_period_end) throw new MembershipError("cannot_change", "This membership is set to end, so how often it is billed cannot be changed", 409);
   if (lastPaid && sub.current_period_start && sub.current_period_end) {
-    net = prorate({
+    const share = prorate({
       oldUnitMinor: Number(oldPlan.amount_minor),
       oldQty: Number(sub.quantity),
       newUnitMinor: Number(newPlan.amount_minor),
@@ -413,13 +419,25 @@ export async function changeSubscription(dataId: string, id: string, input: Chan
       periodStart: toDate(sub.current_period_start),
       periodEnd: toDate(sub.current_period_end),
       now,
-    }).netMinor;
+    });
+    // The new price is for a whole new period then, not for what was left of the old one.
+    net = newPeriod ? -share.creditMinor : share.netMinor;
   }
-  await query(
-    `UPDATE customer_subscriptions SET plan_id = $3, quantity = $4, pending_adjustment_minor = pending_adjustment_minor + $5, updated_at = NOW() WHERE id = $1 AND user_id = $2`,
-    [id, dataId, newPlan.id, newQty, net]
+  // Only from the plan the figures above were worked out on: a change sent twice must not credit the unused time twice.
+  const changed = await query(
+    `UPDATE customer_subscriptions SET plan_id = $3, quantity = $4, pending_adjustment_minor = pending_adjustment_minor + $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND plan_id = $6 AND quantity = $7 RETURNING id`,
+    [id, dataId, newPlan.id, newQty, net, sub.plan_id, Number(sub.quantity)]
   );
-  return { subscription: (await getSubscription(dataId, id)) as SubscriptionDTO, proration_minor: net };
+  if (changed.length === 0) throw new MembershipError("cannot_change", "This membership was just changed. Refresh and try again.", 409);
+  if (newPeriod) {
+    await query(
+      `UPDATE customer_subscriptions SET current_period_end = $3, next_charge_at = $4, billing_anchor_at = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'active'`,
+      [id, dataId, iso(now), iso(new Date(now.getTime() - 1000))]
+    );
+    // If this does not go through, the scheduled run bills it.
+    await billNow(dataId, id, now);
+  }
+  return { subscription: (await getSubscription(dataId, id)) as SubscriptionDTO, proration_minor: net, new_period: newPeriod };
 }
 
 /**

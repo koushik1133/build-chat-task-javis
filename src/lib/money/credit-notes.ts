@@ -7,7 +7,8 @@ import { emitEvent } from "@/lib/events/bus";
 import { refundOnce, type RefundOnceInput } from "@/lib/payments/refunds";
 import { CurrencySchema, LineItemsSchema, parseItems, type LineItem } from "./items";
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
-import { resolveDocumentTotals } from "./tax-rates";
+import { resolveDocumentTotals, type DocumentTotals } from "./tax-rates";
+import { chargedWorking, shareOfCharge, shareOut, type ChargedInvoice } from "./charged";
 import { getBillingSettings } from "./settings";
 import { fmtMoney } from "./format";
 import { resolveCurrency } from "./workspace-currency";
@@ -153,7 +154,21 @@ async function creditedAgainstInvoice(dataId: string, invoiceId: string, exclude
   return Number(prior?.total ?? 0);
 }
 
-export async function createCreditNote(dataId: string, input: CreditNoteInput): Promise<CreditNoteDTO> {
+export { shareOut };
+
+/** What typed lines come to against an invoice: at the invoice's own tax, not today's. */
+async function totalsAsCharged(dataId: string, inv: ChargedInvoice, items: LineItem[]): Promise<DocumentTotals> {
+  const working = await chargedWorking(dataId, inv);
+  if (working) return working(items);
+  // The invoice's lines cannot be worked out again: the tax is the same share of these as of everything charged.
+  const entered = items.reduce((s, i) => s + Math.round(i.qty * i.unit_minor), 0);
+  const { prices_include_tax } = await getBillingSettings(dataId);
+  const gross = prices_include_tax || !inv.subtotal_minor ? entered : Math.round((entered * inv.total_minor) / inv.subtotal_minor);
+  return prices_include_tax ? shareOfCharge(inv, gross) : shareOfCharge(inv, gross, gross - entered);
+}
+
+/** `charged` is set only by refunds that have already worked the figures out from the invoice. */
+export async function createCreditNote(dataId: string, input: CreditNoteInput, charged?: DocumentTotals): Promise<CreditNoteDTO> {
   let items = input.items ?? null;
   let contactId = input.contact_id ?? null;
   let currency = input.currency?.toUpperCase() ?? null;
@@ -178,7 +193,8 @@ export async function createCreditNote(dataId: string, input: CreditNoteInput): 
 
   // The invoice's own lines credit what it charged. Worked out again they would take today's rates.
   const asCharged = !input.items && inv && (inv.tax_breakdown?.length || inv.tax_minor === 0) ? { subtotal_minor: inv.subtotal_minor, tax_minor: inv.tax_minor, total_minor: inv.total_minor, breakdown: inv.tax_breakdown } : null;
-  const [settings, totals] = await Promise.all([getBillingSettings(dataId), asCharged ?? resolveDocumentTotals(dataId, items, { contactId })]);
+  const typed = input.items && inv ? totalsAsCharged(dataId, inv, items) : null;
+  const [settings, totals] = await Promise.all([getBillingSettings(dataId), charged ?? asCharged ?? typed ?? resolveDocumentTotals(dataId, items, { contactId })]);
   if (inv) {
     // Credits against an invoice can never exceed what was invoiced.
     const prior = await creditedAgainstInvoice(dataId, inv.id);
@@ -313,10 +329,10 @@ async function markRefunded(dataId: string, cn: CreditNoteDTO, invoiceId: string
   );
 }
 
-/** Shop orders are credited when they are refunded: the sale is undone, not the payment alone. Tickets and tills have their own routes. */
-async function isShopOrderInvoice(dataId: string, invoiceId: string): Promise<boolean> {
+/** Orders (shop and tickets) are credited when they are refunded: the sale is undone, not the payment alone. Tills have their own route. */
+async function isOrderInvoice(dataId: string, invoiceId: string): Promise<boolean> {
   try {
-    return Boolean(await queryOne(`SELECT id FROM orders WHERE invoice_id = $1 AND user_id = $2 AND COALESCE(channel, '') NOT IN ('pos', 'events') LIMIT 1`, [invoiceId, dataId]));
+    return Boolean(await queryOne(`SELECT id FROM orders WHERE invoice_id = $1 AND user_id = $2 AND COALESCE(channel, '') NOT IN ('pos') LIMIT 1`, [invoiceId, dataId]));
   } catch {
     return false;
   }
@@ -327,7 +343,7 @@ async function isShopOrderInvoice(dataId: string, invoiceId: string): Promise<bo
  * and the customer is not asked for it again. The credit is what the refund left owing: money handed back beyond the
  * invoice total (an overpayment) is not credited. Never throws: the refund already happened.
  */
-async function creditRefund(dataId: string, invoiceId: string, amount: number, reason: string | null, taxBasis?: { subtotal_minor: number; tax_minor: number }): Promise<RefundOutcome["credit_note"]> {
+async function creditRefund(dataId: string, invoiceId: string, amount: number, reason: string | null, returned?: LineItem[]): Promise<RefundOutcome["credit_note"]> {
   try {
     const inv = await getInvoice(dataId, invoiceId);
     if (!inv || inv.status === "draft" || inv.status === "void") return null;
@@ -337,12 +353,23 @@ async function creditRefund(dataId: string, invoiceId: string, amount: number, r
     if (gross <= 0) return null;
     const label = `Refund on invoice ${inv.number}`;
     const whole = gross === inv.total_minor && inv.credited_minor === 0;
-    const settings = await getBillingSettings(dataId);
-    // A shop return says what came back. Otherwise the money is shared between the tax rates the invoice charged.
-    const items = whole
-      ? null
-      : ((taxBasis ? null : await creditLinesByRate(dataId, inv, gross, label, settings.prices_include_tax)) ?? refundCreditLines(taxBasis ?? inv, gross, label, settings.prices_include_tax));
-    const note = await createCreditNote(dataId, { invoice_id: invoiceId, ...(items ? { items } : {}), reason: reason ?? label, issue: true });
+    const input = { invoice_id: invoiceId, reason: reason ?? label, issue: true };
+    let note: CreditNoteDTO;
+    if (whole) note = await createCreditNote(dataId, input);
+    else {
+      const working = await chargedWorking(dataId, inv);
+      if (working) {
+        // A shop return says what came back. Otherwise the money is shared between the tax rates the invoice charged.
+        // The lines are written the way this invoice's prices were, even if that setting was switched since.
+        const items = (await creditLinesByRate(dataId, inv, gross, label, working.inclusive, returned)) ?? refundCreditLines(inv, gross, label, working.inclusive);
+        note = await createCreditNote(dataId, { ...input, items });
+      } else {
+        const { prices_include_tax: inclusive } = await getBillingSettings(dataId);
+        const share = shareOfCharge(inv, gross);
+        const [line] = refundCreditLines(inv, gross, label, true);
+        note = await createCreditNote(dataId, { ...input, items: [{ ...line, unit_minor: inclusive ? gross : share.subtotal_minor }] }, share);
+      }
+    }
     return { id: note.id, number: note.number, total_minor: note.total_minor };
   } catch (err) {
     console.error(`[credit-notes] credit for the refund on ${invoiceId} failed:`, err instanceof Error ? err.message : err);
@@ -367,37 +394,13 @@ function taxTreatment(it: LineItem): Pick<LineItem, "tax_rate_bp" | "tax_rate_id
   };
 }
 
-const sameTotals = (now: { total_minor: number; tax_minor: number }, was: { total_minor: number; tax_minor: number }) => now.total_minor === was.total_minor && now.tax_minor === was.tax_minor;
-
-/** The tax under each rate, so that two workings of the same lines can be compared. */
-function taxByRate(rows: readonly TaxBreakdownRow[]): string {
-  const out = new Map<string, number>();
-  for (const r of rows) out.set(`${r.rate_id ?? ""}:${r.rate_bp}`, (out.get(`${r.rate_id ?? ""}:${r.rate_bp}`) ?? 0) + r.tax_minor);
-  return JSON.stringify([...out].filter(([, tax]) => tax !== 0).sort(([a], [b]) => a.localeCompare(b)));
-}
-
-/** Split `amount` in proportion to `weights`; the parts always add up to it, the odd units going to the largest remainders. */
-export function shareOut(amount: number, weights: readonly number[]): number[] {
-  const total = weights.reduce((s, w) => s + w, 0);
-  if (total <= 0) return weights.map(() => 0);
-  const exact = weights.map((w) => (amount * w) / total);
-  const parts = exact.map(Math.floor);
-  let left = amount - parts.reduce((s, p) => s + p, 0);
-  for (const i of exact.map((e, i) => i).sort((a, b) => exact[b] - parts[b] - (exact[a] - parts[a]))) {
-    if (left <= 0) break;
-    parts[i] += 1;
-    left -= 1;
-  }
-  return parts;
-}
-
 /**
- * Lines that credit exactly `gross` of an invoice that charged more than one tax rate: the amount is shared between
- * them in proportion to what is still uncredited at each, and every share is credited at its own rate. Null when the
- * invoice charged a single rate, where its own figures already say it, and when working its lines out today no longer
- * gives the tax it charged (a rate was changed since, or the sale was taxed by where it was sent).
+ * Lines that credit exactly `gross` of an invoice, each tax rate at its own: the amount is shared between the goods
+ * that came back (`returned`), or else between the rates the invoice charged, in proportion to what is still
+ * uncredited at each. Null when the invoice charged a single rate and nothing says what came back (its own figures
+ * already say it), and when its lines cannot be worked out as it was charged.
  */
-export async function creditLinesByRate(dataId: string, inv: { id: string; items: LineItem[]; contact_id: string | null; total_minor: number; tax_minor: number; tax_breakdown?: TaxBreakdownRow[] }, gross: number, label: string, inclusive: boolean): Promise<LineItem[] | null> {
+export async function creditLinesByRate(dataId: string, inv: ChargedInvoice, gross: number, label: string, inclusive: boolean, returned?: LineItem[]): Promise<LineItem[] | null> {
   const byRate = (items: LineItem[]) => {
     const out = new Map<string, LineItem[]>();
     for (const it of items) {
@@ -406,13 +409,12 @@ export async function creditLinesByRate(dataId: string, inv: { id: string; items
     }
     return out;
   };
-  const charged = byRate(inv.items);
-  if (charged.size < 2) return null;
-  const notes = await query<{ items: string | null }>(`SELECT items FROM credit_notes WHERE invoice_id = $1 AND user_id = $2 AND status <> 'draft'`, [inv.id, dataId]);
+  const charged = byRate(returned?.length ? returned : inv.items);
+  if (!returned?.length && charged.size < 2) return null;
+  const totalsOf = await chargedWorking(dataId, inv);
+  if (!totalsOf) return null;
+  const notes = returned?.length ? [] : await query<{ items: string | null }>(`SELECT items FROM credit_notes WHERE invoice_id = $1 AND user_id = $2 AND status <> 'draft'`, [inv.id, dataId]);
   const credited = byRate(notes.flatMap((n) => parseItems(n.items)));
-  const totalsOf = (items: LineItem[]) => resolveDocumentTotals(dataId, items, { contactId: inv.contact_id });
-  const today = await totalsOf(inv.items);
-  if (!sameTotals(today, inv) || (inv.tax_breakdown?.length && taxByRate(today.breakdown) !== taxByRate(inv.tax_breakdown))) return null;
   const groups = await Promise.all(
     [...charged].map(async ([key, items]) => {
       const totals = await totalsOf(items);
@@ -460,7 +462,9 @@ export function refundCreditLines(inv: { subtotal_minor: number; tax_minor: numb
  * A refund that leaves the invoice owing is credited (a shop order always, anything else when `also_credit` is
  * true), so the customer is not asked for it again; see `creditRefund`.
  */
-export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void; /** What is being given back for, when known (a shop return): sets the tax on the credit note. */ taxBasis?: { subtotal_minor: number; tax_minor: number } } = {}): Promise<RefundOutcome> {
+export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void; /** The goods coming back, when known (a shop return): sets the tax on the credit note. */ returned?: LineItem[] } = {}): Promise<RefundOutcome> {
+  // Store credit handed out before it was recorded on the payments is recorded first, so it cannot be given twice.
+  await settleOldStoreCredit(dataId, invoiceId);
   const inv = await getInvoice(dataId, invoiceId);
   if (!inv) throw new Error("Invoice not found");
   const payments = await listPayments(invoiceId);
@@ -483,6 +487,11 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
 
   if (p.provider === "security_deposit") throw new Error("This was settled from a deposit. Release the deposit instead of refunding the payment.");
 
+  // Gift cards sold on this invoice give up what is left on them before their price goes back.
+  const { soldCardsOf, cardValueToTake, takeFromCards } = await import("@/lib/engagement/sold-cards");
+  const sold = await soldCardsOf(dataId, invoiceId);
+  const cardValue = cardValueToTake(sold, netReceived(payments), body.amount_minor, p.currency);
+
   // Claim the amount on the payment row before money can move: the conditional UPDATE on the
   // previous refunded total means two concurrent refunds can never both reach the provider.
   let claimedNow = false;
@@ -501,7 +510,9 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
   if (!online) await claim();
 
   let result: { refundRef: string };
+  let putBack: (() => Promise<void>) | null = null;
   try {
+    if (cardValue > 0) putBack = await takeFromCards(dataId, sold, cardValue);
     if (p.provider === "gift_card") {
       // Gift-card payments are refunded back onto the card, never through a payment provider.
       const { refundGiftCardPayment } = await import("@/lib/engagement/giftcards");
@@ -540,12 +551,14 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
         [p.id, body.amount_minor, already + body.amount_minor]
       ).catch((e) => console.error(`[credit-notes] could not release refund claim on payment ${p.id}:`, e));
     }
+    await putBack?.().catch((e) => console.error(`[credit-notes] could not restore the gift card after a failed refund on ${invoiceId}:`, e));
     throw err;
   }
   await query(`UPDATE invoice_payments SET refund_ref = $2 WHERE id = $1`, [p.id, result.refundRef]);
   if (cn) await markRefunded(dataId, cn, inv.id, p.currency);
   // The credit goes in before the status is worked out: the invoice is settled by it, not left owing for a moment.
-  const credit = !cn && (body.also_credit ?? (await isShopOrderInvoice(dataId, invoiceId))) ? await creditRefund(dataId, invoiceId, body.amount_minor, body.reason ?? null, opts.taxBasis) : null;
+  // A card that was taken back is a sale undone, whatever was asked.
+  const credit = !cn && (cardValue > 0 || (body.also_credit ?? (await isOrderInvoice(dataId, invoiceId)))) ? await creditRefund(dataId, invoiceId, body.amount_minor, body.reason ?? null, opts.returned) : null;
   const status = await recomputeInvoiceStatus(invoiceId);
   await emitEvent(dataId, {
     type: "payment.refunded",
@@ -555,4 +568,172 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
   });
   const fresh = (await listPayments(invoiceId)).find((x) => x.id === p.id) ?? p;
   return { payment: fresh, refund_ref: result.refundRef, invoice_status: status, credit_note: credit };
+}
+
+const netReceived = (payments: PaymentRow[]) => payments.filter((x) => x.status === "succeeded").reduce((s, x) => s + Number(x.amount_minor) - Number(x.refunded_minor ?? 0), 0);
+
+/* ─── store credit ─────────────────────────────────────────────────────── */
+
+/**
+ * Give money back as store credit. Nothing goes to a payment provider: the amount is recorded on the payments as
+ * given back, so no later refund can give it again, and the goods are credited like any refund. `issue` hands over
+ * the credit itself; when it fails nothing is recorded.
+ */
+export async function refundToStoreCredit(dataId: string, invoiceId: string, input: { amount_minor: number; reason: string | null; returned?: LineItem[]; issue: () => Promise<void> }): Promise<RefundOutcome["credit_note"]> {
+  const inv = await getInvoice(dataId, invoiceId);
+  if (!inv) throw new Error("Invoice not found");
+  const payments = await listPayments(invoiceId);
+  const { soldCardsOf, cardValueToTake, takeFromCards } = await import("@/lib/engagement/sold-cards");
+  const sold = await soldCardsOf(dataId, invoiceId);
+  const cardValue = cardValueToTake(sold, netReceived(payments), input.amount_minor, inv.currency);
+  const claims: Array<{ id: string; amount: number; after: number }> = [];
+  let putBack: (() => Promise<void>) | null = null;
+  try {
+    let left = input.amount_minor;
+    for (const p of payments) {
+      const already = Number(p.refunded_minor ?? 0);
+      const amount = p.status === "succeeded" && p.provider !== "security_deposit" ? Math.min(left, Number(p.amount_minor) - already) : 0;
+      if (amount <= 0) continue;
+      const won = await query<{ id: string }>(
+        `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) + $2, store_credit_minor = COALESCE(store_credit_minor, 0) + $2, refunded_at = NOW()
+          WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3 RETURNING id`,
+        [p.id, amount, already]
+      );
+      if (won.length === 0) throw new Error("Payment changed while refunding; reload and try again");
+      claims.push({ id: p.id, amount, after: already + amount });
+      left -= amount;
+    }
+    if (left > 0) throw new Error("There is not that much left to give back on this invoice");
+    if (cardValue > 0) putBack = await takeFromCards(dataId, sold, cardValue);
+    await input.issue();
+  } catch (err) {
+    for (const c of claims) {
+      await query(
+        `UPDATE invoice_payments SET refunded_minor = refunded_minor - $2, store_credit_minor = store_credit_minor - $2, refunded_at = CASE WHEN refunded_minor - $2 > 0 THEN refunded_at ELSE NULL END
+          WHERE id = $1 AND refunded_minor = $3`,
+        [c.id, c.amount, c.after]
+      ).catch((e) => console.error(`[credit-notes] could not release store credit claim on payment ${c.id}:`, e));
+    }
+    await putBack?.().catch((e) => console.error(`[credit-notes] could not restore the gift card after failed store credit on ${invoiceId}:`, e));
+    throw err;
+  }
+  const credit = await creditRefund(dataId, invoiceId, input.amount_minor, input.reason, input.returned);
+  await recomputeInvoiceStatus(invoiceId);
+  await emitEvent(dataId, {
+    type: "payment.refunded",
+    entity: "invoice",
+    entityId: invoiceId,
+    data: { payment_id: claims[0]?.id ?? null, provider: "store_credit", refund_ref: null, amount_minor: input.amount_minor, currency: inv.currency, credit_note_id: credit?.id ?? null, number: inv.number, reason: input.reason },
+  });
+  return credit;
+}
+
+interface OldStoreCredit {
+  id: string;
+  refund_minor: string | number;
+  items: string | null;
+  order_items: string | null;
+}
+
+const OLD_STORE_CREDIT = `FROM return_requests r
+  JOIN orders o ON o.id = r.order_id AND o.user_id = r.user_id
+  JOIN gift_card_ledger g ON g.user_id = r.user_id AND g.kind = 'issue' AND g.ref_kind = 'issue' AND g.ref_id = 'credit:return:' || r.id
+ WHERE r.resolution = 'store_credit' AND r.status IN ('refunded', 'closed') AND o.invoice_id IS NOT NULL`;
+
+/**
+ * Store credit given for a return used to be a gift card and nothing else. Record it the way it is recorded now:
+ * against the payments, with a credit note, and owed to the card instead of counted as a promotion.
+ */
+export async function settleOldStoreCredit(dataId: string, invoiceId: string): Promise<void> {
+  const old = await query<OldStoreCredit>(`SELECT r.id, r.refund_minor, r.items, o.items AS order_items ${OLD_STORE_CREDIT} AND r.user_id = $1 AND o.invoice_id = $2`, [dataId, invoiceId]).catch((err) => {
+    if ((err as { code?: string })?.code === "42P01") return [];
+    throw err;
+  });
+  for (const r of old) {
+    const from = `credit:return:${r.id}`;
+    const to = `storecredit:return:${r.id}`;
+    const rename = (a: string, b: string) => query<{ id: string; gift_card_id: string }>(`UPDATE gift_card_ledger SET ref_id = $3 WHERE user_id = $1 AND kind = 'issue' AND ref_kind = 'issue' AND ref_id = $2 RETURNING id, gift_card_id`, [dataId, a, b]);
+    // Taking the reference over is the claim: only one runner settles this return.
+    const [row] = await rename(from, to);
+    if (!row) continue;
+    try {
+      const payments = await listPayments(invoiceId);
+      const given = Number(r.refund_minor);
+      const amount = Math.min(given, netReceived(payments.filter((x) => x.provider !== "security_deposit")));
+      if (amount > 0) {
+        const back = parseJsonList<{ product_id?: string | null; description: string; qty: number }>(r.items);
+        const sold = parseItems(r.order_items);
+        const returned = back.flatMap((l) => {
+          const match = sold.find((i) => i.unit_minor > 0 && (l.product_id ? i.product_id === l.product_id : i.description === l.description));
+          return match ? [{ ...match, qty: Math.min(l.qty, match.qty) }] : [];
+        });
+        await refundToStoreCredit(dataId, invoiceId, { amount_minor: amount, reason: "Store credit for a return", returned, issue: async () => undefined });
+      }
+      await query(`UPDATE gift_cards SET issued_via = 'store_credit', updated_at = NOW() WHERE id = $1 AND user_id = $2`, [row.gift_card_id, dataId]);
+      await takeBackPromotionEntry(dataId, row.id);
+      if (amount < given) {
+        const { notifyTeam } = await import("@/lib/payments/notify");
+        await notifyTeam(dataId, "Store credit and a refund were both given", "A returned order was given store credit and was also refunded. Check the order and, if it was paid back twice, cancel the unused gift card.", { invoice_id: invoiceId, href: `/billing?invoice=${encodeURIComponent(invoiceId)}` });
+      }
+    } catch (err) {
+      await rename(to, from);
+      throw err;
+    }
+  }
+}
+
+function parseJsonList<T>(raw: string | null): T[] {
+  try {
+    const v = JSON.parse(raw ?? "[]") as unknown;
+    return Array.isArray(v) ? (v as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The books counted the old store credit card as a promotion when it was issued: undo that entry if there is one. */
+async function takeBackPromotionEntry(dataId: string, ledgerRowId: string): Promise<void> {
+  try {
+    if (!(await tableExists("journal_entries"))) return;
+    const { findBySource, reverseEntry } = await import("@/lib/ledger/journal");
+    const entry = await findBySource(dataId, "gift_card", ledgerRowId, "");
+    if (entry?.status === "posted") await reverseEntry(dataId, entry.id, { memo: "Store credit now recorded with the return", onClosed: "next_open", silent: true, ignoreBankMatch: true });
+  } catch (err) {
+    console.error(`[credit-notes] could not correct the books for store credit ${ledgerRowId}:`, err instanceof Error ? err.message : err);
+  }
+}
+
+/* ─── catching up on older refunds ─────────────────────────────────────── */
+
+/** Older store credit, and ticket refunds that were never credited. Safe to run again: what is done no longer matches. */
+export async function catchUpRefunds(limit = 50): Promise<{ store_credit: number; tickets: number }> {
+  const out = { store_credit: 0, tickets: 0 };
+  const missing = (err: unknown) => {
+    if ((err as { code?: string })?.code !== "42P01") console.error("[credit-notes] refund catch-up could not look:", err);
+    return [];
+  };
+  const stores = await query<{ user_id: string; invoice_id: string }>(`SELECT r.user_id, o.invoice_id ${OLD_STORE_CREDIT} LIMIT $1`, [limit]).catch(missing);
+  for (const s of stores) {
+    try {
+      await settleOldStoreCredit(s.user_id, s.invoice_id);
+      out.store_credit++;
+    } catch (err) {
+      console.error(`[credit-notes] old store credit on invoice ${s.invoice_id} not settled:`, err);
+    }
+  }
+  const tickets = await query<{ user_id: string; invoice_id: string; refunded: string | number }>(
+    `SELECT i.user_id, i.id AS invoice_id, SUM(p.refunded_minor) AS refunded
+       FROM invoices i
+       JOIN orders o ON o.invoice_id = i.id AND o.user_id = i.user_id AND o.channel = 'events'
+       JOIN invoice_payments p ON p.invoice_id = i.id AND p.status = 'succeeded' AND p.refunded_minor > 0
+      WHERE i.status NOT IN ('draft', 'void')
+        AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.user_id = i.user_id AND t.order_id = o.id AND t.status = 'refunded')
+        AND NOT EXISTS (SELECT 1 FROM credit_notes n WHERE n.invoice_id = i.id AND n.user_id = i.user_id)
+      GROUP BY i.user_id, i.id LIMIT $1`,
+    [limit]
+  ).catch(missing);
+  for (const t of tickets) {
+    if (await creditRefund(t.user_id, t.invoice_id, Number(t.refunded), "Ticket refund")) out.tickets++;
+  }
+  return out;
 }

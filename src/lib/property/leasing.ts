@@ -12,7 +12,7 @@ import { ensureLeaseDeposit, moveDeposit } from "./deposits";
 import { notFound, PropertyError } from "./errors";
 import { assertUnitFree, claimUnit } from "./occupancy";
 import { addDays, APPLICATION_CONSENT_TEXT, daysBetween, ymd, type ApplicationDecision, type ApplicationStatus, type LateFeeKind, type LeaseActionInput, type LeaseInput, type LeaseStatus, type PublicApplication } from "./pure";
-import { creditRentAfterEnd, generateRentCharges } from "./rent";
+import { creditRentAfterEnd, generateRentCharges, setRentBilling } from "./rent";
 import { assertContact, intakeContact, iso, isoOrNull, matchOrCreateContact, requireUnit, setClause, type Ts, type UnitDTO } from "./store";
 
 /** Leasing: enquiries and applications (always decided by a person), leases, e-sign, notice and renewal. */
@@ -128,6 +128,8 @@ export interface LeaseDTO {
   notice_by: string | null;
   notice_given_on: string | null;
   auto_send: boolean;
+  /** Rent invoices are raised automatically each period. */
+  auto_bill: boolean;
   contract_id: string | null;
   renewed_from_id: string | null;
   notes: string | null;
@@ -141,12 +143,12 @@ type LeaseRow = Omit<LeaseDTO, "rent_minor" | "deposit_minor" | "late_fee_minor"
 };
 const L_SELECT = `SELECT l.id, l.number, l.property_id, p.name AS property_name, l.unit_id, u.name AS unit_name, l.contact_id, c.full_name AS tenant_name, c.email AS tenant_email, l.application_id, l.status, l.start_date::text AS start_date,
   l.end_date::text AS end_date, l.frequency, l.rent_day, l.rent_minor, l.deposit_minor, l.currency, l.late_fee_kind, l.late_fee_minor, l.late_fee_bp, l.late_grace_days, l.notice_days, l.notice_by, l.notice_given_on::text AS notice_given_on,
-  l.auto_send, l.contract_id, l.renewed_from_id, l.notes, l.activated_at, l.ended_at, l.created_at, l.updated_at
+  l.auto_send, l.auto_bill, l.contract_id, l.renewed_from_id, l.notes, l.activated_at, l.ended_at, l.created_at, l.updated_at
   FROM prop_leases l JOIN prop_units u ON u.id = l.unit_id AND u.user_id = l.user_id JOIN prop_properties p ON p.id = l.property_id AND p.user_id = l.user_id LEFT JOIN crm_contacts c ON c.id = l.contact_id AND c.user_id = l.user_id`;
 
 function toLease(r: LeaseRow): LeaseDTO {
   return {
-    ...r, status: r.status as LeaseStatus, frequency: r.frequency === "weekly" ? "weekly" : "monthly", late_fee_kind: r.late_fee_kind as LateFeeKind, rent_minor: Number(r.rent_minor), deposit_minor: Number(r.deposit_minor), late_fee_minor: Number(r.late_fee_minor),
+    ...r, auto_bill: r.auto_bill !== false, status: r.status as LeaseStatus, frequency: r.frequency === "weekly" ? "weekly" : "monthly", late_fee_kind: r.late_fee_kind as LateFeeKind, rent_minor: Number(r.rent_minor), deposit_minor: Number(r.deposit_minor), late_fee_minor: Number(r.late_fee_minor),
     activated_at: isoOrNull(r.activated_at), ended_at: isoOrNull(r.ended_at), created_at: iso(r.created_at), updated_at: iso(r.updated_at),
   };
 }
@@ -193,11 +195,11 @@ export async function createLease(dataId: string, input: z.infer<typeof LeaseInp
   }
   try {
     await query(
-      `INSERT INTO prop_leases (id, user_id, number, property_id, unit_id, contact_id, application_id, status, start_date, end_date, frequency, rent_day, rent_minor, deposit_minor, currency, late_fee_kind, late_fee_minor, late_fee_bp, late_grace_days, notice_days, auto_send, renewed_from_id, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)`,
+      `INSERT INTO prop_leases (id, user_id, number, property_id, unit_id, contact_id, application_id, status, start_date, end_date, frequency, rent_day, rent_minor, deposit_minor, currency, late_fee_kind, late_fee_minor, late_fee_bp, late_grace_days, notice_days, auto_send, renewed_from_id, notes, created_by, auto_bill)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'draft',$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
       [
         id, dataId, number, unit.property_id, unit.id, contactId, input.application_id ?? null, input.start_date, input.end_date ?? null, input.frequency ?? "monthly", input.rent_day ?? Math.min(Number(input.start_date.slice(8)), 28), rent,
-        input.deposit_minor ?? unit.deposit_minor, unit.currency, input.late_fee_kind ?? "none", input.late_fee_minor ?? 0, input.late_fee_bp ?? 0, input.late_grace_days ?? 5, input.notice_days ?? 30, input.auto_send ?? true, extra.renewedFromId ?? null, input.notes ?? null, actor,
+        input.deposit_minor ?? unit.deposit_minor, unit.currency, input.late_fee_kind ?? "none", input.late_fee_minor ?? 0, input.late_fee_bp ?? 0, input.late_grace_days ?? 5, input.notice_days ?? 30, input.auto_send ?? true, extra.renewedFromId ?? null, input.notes ?? null, actor, input.auto_bill ?? true,
       ]
     );
   } catch (err) {
@@ -297,6 +299,10 @@ export async function runLeaseAction(dataId: string, id: string, input: LeaseAct
       return sendLeaseContract(dataId, lease, input.template_id, input.message ?? null, actor);
     case "sync":
       return syncLease(dataId, id);
+    case "billing":
+      if (["ended", "cancelled"].includes(lease.status)) throw new PropertyError("conflict", "This lease is over, so there is nothing to bill", 409);
+      await setRentBilling(dataId, id, input.on);
+      return requireLease(dataId, id);
     case "mark_signed":
       await markSigned(dataId, lease, `Signed outside KernelHub: ${input.note}`);
       return syncLease(dataId, id);
@@ -330,7 +336,7 @@ export async function runLeaseAction(dataId: string, id: string, input: LeaseAct
         dataId,
         {
           unit_id: lease.unit_id, contact_id: lease.contact_id, start_date: addDays(lease.end_date, 1), end_date: input.end_date, frequency: lease.frequency, rent_day: lease.rent_day, rent_minor: input.rent_minor ?? lease.rent_minor, deposit_minor: lease.deposit_minor,
-          late_fee_kind: lease.late_fee_kind, late_fee_minor: lease.late_fee_minor, late_fee_bp: lease.late_fee_bp, late_grace_days: lease.late_grace_days, notice_days: lease.notice_days, auto_send: lease.auto_send,
+          late_fee_kind: lease.late_fee_kind, late_fee_minor: lease.late_fee_minor, late_fee_bp: lease.late_fee_bp, late_grace_days: lease.late_grace_days, notice_days: lease.notice_days, auto_send: lease.auto_send, auto_bill: lease.auto_bill,
         },
         actor,
         { renewedFromId: lease.id }

@@ -21,8 +21,9 @@ import { scheduling_zh } from "./tr/scheduling.zh";
 import { shop_zh } from "./tr/shop.zh";
 import { widget_zh } from "./tr/widget.zh";
 import { visit_zh } from "./tr/visit.zh";
+import { classpayTr } from "./tr/classpay";
 
-export const zh: Partial<PublicMessages> = {
+export const zh: Partial<PublicMessages> = { ...classpayTr.zh,
   ...dine_zh,
   ...booking_zh,
   ...careers_zh,

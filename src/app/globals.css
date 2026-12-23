@@ -112,11 +112,7 @@
 .hljs-comment, .hljs-quote { color: #a0a1a7; font-style: italic; }
 .hljs-variable, .hljs-template-variable { color: #e45649; }
 
-/*
- * A view-only role is not offered buttons that add things: the server refuses them. Add buttons carry a plus icon;
- * worded ones and upload areas are marked data-creates.
- */
-[data-view-only] :is(button, a):has(> svg[class*="lucide-"][class*="plus"]),
-[data-view-only] [data-creates] {
+/* Controls the signed-in person cannot use: the server refuses them. Set by lib/nav/view-only.ts. */
+[data-writes] {
   display: none !important;
 }

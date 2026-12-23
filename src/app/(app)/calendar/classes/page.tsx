@@ -15,7 +15,7 @@ import { PageContainer } from "@/components/page-container";
 import { api } from "@/components/finance/shared";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
-import { inputMinor, minorStep, minorToText } from "@/lib/money/minor";
+import { fmtMinorMoney, inputMinor, minorStep, minorToText } from "@/lib/money/minor";
 import type { SeatRow, SessionRow, SessionView, WaitlistRow } from "@/lib/scheduling/classes";
 import type { ResourceDTO } from "@/lib/scheduling/resources";
 import type { TypeConfig } from "@/lib/scheduling/availability";
@@ -23,6 +23,7 @@ import { RESOURCE_KINDS, STAFF_MODES_LABEL } from "./labels";
 import { PacksTab } from "./packs-tab";
 import { TermsTab } from "./terms-tab";
 import { AccessPanel } from "./access-panel";
+import { OnlinePayPanel } from "./online-pay-panel";
 import { CancelSeatDialog } from "./cancel-seat-dialog";
 
 type Tab = "classes" | "resources" | "staffing" | "packs" | "terms";
@@ -33,6 +34,7 @@ interface BookingType {
   slug: string;
   duration_minutes: number;
   currency?: string | null;
+  price_minor?: number | string | null;
 }
 interface Staff {
   id: string;
@@ -416,6 +418,8 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
                       <p className="truncate text-xs text-muted-foreground">
                         {seat.email ?? seat.phone ?? ""}
                         {seat.pack_id ? " · pack credit" : ""}
+                        {seat.payment?.status === "awaiting" ? " · waiting for payment" : ""}
+                        {seat.payment && seat.payment.paid_minor > 0 ? ` · paid ${fmtMinorMoney(seat.payment.paid_minor, seat.payment.currency)} online` : ""}
                         {notes[seat.id]?.membership ? ` · member (${notes[seat.id].membership})` : ""}
                         {notes[seat.id]?.discount_percent ? ` · member rate, ${notes[seat.id].discount_percent}% off` : ""}
                         {notes[seat.id]?.enrolled ? " · enrolled for the term" : ""}
@@ -490,6 +494,7 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
           name={cancelling.name}
           started={new Date(s.starts_at).getTime() <= Date.now()}
           hasCredit={Boolean(cancelling.pack_id)}
+          paid={cancelling.payment && cancelling.payment.paid_minor > 0 ? fmtMinorMoney(cancelling.payment.paid_minor, cancelling.payment.currency) : null}
           onClose={() => setCancelling(null)}
           onConfirm={async (reason) => {
             await api(`/api/scheduling/seats/${cancelling.id}`, { method: "PATCH", body: JSON.stringify({ action: "cancel", reason }) });
@@ -708,6 +713,13 @@ function StaffingTab({ types, staff, resources, onNotice }: { types: BookingType
             {busy ? "Saving…" : "Save rules"}
           </Button>
           <AccessPanel typeId={typeId} onNotice={onNotice} />
+          <OnlinePayPanel
+            typeId={typeId}
+            typeName={types.find((t) => t.id === typeId)?.name ?? "Class"}
+            priceMinor={Number(types.find((t) => t.id === typeId)?.price_minor ?? 0) || null}
+            currency={types.find((t) => t.id === typeId)?.currency}
+            onNotice={onNotice}
+          />
         </>
       )}
     </div>

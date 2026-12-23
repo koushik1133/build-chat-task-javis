@@ -43,10 +43,4 @@ describe("pages a role may not open", () => {
     expect(html).toContain("Connections");
     expect(html).toContain("Your role cannot open this page");
   });
-
-  it("hides add buttons while the role can only look", () => {
-    const css = readFileSync("src/app/globals.css", "utf8");
-    expect(css).toContain('[data-view-only] :is(button, a):has(> svg[class*="lucide-"][class*="plus"])');
-    expect(css).toContain("[data-view-only] [data-creates]");
-  });
 });

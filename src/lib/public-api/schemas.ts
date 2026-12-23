@@ -238,6 +238,7 @@ export const InvoiceSchedule = z.object({
   next_run_at: Iso,
   end_at: IsoOrNull,
   auto_send: z.boolean(),
+  auto_bill: z.boolean(),
   terms_days: z.number().int().nullable(),
   notes: z.string().nullable(),
   status: z.enum(["active", "paused", "ended"]),
@@ -446,6 +447,8 @@ export const Product = z.object({
   stock_available: z.number().int(),
   reorder_point: z.number().int(),
   low_stock: z.boolean(),
+  parent_id: z.string().nullable().describe("Set when this is one choice (a size, a colour) of another product"),
+  option_values: z.record(z.string(), z.string()).nullable().describe('This choice, for example { "Size": "S" }'),
   active: z.boolean(),
   created_at: Iso,
   updated_at: Iso,
@@ -1731,7 +1734,7 @@ export const EngagementVoucher = z.object({
 export const EngagementVoucherCreate = VoucherInputSchema;
 export const EngagementGiftCard = z.object({
   id: Id, code_last4: z.string(), initial_minor: z.number().int(), balance_minor: z.number().int(), currency: z.string(), status: z.enum(["active", "redeemed", "void", "expired"]),
-  recipient_email: z.string().nullable(), expires_at: z.string().nullable(), issued_via: z.enum(["manual", "storefront"]), created_at: MaybeIso,
+  recipient_email: z.string().nullable(), expires_at: z.string().nullable(), issued_via: z.enum(["manual", "storefront", "store_credit"]), created_at: MaybeIso,
 });
 export const EngagementGiftCardIssue = z.object({
   amount_minor: z.number().int().min(1).max(100_000_000), currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),

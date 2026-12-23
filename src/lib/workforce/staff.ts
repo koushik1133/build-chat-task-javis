@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
+import { isMissingTable } from "@/lib/security/session-state";
 import { CurrencySchema } from "@/lib/money/items";
 import { EMPLOYMENT_TYPES, parseSkills, type StaffDTO } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
@@ -177,14 +178,24 @@ export async function updateStaff(dataId: string, id: string, patch: StaffPatch)
       next.active,
     ]
   );
+  if (next.active === false) await revokeStaffLinks(dataId, id);
   const updated = await getStaff(dataId, id);
   if (!updated) throw new WorkforceError(404, "Staff profile not found");
   return updated;
 }
 
+/** The person's field links stop working for good: switching them on again needs a new link. */
+async function revokeStaffLinks(dataId: string, staffId: string): Promise<void> {
+  await query(`UPDATE share_tokens SET revoked_at = NOW() WHERE user_id = $1 AND staff_id = $2 AND kind = 'crew' AND revoked_at IS NULL`, [dataId, staffId]).catch((err: unknown) => {
+    // Before the column exists no link can be tied to a person.
+    if (!isUndefinedColumn(err) && !isMissingTable(err)) throw err;
+  });
+}
+
 /** Soft-deactivate: keeps history (shifts, attendance, payroll) intact. */
 export async function deactivateStaff(dataId: string, id: string): Promise<boolean> {
   const rows = await query<{ id: string }>(`UPDATE staff_profiles SET active = FALSE, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING id`, [dataId, id]);
+  if (rows.length > 0) await revokeStaffLinks(dataId, id);
   return rows.length > 0;
 }
 

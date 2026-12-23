@@ -75,7 +75,7 @@ function StepUpDialog({ onDone }: { onDone: (ok: boolean) => void }) {
   const f = method ? FIELD[method] : null;
   const needsSend = method === "email_code" && !sentTo;
   return (
-    <div className="relative z-[60]">
+    <div data-own-action className="relative z-[60]">
       <Dialog title="Confirm it is you" description="This action needs a fresh confirmation. It stays open for 10 minutes." onClose={() => !busy && onDone(false)} size="sm">
         {error && <Banner tone="error">{error}</Banner>}
         {!info || !f || !method ? (

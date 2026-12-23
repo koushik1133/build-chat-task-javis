@@ -140,8 +140,8 @@ async function postInvoiceIssue(dataId: string, inv: InvoiceRow, eventId: string
 
 async function syncInvoicePayments(dataId: string, inv: InvoiceRow, booked: JournalEntry | null, ctx: SyncContext): Promise<SyncResult> {
   let res = zero();
-  const pays = await query<{ id: string; provider: string; amount_minor: string; currency: string; created_at: string | Date; refunded_minor: string | null; refunded_at: string | Date | null }>(
-    `SELECT id, provider, amount_minor, currency, created_at, refunded_minor, refunded_at FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' ORDER BY created_at ASC LIMIT 500`,
+  const pays = await query<{ id: string; provider: string; amount_minor: string; currency: string; created_at: string | Date; refunded_minor: string | null; refunded_at: string | Date | null; store_credit_minor: string | null }>(
+    `SELECT id, provider, amount_minor, currency, created_at, refunded_minor, refunded_at, store_credit_minor FROM invoice_payments WHERE invoice_id = $1 AND status = 'succeeded' ORDER BY created_at ASC LIMIT 500`,
     [inv.id]
   );
   if (pays.length === 0) return res;
@@ -168,9 +168,21 @@ async function syncInvoicePayments(dataId: string, inv: InvoiceRow, booked: Jour
     );
     const already = Number(done?.s ?? 0);
     if (cumulative > already) {
+      // What was given as store credit is owed to the card; a gift card payment goes back there anyway.
+      let toCard = 0;
+      const credit = p.provider === "gift_card" ? 0 : Number(p.store_credit_minor ?? 0);
+      const liability = map.get("gift_card_liability");
+      if (credit > 0 && liability) {
+        const booked = await queryOne<{ s: string | null }>(
+          `SELECT SUM(l.credit_minor) AS s FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id AND e.user_id = l.user_id
+            WHERE e.user_id = $1 AND e.source_kind = 'refund' AND e.source_id = $2 AND l.account_id = $3`,
+          [dataId, p.id, liability]
+        );
+        toCard = Math.max(0, Math.min(cumulative - already, credit - Number(booked?.s ?? 0)));
+      }
       res = add(res, await post(dataId, refundEntry({
         id: p.id, invoice_number: inv.number, date: toYmd(p.refunded_at ?? new Date()), currency: p.currency, amount_minor: cumulative - already,
-        provider: p.provider, contact_id: inv.contact_id, fx, cumulative_minor: cumulative, from_minor: already,
+        provider: p.provider, contact_id: inv.contact_id, fx, cumulative_minor: cumulative, from_minor: already, store_credit_minor: toCard,
       }), ctx, rate));
     }
   }
@@ -441,6 +453,9 @@ export async function syncDebitNote(dataId: string, id: string, ctx: SyncContext
 
 /* ─── gift cards ───────────────────────────────────────────────────────── */
 
+/** Cards whose value is already owed in the books when issued: sold ones, and store credit for returned goods. */
+const isOwed = (issuedVia: string | null) => issuedVia === "storefront" || issuedVia === "store_credit";
+
 export async function syncGiftCardLedger(dataId: string, id: string, ctx: SyncContext): Promise<SyncResult> {
   const g = await queryOne<{ id: string; gift_card_id: string; kind: string; amount_minor: string; created_at: string | Date; currency: string | null; issued_via: string | null }>(
     `SELECT g.id, g.gift_card_id, g.kind, g.amount_minor, g.created_at, c.currency, c.issued_via FROM gift_card_ledger g LEFT JOIN gift_cards c ON c.id = g.gift_card_id AND c.user_id = g.user_id
@@ -448,7 +463,7 @@ export async function syncGiftCardLedger(dataId: string, id: string, ctx: SyncCo
     [dataId, id]
   );
   if (!g) return zero();
-  const rule = giftCardEntry({ id: g.id, kind: g.kind, amount_minor: Number(g.amount_minor), currency: g.currency ?? ctx.settings.base_currency, date: toYmd(g.created_at), sold: g.issued_via === "storefront" });
+  const rule = giftCardEntry({ id: g.id, kind: g.kind, amount_minor: Number(g.amount_minor), currency: g.currency ?? ctx.settings.base_currency, date: toYmd(g.created_at), sold: isOwed(g.issued_via) });
   // A card is voided once: the same key as cards voided before the ledger row existed (syncGiftCardClosed).
   if (rule && g.kind === "void") {
     // Expiry already released the balance of a card that expired before it was voided.
@@ -469,7 +484,7 @@ export async function syncGiftCardClosed(dataId: string, cardId: string, ctx: Sy
     const done = await queryOne<{ id: string }>(`SELECT id FROM gift_card_ledger WHERE user_id = $1 AND gift_card_id = $2 AND kind = 'void' LIMIT 1`, [dataId, cardId]);
     if (done || (await findBySource(dataId, "gift_card", cardId, "expire"))) return zero();
   }
-  const rule = giftCardEntry({ id: c.id, kind, amount_minor: -Number(c.balance_minor), currency: c.currency, date: toYmd(c.updated_at), sold: c.issued_via === "storefront" });
+  const rule = giftCardEntry({ id: c.id, kind, amount_minor: -Number(c.balance_minor), currency: c.currency, date: toYmd(c.updated_at), sold: isOwed(c.issued_via) });
   if (rule) rule.source_event_id = kind;
   return post(dataId, rule, ctx);
 }

@@ -8,7 +8,8 @@ import { orgSlugFor } from "@/lib/memberships/plans";
 import { getBookingType } from "@/lib/calendar/booking";
 import { appOrigin } from "@/lib/share-tokens";
 import { logger } from "@/lib/log/logger";
-import { bookSeat, calendarTimezone, ClassError, fmtWhen, getSession, newToken, sha, type BookedSeat, type SessionRow } from "./classes";
+import { classPayPlan, paymentLinkForSeat } from "./class-payments";
+import { bookSeat, calendarTimezone, ClassError, fmtWhen, getSession, newToken, sha, type BookedSeat, type SeatRow, type SessionRow } from "./classes";
 import { consumeCreditForEmail, refundCredit } from "./packs";
 import { findMembership, loadAccessRule } from "@/lib/memberships/class-access";
 import { seatTerms, type AccessMode } from "./class-access-pure";
@@ -94,7 +95,9 @@ export async function requestSeat(dataId: string, sessionId: string, who: Reques
   });
   // A class that members get for nothing must not tell them that confirming spends a prepaid session.
   const { mode } = await loadAccessRule(dataId, session.booking_type_id);
-  const memberKey = mode === "members_only" ? "email.classConfirm.membersOnlyBody" : mode === "members_free" ? "email.classConfirm.membersFreeBody" : null;
+  // Paid online when nothing on the account covers it: say so, instead of promising a session will be used.
+  const paid = mode !== "members_only" && Boolean(await classPayPlan(dataId, session.booking_type_id));
+  const memberKey = paid ? "email.classConfirm.payBody" : mode === "members_only" ? "email.classConfirm.membersOnlyBody" : mode === "members_free" ? "email.classConfirm.membersFreeBody" : null;
   const body = memberKey
     ? emailText(memberKey, i18n.locale, {
         name: who.name.trim(),
@@ -128,6 +131,8 @@ export interface ConfirmationView {
   timezone: string;
   /** The class's membership rule (never anything about the visitor), so the page can word the question correctly. */
   access: AccessMode;
+  /** The class can also be paid online. */
+  online: boolean;
 }
 
 type Found = { state: "ok"; row: ConfirmationRow; session: SessionRow } | { state: "expired" } | { state: "not_found" };
@@ -146,7 +151,8 @@ export async function peekConfirmation(dataId: string, token: string, now = new 
   if (f.state !== "ok") return f;
   const type = await getBookingType(dataId, f.session.booking_type_id);
   const { mode } = await loadAccessRule(dataId, f.session.booking_type_id);
-  return { state: "ok", view: { kind: f.row.kind, name: f.row.name, className: type?.name ?? "Class", startsAt: new Date(f.session.starts_at).toISOString(), timezone: type ? await calendarTimezone(dataId, type) : "UTC", access: mode } };
+  const online = mode !== "members_only" && Boolean(await classPayPlan(dataId, f.session.booking_type_id));
+  return { state: "ok", view: { online, kind: f.row.kind, name: f.row.name, className: type?.name ?? "Class", startsAt: new Date(f.session.starts_at).toISOString(), timezone: type ? await calendarTimezone(dataId, type) : "UTC", access: mode } };
 }
 
 export type ConfirmOutcome = { kind: "seat"; booked: BookedSeat; marketing: boolean | null } | { kind: "credit"; seatId: string } | { kind: "member"; seatId: string };
@@ -163,8 +169,19 @@ export async function confirmByToken(dataId: string, token: string, now = new Da
   if (!claimed[0]) throw new ClassError("expired", "This link has expired or was already used.", 410);
   try {
     if (row.kind === "seat") {
-      const booked = await bookSeat(dataId, row.session_id, { name: row.name, email: row.email, phone: row.phone, source: "public", provenEmail: row.email });
-      return { kind: "seat", booked, marketing: row.marketing };
+      try {
+        const booked = await bookSeat(dataId, row.session_id, { name: row.name, email: row.email, phone: row.phone, source: "public", provenEmail: row.email });
+        return { kind: "seat", booked, marketing: row.marketing };
+      } catch (err) {
+        // The address is proven: a place of theirs still waiting for payment gets its pay link here.
+        const waiting = err instanceof ClassError && err.code === "already_booked" ? await queryOne<{ id: string }>(`SELECT id FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND LOWER(email) = $3 AND status = 'booked' LIMIT 1`, [dataId, row.session_id, row.email]) : null;
+        const payment = waiting ? await paymentLinkForSeat(dataId, waiting.id) : null;
+        if (!waiting || !payment) throw err;
+        const seat = await queryOne<SeatRow>(`SELECT id, user_id, session_id, contact_id, name, email, phone, status, pack_id FROM class_bookings WHERE user_id = $1 AND id = $2`, [dataId, waiting.id]);
+        const cancelToken = newToken();
+        await query(`UPDATE class_bookings SET cancel_token_hash = $3 WHERE user_id = $1 AND id = $2`, [dataId, waiting.id, sha(cancelToken)]);
+        return { kind: "seat", booked: { seat: seat as SeatRow, cancelToken, packId: null, contactCreated: false, payment }, marketing: row.marketing };
+      }
     }
     // The address is proven now. A member whose membership covers this class keeps their prepaid session.
     const rule = await loadAccessRule(dataId, session.booking_type_id);

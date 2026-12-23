@@ -9,6 +9,7 @@ import { businessName } from "@/lib/money/quotes";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { getSupplier } from "./suppliers";
+import { assertNotGroups } from "@/lib/inventory/variants";
 import { PO_STATUSES, orderedByProduct, receivedByProduct, receiptProgress, type PoStatus, type ReceiptProgress } from "./pure";
 
 /**
@@ -161,6 +162,7 @@ export async function getPurchaseOrder(dataId: string, id: string): Promise<Purc
 export async function createPurchaseOrder(dataId: string, input: PurchaseOrderInput, actorId?: string | null): Promise<PurchaseOrderDTO> {
   const supplier = await getSupplier(dataId, input.supplier_id);
   if (!supplier) throw new Error("Supplier not found");
+  await assertNotGroups(dataId, input.items.map((i) => i.product_id));
   const id = randomUUID();
   const [totals, number] = await Promise.all([resolveDocumentTotals(dataId, input.items), nextDocNumber(dataId, "purchase_order")]);
   await query(
@@ -195,6 +197,7 @@ export async function updatePurchaseOrder(dataId: string, id: string, patch: Pur
   if (patch.expected_at !== undefined) push("expected_at", patch.expected_at);
   if (patch.notes !== undefined) push("notes", patch.notes);
   if (patch.items) {
+    await assertNotGroups(dataId, patch.items.map((i) => i.product_id));
     const t = await resolveDocumentTotals(dataId, patch.items);
     push("items", JSON.stringify(patch.items));
     push("subtotal_minor", t.subtotal_minor);

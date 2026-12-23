@@ -32,6 +32,23 @@ Both runners apply the base schema (`aws/schema.sql`: chats, tasks, sites, agent
 then `aws/migrations.sql`. Base-schema indexes are skipped for tables that already exist, so
 upgrading an existing database does not create duplicate indexes.
 
+On a hosted database both runners add new columns without a default, skip the few old index
+statements that a later one replaces, and carry on after a statement that fails. Afterwards run
+`node scripts/check-database.mjs` (it only reads) and see that nothing is missing.
+
+### Upgrading a site that is already in use
+
+- **Payments.** Before deploying, check whether the live site takes real payments through one
+  Stripe or Razorpay account for everyone. If it does, set `CREDENTIAL_ENCRYPTION_KEY`, and have
+  each business connect its own account in Settings > Payments straight after the upgrade. Keep
+  the old keys and webhook in place. Saved cards have to be added again.
+- **Unpaid online orders.** Orders placed before the upgrade are not cancelled for being unpaid.
+  Look through them and record any that were paid outside the app.
+- **Bookkeeping.** It is off after the upgrade and starts from the day it is switched on. On the
+  Books page, choose the date of the earliest invoice as the start and run the backfill.
+- **Assistants and automations.** Ones made before the upgrade, in a workspace with staff, keep
+  running with a manager's access until they are saved again. Open and save the important ones.
+
 ## 0. Before anything: environment
 
 ```bash

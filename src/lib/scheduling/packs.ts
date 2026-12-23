@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
 import { PaymentTooLargeError, createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
 import { listTaxRates } from "@/lib/money/tax-rates";
+import { creditedSql } from "@/lib/money/credits";
 import { usablePacks } from "./pure";
 
 /**
@@ -135,8 +136,8 @@ export async function listPacks(dataId: string, opts: { contactId?: string | nul
  */
 export async function consumeCredit(dataId: string, contactId: string, bookingTypeId: string | null, now = new Date()): Promise<string | null> {
   const run = async (gated: boolean): Promise<string | null> => {
-    // A held pack counts once its invoice is paid. The UPDATE repeats the test, so a refund in between cannot be spent.
-    const open = (alias: string) => (gated ? ` AND (${alias}hold_until_paid IS NOT TRUE OR ${alias}invoice_id IS NULL OR EXISTS (SELECT 1 FROM invoices i WHERE i.id = ${alias}invoice_id AND i.user_id = ${alias}user_id AND i.status = 'paid'))` : "");
+    // A held pack counts once its invoice is paid with money (one written off by a credit note was not). The UPDATE repeats the test, so a refund in between cannot be spent.
+    const open = (alias: string) => (gated ? ` AND (${alias}hold_until_paid IS NOT TRUE OR ${alias}invoice_id IS NULL OR EXISTS (SELECT 1 FROM invoices i WHERE i.id = ${alias}invoice_id AND i.user_id = ${alias}user_id AND i.status = 'paid' AND i.paid_minor > 0 AND ${creditedSql("i")} < i.total_minor))` : "");
     const packs = await query<SessionPackRow>(`SELECT ${COLS} FROM session_packs p WHERE user_id = $1 AND contact_id = $2 AND remaining > 0${open("p.")}`, [dataId, contactId]);
     for (const p of usablePacks(packs, bookingTypeId, now)) {
       const hit = await withRetry(() =>
@@ -206,12 +207,13 @@ interface ViewRow extends SessionPackRow {
   invoice_status: string | null;
   invoice_total_minor: string | number | null;
   invoice_paid_minor: string | number | null;
+  invoice_credited_minor?: string | number | null;
   invoice_currency: string | null;
 }
 
 const VIEW_SQL = (held: string) => `SELECT p.id, p.user_id, p.contact_id, p.booking_type_id, p.name, p.total, p.remaining, p.expires_at, p.invoice_id, p.product_id, p.created_at, p.updated_at, ${held} AS hold_until_paid,
     c.full_name AS contact_name, c.email AS contact_email, t.name AS booking_type_name,
-    i.number AS invoice_number, i.status AS invoice_status, i.total_minor AS invoice_total_minor, i.paid_minor AS invoice_paid_minor, i.currency AS invoice_currency
+    i.number AS invoice_number, i.status AS invoice_status, i.total_minor AS invoice_total_minor, i.paid_minor AS invoice_paid_minor, i.currency AS invoice_currency, ${creditedSql("i")} AS invoice_credited_minor
   FROM session_packs p
   LEFT JOIN crm_contacts c ON c.id = p.contact_id AND c.user_id = p.user_id
   LEFT JOIN booking_types t ON t.id = p.booking_type_id AND t.user_id = p.user_id
@@ -219,9 +221,11 @@ const VIEW_SQL = (held: string) => `SELECT p.id, p.user_id, p.contact_id, p.book
 
 function toView(r: ViewRow): PackView {
   const held = r.hold_until_paid === true;
-  const paid = r.invoice_status === "paid";
+  // Money actually came in: an invoice settled by a credit note alone was never paid.
+  const { invoice_credited_minor, ...row } = r;
+  const paid = r.invoice_status === "paid" && Number(r.invoice_paid_minor ?? 0) > 0 && Number(invoice_credited_minor ?? 0) < Number(r.invoice_total_minor ?? 0);
   return {
-    ...r,
+    ...row,
     hold_until_paid: held,
     invoice_total_minor: r.invoice_total_minor == null ? null : Number(r.invoice_total_minor),
     invoice_paid_minor: r.invoice_paid_minor == null ? null : Number(r.invoice_paid_minor),
