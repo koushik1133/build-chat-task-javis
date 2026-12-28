@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isUuid } from "@/lib/uuid";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
 
@@ -16,6 +17,7 @@ export async function GET(
   }
 
   const { id } = await params;
+  if (!isUuid(id)) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   // Application-layer ownership check (no FK / RLS in DSQL)
   const site = await queryOne("SELECT id FROM sites WHERE id = $1 AND user_id = $2", [id, scope.dataId]);

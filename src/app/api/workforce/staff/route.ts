@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
   if (!s.ok) return s.res;
   try {
     const staff = await listStaff(s.scope.dataId, { includeInactive: req.nextUrl.searchParams.get("all") === "1" });
-    return NextResponse.json({ staff });
+    // Pay is for whoever may open the books, as on the payroll page.
+    return NextResponse.json({ staff: s.scope.can("books") ? staff : staff.map((p) => ({ ...p, hourly_rate_minor: null })) });
   } catch (err) {
     return workforceError(err, "workforce.staff.list");
   }

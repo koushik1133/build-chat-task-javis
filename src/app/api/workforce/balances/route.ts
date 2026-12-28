@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
   if (!s.ok) return s.res;
   const q = req.nextUrl.searchParams;
   try {
-    const year = Number(q.get("year")) || null;
+    const wanted = Number(q.get("year"));
+    const year = Number.isInteger(wanted) && wanted >= 1970 && wanted <= 2200 ? wanted : null;
     const balances = await listBalances(s.scope.dataId, { year, staffId: q.get("staff_id") });
     return NextResponse.json({ balances });
   } catch (err) {

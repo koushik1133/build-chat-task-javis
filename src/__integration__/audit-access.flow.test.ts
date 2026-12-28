@@ -183,8 +183,8 @@ describeDb("audit: access", () => {
   it("shows a new website enquiry in the bell without waiting for the background run", async () => {
     const { notifyNewEnquiry } = await import("@/lib/leads/notify");
     const { countUnreadInApp } = await import("@/lib/notifications/outbox");
-    const before = await countUnreadInApp(b.dataId);
+    const before = await countUnreadInApp(b.dataId, b.userId);
     await notifyNewEnquiry(b.dataId, { id: randomUUID(), data: { name: "Ana" } });
-    expect(await countUnreadInApp(b.dataId)).toBe(before + 1);
+    expect(await countUnreadInApp(b.dataId, b.userId)).toBe(before + 1);
   });
 });

@@ -1,3 +1,4 @@
+import { dateOrNull } from "@/lib/date-param";
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query } from "@/lib/dsql";
@@ -9,8 +10,8 @@ export async function GET(req: Request) {
   const userId = scope.dataId;
 
   const { searchParams } = new URL(req.url);
-  const from = searchParams.get("from"); // YYYY-MM-DD
-  const to = searchParams.get("to");     // YYYY-MM-DD
+  const from = dateOrNull(searchParams.get("from")); // YYYY-MM-DD
+  const to = dateOrNull(searchParams.get("to")?.slice(0, 10)); // YYYY-MM-DD
 
   let sql = `SELECT * FROM social_posts WHERE user_id = $1 AND scheduled_at IS NOT NULL`;
   const params: unknown[] = [userId];

@@ -88,7 +88,7 @@ Defined once in `src/lib/security-headers.ts` and wired through `next.config.ts`
 | `X-Frame-Options` | `DENY` (omitted on `/p/*`, `/book/*`, `/api/leads/widget/*`) |
 | `X-Content-Type-Options` | `nosniff` |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` |
-| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(self)` (`geolocation=()` on embed routes) |
+| `Permissions-Policy` | `camera=(self), microphone=(), geolocation=(self)` (all off on embed routes) |
 | `Strict-Transport-Security` | `max-age=63072000; includeSubDomains; preload` (production only) |
 
 CSP ships **report-only** so a stray inline script cannot take the app down. Watch the browser console for violations, then set `CSP_ENFORCE=1`.

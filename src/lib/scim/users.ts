@@ -124,11 +124,15 @@ function emailFrom(body: ScimUserInput): string {
   throw new ScimRequestError(400, "userName is required.", "invalidSyntax");
 }
 
+/** A provisioning token outlives the person who made it, so it must not be able to hand out full control. */
+const NO_ADMIN = "Admins cannot be added through SCIM. Add the person with another role, then make them an admin in Settings > Team.";
+
 export async function createScimUser(ctx: ScimContext, body: ScimUserInput, baseUrl: string): Promise<ScimUser> {
   const email = emailFrom(body);
   if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new ScimRequestError(400, "userName must be a valid email address.", "invalidValue");
   const role = roleFromScim(body.roles) ?? "member";
   if (role === "owner") throw new ScimRequestError(400, "The owner role cannot be provisioned.", "invalidValue");
+  if (role === "admin") throw new ScimRequestError(400, NO_ADMIN, "invalidValue");
   const active = body.active === undefined ? true : body.active === true || String(body.active).toLowerCase() === "true";
 
   let membershipId: string;
@@ -162,6 +166,7 @@ async function persistUser(ctx: ScimContext, row: MembershipRow, next: Patchable
     throw new ScimRequestError(403, "The workspace owner cannot be deactivated or demoted through SCIM.", "mutability");
   }
   if (nextRole === "owner" && currentRole !== "owner") throw new ScimRequestError(400, "The owner role cannot be assigned through SCIM.", "invalidValue");
+  if (nextRole === "admin" && currentRole !== "admin") throw new ScimRequestError(400, NO_ADMIN, "invalidValue");
   if (next.userName && next.userName !== (row.invited_email ?? "").toLowerCase() && row.user_id) {
     throw new ScimRequestError(400, "userName cannot change once the user has accepted the invite.", "mutability");
   }
@@ -260,6 +265,7 @@ export async function patchScimGroup(
       const row = await loadMembership(ctx.orgId, mid);
       if (!row) throw new ScimRequestError(404, `Member ${mid} not found.`, "noTarget");
       if (row.role === "owner") continue; // never demote the owner
+      if (to === "admin" && row.role !== "admin") throw new ScimRequestError(403, NO_ADMIN, "mutability");
       await query(`UPDATE memberships SET role = $2, updated_at = NOW() WHERE id = $1`, [mid, to]);
     }
   };

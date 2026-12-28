@@ -1,14 +1,14 @@
 import { randomUUID } from "crypto";
 import { containsUntrusted, UNTRUSTED_PREAMBLE, wrapUntrustedJson } from "@/lib/ai/untrusted";
 import { query } from "@/lib/dsql";
-import { hasUntrustedOutput, listTools, needsApproval } from "@/lib/agents/registry";
+import { hasUntrustedOutput, listTools, mayUseTool, needsApproval } from "@/lib/agents/registry";
 import type { RouterMessage, ToolContext, ToolSpec } from "@/lib/agents/types";
 import { completeWithTools } from "@/lib/llm/router";
 import { assertBudget } from "@/lib/llm/budgets";
 import { clampMaxTokens } from "@/lib/llm/clamp";
 import { recordUsage } from "@/lib/llm/metering";
 import { SYSTEM_BASE } from "@/lib/prompts";
-import { buildModuleContext, type CopilotModule } from "./context-builders";
+import { buildModuleContext, SNAPSHOT_AREAS, type CopilotModule } from "./context-builders";
 import { COPILOT_PACKS, toolModulesFor, type PageContext } from "./modules";
 import { getType } from "@/lib/records/store";
 // Tool modules self-register at import time; the barrel pulls them all in.
@@ -23,6 +23,9 @@ import "@/lib/agents/tools/agents";
  * page the user is on. Reads run immediately; writes go through the same
  * `needsApproval` gate as agents (autonomy "approve"), so anything the tool
  * marks as needing a human becomes a pending approval instead of executing.
+ *
+ * The page name comes from the browser, so it grants nothing: the snapshot and the tools are cut down to what the
+ * person asking may open themselves.
  */
 
 export interface CopilotHistoryItem {
@@ -154,17 +157,19 @@ function needsApprovalHint(t: ToolSpec): string {
 }
 
 /** Resolve module pack, tool subset, record-type prompt and grounding context without calling the model. */
-export async function planCopilot(userId: string, req: Pick<CopilotRequest, "module" | "recordId" | "page">): Promise<CopilotPlan> {
+export async function planCopilot(userId: string, req: Pick<CopilotRequest, "module" | "recordId" | "page">, can?: ToolContext["can"]): Promise<CopilotPlan> {
   ensureToolsLoaded();
-  const tools = toolsFor(req.module);
+  const tools = toolsFor(req.module).filter((t) => mayUseTool(t, can));
   const page = req.page;
   let recordTypePrompt: string | null = null;
-  if (page?.recordType) {
+  if (page?.recordType && (!can || can("crm"))) {
     const type = await getType(userId, page.recordType).catch(() => null);
     recordTypePrompt = type?.copilot_prompt?.trim() || null;
   }
   const hints = entityHints(req.module, page);
-  const context = await buildModuleContext(userId, req.module, req.recordId, { params: page?.params, recordType: page?.recordType ?? null });
+  const context = !can || SNAPSHOT_AREAS[req.module].every((a) => can(a))
+    ? await buildModuleContext(userId, req.module, req.recordId, { params: page?.params, recordType: page?.recordType ?? null })
+    : "(No snapshot: this person's role does not include everything this page shows. Use the tools you have, and say so when something is outside their access.)";
   return {
     module: req.module,
     toolModules: toolModulesFor(req.module),
@@ -176,9 +181,9 @@ export async function planCopilot(userId: string, req: Pick<CopilotRequest, "mod
 }
 
 export async function runCopilot(userId: string, req: CopilotRequest, opts: { can?: ToolContext["can"]; authors?: readonly string[] } = {}): Promise<CopilotResult> {
-  const plan = await planCopilot(userId, req);
+  const plan = await planCopilot(userId, req, opts.can);
   const tools = plan.tools;
-  const ctx: ToolContext = { userId, runId: `copilot:${randomUUID()}`, agentId: null, autonomy: "approve", can: opts.can, authors: opts.authors, tainted: containsUntrusted(plan.system) };
+  const ctx: ToolContext = { userId, runId: `copilot:${randomUUID()}`, agentId: null, autonomy: "approve", can: opts.can, authors: opts.authors, everyArea: true, tainted: containsUntrusted(plan.system) };
 
   const messages: RouterMessage[] = [{ role: "system", content: plan.system }];
   for (const h of (req.history ?? []).slice(-MAX_HISTORY)) {

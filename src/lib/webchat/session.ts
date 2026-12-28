@@ -65,6 +65,12 @@ export interface StartedSession {
   expiresAt: string;
 }
 
+/** The page a visitor says they are on. Staff can click it, so only a web address is kept. */
+export function webPage(raw: string | null | undefined): string | null {
+  const url = raw?.trim().slice(0, 1000) ?? "";
+  return /^https?:\/\//i.test(url) ? url : null;
+}
+
 /** Create a session for a site. Returns null when the site does not exist. */
 export async function startSession(siteId: string, input: StartSessionInput = {}): Promise<StartedSession | null> {
   const site = await queryOne<{ user_id: string }>(`SELECT user_id FROM sites WHERE id = $1 AND deleted_at IS NULL`, [siteId]);
@@ -76,7 +82,7 @@ export async function startSession(siteId: string, input: StartSessionInput = {}
   const row = await queryOne<ChatSessionRow>(
     `INSERT INTO chat_sessions (id, user_id, site_id, visitor_id, session_token_hash, status, page_url, user_agent, ip_hash, expires_at, started_at, last_seen_at)
      VALUES ($1, $2, $3, $4, $5, 'open', $6, $7, $8, $9, NOW(), NOW()) RETURNING ${SESSION_COLS}`,
-    [id, site.user_id, siteId, input.visitorId?.slice(0, 80) ?? null, hashSessionToken(token), input.pageUrl?.slice(0, 1000) ?? null, input.userAgent?.slice(0, 300) ?? null, hashIp(input.ip), expiresAt]
+    [id, site.user_id, siteId, input.visitorId?.slice(0, 80) ?? null, hashSessionToken(token), webPage(input.pageUrl), input.userAgent?.slice(0, 300) ?? null, hashIp(input.ip), expiresAt]
   );
   if (!row) throw new Error("chat_sessions insert returned no row");
   void emitEvent(site.user_id, { type: "webchat.session_started", entity: "chat_session", entityId: id, data: { siteId, pageUrl: row.page_url } });

@@ -1,3 +1,4 @@
+import { dateOrNull } from "@/lib/date-param";
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
 import { parseBody } from "@/lib/money/http";
@@ -17,7 +18,7 @@ export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
   try {
     if (q.has("from") || q.has("to")) {
-      const shifts = await listShifts(s.scope.dataId, { from: q.get("from"), to: q.get("to"), staffId: q.get("staff_id"), status: q.get("status"), limit: Number(q.get("limit")) || undefined });
+      const shifts = await listShifts(s.scope.dataId, { from: dateOrNull(q.get("from")), to: dateOrNull(q.get("to")), staffId: q.get("staff_id"), status: q.get("status"), limit: Number(q.get("limit")) || undefined });
       return NextResponse.json({ shifts });
     }
     const [week, swaps] = await Promise.all([weekView(s.scope.dataId, q.get("week")), listSwaps(s.scope.dataId, { status: "requested", limit: 100 })]);

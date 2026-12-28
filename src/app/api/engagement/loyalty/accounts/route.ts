@@ -19,8 +19,9 @@ export async function GET(req: NextRequest) {
 
 const Adjust = z.object({ contact_id: z.string().min(1).max(100), points: z.number().int().min(-10_000_000).max(10_000_000), note: z.string().trim().min(1).max(200) }).strict();
 
+/** Points are money at the till, so handing them out needs the same access as gift cards. */
 export async function POST(req: NextRequest) {
-  const scope = await engScope("crm", true);
+  const scope = await engScope("billing", true);
   if (isResponse(scope)) return scope;
   const limited = await writeLimit(scope, "loyalty-adjust", 30);
   if (limited) return limited;

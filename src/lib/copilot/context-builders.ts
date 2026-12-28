@@ -1,3 +1,4 @@
+import type { Area } from "@/lib/auth/roles";
 import { query, queryOne } from "@/lib/dsql";
 import { buildBusinessDnaBlock } from "@/lib/prompts";
 import type { BusinessContext } from "@/lib/strategy";
@@ -400,6 +401,17 @@ export interface ModuleContextOptions {
   /** Record type slug when on /r/<type>. */
   recordType?: string | null;
 }
+
+/** What someone must be able to open before the page's snapshot is put in front of them (all of the listed areas). */
+const OVERVIEW: readonly Area[] = ["crm", "leads", "production", "tasks", "social", "agents"];
+export const SNAPSHOT_AREAS: Record<CopilotModule, readonly Area[]> = {
+  crm: ["crm"], leads: ["leads"], production: ["production"], social: ["social"], strategy: ["knowledge"], tasks: ["tasks"],
+  ads: ["ads"], agents: ["agents"], helpdesk: ["helpdesk"], knowledge: ["knowledge"], inventory: ["billing"], finance: ["billing"],
+  billing: ["billing"], calendar: ["calendar"], records: ["crm"], reports: ["reports"], insights: ["reports"], marketplace: ["agents"],
+  voice: ["messaging"], settings: ["settings"], home: ["billing", "helpdesk", "calendar"],
+  procurement: OVERVIEW, orders: OVERVIEW, memberships: OVERVIEW, shipping: OVERVIEW, workforce: OVERVIEW, projects: OVERVIEW,
+  tax: OVERVIEW, marketing: OVERVIEW, engagement: OVERVIEW, documents: OVERVIEW, plan: OVERVIEW, general: OVERVIEW,
+};
 
 export async function buildModuleContext(userId: string, module: CopilotModule, recordId?: string, opts: ModuleContextOptions = {}): Promise<string> {
   const id = recordId?.trim() || undefined;

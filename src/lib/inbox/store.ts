@@ -1,14 +1,8 @@
 import { query, queryOne } from "@/lib/dsql";
 import { escapeLike } from "@/lib/like";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
-import { parseOutboxData, type OutboxRow } from "@/lib/notifications/outbox";
+import { memberClause, parseOutboxData, type OutboxRow } from "@/lib/notifications/outbox";
 import { categoryOf, linkOf, snoozeUntil, type InboxItem, type SnoozeKind } from "./pure";
-
-/** SQL fragment: rows addressed to everyone in the org, or specifically to this member. */
-function memberClause(member: string, values: unknown[]): string {
-  values.push(`%"member_user_id":"${escapeLike(member)}"%`);
-  return `(data IS NULL OR data NOT LIKE '%"member_user_id"%' OR data LIKE $${values.length})`;
-}
 
 export interface InboxFilters {
   unread?: boolean;

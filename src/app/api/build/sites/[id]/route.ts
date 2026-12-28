@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isUuid } from "@/lib/uuid";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { queryOne, query } from "@/lib/dsql";
 import { parseModelJson } from "@/lib/model-json";
@@ -18,6 +19,7 @@ export async function GET(
   }
 
   const { id } = await ctx.params;
+  if (!isUuid(id)) return NextResponse.json({ error: "not found" }, { status: 404 });
   const site = await queryOne(
     `SELECT id, title, persona, plan, html, spec, published_slug, published_at, updated_at
      FROM sites
@@ -47,6 +49,7 @@ export async function DELETE(
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   const { id } = await ctx.params;
+  if (!isUuid(id)) return NextResponse.json({ error: "not found" }, { status: 404 });
   try {
     // Versions first: if this stops half way, the site is still listed and can be deleted again.
     await query("DELETE FROM site_revisions WHERE site_id = $1 AND user_id = $2", [id, scope.dataId]);

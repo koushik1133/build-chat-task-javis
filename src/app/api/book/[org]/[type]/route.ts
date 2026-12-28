@@ -1,6 +1,7 @@
 import { clientIp as trustedClientIp } from "@/lib/request-limits";
 import { NextRequest, NextResponse } from "next/server";
 import { rateLimitAsync, readCappedText } from "@/lib/request-limits";
+import { bookingEmailAllowed } from "@/lib/calendar/booking-limits";
 import {
   BookingConflictError,
   BookingValidationError,
@@ -129,6 +130,10 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       const a = parseVisitAddress(body.address);
       if (!a.ok) return NextResponse.json({ error: a.error }, { status: 400 });
       siteAddress = a.address;
+    }
+
+    if (!(await rateLimitAsync(`book:post:${clientIp(req)}`, 20, 3_600_000)).allowed || !(await bookingEmailAllowed(r.org.dataId, email))) {
+      return NextResponse.json({ error: "rate_limited", detail: "Too many bookings in a short time. Please try again in an hour." }, { status: 429, headers: { "Retry-After": "3600" } });
     }
 
     const created = await createBooking(r.org.dataId, {

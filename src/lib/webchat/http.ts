@@ -1,15 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { corsHeadersFor, corsPreflight, siteAllowedOrigins } from "@/lib/cors";
+import { isUuid } from "@/lib/uuid";
 import { clientIp, rateLimitAsync, readCappedText } from "@/lib/request-limits";
 
 /** Shared plumbing for the anonymous /api/widget/** routes. */
 
 export const WIDGET_CORS = { methods: "GET, POST, PATCH, OPTIONS", headers: "Content-Type, Authorization" };
 
-export function isUuid(v: string): boolean {
-  return z.guid().safeParse(v).success;
-}
+export { isUuid };
 
 export async function widgetCors(req: Request, siteId: string): Promise<Record<string, string>> {
   const allowedOrigins = isUuid(siteId) ? await siteAllowedOrigins(siteId) : [];

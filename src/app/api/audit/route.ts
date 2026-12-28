@@ -1,3 +1,4 @@
+import { dateOrNull as realDate } from "@/lib/date-param";
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { listAudit } from "@/lib/audit";
@@ -43,7 +44,7 @@ export async function GET(req: Request) {
     const all = await listAudit(scope.dataId, {
       entity: url.searchParams.get("entity"),
       entityId: url.searchParams.get("entityId"),
-      before: url.searchParams.get("before"),
+      before: realDate(url.searchParams.get("before")),
       category,
       from,
       to,

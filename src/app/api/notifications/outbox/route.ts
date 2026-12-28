@@ -21,7 +21,7 @@ export async function GET(req: Request) {
   try {
     const scope = unreadOnly ? await requireScope() : await requireScope({ area: "settings" });
     if (unreadOnly) {
-      return NextResponse.json(await loadInAppUnread(scope.dataId));
+      return NextResponse.json(await loadInAppUnread(scope.dataId, scope.userId));
     }
 
     const channelParam = url.searchParams.get("channel");
@@ -57,9 +57,9 @@ export async function PATCH(req: Request) {
     }
     if (body.read === false) return NextResponse.json({ error: "Only read:true is supported" }, { status: 400 });
     if (body.all === true) {
-      await markInAppRead(scope.dataId, "all");
+      await markInAppRead(scope.dataId, scope.userId, "all");
     } else if (Array.isArray(body.ids) && body.ids.length > 0) {
-      await markInAppRead(scope.dataId, body.ids.map(String));
+      await markInAppRead(scope.dataId, scope.userId, body.ids.map(String));
     } else {
       return NextResponse.json({ error: "ids[] or all:true required" }, { status: 400 });
     }

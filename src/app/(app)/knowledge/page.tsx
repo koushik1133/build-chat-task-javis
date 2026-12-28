@@ -159,7 +159,7 @@ function KnowledgeInner() {
       wide
       title="Knowledge base"
       description="Write once, answer forever. Published articles power the public help center, the client portal and your AI agents."
-      tooltip="Articles are markdown. Turn on “Show on public help center” to publish one at /help/<workspace>. Agents search published articles (public or not) before replying to tickets."
+      tooltip="Articles are markdown. Turn on “Show on public help center” to publish one at /help/<workspace>. Agents search published articles (public or not) before replying to tickets; the website chat and phone receptionist use public ones only."
       className="pb-24"
       actions={
         <>

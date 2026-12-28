@@ -299,7 +299,7 @@ export async function listEntries(dataId: string, opts: ListEntriesOpts = {}): P
   if (opts.source_kind) add("e.source_kind = ?", opts.source_kind);
   if (opts.from && isYmd(opts.from)) add("e.entry_date >= ?::date", opts.from);
   if (opts.to && isYmd(opts.to)) add("e.entry_date <= ?::date", opts.to);
-  if (opts.before && Number.isInteger(opts.before)) add("e.number < ?", opts.before);
+  if (opts.before && Number.isInteger(opts.before) && opts.before < 2 ** 31) add("e.number < ?", opts.before);
   if (opts.q?.trim()) add("e.memo ILIKE ?", `%${opts.q.trim().replace(/[\\%_]/g, (m) => `\\${m}`)}%`);
   if (opts.account_id) add("EXISTS (SELECT 1 FROM journal_lines x WHERE x.user_id = e.user_id AND x.entry_id = e.id AND x.account_id = ?)", opts.account_id);
   params.push(Math.min(Math.max(opts.limit ?? 50, 1), 201));

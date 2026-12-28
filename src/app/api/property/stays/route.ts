@@ -1,3 +1,4 @@
+import { dateOrNull } from "@/lib/date-param";
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
 import { requireScope } from "@/lib/auth/scope";
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
   try {
     const scope = await requireScope({ area: "billing", edit: false });
     const sp = req.nextUrl.searchParams;
-    return NextResponse.json({ stays: await listStays(scope.dataId, { status: sp.get("status"), unitId: sp.get("unit_id"), from: sp.get("from"), to: sp.get("to"), upcoming: sp.get("upcoming") === "1" }) });
+    return NextResponse.json({ stays: await listStays(scope.dataId, { status: sp.get("status"), unitId: sp.get("unit_id"), from: dateOrNull(sp.get("from")), to: dateOrNull(sp.get("to")), upcoming: sp.get("upcoming") === "1" }) });
   } catch (err) {
     return propertyErrorResponse(err, "property.stays.GET");
   }

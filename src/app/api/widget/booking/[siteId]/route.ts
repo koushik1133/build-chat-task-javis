@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { BookingConflictError, BookingValidationError, availableSlots, createBooking, getBookingTypeBySlug, listBookingTypes, recordBookingConsent } from "@/lib/calendar/booking";
+import { bookingEmailAllowed } from "@/lib/calendar/booking-limits";
 import { groupSlotsByDay } from "@/lib/calendar/slots";
 import { loadSiteForWidget } from "@/lib/webchat/public-config";
 import { clientIp, enforceLimits, isUuid, jsonWith, parseBody, widgetCors, widgetPreflight } from "@/lib/webchat/http";
@@ -73,6 +74,8 @@ async function postHandler(req: NextRequest, { params }: Ctx) {
     if ("res" in body) return body.res;
     const type = await getBookingTypeBySlug(site.user_id, body.data.type);
     if (!type || !type.active) return jsonWith(cors, { error: "not_found" }, 404);
+
+    if (!(await bookingEmailAllowed(site.user_id, body.data.email))) return jsonWith(cors, { error: "rate_limited" }, 429, { "Retry-After": "3600" });
 
     const created = await createBooking(site.user_id, {
       bookingTypeId: type.id,
