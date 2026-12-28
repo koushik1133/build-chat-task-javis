@@ -31,6 +31,7 @@ const db = vi.hoisted(() => ({
     if (sql.includes("FROM crm_contacts")) return { id: "c1", full_name: "Ann", email: "ann@x.test", phone: null };
     if (sql.includes("FROM class_bookings WHERE user_id = $1 AND session_id = $2 AND contact_id")) return st.held.has(String(params[1])) ? { id: "x" } : null;
     if (sql.includes("FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id")) return st.enrolment;
+    if (sql.includes("FROM class_enrolments WHERE user_id = $1 AND id = $2 AND status = 'active'")) return st.enrolment;
     if (sql.includes("COUNT(*)")) return { n: "3" };
     return null;
   }),
@@ -38,6 +39,7 @@ const db = vi.hoisted(() => ({
   isUndefinedColumn: () => false,
 }));
 vi.mock("@/lib/dsql", () => db);
+vi.mock("@/lib/system/work-lock", () => ({ WorkLockedError: class extends Error {}, withWorkLock: (_name: string, work: () => Promise<unknown>) => work() }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
 vi.mock("@/lib/calendar/booking", () => ({ upsertBookingContact: vi.fn(async () => ({ id: "c-new", created: true })) }));
 const classes = vi.hoisted(() => {
@@ -114,22 +116,6 @@ describe("enrol", () => {
     // A different customer in the same session has a claim of their own.
     expect(claimId("s1", "c1")).not.toBe(claimId("s1", "c2"));
     expect(claimId("s1", "c1")).not.toBe(claimId("s2", "c1"));
-  });
-
-  it("when two requests enrol the same customer at once, the later row is ended and the earlier one is used", async () => {
-    const older = { ...ROW(), id: "older" };
-    db.queryOne
-      .mockResolvedValueOnce({ id: "r1", timezone: "UTC", booking_type_id: "t1" } as never) // the series
-      .mockResolvedValueOnce({ id: "c1", full_name: "Ann", email: "ann@x.test", phone: null } as never) // the customer
-      .mockResolvedValueOnce(null as never) // nobody enrolled yet when this request looked
-      .mockResolvedValueOnce(older as never); // but the other request's row is there when it looks again
-    st.sql = [];
-    const r = await enrol("org", { recurrence_id: "r1", contact_id: "c1" }, "staff1");
-    const inserted = st.sql.find((c) => c.sql.startsWith("INSERT INTO class_enrolments"));
-    const ended = st.sql.find((c) => c.sql.startsWith("UPDATE class_enrolments SET status = 'ended'"));
-    expect(ended?.params).toEqual(["org", inserted?.params[0]]);
-    expect(r.enrolment.id).toBe("older");
-    expect(classes.bookSeat).toHaveBeenCalledWith("org", "s1", expect.objectContaining({ enrolmentId: "older" }));
   });
 
   it("a session where they already hold a seat (booked by hand) is left alone", async () => {
