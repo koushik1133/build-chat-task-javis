@@ -113,5 +113,5 @@ Vercel Edge / Serverless Functions (Next.js 15 App Router)
      │
      ├──► Pinecone            — 768-dim text embeddings for RAG retrieval
      │
-     └──► Groq (LLM)         — llama-3.3-70b-versatile, streaming completions
+     └──► Groq (LLM)         — openai/gpt-oss-120b, streaming completions
 ```

@@ -211,7 +211,7 @@ export async function runSandboxCase(agent: AgentRow, userId: string, evalRunId:
     messages.push({
       role: "assistant",
       content: result.content,
-      tool_calls: result.toolCalls.map((t) => ({ id: t.id, type: "function" as const, function: { name: t.name, arguments: t.arguments } })),
+      tool_calls: result.toolCalls.map((t) => ({ id: t.id, type: "function" as const, function: { name: t.name, arguments: t.arguments }, ...(t.extra ? { extra_content: t.extra } : {}) })),
     });
     for (const call of result.toolCalls) messages.push(await handleCall(call));
   }

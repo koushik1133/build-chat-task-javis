@@ -450,6 +450,7 @@ export async function runAgentLoop(run: LoopRun, agent: AgentDefinition, opts: L
         id: c.id,
         type: "function" as const,
         function: { name: c.name, arguments: c.arguments },
+        ...(c.extra ? { extra_content: c.extra } : {}),
       })),
     });
 

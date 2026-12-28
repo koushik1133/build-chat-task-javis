@@ -30,9 +30,9 @@
     { "name": "DYNAMODB_ANALYTICS_TABLE", "group": "provider", "provider": "dynamodb", "description": "DynamoDB table for site analytics events." },
 
     { "name": "GROQ_API_KEY", "group": "provider", "provider": "groq", "secret": true, "description": "Groq LLM key (primary model provider)." },
-    { "name": "GROQ_MODEL", "group": "provider", "description": "Groq model id.", "default": "llama-3.3-70b-versatile" },
+    { "name": "GROQ_MODEL", "group": "provider", "description": "Groq model id.", "default": "openai/gpt-oss-120b" },
     { "name": "GEMINI_API_KEY", "group": "provider", "provider": "gemini", "secret": true, "description": "Google Gemini key (secondary/fallback LLM)." },
-    { "name": "GEMINI_MODEL", "group": "provider", "description": "Gemini model id." },
+    { "name": "GEMINI_MODEL", "group": "provider", "description": "Gemini model id.", "default": "gemini-3.8-flash" },
     { "name": "OPENAI_API_KEY", "group": "provider", "provider": "openai", "secret": true, "description": "OpenAI key; only used for social post image thumbnails." },
     { "name": "AI_CREDIT_MARKUP", "group": "flag", "format": "number", "description": "Multiplier applied to raw LLM cost when charging credits.", "default": "1" },
 

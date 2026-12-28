@@ -152,6 +152,8 @@ export interface LlmToolCall {
   name: string;
   /** Raw JSON string of arguments from the model. */
   arguments: string;
+  /** What the provider wants back with the call (Gemini signs its calls). Opaque: pass it on unchanged. */
+  extra?: unknown;
 }
 
 export interface LlmTurnResult {
@@ -167,7 +169,7 @@ export interface LlmTurnResult {
 /** Message shapes accepted by the router (a superset of ChatMessage). */
 export type RouterMessage =
   | { role: "system" | "user" | "assistant"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls: { id: string; type: "function"; function: { name: string; arguments: string } }[] }
+  | { role: "assistant"; content: string | null; tool_calls: { id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown }[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
 /** Hard ceilings so one run can never spend without bound. */
