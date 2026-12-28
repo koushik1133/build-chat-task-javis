@@ -26,7 +26,11 @@ export interface VapidKeys {
 export function generateVapidKeys(): VapidKeys {
   const ecdh = createECDH("prime256v1");
   ecdh.generateKeys();
-  return { publicKey: b64url(ecdh.getPublicKey()), privateKey: b64url(ecdh.getPrivateKey()) };
+  // Node drops leading zero bytes, so about 1 key in 256 would come out short.
+  const scalar = Buffer.alloc(32);
+  const raw = ecdh.getPrivateKey();
+  raw.copy(scalar, 32 - raw.length);
+  return { publicKey: b64url(ecdh.getPublicKey()), privateKey: b64url(scalar) };
 }
 
 /** Derive the uncompressed public point from a raw private scalar. */

@@ -161,7 +161,7 @@ export const BUILDER_ENGINE_SCRIPT = `
     const clone = document.documentElement.cloneNode(true);
     
     // Remove all KernelHub scripts and elements
-    ['#jarvis-builder-engine', '#jarvis-edit-script', '#jarvis-edit-style', '#jarvis-edit-toast'].forEach(selector => {
+    ['#jarvis-storage-shim', '#jarvis-builder-engine', '#jarvis-edit-script', '#jarvis-edit-style', '#jarvis-edit-toast'].forEach(selector => {
       const el = clone.querySelector(selector);
       if (el) el.remove();
     });

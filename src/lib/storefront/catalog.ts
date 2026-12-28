@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { isSafeAssetUrl } from "@/lib/branding";
 import { type ProductDTO, type ProductRow, toProductDTO } from "@/lib/inventory/products";
+import { sortVariants, type OptionValues, type ProductOption } from "@/lib/inventory/options.shared";
 
 /**
  * Which pricebook products the storefront lists, and the public catalog view.
@@ -32,16 +33,29 @@ export interface CatalogItem {
   in_stock: boolean;
   low_stock: boolean;
   image_url: string | null;
+  /** A product with options: the shopper picks one of `variants`, and that is what goes in the cart. */
+  options?: ProductOption[];
+  variants?: CatalogVariant[];
+}
+
+export interface CatalogVariant {
+  id: string;
+  values: OptionValues;
+  price_minor: number;
+  stock_available: number | null;
+  in_stock: boolean;
+  low_stock: boolean;
 }
 
 type JoinedRow = ProductRow & { sp_visible: boolean | null; sp_sort: number | string | null; sp_description_md: string | null; sp_image_url: string | null };
 
 const PRODUCT_COLS =
-  "p.id, p.user_id, p.sku, p.name, p.description, p.kind, p.unit, p.unit_price_minor, p.cost_minor, p.currency, p.tax_rate_bp, p.track_stock, p.stock_on_hand, p.stock_reserved, p.reorder_point, p.preferred_supplier_id, p.last_cost_minor, p.active, p.deleted_at, p.created_at, p.updated_at";
+  "p.id, p.user_id, p.sku, p.name, p.description, p.kind, p.unit, p.unit_price_minor, p.cost_minor, p.currency, p.tax_rate_bp, p.track_stock, p.stock_on_hand, p.stock_reserved, p.reorder_point, p.preferred_supplier_id, p.last_cost_minor, p.parent_id, p.options, p.option_values, p.active, p.deleted_at, p.created_at, p.updated_at";
 
+// A choice of a product with options is listed, described and pictured through the main product's shop entry.
 const SELECT = `
   SELECT ${PRODUCT_COLS}, sp.visible AS sp_visible, sp.sort AS sp_sort, sp.description_md AS sp_description_md, sp.image_url AS sp_image_url
-    FROM products p LEFT JOIN storefront_products sp ON sp.product_id = p.id AND sp.user_id = p.user_id`;
+    FROM products p LEFT JOIN storefront_products sp ON sp.product_id = COALESCE(p.parent_id, p.id) AND sp.user_id = p.user_id`;
 
 function toStorefrontProduct(r: JoinedRow): StorefrontProductDTO {
   return {
@@ -57,7 +71,7 @@ function toStorefrontProduct(r: JoinedRow): StorefrontProductDTO {
 export async function listStorefrontProducts(dataId: string): Promise<StorefrontProductDTO[]> {
   if (!(await tableExists("storefront_products"))) return [];
   const rows = await query<JoinedRow>(
-    `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE ORDER BY COALESCE(sp.visible, FALSE) DESC, COALESCE(sp.sort, 0) ASC, p.name ASC LIMIT 500`,
+    `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND p.parent_id IS NULL ORDER BY COALESCE(sp.visible, FALSE) DESC, COALESCE(sp.sort, 0) ASC, p.name ASC LIMIT 500`,
     [dataId]
   );
   return rows.map(toStorefrontProduct);
@@ -84,8 +98,9 @@ export function isValidImageRef(v: string | null | undefined): boolean {
 
 /** Upsert a product's storefront flags. The product must belong to the org and be active. */
 export async function upsertStorefrontProduct(dataId: string, patch: StorefrontProductPatch): Promise<StorefrontProductDTO> {
-  const p = await queryOne<{ id: string }>(`SELECT id FROM products WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [patch.product_id, dataId]);
+  const p = await queryOne<{ id: string; parent_id: string | null }>(`SELECT id, parent_id FROM products WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [patch.product_id, dataId]);
   if (!p) throw new Error("Product not found");
+  if (p.parent_id) throw new Error("List the main product; its choices come with it.");
   if (patch.image_url !== undefined && !isValidImageRef(patch.image_url)) throw new Error("image_url must be an http(s) URL or attachment:<id>");
   if (patch.image_url && ATTACHMENT_IMAGE_RE.test(patch.image_url)) {
     const attId = patch.image_url.slice("attachment:".length);
@@ -145,13 +160,38 @@ export function toCatalogItem(p: StorefrontProductDTO, slug: string): CatalogIte
   };
 }
 
-/** Public: visible, active products in display order. */
+/** Public: visible, active products in display order. A product with options appears once, carrying its choices. */
 export async function publicCatalog(dataId: string, slug: string): Promise<CatalogItem[]> {
   const rows = await query<JoinedRow>(
-    `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND sp.visible = TRUE ORDER BY sp.sort ASC, p.name ASC LIMIT 500`,
+    `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND sp.visible = TRUE AND p.parent_id IS NULL ORDER BY sp.sort ASC, p.name ASC LIMIT 500`,
     [dataId]
   );
-  return rows.map((r) => toCatalogItem(toStorefrontProduct(r), slug));
+  const products = rows.map(toStorefrontProduct);
+  const groups = products.filter((p) => p.options);
+  const choices = new Map<string, StorefrontProductDTO[]>();
+  if (groups.length > 0) {
+    const found = await query<JoinedRow>(
+      `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND p.parent_id = ANY($2::text[])`,
+      [dataId, groups.map((g) => g.id)]
+    );
+    for (const v of found.map(toStorefrontProduct)) choices.set(v.parent_id!, [...(choices.get(v.parent_id!) ?? []), v]);
+  }
+  return products.flatMap((p) => {
+    if (!p.options) return [toCatalogItem(p, slug)];
+    const list = sortVariants(p.options, choices.get(p.id) ?? []).map((v) => ({ product: v, item: toCatalogItem(v, slug) }));
+    if (list.length === 0) return [];
+    const variants: CatalogVariant[] = list.map(({ product, item }) => ({
+      id: item.id,
+      values: product.option_values ?? {},
+      price_minor: item.price_minor,
+      stock_available: item.stock_available,
+      in_stock: item.in_stock,
+      low_stock: item.low_stock,
+    }));
+    // Only choices that can actually be bought are offered.
+    const options = p.options.map((o) => ({ name: o.name, values: o.values.filter((v) => variants.some((x) => x.values[o.name] === v)) }));
+    return [{ ...toCatalogItem(p, slug), price_minor: Math.min(...variants.map((v) => v.price_minor)), stock_available: null, in_stock: variants.some((v) => v.in_stock), low_stock: false, options, variants }];
+  });
 }
 
 /** Public: the visible products referenced by a cart / order (keyed by product id). */
@@ -160,7 +200,8 @@ export async function visibleProductsByIds(dataId: string, ids: readonly string[
   const uniq = [...new Set(ids.filter(Boolean))];
   if (uniq.length === 0) return out;
   const rows = await query<JoinedRow>(
-    `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND sp.visible = TRUE AND p.id = ANY($2::text[])`,
+    `${SELECT} WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND sp.visible = TRUE AND p.options IS NULL AND p.id = ANY($2::text[])
+       AND (p.parent_id IS NULL OR EXISTS (SELECT 1 FROM products g WHERE g.id = p.parent_id AND g.user_id = p.user_id AND g.deleted_at IS NULL AND g.active = TRUE))`,
     [dataId, uniq]
   );
   for (const r of rows) out.set(r.id, toStorefrontProduct(r));

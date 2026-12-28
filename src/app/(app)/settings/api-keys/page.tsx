@@ -1,8 +1,10 @@
 "use client";
 
+import { useOrigin } from "@/lib/use-origin";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { KeyRound, Loader2, Plus, Copy, Check, Trash2, RefreshCw, ShieldCheck } from "lucide-react";
+import { fetchWithStepUp } from "@/components/security/step-up";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
@@ -111,7 +113,7 @@ function ScopeGrid({ value, onChange, disabled }: { value: Set<ApiScope>; onChan
                 <tr key={a} className={cn(reserved && "text-muted-foreground")}>
                   <th scope="row" className="px-3 py-1.5 text-left font-normal">
                     {AREA_LABELS[a]}
-                    {reserved && <span className="ml-1 text-[11px]">(no v1 routes yet)</span>}
+                    {reserved && <span className="ml-1 text-[11px]">(not available yet)</span>}
                   </th>
                   <td className="px-2 py-1 text-center">
                     <Checkbox label={<span className="sr-only">Read {AREA_LABELS[a]}</span>} checked={full || value.has(r)} disabled={full} onChange={(e) => toggle(r, e.target.checked)} labelClassName="justify-center" />
@@ -163,7 +165,7 @@ export default function ApiKeysPage() {
   const [revoking, setRevoking] = useState(false);
   const nextSignal = useAbortable();
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "";
+  const origin = useOrigin();
   const mcpUrl = `${origin}/api/mcp`;
   const apiUrl = `${origin}/api/v1`;
 
@@ -195,13 +197,13 @@ export default function ApiKeysPage() {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await fetch("/api/api-keys", {
+      const res = await fetchWithStepUp("/api/api-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: trimmed, scopes: [...scopes] }),
       });
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.key) throw new Error(data?.error ?? "Could not create API key.");
+      if (!res.ok || !data?.key) throw new Error(data?.detail ?? data?.error ?? "Could not create API key.");
       setNewKey({ key: data.key, record: data.record });
       setCreating(false);
       setName("");

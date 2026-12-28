@@ -49,17 +49,17 @@ export function buildChatSuggestions(profile: BusinessDna | null | undefined): s
 
 export function chatPlaceholder(profile: BusinessDna | null | undefined): string {
   if (profile?.company_name?.trim()) {
-    return `Ask about ${profile.company_name} — strategy, ops, production, customers, or your files…`;
+    return `Ask about ${profile.company_name}…`;
   }
-  return "Ask about strategy, operations, production, customers, or your uploaded files…";
+  return "Ask about your business…";
 }
 
 export function chatEmptySubtitle(profile: BusinessDna | null | undefined): string {
   if (profile?.company_name?.trim()) {
     const industry = profile.industry?.trim();
     return industry
-      ? `Grounded in your Business DNA (${profile.company_name} · ${industry}) and uploaded files.`
-      : `Grounded in your Business DNA for ${profile.company_name} and uploaded files.`;
+      ? `Answers use what you told us about ${profile.company_name} (${industry}) and your uploaded files.`
+      : `Answers use what you told us about ${profile.company_name} and your uploaded files.`;
   }
-  return "Complete Business DNA in onboarding for sharper answers — your uploaded files add context too.";
+  return "Finish setting up your business profile for better answers. Your uploaded files help too.";
 }

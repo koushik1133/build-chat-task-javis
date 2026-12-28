@@ -66,7 +66,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
         break;
       case "change": {
         const r = await changeSubscription(scope.dataId, id, { planSlug: a.plan_slug, quantity: a.quantity });
-        extra = { proration_minor: r.proration_minor };
+        extra = { proration_minor: r.proration_minor, new_period: r.new_period };
         break;
       }
       case "retry":

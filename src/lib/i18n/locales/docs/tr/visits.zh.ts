@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsZh: VisitsTranslations = {
+  "email.bookingReminder.subject": "提醒：{label}，{when}",
+  "email.bookingReminder.body": "{name}，您好：\n\n提醒您的{label}：{when}。\n\n如果您无法前来，请告知我们，或使用确认邮件中的链接。\n\n{from}",
+  "email.bookingReminder.sms": "{from}：提醒您的{label}，{when}。",
+  "email.classReminder.subject": "提醒：{class}，{when}",
+  "email.classReminder.body": "{name}，您好：\n\n提醒您，{class}将于 {when} 开始。期待您的到来。\n",
+  "email.class.yours": "您的课程",
+  "email.classCancelled.subject": "已取消：{class}，{when}",
+  "email.classCancelled.body": "{name}，您好：\n\n{class}（{when}）已取消。{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "课程",
+  "email.classCancelled.reasonLine": "\n\n原因：{reason}",
+  "email.classCancelled.creditLine": "\n\n您的课时额度已退还。",
+  "email.waitlistOffer.subject": "有空位了：{class}，{when}",
+  "email.waitlistOffer.body": "{name}，您好：\n\n{class}（{when}）有空位了。请在 {minutes} 分钟内领取：{url}\n\n之后空位将留给候补名单上的下一位。\n",
+  "email.waitlistOffer.sms": "{class}（{when}）有空位了。请在 {minutes} 分钟内领取：{url}",
+  "email.jobReminder.subject": "上门提醒：{when}",
+  "email.jobReminder.body": "{name}，您好：\n\n提醒：您的 {title}（工单 {number}）上门服务定于 {when}。\n",
+  "email.jobReminder.sms": "提醒：您的 {title}（工单 {number}）上门服务定于 {when}。",
+  "email.jobReminder.fallbackName": "客户",
+  "email.donationGiftFailed.subject": "我们未能收取您对 {org} 的捐款",
+  "email.donationGiftFailed.body": "尊敬的 {donor_name}：\n\n您 {amount} 的定期捐款未能成功。我们将在 {date} 再次尝试。\n\n如果您的银行卡有变动，请回复此邮件，我们会协助您。\n\n{org}",
+  "email.donationGiftStopped.subject": "您对 {org} 的定期捐款已停止",
+  "email.donationGiftStopped.body": "尊敬的 {donor_name}：\n\n多次尝试后，我们仍未能收取您 {amount} 的定期捐款，因此已停止。您可以随时重新设置。\n\n感谢您的支持，\n{org}",
+  "email.donationPledgeReminder.subject": "关于您对 {org} 的认捐提醒",
+  "email.donationPledgeReminder.body": "尊敬的 {donor_name}：\n\n感谢您的认捐。您的下一期款项 {amount} 将于 {date} 到期。\n\n如果您已捐款，谢谢您，请忽略此消息。\n\n{org}",
+};

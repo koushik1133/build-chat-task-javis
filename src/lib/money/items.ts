@@ -1,4 +1,5 @@
 import { z } from "zod";
+export * from "./items.shared";
 
 /**
  * Line items and totals shared by quotes and invoices.
@@ -22,6 +23,8 @@ export const LineItemSchema = z.object({
   product_id: z.string().max(100).optional(),
   /** HSN (goods) / SAC (services) code printed on tax invoices (India GST). */
   hsn_sac: z.string().trim().max(10).optional(),
+  /** Not income: `deposit` is held for the customer (a liability), `levy` is owed to an authority. */
+  ledger: z.enum(["deposit", "levy"]).optional(),
 });
 export type LineItem = z.infer<typeof LineItemSchema>;
 export const LineItemsSchema = z.array(LineItemSchema).max(200);
@@ -65,14 +68,5 @@ export function parseItems(raw: string | null | undefined): LineItem[] {
     return r.success ? r.data : [];
   } catch {
     return [];
-  }
-}
-
-/** Format minor units for humans (e.g. 123456 USD → "$1,234.56"). */
-export function formatMoney(minor: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(minor / 100);
-  } catch {
-    return `${(minor / 100).toFixed(2)} ${currency}`;
   }
 }

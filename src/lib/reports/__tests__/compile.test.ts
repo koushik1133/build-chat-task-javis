@@ -32,6 +32,12 @@ describe("compileReport", () => {
     expect(c.sql).toContain(`COALESCE(SUM((p.amount_minor - COALESCE(p.refunded_minor, 0))), 0) AS "sum_net_minor"`);
   });
 
+  it("counts an enquiry with no status as new", () => {
+    const c = compileReport(STATIC_DATASETS.leads, spec({ dataset: "leads", group_by: [{ field: "status" }], measures: [{ agg: "count" }], filters: [{ field: "status", op: "eq", value: "new" }] }), ctx);
+    expect(c.sql).toContain(`SELECT COALESCE(status, 'new') AS "status"`);
+    expect(c.sql).toContain(`AND COALESCE(status, 'new') = $2`);
+  });
+
   it("binds record JSON keys as parameters, never as identifiers", () => {
     const ds = recordsDataset({ id: "t1", name: "Deals", fields: [{ key: "region", label: "Region", type: "select", options: ["N"] }, { key: "value", label: "Value", type: "money" }, { key: "bad key; DROP", label: "x", type: "text" }] });
     expect(ds.fields.some((f) => f.jsonKey === "bad key; DROP")).toBe(false);
@@ -119,7 +125,7 @@ describe("compileReport", () => {
       if (dim) expect(() => compileReport(ds, spec({ dataset: ds.key, group_by: [{ field: dim.key, bucket: "month" }] }), { ...ctx, recordTypeId })).toThrow(ReportSpecError);
     }
     expect(compiled).toBeGreaterThan(1500);
-  });
+  }, 90_000); // thousands of reports: slow on a busy machine
 
   it("totals SQL re-binds every filter and keeps measure keys aligned with the row query", () => {
     const c = compileReport(

@@ -3,8 +3,11 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
 import { completeJson } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
+import { createPostImage } from "@/lib/social/post-image";
 import { randomUUID } from "crypto";
 import { z } from "zod";
+
+export const maxDuration = 120;
 
 const shortList = z.array(z.string().trim().min(1).max(32)).min(1).max(10);
 
@@ -116,39 +119,16 @@ ${topicsPrompt}`;
     return NextResponse.json({ error: "Content generation failed. Please try again." }, { status: 502 });
   }
 
-  // Generate image thumbnails via DALL-E if OPENAI_API_KEY is available
-  const openaiKey = process.env.OPENAI_API_KEY;
-
   // Save all generated posts as drafts. Bounded by `count` so a chatty model
   // can't turn one request into an unbounded run of image generations.
   const savedPosts = [];
-  for (const post of posts.slice(0, count)) {
-    let imageUrl: string | null = null;
-
-    if (openaiKey && post.image_prompt) {
-      try {
-        const imgRes = await fetch("https://api.openai.com/v1/images/generations", {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${openaiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            model: "dall-e-3",
-            prompt: post.image_prompt.slice(0, 900),
-            n: 1,
-            size: "1024x1024",
-            quality: "standard",
-          }),
-        });
-        if (imgRes.ok) {
-          const imgData = await imgRes.json();
-          imageUrl = imgData?.data?.[0]?.url ?? null;
-        }
-      } catch {
-        // Image generation optional — continue without
-      }
-    }
+  const wanted = posts.slice(0, count);
+  const images: Array<string | null> = [];
+  for (let i = 0; i < wanted.length; i += 5) {
+    images.push(...(await Promise.all(wanted.slice(i, i + 5).map((p) => (p.image_prompt ? createPostImage(userId, String(p.image_prompt)) : null)))));
+  }
+  for (const [i, post] of wanted.entries()) {
+    const imageUrl = images[i];
 
     const scheduledAt = auto_schedule ? scheduledAtFor(post.scheduled_date) : null;
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TICKET_PRIORITIES, TICKET_SOURCES, TICKET_STATUSES } from "./sla";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Zod schemas shared by the helpdesk routes and agent tools. */
 
@@ -71,7 +72,7 @@ export const PolicySchema = z
   })
   .strict();
 
-export const PolicyPatchSchema = PolicySchema.partial();
+export const PolicyPatchSchema = partialOf(PolicySchema);
 
 export const PortalTicketSchema = z
   .object({

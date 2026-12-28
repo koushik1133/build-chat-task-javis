@@ -33,7 +33,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
       signatureText: body.data.signature_text ?? body.data.name,
       recipient: share.recipient ?? null,
     });
-    return NextResponse.json({ quote: await toPublicQuote(out.quote, share.user_id, false), invoiceCreated: Boolean(out.invoiceId) });
+    return NextResponse.json({ quote: await toPublicQuote(out.quote, share.user_id, false), invoiceCreated: Boolean(out.invoiceId), deposit_url: out.depositUrl });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "error";
     if (err instanceof Error && err.name !== "DbError") return NextResponse.json({ error: "bad_request", detail: msg }, { status: 400 });

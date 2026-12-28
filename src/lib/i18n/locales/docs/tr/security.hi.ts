@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailHi: SecurityMailTranslations = {
+  "email.security.wrap": "नमस्ते,\n\n{message}\n\nखाता: {email}\n\nअगर यह आपने नहीं किया, तो अपना पासवर्ड बदलें और हर जगह से साइन आउट करें: {url}",
+  "email.security.newDevice.subject": "आपके खाते में नया साइन इन",
+  "email.security.newDevice.body": "किसी ने आपके खाते में ऐसे डिवाइस से साइन इन किया जिसे हमने पहले नहीं देखा: {device} (नेटवर्क {network})।",
+  "email.security.code.subject": "{code} आपका पुष्टि कोड है",
+  "email.security.code.body": "आपका पुष्टि कोड {code} है। यह एक बार चलेगा और 10 मिनट में समाप्त हो जाएगा। इसे किसी से साझा न करें।",
+  "email.security.twoStepOn.subject": "दो चरणों वाला साइन इन चालू है",
+  "email.security.twoStepOn.body": "आपके खाते के लिए दो चरणों वाला साइन इन चालू किया गया।",
+  "email.security.twoStepOff.subject": "दो चरणों वाला साइन इन हटाया गया",
+  "email.security.twoStepOff.body": "आपके खाते से एक ऑथेंटिकेटर हटाया गया।",
+  "email.security.recoveryUsed.subject": "एक रिकवरी कोड इस्तेमाल हुआ",
+  "email.security.recoveryUsed.body": "आपके खाते पर एक रिकवरी कोड इस्तेमाल हुआ। बचे हुए कोड: {left}।",
+  "email.security.codesReplaced.subject": "आपके रिकवरी कोड बदल दिए गए",
+  "email.security.codesReplaced.body": "आपके खाते के लिए नए रिकवरी कोड बनाए गए। पुराने अब काम नहीं करेंगे।",
+  "email.security.resetRequested.subject": "आपने दो चरणों वाले साइन इन को रीसेट करने का अनुरोध किया",
+  "email.security.resetRequested.body": "{workspace} से आपके दो चरणों वाले साइन इन को रीसेट करने का अनुरोध किया गया। वहाँ का एडमिन अब आपका ऑथेंटिकेटर हटा सकता है। अनुरोध 24 घंटे बाद समाप्त होगा।",
+  "email.security.resetDone.subject": "आपका दो चरणों वाला साइन इन रीसेट हुआ",
+  "email.security.resetDone.body": "{workspace} के एडमिन ने आपका दो चरणों वाला साइन इन रीसेट किया। आपके सभी डिवाइस साइन आउट कर दिए गए। अगली बार साइन इन करते समय इसे फिर से सेट करें।",
+  "email.security.signedOutAll.subject": "आप हर जगह से साइन आउट हुए",
+  "email.security.signedOutAll.body": "आपका खाता आपके बाकी डिवाइसों पर साइन आउट कर दिया गया।",
+  "email.security.ownerTransferred.subject": "{workspace} का मालिक बदला",
+  "email.security.ownerTransferred.body": "{workspace} का स्वामित्व {member} को सौंपा गया।",
+};

@@ -12,6 +12,17 @@ vi.mock("@/lib/dsql", () => ({
   query: (...args: unknown[]) => query(...args),
   queryOne: (...args: unknown[]) => queryOne(...args),
   withRetry: (fn: () => unknown) => fn(),
+  // Inside a transaction the same stubs answer: a single row for reads and for the invoice row lock, rows for writes.
+  transaction: async (fn: (c: { query: (sql: string, p?: unknown[]) => Promise<{ rows: unknown[] }> }) => Promise<void>) =>
+    fn({
+      query: async (sql: string, p?: unknown[]) => {
+        if (sql.startsWith("UPDATE invoices SET updated_at = updated_at")) sql = sql.replace("UPDATE invoices SET updated_at = updated_at", "SELECT FROM invoices");
+        else if (!sql.startsWith("SELECT")) return { rows: (await query(sql, p)) ?? [] };
+        else if (sql.includes("AS paid")) sql = sql.replace("FROM invoices i", "FROM i");
+        const row = await queryOne(sql, p);
+        return { rows: row ? [row] : [] };
+      },
+    }),
   isUndefinedColumn: () => false,
 }));
 vi.mock("@/lib/inventory/stock", () => ({ consumeForInvoice: vi.fn(async () => []) }));
@@ -47,7 +58,7 @@ describe("recordPayment with a provider_ref", () => {
     setup({ id: "pay-pending", status: "pending" });
     query.mockImplementation(async (sql: string) => (sql.includes("UPDATE invoice_payments SET status") ? [{ id: "pay-pending" }] : []));
     const r = await recordPayment({ invoiceId: "inv1", provider: "simulated", providerRef: "sim_abc", amountMinor: 1000, currency: "usd" });
-    expect(r).toEqual({ status: "paid", duplicate: false });
+    expect(r).toMatchObject({ status: "paid", duplicate: false, paymentId: "pay-pending" });
     const sqls = query.mock.calls.map((c) => String(c[0]));
     expect(sqls.some((s) => s.includes("INSERT INTO invoice_payments"))).toBe(false);
     const upd = query.mock.calls.find((c) => String(c[0]).includes("UPDATE invoice_payments SET status"));
@@ -58,8 +69,9 @@ describe("recordPayment with a provider_ref", () => {
   it("treats a second success for the same provider object as a duplicate", async () => {
     setup({ id: "pay-done", status: "succeeded" });
     const r = await recordPayment({ invoiceId: "inv1", provider: "simulated", providerRef: "sim_abc", amountMinor: 1000, currency: "USD" });
-    expect(r).toEqual({ status: "sent", duplicate: true });
-    expect(query).not.toHaveBeenCalled();
+    // Nothing is written twice; the invoice only catches up with the payment that is already there.
+    expect(r).toMatchObject({ status: "paid", duplicate: true, paymentId: "pay-done" });
+    expect(query.mock.calls.filter((c) => String(c[0]).includes("invoice_payments"))).toEqual([]);
   });
 
   it("never downgrades a succeeded row when a late failure event arrives", async () => {
@@ -72,7 +84,7 @@ describe("recordPayment with a provider_ref", () => {
   it("inserts when the ref is unknown, and folds a lost unique-index race into a duplicate", async () => {
     setup(null);
     const r = await recordPayment({ invoiceId: "inv1", provider: "simulated", providerRef: "sim_new", amountMinor: 1000, currency: "USD" });
-    expect(r).toEqual({ status: "paid", duplicate: false });
+    expect(r).toMatchObject({ status: "paid", duplicate: false });
     expect(String(query.mock.calls[0][0])).toMatch(/INSERT INTO invoice_payments/);
 
     query.mockReset();

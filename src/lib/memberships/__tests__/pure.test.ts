@@ -8,6 +8,7 @@ import {
   membershipMetrics,
   monthlyEquivalent,
   parseBenefits,
+  periodContaining,
   prorate,
   slugify,
   statusAfterFailure,
@@ -15,6 +16,25 @@ import {
 } from "../pure";
 
 const d = (s: string) => new Date(s);
+
+describe("periodContaining", () => {
+  it("is the first period when the start is today or ahead", () => {
+    const p = periodContaining(d("2026-06-10T00:00:00Z"), d("2026-06-10T12:00:00Z"), "month", 1);
+    expect([p.start.toISOString(), p.end.toISOString()]).toEqual(["2026-06-10T00:00:00.000Z", "2026-07-10T00:00:00.000Z"]);
+    const future = periodContaining(d("2026-09-01T00:00:00Z"), d("2026-06-10T12:00:00Z"), "month", 1);
+    expect(future.start.toISOString()).toBe("2026-09-01T00:00:00.000Z");
+  });
+  it("skips the periods already over, so none is billed late", () => {
+    const p = periodContaining(d("2026-01-31T00:00:00Z"), d("2026-06-10T00:00:00Z"), "month", 1);
+    expect([p.start.toISOString(), p.end.toISOString()]).toEqual(["2026-05-31T00:00:00.000Z", "2026-06-30T00:00:00.000Z"]);
+  });
+  it("handles weekly plans a year back", () => {
+    const now = d("2026-06-10T00:00:00Z");
+    const p = periodContaining(d("2025-06-11T00:00:00Z"), now, "week", 1);
+    expect(p.start.getTime()).toBeLessThanOrEqual(now.getTime());
+    expect(p.end.getTime()).toBeGreaterThan(now.getTime());
+  });
+});
 
 describe("advancePeriod", () => {
   it("clamps month ends and recovers the anchor day", () => {

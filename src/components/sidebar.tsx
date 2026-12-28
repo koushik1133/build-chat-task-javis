@@ -1,14 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LogOut,
   Plus,
   Moon,
   Sun,
-  Command,
   Plug,
   Sparkles,
   X,
@@ -18,16 +16,22 @@ import {
 import { cn, timeAgo } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
-import { APP_NAV_TOP, NAV_GROUPS, type AppNavItem } from "@/lib/app-nav";
+import { APP_NAV, APP_NAV_TOP, NAV_GROUPS } from "@/lib/app-nav";
+import { buildMenu, YOUR_TOOLS_TITLE } from "@/lib/nav/menu";
 import { channelHref, iconFor } from "@/lib/channels/registry";
 import type { ChannelNavItem } from "@/lib/nav/channel-nav";
 import { PinnedNav } from "@/components/pinned-nav";
 import { useNavRefreshSignal } from "@/lib/nav/nav-refresh";
 import { KERNELHUB_NAME, KERNELHUB_TAGLINE } from "@/lib/brand";
-import { NavGroupLabel, NavLabel } from "@/components/i18n/nav-label";
+import { NavGroup, NavLinks } from "@/components/nav-group";
+import { activeNavHref } from "@/lib/nav/active";
+import { NavLink } from "@/components/nav-link";
+import { useShell } from "@/lib/nav/use-shell";
+import { chatMissing, getShell, refreshChats } from "@/lib/nav/shell-store";
+import type { ShellOrg as OrgOption } from "@/lib/nav/shell-types";
+import { NavGroupLabel } from "@/components/i18n/nav-label";
 
-type Chat = { id: string; title: string; updated_at: string };
-type OrgOption = { id: string; name: string; slug: string; role: string; isOwner?: boolean };
+const SHOW_ALL_KEY = "kh_nav_all_v1";
 
 type SidebarProps = {
   userEmail: string;
@@ -47,14 +51,16 @@ export function Sidebar({
 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [chats, setChats] = useState<Chat[]>([]);
-  const [orgs, setOrgs] = useState<OrgOption[]>([]);
-  const [activeOrgId, setActiveOrgId] = useState<string | null>(null);
+  // Menu, workspaces and chats arrive together from the shell's one request (see AppShell).
+  const { menu: menuInfo, orgs, activeOrgId: currentOrgId, chats, chatsLoaded } = useShell();
+  const [pickedOrgId, setPickedOrgId] = useState<string | null>(null);
+  const activeOrgId = pickedOrgId ?? currentOrgId;
   const [switchingOrg, setSwitchingOrg] = useState(false);
   const isClientWorkspace = (o: OrgOption) => o.role === "owner" && o.isOwner === false;
   const ownWorkspaces = orgs.filter((o) => !isClientWorkspace(o));
   const clientWorkspaces = orgs.filter(isClientWorkspace);
   const [channels, setChannels] = useState<ChannelNavItem[]>(initialChannels);
+  const [showAll, setShowAll] = useState(false);
   const [dark, setDark] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const navSignal = useNavRefreshSignal();
@@ -74,12 +80,15 @@ export function Sidebar({
     localStorage.setItem("theme", next ? "dark" : "light");
   }
 
+  // Only a chat the list has not heard of (one just started) is worth re-reading it for.
   useEffect(() => {
-    fetch("/api/chats")
-      .then((r) => r.json())
-      .then((d) => setChats(d.chats ?? []))
-      .catch(() => {});
-  }, [pathname]);
+    if (chatMissing(pathname, getShell())) void refreshChats();
+  }, [pathname, chatsLoaded]);
+
+  // Once the server says which workspace is current, its answer wins over the one picked here.
+  useEffect(() => {
+    if (currentOrgId) setPickedOrgId(null);
+  }, [currentOrgId]);
 
   // Regrow the Channels group when an account is connected or disconnected.
   // Signal 0 is the initial render, already covered by `initialChannels`.
@@ -97,21 +106,23 @@ export function Sidebar({
     };
   }, [navSignal]);
 
-  // Workspace switcher: only rendered when the user belongs to more than one org.
   useEffect(() => {
-    let active = true;
-    fetch("/api/orgs")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!active || !d) return;
-        setOrgs(Array.isArray(d.orgs) ? d.orgs : []);
-        setActiveOrgId(typeof d.activeOrgId === "string" ? d.activeOrgId : null);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
+    try {
+      setShowAll(localStorage.getItem(SHOW_ALL_KEY) === "1");
+    } catch {
+      /* storage blocked: the menu just starts short */
+    }
   }, []);
+
+  function toggleShowAll() {
+    const next = !showAll;
+    setShowAll(next);
+    try {
+      localStorage.setItem(SHOW_ALL_KEY, next ? "1" : "0");
+    } catch {
+      /* not remembered */
+    }
+  }
 
   async function switchOrg(orgId: string) {
     if (!orgId || orgId === activeOrgId || switchingOrg) return;
@@ -123,7 +134,8 @@ export function Sidebar({
         body: JSON.stringify({ orgId }),
       });
       if (res.ok) {
-        setActiveOrgId(orgId);
+        // The layout re-renders with the new workspace, and the shell reloads for it.
+        setPickedOrgId(orgId);
         router.refresh();
       }
     } catch {
@@ -157,57 +169,39 @@ export function Sidebar({
     );
   }
 
-  function NavLinks({ items }: { items: AppNavItem[] }) {
-    return (
-      <nav className="space-y-0.5 px-2">
-        {items.map(({ href, label, icon: Icon }) => {
-          const active = pathname === href || pathname.startsWith(href + "/");
-          return (
-            <Link
-              key={href}
-              href={href}
-              onClick={onNavigate}
-              title={label}
-              className={cn(
-                "nav-item group relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150",
-                active
-                  ? "nav-item-active bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
-              )}
-            >
-              <span
-                className={cn(
-                  "absolute left-0 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-primary transition-opacity duration-150",
-                  active ? "opacity-100" : "opacity-0 group-hover:opacity-40"
-                )}
-                aria-hidden
-              />
-              <Icon
-                className={cn(
-                  "h-[18px] w-[18px] shrink-0 transition-all duration-150",
-                  active
-                    ? "text-primary"
-                    : "text-muted-foreground group-hover:scale-105 group-hover:text-foreground"
-                )}
-              />
-              <span className="truncate"><NavLabel href={href} fallback={label} /></span>
-            </Link>
-          );
-        })}
-      </nav>
-    );
-  }
+  const activeHref = activeNavHref(pathname, [...APP_NAV.map((i) => i.href), ...channels.map((c) => channelHref(c.id))]);
+  const menu = buildMenu(NAV_GROUPS, {
+    businessType: menuInfo?.businessType,
+    showAll,
+    can: menuInfo ? (area) => menuInfo.can[area] !== false : undefined,
+    activeHref,
+  });
+
+  // Keep the current page in view: the list is longer than the screen.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const list = scrollRef.current;
+      const el = list?.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!list || !el) return;
+      const a = list.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      if (b.top < a.top + 8 || b.bottom > a.bottom - 8) list.scrollTop += b.top - a.top - a.height / 3;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [activeHref]);
 
   return (
     <aside
+      data-own-action
       className={cn(
-        "fixed inset-y-0 left-0 z-50 flex h-[100dvh] w-[min(17.5rem,88vw)] flex-col border-r border-border bg-card shadow-xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:w-60 lg:translate-x-0 lg:shadow-none",
-        mobileOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
+        "fixed inset-y-0 start-0 z-50 flex h-[100dvh] w-[min(17.5rem,88vw)] flex-col border-e border-border bg-card shadow-xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:w-60 lg:translate-x-0 lg:shadow-none",
+        mobileOpen ? "translate-x-0" : "-translate-x-full rtl:translate-x-full lg:translate-x-0 rtl:lg:translate-x-0"
       )}
     >
       <div className="border-b border-border px-4 py-4">
         <div className="flex items-start justify-between gap-2">
-          <Link href="/chat" onClick={onNavigate} className="flex min-w-0 flex-1 items-start gap-2.5">
+          <NavLink href="/home" onClick={onNavigate} className="flex min-w-0 flex-1 items-start gap-2.5">
             <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 ring-1 ring-primary/25 transition-transform duration-150 hover:scale-105">
               <Sparkles className="h-4 w-4 text-primary" />
             </div>
@@ -217,7 +211,7 @@ export function Sidebar({
                 {KERNELHUB_TAGLINE}
               </p>
             </div>
-          </Link>
+          </NavLink>
           <button
             type="button"
             aria-label="Close sidebar"
@@ -238,7 +232,7 @@ export function Sidebar({
               value={activeOrgId ?? ""}
               disabled={switchingOrg}
               onChange={(e) => void switchOrg(e.target.value)}
-              className="min-w-0 flex-1 appearance-none truncate rounded bg-transparent pr-5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 [&>optgroup]:bg-card [&>option]:bg-card"
+              className="min-w-0 flex-1 appearance-none truncate rounded bg-transparent pe-5 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 [&>optgroup]:bg-card [&>option]:bg-card"
               aria-label="Switch workspace"
               aria-busy={switchingOrg || undefined}
             >
@@ -262,19 +256,22 @@ export function Sidebar({
                 </optgroup>
               )}
             </select>
-            <ChevronsUpDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+            <ChevronsUpDown className="pointer-events-none absolute end-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
           </label>
         </div>
       )}
 
-      <div className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden py-2">
-        <NavLinks items={APP_NAV_TOP} />
+      <div ref={scrollRef} className="scrollbar-thin flex-1 overflow-y-auto overflow-x-hidden py-2">
+        <NavLinks items={APP_NAV_TOP} activeHref={activeHref} onNavigate={onNavigate} label="Main" />
         <PinnedNav onNavigate={onNavigate} />
 
         {/* Channels — built from the user's connected accounts */}
         <NavGroupHeading title="Channels" />
         {channels.length > 0 ? (
           <NavLinks
+            activeHref={activeHref}
+            onNavigate={onNavigate}
+            label="Channels"
             items={channels.map((c) => ({
               href: channelHref(c.id),
               label: c.label,
@@ -283,7 +280,7 @@ export function Sidebar({
           />
         ) : (
           <nav className="space-y-0.5 px-2">
-            <Link
+            <NavLink
               href="/social?tab=accounts"
               onClick={onNavigate}
               title="Connect a channel"
@@ -291,40 +288,52 @@ export function Sidebar({
             >
               <Plug className="h-[18px] w-[18px] shrink-0" />
               <span className="truncate">Connect a channel</span>
-            </Link>
+            </NavLink>
           </nav>
         )}
 
-        {NAV_GROUPS.map((group) => (
-          <div key={group.title}>
-            <NavGroupHeading title={group.title} />
-            <NavLinks items={group.items} />
-          </div>
-        ))}
+        <div className="mt-2">
+          {menu.groups.map((group) => (
+            <NavGroup key={group.title} title={group.title} items={group.items} activeHref={activeHref} onNavigate={onNavigate} defaultOpen={group.title === "Engage" || group.title === YOUR_TOOLS_TITLE} />
+          ))}
+          {menu.canToggle && (
+            <div className="border-t border-border px-3 py-2">
+              <button
+                type="button"
+                onClick={toggleShowAll}
+                aria-pressed={showAll}
+                className="flex min-h-11 w-full items-center justify-between rounded-lg px-2 text-start text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-9"
+              >
+                <span>{showAll ? "Show fewer tools" : "Show all tools"}</span>
+                {!showAll && menu.hiddenCount > 0 && <span className="rounded-full bg-secondary px-1.5 text-[11px] tabular-nums">{menu.hiddenCount} more</span>}
+              </button>
+            </div>
+          )}
+        </div>
 
 
-        <div className="mt-4 px-3">
+        <div className="mt-4 px-3" data-edit-area="knowledge">
           <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wider text-muted-foreground">
             <span>Recent chats</span>
-            <Link
+            <NavLink
               href="/chat"
               onClick={onNavigate}
               className="inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors hover:bg-secondary hover:text-foreground"
               aria-label="New chat"
             >
               <Plus className="h-3.5 w-3.5" />
-            </Link>
+            </NavLink>
           </div>
         </div>
 
-        <div className="px-2 pb-2">
+        <div className="px-2 pb-2" data-edit-area="knowledge">
           {chats.length === 0 ? (
             <p className="px-2 text-xs text-muted-foreground">No chats yet.</p>
           ) : (
             chats.map((c) => {
               const active = pathname === `/chat/${c.id}`;
               return (
-                <Link
+                <NavLink
                   key={c.id}
                   href={`/chat/${c.id}`}
                   onClick={onNavigate}
@@ -337,7 +346,7 @@ export function Sidebar({
                 >
                   <div className="truncate font-medium">{c.title}</div>
                   <div className="mt-0.5 text-[10px] opacity-60">{timeAgo(c.updated_at)}</div>
-                </Link>
+                </NavLink>
               );
             })
           )}
@@ -345,31 +354,31 @@ export function Sidebar({
       </div>
 
       <div className="space-y-2 border-t border-border p-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={toggleTheme}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            aria-label={dark ? "Light mode" : "Dark mode"}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:min-h-0"
           >
             {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span className="hidden sm:inline">{dark ? "Light mode" : "Dark mode"}</span>
+            <span>{dark ? "Light mode" : "Dark mode"}</span>
           </button>
-          <span className="flex items-center gap-0.5 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            <Command className="h-2.5 w-2.5" />K
-          </span>
         </div>
         <div className="truncate text-xs text-muted-foreground" title={userEmail}>
           {userEmail}
         </div>
-        <Link href="/settings/integrations" onClick={onNavigate}>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="w-full justify-start transition-colors hover:bg-secondary/70"
-          >
-            <Plug className="h-3.5 w-3.5" /> Connections
-          </Button>
-        </Link>
+        {menuInfo?.can.settings !== false && (
+          <NavLink href="/settings/integrations" onClick={onNavigate}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="w-full justify-start transition-colors hover:bg-secondary/70"
+            >
+              <Plug className="h-3.5 w-3.5" /> Connections
+            </Button>
+          </NavLink>
+        )}
         <Button
           type="button"
           variant="ghost"

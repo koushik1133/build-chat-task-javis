@@ -10,6 +10,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   const s = await workforceScope(req, false);
   if (!s.ok) return s.res;
+  // Gross pay for everyone is books data: the owner decides who sees it, the same as the ledger and payroll posting.
+  if (!s.scope.can("books")) return NextResponse.json({ error: "forbidden", detail: "Your role cannot view books." }, { status: 403 });
   const q = req.nextUrl.searchParams;
   const today = new Date().toISOString().slice(0, 10);
   const from = q.get("from") ?? `${today.slice(0, 8)}01`;

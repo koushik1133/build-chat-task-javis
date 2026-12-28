@@ -6,17 +6,25 @@
  * (DSQL requires one DDL per transaction).
  *
  * Usage:
- *   node scripts/run-migrations.mjs
+ *   node scripts/run-migrations.mjs             (local Postgres: DSQL_ENDPOINT=localhost or 127.0.0.1)
+ *   node scripts/run-migrations.mjs --remote    (any other host: Aurora DSQL)
  *   node scripts/run-migrations.mjs --dry-run   (print statements without executing)
+ *
+ * The host it will write to is printed first; a host that is not local is written to only with --remote.
+ * DSQL_ENDPOINT comes from the environment, else from .env.local.
  */
 
 import { readFileSync, existsSync } from "fs";
 import { createHash } from "crypto";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { countsAsApplied, plainAddColumn, supersededStatements } from "./upgrade-rules.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
+
+// Where the host came from is printed with it, so a forgotten .env.local is not a surprise.
+const hostFrom = process.env.DSQL_ENDPOINT ? "the environment" : ".env.local";
 
 // Load .env.local
 const envFile = join(ROOT, ".env.local");
@@ -35,6 +43,7 @@ if (existsSync(envFile)) {
 }
 
 const isDryRun = process.argv.includes("--dry-run");
+const allowRemote = process.argv.includes("--remote");
 
 // Base schema first (original app tables; all IF NOT EXISTS), then the consolidated migrations.
 const splitSql = (text) => text.replace(/--[^\n]*/g, "").split(";").map((s) => s.trim()).filter(Boolean);
@@ -45,7 +54,13 @@ const entries = [
 
 const statements = entries.map((e) => e.sql);
 
+const DSQL_ENDPOINT = process.env.DSQL_ENDPOINT;
+const AWS_REGION    = process.env.AWS_REGION ?? "us-east-2";
+const isLocal = DSQL_ENDPOINT === "localhost" || DSQL_ENDPOINT === "127.0.0.1";
+const target = DSQL_ENDPOINT ? `${DSQL_ENDPOINT} (${isLocal ? "local Postgres" : "NOT local"}, from ${hostFrom})` : "not set";
+
 if (isDryRun) {
+  console.log(`Database host: ${target}`);
   console.log(`Found ${statements.length} migration statements (DRY RUN)\n`);
   for (const stmt of statements) {
     console.log(`  [dry] ${stmt.replace(/\s+/g, " ").slice(0, 100)}`);
@@ -54,16 +69,19 @@ if (isDryRun) {
   process.exit(0);
 }
 
-const DSQL_ENDPOINT = process.env.DSQL_ENDPOINT;
-const AWS_REGION    = process.env.AWS_REGION ?? "us-east-2";
-const isLocal = DSQL_ENDPOINT === "localhost" || DSQL_ENDPOINT === "127.0.0.1";
-
 /** Normalise whitespace so cosmetic edits don't re-run a statement. */
 const normalise = (stmt) => stmt.replace(/\s+/g, " ").trim();
 const hashOf = (stmt) => createHash("sha256").update(normalise(stmt)).digest("hex");
 
 if (!DSQL_ENDPOINT) {
-  console.error("✗ DSQL_ENDPOINT is not set in .env.local");
+  console.error("✗ DSQL_ENDPOINT is not set (environment or .env.local)");
+  process.exit(1);
+}
+
+console.log(`Database host to be written: ${target}`);
+if (!isLocal && !allowRemote) {
+  console.error("✗ That is not a local database, so nothing was changed. To write to it, run again with --remote");
+  console.error("  (npm run migrate -- --remote, or node scripts/run-migrations.mjs --remote).");
   process.exit(1);
 }
 
@@ -150,6 +168,7 @@ for (const e of entries) {
 }
 
 let ok = 0, skip = 0, fail = 0;
+const replaced = isLocal ? new Set() : supersededStatements(statements);
 
 for (const [idx, rawStmt] of statements.entries()) {
   if (entries[idx].base) {
@@ -161,12 +180,19 @@ for (const [idx, rawStmt] of statements.entries()) {
       continue;
     }
   }
-  // Local Postgres has no CREATE [UNIQUE] INDEX ASYNC — strip the DSQL-only keyword.
-  const stmt = isLocal ? rawStmt.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : rawStmt;
+  // Local Postgres has no CREATE [UNIQUE] INDEX ASYNC — strip the DSQL-only keyword. A hosted database gets
+  // added columns without defaults (see upgrade-rules.mjs).
+  const stmt = isLocal ? rawStmt.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : plainAddColumn(rawStmt);
   const hash = hashOf(rawStmt);
   const preview = stmt.replace(/\s+/g, " ").slice(0, 80);
   if (applied.has(hash)) {
     console.log(`  ⟳  ${preview}`);
+    skip++;
+    continue;
+  }
+  if (replaced.has(idx)) {
+    await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]);
+    console.log(`  ⟳  (replaced later) ${preview}`);
     skip++;
     continue;
   }
@@ -182,8 +208,9 @@ for (const [idx, rawStmt] of statements.entries()) {
     ok++;
   } catch (err) {
     const msg = err?.message ?? String(err);
-    // DSQL returns "column already exists" for ADD COLUMN IF NOT EXISTS — safe to skip
-    if (msg.includes("already exists") || msg.includes("does not exist")) {
+    // DSQL returns "column already exists" for ADD COLUMN IF NOT EXISTS — safe to skip. "Does not exist" is only
+    // harmless when dropping: anywhere else the change did not happen, so it must not be recorded as applied.
+    if (countsAsApplied(stmt, msg)) {
       await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => {});
       console.log(`  ⟳  ${preview}`);
       skip++;

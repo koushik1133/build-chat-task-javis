@@ -174,6 +174,14 @@ export async function getBalance(userId: string): Promise<number> {
   return ensureAccount(userId);
 }
 
+/**
+ * The balance to show, without writing anything: for screens that only display it. An account that has not been
+ * opened yet shows the welcome credits it will start with; the first charge or balance check opens it.
+ */
+export async function peekBalance(userId: string): Promise<number> {
+  return (await readBalance(userId)) ?? FREE_GRANT_CREDITS;
+}
+
 export async function postLedger(userId: string, input: PostLedgerInput): Promise<PostLedgerResult> {
   await ensureAccount(userId);
   return postEntry(userId, input);

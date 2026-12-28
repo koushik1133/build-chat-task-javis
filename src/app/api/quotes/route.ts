@@ -2,13 +2,31 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { createQuote, listQuotes } from "@/lib/money/quotes";
 import { QuoteBodySchema, errorResponse, parseBody } from "@/lib/money/http";
+import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
 export const runtime = "nodejs";
 
+/**
+ * GET /api/quotes?status=
+ *   view=picker          only what a drop-down or a label needs (id, number, status, contact)
+ *   limit= / cursor=     one page, newest first, with `next_cursor`
+ * With neither, the newest 100 in full.
+ */
 export async function GET(req: NextRequest) {
   try {
     const scope = await requireScope({ area: "billing" });
-    const status = req.nextUrl.searchParams.get("status") ?? undefined;
+    const sp = req.nextUrl.searchParams;
+    const status = sp.get("status") ?? undefined;
+    if (sp.get("view") === "picker") {
+      const rows = await listQuotes(scope.dataId, { status });
+      return NextResponse.json({ quotes: rows.map((q) => ({ id: q.id, number: q.number, status: q.status, contact_name: q.contact_name })) });
+    }
+    if (sp.has("limit") || sp.has("cursor")) {
+      const list = parseListParams(req.nextUrl, { limit: 50 });
+      if (list.badCursor) return NextResponse.json({ error: "invalid cursor" }, { status: 400 });
+      const pg = page(await listQuotes(scope.dataId, { status, cursor: list.cursor, limit: list.limit + 1 }), list.limit, (r) => normaliseCursor(r));
+      return NextResponse.json({ quotes: pg.data, next_cursor: pg.next_cursor });
+    }
     const quotes = await listQuotes(scope.dataId, { status });
     return NextResponse.json({ quotes });
   } catch (err) {

@@ -7,12 +7,17 @@ import { appOrigin, issueShareToken, resolveShareToken } from "@/lib/share-token
 import { tableExists } from "@/lib/table-exists";
 import { formatMoney, parseItems, type LineItem } from "@/lib/money/items";
 import { parseBreakdown, type TaxBreakdownRow } from "@/lib/money/tax";
-import { getInvoice, listPayments, voidInvoice, type PaymentRow } from "@/lib/money/invoices";
-import { refundPayment } from "@/lib/money/credit-notes";
+import { getInvoice, listPayments, recomputeInvoiceStatus, voidInvoice, type PaymentRow } from "@/lib/money/invoices";
+import { refundPayment, settleOldStoreCredit } from "@/lib/money/credit-notes";
 import { consumeForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { canTransition, formatAddress, ORDER_STATUS_LABEL, parseShippingAddress, type OrderStatus, type ShippingAddress } from "./pure";
 import { getStorefront } from "./settings";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { formatMoney as formatLocaleMoney } from "@/lib/i18n/format";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import type { I18nBundle } from "@/lib/i18n/public";
+import type { Locale } from "@/lib/i18n/core";
 
 /**
  * Storefront orders. An order is always backed by an invoice (status sent,
@@ -241,8 +246,8 @@ export async function insertOrder(dataId: string, input: CreateOrderInput): Prom
   const number = await nextDocNumber(dataId, "order");
   await query(
     `INSERT INTO orders (id, user_id, number, status, customer_name, customer_email, customer_phone, shipping_address, items, subtotal_minor, tax_minor, shipping_minor, total_minor,
-       currency, tax_breakdown, contact_id, cart_id, consent_marketing, notes)
-     VALUES ($1, $2, $3, 'pending_payment', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
+       currency, tax_breakdown, contact_id, cart_id, consent_marketing, notes, auto_expire)
+     VALUES ($1, $2, $3, 'pending_payment', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, TRUE)`,
     [
       id, dataId, number, input.customer_name.trim().slice(0, 200), input.customer_email.trim().toLowerCase(), input.customer_phone?.trim() || null,
       input.shipping_address ? JSON.stringify(input.shipping_address) : null, JSON.stringify(input.items), input.subtotal_minor, input.tax_minor, input.shipping_minor, input.total_minor,
@@ -292,15 +297,37 @@ async function setStatus(dataId: string, id: string, from: OrderStatus, to: Orde
   return rows.length > 0;
 }
 
-async function shopName(dataId: string): Promise<string> {
+/** Online shop orders only: event ticket orders (they have a sales channel) settle late money themselves. */
+async function reopenCancelledOrder(dataId: string, id: string, paidAt: string, paymentRef: string | null): Promise<boolean> {
+  const rows = await withRetry(() =>
+    query<{ id: string }>(
+      `UPDATE orders SET status = 'paid', paid_at = $3, payment_ref = $4, cancelled_at = NULL, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'cancelled' AND channel IS NULL RETURNING id`,
+      [id, dataId, paidAt, paymentRef]
+    )
+  );
+  return rows.length > 0;
+}
+
+async function shopName(dataId: string, locale: Locale = "en"): Promise<string> {
   const sf = await getStorefront(dataId);
   if (sf.title) return sf.title;
   const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1`, [dataId]).catch(() => null);
-  return org?.name ?? "Our shop";
+  return org?.name ?? emailText("email.notify.shopFallback", locale);
 }
 
-function itemLines(o: OrderDTO): string {
-  return o.items.map((i) => `  ${i.qty} × ${i.description} — ${formatMoney(Math.round(i.qty * i.unit_minor), o.currency)}`).join("\n");
+/** Amount inside a customer email: the legacy formatter for English, else the recipient's locale (same minor-unit maths). */
+function moneyFor(minor: number, currency: string, i18n?: Pick<I18nBundle, "locale" | "tag">): string {
+  if (!i18n || i18n.locale === "en") return formatMoney(minor, currency);
+  return formatLocaleMoney(minor, currency, i18n.tag);
+}
+
+function itemLines(o: OrderDTO, i18n?: Pick<I18nBundle, "locale" | "tag">): string {
+  return o.items.map((i) => `  ${i.qty} × ${i.description} — ${moneyFor(Math.round(i.qty * i.unit_minor), o.currency, i18n)}`).join("\n");
+}
+
+/** Recipient language for an order's customer: the linked contact, else a contact with the order email. */
+function orderI18n(dataId: string, o: OrderDTO): Promise<I18nBundle> {
+  return getRecipientI18n(dataId, { contactId: o.contact_id, email: o.customer_email });
 }
 
 /**
@@ -311,10 +338,17 @@ function itemLines(o: OrderDTO): string {
 export async function markOrderPaidForInvoice(dataId: string, invoiceId: string): Promise<OrderDTO | null> {
   if (!(await tableExists("orders"))) return null;
   const order = await getOrderByInvoice(dataId, invoiceId);
-  if (!order || order.status !== "pending_payment") return order;
+  if (!order || (order.status !== "pending_payment" && order.status !== "cancelled")) return order;
+  // A payment can land while the order is being cancelled (hold ran out, or staff pressed cancel). The invoice then
+  // refuses to be voided, so the money is in: the order comes back as paid instead of staying cancelled.
+  const invoiceIsPaid = async () => (await getInvoice(dataId, invoiceId))?.status === "paid";
+  if (order.status === "cancelled" && !(await invoiceIsPaid())) return order;
   const payments = await listPayments(invoiceId).catch(() => [] as PaymentRow[]);
   const succeeded = payments.filter((p) => p.status === "succeeded").pop();
-  const moved = await setStatus(dataId, order.id, "pending_payment", "paid", { paid_at: new Date().toISOString(), payment_ref: succeeded?.provider_ref ?? null });
+  const paidAt = new Date().toISOString();
+  const ref = succeeded?.provider_ref ?? null;
+  let moved = order.status === "pending_payment" && (await setStatus(dataId, order.id, "pending_payment", "paid", { paid_at: paidAt, payment_ref: ref }));
+  if (!moved) moved = (await invoiceIsPaid()) && (await reopenCancelledOrder(dataId, order.id, paidAt, ref));
   if (!moved) return getOrder(dataId, order.id);
   try {
     await consumeForOrder(dataId, order.id, invoiceId, order.items);
@@ -324,18 +358,26 @@ export async function markOrderPaidForInvoice(dataId: string, invoiceId: string)
   const fresh = (await getOrder(dataId, order.id)) ?? order;
   void emitEvent(dataId, { type: "order.paid", entity: "order", entityId: order.id, data: { number: order.number, total_minor: order.total_minor, currency: order.currency, customer_email: order.customer_email, contact_id: order.contact_id, invoice_id: invoiceId } });
   try {
-    const from = await shopName(dataId);
+    const i18n = await orderI18n(dataId, fresh);
+    const from = await shopName(dataId, i18n.locale);
     const link = await issueOrderLink(dataId, fresh);
+    const msg = renderEmail("orderConfirmed", i18n.locale, {
+      number: fresh.number,
+      shop: from,
+      name: fresh.customer_name,
+      total: moneyFor(fresh.total_minor, fresh.currency, i18n),
+      items: itemLines(fresh, i18n),
+      delivery: fresh.shipping_address
+        ? emailText("email.orderConfirmed.shipping", i18n.locale, { address: formatAddress(fresh.shipping_address) })
+        : emailText("email.orderConfirmed.collection", i18n.locale),
+      url: link.url,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: fresh.customer_email,
-      subject: `Order ${fresh.number} confirmed — ${from}`,
-      body:
-        `Hi ${fresh.customer_name},\n\nThanks for your order. We have received your payment of ${formatMoney(fresh.total_minor, fresh.currency)}.\n\n` +
-        `${itemLines(fresh)}\n\n` +
-        (fresh.shipping_address ? `Shipping to: ${formatAddress(fresh.shipping_address)}\n\n` : `Collection: we will let you know when it is ready to pick up.\n\n`) +
-        `Track your order: ${link.url}\n\n${from}`,
-      data: { kind: "order_confirmation", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url },
+      subject: msg.subject,
+      body: msg.body,
+      data: { kind: "order_confirmation", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url, locale: i18n.locale },
     });
   } catch (err) {
     console.error(`[orders] confirmation email failed for ${order.id}:`, err);
@@ -354,17 +396,25 @@ export async function fulfillOrder(dataId: string, id: string, actorId?: string 
   void emitEvent(dataId, { type: "order.fulfilled", entity: "order", entityId: id, data: { number: order.number, customer_email: order.customer_email, contact_id: order.contact_id, actor: actorId ?? null } });
   if (opts.notify === false) return fresh; // shipping lane sends its own dispatch email with the tracking link
   try {
-    const from = await shopName(dataId);
+    const i18n = await orderI18n(dataId, fresh);
+    const from = await shopName(dataId, i18n.locale);
     const link = await issueOrderLink(dataId, fresh);
+    const msg = renderEmail("orderFulfilled", i18n.locale, {
+      number: fresh.number,
+      shop: from,
+      name: fresh.customer_name,
+      status: fresh.shipping_address
+        ? emailText("email.orderFulfilled.shipping", i18n.locale, { address: formatAddress(fresh.shipping_address) })
+        : emailText("email.orderFulfilled.collection", i18n.locale),
+      items: itemLines(fresh, i18n),
+      url: link.url,
+    });
     await enqueueNotification(dataId, {
       channel: "email",
       recipient: fresh.customer_email,
-      subject: `Order ${fresh.number} is on its way — ${from}`,
-      body:
-        `Hi ${fresh.customer_name},\n\n` +
-        (fresh.shipping_address ? `Your order has been dispatched to ${formatAddress(fresh.shipping_address)}.\n\n` : `Your order is ready for collection.\n\n`) +
-        `${itemLines(fresh)}\n\nOrder details: ${link.url}\n\n${from}`,
-      data: { kind: "order_fulfilled", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url },
+      subject: msg.subject,
+      body: msg.body,
+      data: { kind: "order_fulfilled", category: "orders", order_id: fresh.id, number: fresh.number, url: link.url, locale: i18n.locale },
     });
   } catch (err) {
     console.error(`[orders] fulfilment email failed for ${id}:`, err);
@@ -383,6 +433,47 @@ export async function unfulfillOrder(dataId: string, id: string, actorId?: strin
   const fresh = (await getOrder(dataId, id)) ?? order;
   void emitEvent(dataId, { type: "order.unfulfilled", entity: "order", entityId: id, data: { number: order.number, customer_email: order.customer_email, contact_id: order.contact_id, actor: actorId ?? null } });
   return fresh;
+}
+
+/**
+ * Everything that follows an unpaid order being marked cancelled: the stock reservation goes back, voucher uses and
+ * points are returned, gift card money applied to it is restored and the invoice is voided (so nothing stays due).
+ * Callers claim the status change first (conditional UPDATE), so this runs once per order; each step is idempotent.
+ * Returns the number of products whose reservation was released.
+ */
+export async function finishUnpaidCancel(dataId: string, order: Pick<OrderDTO, "id" | "invoice_id" | "contact_id">, note = "Order cancelled"): Promise<number> {
+  const id = order.id;
+  // Money that arrived between the cancellation claim and here is kept: nothing is released, restored or voided.
+  if (order.invoice_id && (await getInvoice(dataId, order.invoice_id).catch(() => null))?.status === "paid") {
+    if ((await markOrderPaidForInvoice(dataId, order.invoice_id))?.status === "paid") return 0;
+  }
+  const released = (await releaseForOrder(dataId, id, note)).length;
+  // Voucher uses and redeemed points go back, so abandoned checkouts cannot exhaust a capped code or strand a member's points.
+  await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, id, order.contact_id)).catch(() => undefined);
+  if (order.invoice_id) {
+    // A partially gift-card-paid checkout leaves the card debited: put each applied amount back (idempotent per ledger entry).
+    const invId = order.invoice_id;
+    await (async () => {
+      const gc = await query<{ provider_ref: string | null; amount_minor: string | number }>(`SELECT provider_ref, amount_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = 'gift_card' AND status = 'succeeded'`, [invId]).catch(() => []);
+      if (gc.length === 0) return;
+      const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
+      for (const p of gc) {
+        if (!p.provider_ref) continue;
+        const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [p.provider_ref, dataId]);
+        if (!led) continue;
+        try {
+          await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` });
+          // The payment row must say the money went back, or the invoice and the books keep treating it as received.
+          await query(`UPDATE invoice_payments SET refunded_minor = amount_minor, refunded_at = NOW() WHERE invoice_id = $1 AND provider = 'gift_card' AND provider_ref = $2 AND status = 'succeeded'`, [invId, p.provider_ref]);
+        } catch (err) {
+          console.error(`[orders] gift card restore failed for ${id}:`, err);
+        }
+      }
+      await recomputeInvoiceStatus(invId).catch(() => undefined);
+    })();
+    await voidInvoice(dataId, invId).catch((err) => console.error(`[orders] void invoice failed for ${id}:`, err));
+  }
+  return released;
 }
 
 export interface CancelResult {
@@ -406,24 +497,8 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
   if (order.status === "pending_payment") {
     const moved = await setStatus(dataId, id, "pending_payment", "cancelled", { cancelled_at: new Date().toISOString() });
     if (!moved) throw new Error("Order changed while cancelling; reload and try again");
-    released = (await releaseForOrder(dataId, id, "Order cancelled")).length;
-    // Voucher uses and redeemed points go back, so abandoned checkouts cannot exhaust a capped code or strand a member's points.
-    await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, id, order.contact_id)).catch(() => undefined);
-    if (order.invoice_id) {
-      // A partially gift-card-paid checkout leaves the card debited: put each applied amount back (idempotent per ledger entry).
-      const invId = order.invoice_id;
-      await (async () => {
-        const gc = await query<{ provider_ref: string | null; amount_minor: string | number }>(`SELECT provider_ref, amount_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = 'gift_card' AND status = 'succeeded'`, [invId]).catch(() => []);
-        if (gc.length === 0) return;
-        const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
-        for (const p of gc) {
-          if (!p.provider_ref) continue;
-          const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [p.provider_ref, dataId]);
-          if (led) await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` }).catch((err) => console.error(`[orders] gift card restore failed for ${id}:`, err));
-        }
-      })();
-    }
-    if (order.invoice_id) await voidInvoice(dataId, order.invoice_id).catch((err) => console.error(`[orders] void invoice failed for ${id}:`, err));
+    released = await finishUnpaidCancel(dataId, order);
+    if ((await getOrder(dataId, id))?.status === "paid") throw new Error("The payment for this order arrived while it was being cancelled, so it stays paid. Cancel it again to refund it.");
   } else {
     if (!canTransition(order.status, "refunded")) throw new Error(`Order is ${order.status_label.toLowerCase()} and cannot be cancelled`);
     refunded = await refundOrder(dataId, order, { reason: opts.reason ?? "Order cancelled" });
@@ -434,44 +509,56 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
       if (!moved) throw new Error("Order changed while cancelling; reload and try again");
     }
     if (opts.restock) {
-      const { adjustStock } = await import("@/lib/inventory/stock");
-      for (const it of order.items) {
-        if (!it.product_id) continue;
-        const qty = Math.ceil(Number(it.qty) || 0);
-        if (qty > 0) await adjustStock(dataId, it.product_id, { kind: "receive", qty, ref_kind: "order", ref_id: id, note: "Order cancelled: restocked" }, opts.actorId ?? null).catch(() => undefined);
-      }
+      // Only what actually left the shelf for this order, less what a return already put back, at the place it left from.
+      const { restockSoldGoods } = await import("@/lib/inventory/restock");
+      await restockSoldGoods(dataId, { invoiceId: order.invoice_id, orderId: id, ref: { kind: "order", id }, actorId: opts.actorId ?? null, note: "Order cancelled: restocked" }).catch((err) => console.error(`[orders] restock failed for ${id}:`, err));
     }
   }
+  await unwindTickets(dataId, id);
   const fresh = (await getOrder(dataId, id)) ?? order;
   void emitEvent(dataId, { type: "order.cancelled", entity: "order", entityId: id, data: { number: order.number, previous_status: order.status, refunded_minor: refunded, released, reason: opts.reason ?? null, customer_email: order.customer_email, contact_id: order.contact_id } });
   return { order: fresh, released, refunded_minor: refunded };
 }
 
 /** Refund up to `amount_minor` (default: everything refundable) across the linked invoice's payments via the existing refund path. */
-export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null } = {}): Promise<number> {
+export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void; returned?: LineItem[]; /** Set when the caller deals with the tickets itself (one ticket refunded). */ keepTickets?: boolean } = {}): Promise<number> {
   if (!order.invoice_id) throw new Error("Order has no invoice to refund");
   const inv = await getInvoice(dataId, order.invoice_id);
   if (!inv) throw new Error("Invoice not found");
+  await settleOldStoreCredit(dataId, inv.id);
   const payments = (await listPayments(inv.id)).filter((p) => p.status === "succeeded");
   let remaining = opts.amount_minor ?? payments.reduce((s, p) => s + Number(p.amount_minor) - Number(p.refunded_minor ?? 0), 0);
   if (!Number.isInteger(remaining) || remaining <= 0) return 0;
+  // Refused as a whole: a gift card from this sale that was already spent must not stop the refund half way.
+  const { soldCardsOf, cardValueToTake } = await import("@/lib/engagement/sold-cards");
+  const received = payments.reduce((s, p) => s + Number(p.amount_minor) - Number(p.refunded_minor ?? 0), 0);
+  cardValueToTake(await soldCardsOf(dataId, inv.id), received, Math.min(remaining, received), inv.currency);
   let done = 0;
   for (const p of payments) {
     if (remaining <= 0) break;
     const refundable = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
     if (refundable <= 0) continue;
     const amount = Math.min(refundable, remaining);
-    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null });
+    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent, returned: opts.returned });
     remaining -= amount;
     done += amount;
   }
-  if (done > 0) {
-    // A full refund closes the order; a partial one leaves it where it is.
-    const fresh = await getOrder(dataId, order.id);
-    const totalRefunded = (await listPayments(inv.id)).reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0);
-    if (fresh && totalRefunded >= fresh.total_minor && canTransition(fresh.status, "refunded")) {
-      await setStatus(dataId, order.id, fresh.status, "refunded", { cancelled_at: new Date().toISOString() });
-    }
-  }
+  if (done > 0 && (await closeIfFullyRefunded(dataId, order.id, inv.id)) && !opts.keepTickets) await unwindTickets(dataId, order.id);
   return done;
+}
+
+/** A full refund (in money or store credit) closes the order; a partial one leaves it where it is. True when it closed. */
+export async function closeIfFullyRefunded(dataId: string, orderId: string, invoiceId: string): Promise<boolean> {
+  const fresh = await getOrder(dataId, orderId);
+  const totalRefunded = (await listPayments(invoiceId)).reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0);
+  if (!fresh || totalRefunded < fresh.total_minor || !canTransition(fresh.status, "refunded")) return false;
+  return setStatus(dataId, orderId, fresh.status, "refunded", { cancelled_at: new Date().toISOString() });
+}
+
+/** A ticket order that is cancelled or fully refunded also gives its seats back and voids its tickets. */
+async function unwindTickets(dataId: string, orderId: string): Promise<void> {
+  const row = await queryOne<{ channel: string | null }>(`SELECT channel FROM orders WHERE id = $1 AND user_id = $2`, [orderId, dataId]).catch(() => null);
+  if (row?.channel !== "events") return;
+  const { unwindTicketOrder } = await import("@/lib/ticketing/unwind");
+  await unwindTicketOrder(dataId, orderId);
 }

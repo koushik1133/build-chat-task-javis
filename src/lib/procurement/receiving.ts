@@ -5,6 +5,12 @@ import { emitEvent } from "@/lib/events/bus";
 import { adjustStock } from "@/lib/inventory/stock";
 import { getProductsByIds } from "@/lib/inventory/products";
 import { getPurchaseOrder, listReceipts, type PurchaseOrderDTO, type ReceiptDTO, toReceiptDTO, type ReceiptRow } from "./purchase-orders";
+import { addLotsIfTracked } from "@/lib/manufacturing/lots";
+import { findDefaultLocationId } from "@/lib/inventory/locations";
+import { getBillingSettings } from "@/lib/money/settings";
+import { listFxRates } from "@/lib/money/fx";
+import { listTaxRates } from "@/lib/money/tax-rates";
+import { productUnitCost } from "./costing";
 import { orderedByProduct, overReceipts, receiptProgress, receiveStatus, receivedByProduct, weightedAverageCost } from "./pure";
 
 /**
@@ -19,7 +25,20 @@ import { orderedByProduct, overReceipts, receiptProgress, receiveStatus, receive
 
 export const ReceiveLinesSchema = z
   .object({
-    lines: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000) }).strict()).min(1).max(200),
+    lines: z
+      .array(
+        z
+          .object({
+            product_id: z.string().min(1).max(100),
+            qty: z.number().int().min(1).max(1_000_000),
+            /** Lot/serial tracked products only: supplier batch code and expiry (auto-coded when omitted). */
+            lot_code: z.string().trim().min(1).max(80).optional(),
+            expires_at: z.string().datetime({ offset: true }).optional(),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(200),
     note: z.string().trim().max(1000).nullable().optional(),
     received_at: z.string().datetime({ offset: true }).optional(),
     /** Stock location to receive into (default location when omitted). */
@@ -105,14 +124,22 @@ async function receiveOnce(dataId: string, poId: string, input: ReceiveLinesInpu
   const over = overReceipts(input.lines, ordered, received);
   if (over.length > 0) throw new OverReceiptError(over);
 
-  // Unit cost per product from the PO lines (first matching line wins; qty-weighted when several).
-  const costByProduct = new Map<string, number>();
-  for (const it of po.items) {
-    if (!it.product_id || costByProduct.has(it.product_id)) continue;
-    costByProduct.set(it.product_id, it.unit_minor);
-  }
   const products = await getProductsByIds(dataId, input.lines.map((l) => l.product_id));
   for (const l of input.lines) if (!products.has(l.product_id)) throw new Error(`Product ${l.product_id} no longer exists`);
+
+  // Unit cost per product from the PO lines (first matching line wins): recoverable tax taken out when prices include
+  // tax, and converted from the PO currency into the product's currency. A missing exchange rate stops the receipt
+  // here, before anything is written, instead of averaging a foreign price into the cost as if it were local.
+  const costByProduct = new Map<string, number>();
+  {
+    const [rates, billing, fx] = await Promise.all([listTaxRates(dataId, { includeInactive: true }).catch(() => []), getBillingSettings(dataId), listFxRates(dataId).catch(() => [])]);
+    for (const it of po.items) {
+      if (!it.product_id || costByProduct.has(it.product_id)) continue;
+      const product = products.get(it.product_id);
+      if (!product) continue;
+      costByProduct.set(it.product_id, productUnitCost(it, po.currency, product.currency, { inclusive: billing.prices_include_tax, rounding: billing.tax_rounding, rates, fx }));
+    }
+  }
 
   // Claim + append atomically: the PO row must be unchanged since we read it (ms precision: JS Dates carry no microseconds).
   const receiptId = randomUUID();
@@ -128,12 +155,28 @@ async function receiveOnce(dataId: string, poId: string, input: ReceiveLinesInpu
   );
   if (claimed.length === 0) throw new ReceiptRace();
 
+  // Sales not yet in the books are booked at the cost they were made at, before this delivery changes the average.
+  await (await import("@/lib/ledger/posting")).postStockBeforeRecost(dataId, input.lines.map((l) => l.product_id));
+
   const recosted: Record<string, number> = {};
   for (const l of input.lines) {
     await adjustStock(dataId, l.product_id, { kind: "receive", qty: l.qty, ref_kind: "purchase_order", ref_id: po.id, note: `Received on ${po.number}`, location_id: input.location_id ?? null }, actorId ?? null);
     const unitCost = costByProduct.get(l.product_id) ?? 0;
     const next = await recostProduct(dataId, l.product_id, l.qty, unitCost);
     if (next !== null) recosted[l.product_id] = next;
+    // Lot/serial tracked products get a lot for what just arrived (no-op for everything else).
+    await addLotsIfTracked(dataId, {
+      product_id: l.product_id,
+      location_id: input.location_id ?? (await findDefaultLocationId(dataId)),
+      qty: l.qty,
+      cost_minor: unitCost,
+      lot_code: l.lot_code ?? null,
+      expires_at: l.expires_at ?? null,
+      received_at: input.received_at ?? null,
+      source: { kind: "purchase_order", id: po.id },
+      move: "receive",
+      codeHint: po.number,
+    }).catch((err) => console.error(`[receiving] lot assignment failed for ${l.product_id}:`, err));
   }
 
   const all = await listReceipts(dataId, po.id);

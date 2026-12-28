@@ -43,7 +43,7 @@ export async function sendEmailUnified({
       return {
         success: false,
         message: "Gmail SMTP not configured",
-        detail: "Please define GMAIL_USER and GMAIL_APP_PASSWORD in environment variables.",
+        detail: "Email is not set up on this system yet. Ask whoever runs it.",
       };
     }
 
@@ -89,7 +89,7 @@ export async function sendEmailUnified({
     return {
       success: false,
       message: "Email not enabled",
-      detail: "Define RESEND_API_KEY to enable platform email.",
+      detail: "Email is not set up on this system yet. Ask whoever runs it.",
     };
   }
 

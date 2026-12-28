@@ -98,7 +98,7 @@ export async function loadEDoc(dataId: string, invoiceId: string): Promise<EDoc 
   return {
     kind: "invoice", number: inv.number, issue_date: iso(inv.sent_at) ?? iso(inv.created_at) ?? new Date().toISOString().slice(0, 10), due_date: iso(inv.due_at),
     currency: inv.currency, seller, buyer, buyer_type: (contact?.tax_registration_type as EDoc["buyer_type"]) ?? (contact?.tax_number ? "b2b" : null),
-    lines, tax_subtotals: [...groups.values()], subtotal_minor: inv.subtotal_minor, tax_minor: inv.tax_minor, total_minor: inv.total_minor, paid_minor: inv.paid_minor,
+    lines, tax_subtotals: [...groups.values()], subtotal_minor: inv.subtotal_minor, tax_minor: inv.tax_minor, total_minor: inv.total_minor, paid_minor: inv.paid_minor, credited_minor: inv.credited_minor,
     reverse_charge: meta0?.reverse_charge ?? resolved.meta.reverse_charge, exempt_reason_code: resolved.meta.exempt_reason_code,
     exempt_reason_text: resolved.meta.legends.join(" ") || null, place_of_supply: meta0?.place_of_supply ?? resolved.meta.place_of_supply,
     supply_kind: resolved.meta.supply_kind, notes: inv.notes,

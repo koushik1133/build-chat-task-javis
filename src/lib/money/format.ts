@@ -1,10 +1,8 @@
-/** Client-safe money helpers (no server imports). */
+import { fmtMinorMoney } from "./minor";
+
+/** Client-safe money helpers (no server imports). Amounts are in the currency's own minor units. */
 export function fmtMoney(minor: number, currency: string): string {
-  try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency }).format((minor || 0) / 100);
-  } catch {
-    return `${((minor || 0) / 100).toFixed(2)} ${currency}`;
-  }
+  return fmtMinorMoney(minor, currency);
 }
 
 export function fmtDate(iso: string | null | undefined): string {
@@ -24,4 +22,6 @@ export const STATUS_TONE: Record<string, string> = {
   expired: "bg-red-500/15 text-red-600 dark:text-red-300",
   overdue: "bg-red-500/15 text-red-600 dark:text-red-300",
   void: "bg-secondary text-muted-foreground line-through",
+  credited: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
+  refunded: "bg-secondary text-muted-foreground",
 };

@@ -242,5 +242,7 @@ export async function setProductTaxFields(dataId: string, productId: string, inp
   }
   if (sets.length === 0) return (await getProductTaxFields(dataId, productId)) !== null;
   const rows = await query<{ id: string }>(`UPDATE products SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2 RETURNING id`, params);
+  // The combinations of a product with options are taxed the same way it is.
+  if (rows.length > 0) await query(`UPDATE products SET ${sets.join(", ")} WHERE parent_id = $1 AND user_id = $2`, params);
   return rows.length > 0;
 }

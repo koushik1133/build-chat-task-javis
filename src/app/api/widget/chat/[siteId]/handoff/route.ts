@@ -4,6 +4,7 @@ import { resolveSession } from "@/lib/webchat/session";
 import { requestHandoff } from "@/lib/webchat/service";
 import { clientIp, enforceLimits, isUuid, jsonWith, parseBody, sessionTokenFrom, widgetCors, widgetPreflight } from "@/lib/webchat/http";
 import { withRequestContext } from "@/lib/log/context";
+import { localeFromAcceptLanguage } from "@/lib/i18n/core";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,8 @@ const HandoffSchema = z
     phone: z.string().trim().max(40).optional().or(z.literal("")),
     message: z.string().trim().max(2000).optional(),
     consent: z.object({ marketing: z.boolean() }).strict().optional(),
+    /** Visitor's browser language (navigator.language). */
+    language: z.string().max(35).optional(),
   })
   .strict()
   .refine((v) => Boolean(v.email || v.phone), { message: "email or phone is required" });
@@ -49,6 +52,7 @@ async function postHandler(req: NextRequest, { params }: Ctx) {
       message: body.data.message ?? null,
       consent: body.data.consent ?? null,
       evidence: { ip: clientIp(req), ua: req.headers.get("user-agent") },
+      language: body.data.language || localeFromAcceptLanguage(req.headers.get("accept-language")),
     });
     return jsonWith(cors, { ok: true, status: "handed_off", messages: out.messages }, 201);
   } catch (err) {

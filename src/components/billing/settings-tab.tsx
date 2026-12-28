@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Loader2, Percent, Plus, Trash2 } from "lucide-react";
@@ -256,7 +257,7 @@ function PreferencesCard({ settings, canEdit, onSaved }: { settings: BillingSett
               <option value="per_total">Per total (per rate)</option>
             </Select>
           </Field>
-          <Field label="Reporting currency" hint="Blank = org currency"><Input maxLength={3} autoCapitalize="characters" value={form.reporting_currency} disabled={!canEdit} onChange={(e) => set("reporting_currency", e.target.value.toUpperCase())} /></Field>
+          <Field label="Reporting currency" hint="Leave blank to use your main currency"><Input maxLength={3} autoCapitalize="characters" value={form.reporting_currency} disabled={!canEdit} onChange={(e) => set("reporting_currency", e.target.value.toUpperCase())} /></Field>
         </div>
         <Checkbox label="Prices include tax (tax is backed out of unit prices)" checked={form.prices_include_tax} disabled={!canEdit} onChange={(e) => set("prices_include_tax", e.target.checked)} />
         {canEdit && (
@@ -310,7 +311,7 @@ function FxCard({ rates, canEdit, onChanged, onNotice }: { rates: FxRate[]; canE
             <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
               <span className="tabular-nums">1 {r.base} = {r.rate} {r.quote} <span className="text-xs text-muted-foreground">· {new Date(r.as_of).toLocaleDateString()}</span></span>
               {canEdit && (
-                <Button size="sm" variant="ghost" touch onClick={() => { if (window.confirm(`Delete the ${r.base}/${r.quote} rate?`)) void remove(r.id); }} aria-label={`Delete rate ${r.base}/${r.quote}`}>
+                <Button size="sm" variant="ghost" touch onClick={() => void confirmDialog({ title: `Delete the ${r.base}/${r.quote} rate?`, confirmLabel: "Delete rate", tone: "danger" }).then((ok) => { if (ok) void remove(r.id); })} aria-label={`Delete rate ${r.base}/${r.quote}`}>
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                 </Button>
               )}

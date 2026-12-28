@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { query } from "@/lib/dsql";
+import { listRecentChats } from "@/lib/nav/shell-server";
 
 export async function GET() {
   let scope;
@@ -10,17 +10,7 @@ export async function GET() {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const chats = await query(
-    `SELECT id, title, updated_at
-     FROM chats
-     WHERE user_id = $1
-     ORDER BY updated_at DESC
-     LIMIT 50`,
-    [scope.dataId]
-  ).catch((err) => {
-    console.error("[chats] list failed:", err);
-    return [];
-  });
+  const chats = await listRecentChats(scope.dataId);
 
   return NextResponse.json({ chats });
 }

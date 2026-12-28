@@ -52,3 +52,26 @@ describe("capResults", () => {
     expect(out.filter((x) => x.kind === "k0").length).toBe(5);
   });
 });
+
+describe("matchScore keeps its pattern between rows", () => {
+  /** The same scoring with nothing remembered: the pattern is built for every row. */
+  const rebuilt = (haystack: string, needle: string): number => {
+    const h = haystack.toLowerCase();
+    const n = needle.toLowerCase().trim();
+    if (!n) return 0;
+    if (h === n) return 4;
+    if (h.startsWith(n)) return 3;
+    if (new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(h)) return 2;
+    if (h.includes(n)) return 1;
+    const stem = fuzzyStem(n);
+    return stem && h.includes(stem) ? 0.5 : 0;
+  };
+  const rows = ["", "Smith & Co", "blacksmith", "a.b (c) [d]* +e?", "INV-0042", "x^y$z|w", "back\\slash {brace}", "Priya Sharma", "sharman", "smi"];
+  const needles = ["", "  ", "smi", "Smith", "smiht", "co", ".b", "(c)", "[d]*", "+e?", "y$", "z|w", "\\s", "{br", "0042", "sharma", "a"];
+
+  it("scores every row the same while the search words change back and forth", () => {
+    // Rows inside needles is how a result list is ranked; needles inside rows forces a new pattern on every call.
+    for (const n of [...needles, ...needles]) for (const h of rows) expect(matchScore(h, n), `${h} / ${n}`).toBe(rebuilt(h, n));
+    for (const h of rows) for (const n of needles) expect(matchScore(h, n), `${h} / ${n}`).toBe(rebuilt(h, n));
+  });
+});

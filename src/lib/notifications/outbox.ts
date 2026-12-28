@@ -44,7 +44,8 @@ const MAX_ATTEMPTS = 3;
 /** Returned instead of an outbox id when the member's preferences turned the channel off (no row is written). */
 export const SKIPPED_PREFIX = "skipped:";
 
-export async function enqueueNotification(dataId: string, input: EnqueueInput): Promise<string> {
+/** Pass `run` to write the row inside a transaction of your own. */
+export async function enqueueNotification(dataId: string, input: EnqueueInput, run: (sql: string, params: unknown[]) => Promise<unknown> = query): Promise<string> {
   if (!isNotificationChannel(input.channel)) throw new Error(`unknown channel ${String(input.channel)}`);
   if (!input.recipient?.trim()) throw new Error("recipient is required");
   const id = randomUUID();
@@ -59,7 +60,7 @@ export async function enqueueNotification(dataId: string, input: EnqueueInput): 
     if (!decision.allowed) return `${SKIPPED_PREFIX}${id}`;
     if (decision.deferUntil && decision.deferUntil.getTime() > scheduled.getTime()) scheduled = decision.deferUntil;
   }
-  await query(
+  await run(
     `INSERT INTO notification_outbox (id, user_id, channel, recipient, subject, body, data, status, attempts, scheduled_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', 0, $8)`,
     [
@@ -74,6 +75,19 @@ export async function enqueueNotification(dataId: string, input: EnqueueInput): 
     ]
   );
   return id;
+}
+
+/**
+ * An in-app row is the alert itself, and the bell lists only delivered ones. For news that should not wait for the
+ * next background run. A row held back for later (quiet hours) or skipped is left alone.
+ */
+export async function deliverInAppNow(dataId: string, id: string): Promise<void> {
+  if (id.startsWith(SKIPPED_PREFIX)) return;
+  await query(
+    `UPDATE notification_outbox SET status = 'sent', sent_at = NOW(), attempts = 1
+      WHERE id = $1 AND user_id = $2 AND channel = 'in_app' AND status = 'queued' AND scheduled_at <= NOW() + INTERVAL '1 minute'`,
+    [id, dataId]
+  );
 }
 
 export function parseOutboxData(row: Pick<OutboxRow, "data">): Record<string, unknown> | null {

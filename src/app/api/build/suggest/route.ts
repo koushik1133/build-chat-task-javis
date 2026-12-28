@@ -1,16 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { completeJson } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { NICHE_FEATURES_SYS, FEATURE_SUGGESTIONS_SYS } from "@/lib/build-prompts";
 import { getCategory } from "@/lib/build-categories";
 import { queryOne } from "@/lib/dsql";
+import { parseModelJson } from "@/lib/model-json";
+import { rateLimitAsync } from "@/lib/request-limits";
+import { askJson } from "@/lib/studio/ai";
+import { ideasFor } from "@/lib/studio/advice";
+import { collectBusinessData } from "@/lib/studio/business-data";
+import { parseStoredSpec } from "@/lib/studio/spec";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
-const Body = z.object({ siteId: z.string().uuid() });
+const Body = z.object({ siteId: z.guid() });
 
 type Plan = {
   category?: string;
@@ -31,14 +36,23 @@ export async function POST(req: Request) {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "bad request" }, { status: 400 });
 
-  const site = await queryOne<{ plan: string | null; title: string; persona: string | null }>(
-    "SELECT plan, title, persona FROM sites WHERE id = $1 AND user_id = $2",
+  const site = await queryOne<{ plan: string | null; title: string; persona: string | null; spec: string | null }>(
+    "SELECT plan, title, persona, spec FROM sites WHERE id = $1 AND user_id = $2",
     [parsed.data.siteId, scope.dataId]
   );
   if (!site) return NextResponse.json({ error: "site not found" }, { status: 404 });
 
+  // A built site is compared with what the workspace actually offers: exact, and free.
+  const spec = parseStoredSpec(site.spec);
+  if (spec) return NextResponse.json({ headline: "Ideas for your site", features: ideasFor(spec, await collectBusinessData(scope.dataId)) });
+
+  // Only an older site reaches a model, so only it is counted.
+  if (!(await rateLimitAsync(`studio:advice:${scope.dataId}`, 30, 60 * 60 * 1000)).allowed) {
+    return NextResponse.json({ error: "Ideas were asked for many times in the last hour. Try again later." }, { status: 429 });
+  }
+
   // plan is stored as JSON text in DSQL
-  const plan: Plan = site.plan ? JSON.parse(site.plan) : {};
+  const plan: Plan = parseModelJson<Plan>(site.plan) ?? {};
   const categoryId = plan.category ?? site.persona ?? "other";
   const category = getCategory(categoryId);
 
@@ -46,8 +60,9 @@ export async function POST(req: Request) {
     const brief = `Persona: ${site.persona ?? "unknown"}\nTitle: ${site.title}\nPlan: ${JSON.stringify(plan)}`;
     let result: { features: { title: string; why: string }[] } | null = null;
     try {
-      result = await completeJson<{ features: { title: string; why: string }[] }>(
-        [{ role: "system", content: FEATURE_SUGGESTIONS_SYS }, { role: "user", content: brief }],
+      result = await askJson<{ features: { title: string; why: string }[] }>(
+        scope.dataId,
+        [{ role: "system", content: FEATURE_SUGGESTIONS_SYS }, { role: "user", content: brief.slice(0, 8000) }],
         `{"features":[{"title":string,"why":string}]}`
       );
     } catch (err) {
@@ -76,8 +91,9 @@ export async function POST(req: Request) {
 
   let result: { headline: string; features: { title: string; why: string }[] } | null = null;
   try {
-    result = await completeJson<{ headline: string; features: { title: string; why: string }[] }>(
-      [{ role: "system", content: NICHE_FEATURES_SYS }, { role: "user", content: briefForLLM }],
+    result = await askJson<{ headline: string; features: { title: string; why: string }[] }>(
+      scope.dataId,
+      [{ role: "system", content: NICHE_FEATURES_SYS }, { role: "user", content: briefForLLM.slice(0, 8000) }],
       `{"headline":string,"features":[{"title":string,"why":string}]}`
     );
   } catch (err) {

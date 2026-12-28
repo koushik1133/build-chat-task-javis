@@ -10,15 +10,18 @@ import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { formatMoney } from "@/lib/money/items";
+import { formatMoney } from "@/lib/money/items.shared";
 import type { GiftCardDTO } from "@/lib/engagement/giftcards";
+import { inputMinor, minorStep } from "@/lib/money/minor";
 import { apiJson, errMsg } from "./shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 const TONE = { active: "success", redeemed: "neutral", void: "danger", expired: "warning" } as const;
 
 function IssueDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState("USD");
+  const [currency, setCurrency] = useState(workspaceCurrency);
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -28,7 +31,7 @@ function IssueDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
   async function go(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setErr(null);
     try {
-      const j = await apiJson<{ code: string }>("/api/engagement/gift-cards", { method: "POST", json: { amount_minor: Math.round(Number(amount) * 100), currency, recipient_email: email || null, message: message || null } });
+      const j = await apiJson<{ code: string }>("/api/engagement/gift-cards", { method: "POST", json: { amount_minor: inputMinor(amount, currency), currency, recipient_email: email || null, message: message || null } });
       setCode(j.code); onDone();
     } catch (e2) { setErr(errMsg(e2)); } finally { setBusy(false); }
   }
@@ -47,7 +50,7 @@ function IssueDialog({ onClose, onDone }: { onClose: () => void; onDone: () => v
       <form onSubmit={go} className="space-y-3">
         {err && <Banner tone="error">{err}</Banner>}
         <div className="grid grid-cols-[1fr_6rem] gap-2">
-          <Field label="Amount" required><Input type="number" min="0.01" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required inputMode="decimal" /></Field>
+          <Field label="Amount" required><Input type="number" min={minorStep(currency)} step={minorStep(currency)} value={amount} onChange={(e) => setAmount(e.target.value)} required inputMode="decimal" /></Field>
           <Field label="Currency"><Input value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase().slice(0, 3))} maxLength={3} /></Field>
         </div>
         <Field label="Recipient email" hint="Optional. The code is emailed here."><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
@@ -65,12 +68,14 @@ function History({ card, onClose }: { card: GiftCardDTO; onClose: () => void }) 
     <Dialog title={`Card ending ${card.code_last4}`} onClose={onClose}>
       {!rows ? <Loading label="Loading history…" /> : (
         <ul className="divide-y divide-border text-sm">
-          {rows.map((r) => <li key={r.id} className="flex justify-between gap-3 py-2"><span className="capitalize">{r.kind}<span className="block text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</span></span><span className="text-right tabular-nums">{formatMoney(r.amount_minor, card.currency)}<span className="block text-xs text-muted-foreground">bal {formatMoney(r.balance_after, card.currency)}</span></span></li>)}
+          {rows.map((r) => <li key={r.id} className="flex justify-between gap-3 py-2"><span className="capitalize">{r.kind === "sale_refund" ? "Purchase refunded" : r.kind}<span className="block text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</span></span><span className="text-right tabular-nums">{formatMoney(r.amount_minor, card.currency)}<span className="block text-xs text-muted-foreground">Balance {formatMoney(r.balance_after, card.currency)}</span></span></li>)}
         </ul>
       )}
     </Dialog>
   );
 }
+
+const ISSUED = { manual: "Issued by hand", storefront: "Sold", store_credit: "Store credit" } as const;
 
 export function GiftCardsTab() {
   const [cards, setCards] = useState<GiftCardDTO[] | null>(null);
@@ -91,7 +96,7 @@ export function GiftCardsTab() {
         <TableScroller label="Gift cards">
           <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Card</th><th className={TH}>Balance</th><th className={TH}>Status</th><th className={TH}>Issued</th><th className={TH}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody className="divide-y divide-border">{cards.map((c) => (
-              <tr key={c.id}><td className="px-3 py-2 font-mono">•••• {c.code_last4}<div className="font-sans text-xs text-muted-foreground">{c.recipient_email ?? c.issued_via}</div></td><td className="px-3 py-2 tabular-nums">{formatMoney(c.balance_minor, c.currency)} <span className="text-xs text-muted-foreground">of {formatMoney(c.initial_minor, c.currency)}</span></td><td className="px-3 py-2"><Pill tone={TONE[c.status]}>{c.status}</Pill></td><td className="px-3 py-2">{new Date(c.created_at).toLocaleDateString()}</td>
+              <tr key={c.id}><td className="px-3 py-2 font-mono">•••• {c.code_last4}<div className="font-sans text-xs text-muted-foreground">{c.recipient_email ?? ISSUED[c.issued_via]}</div></td><td className="px-3 py-2 tabular-nums">{formatMoney(c.balance_minor, c.currency)} <span className="text-xs text-muted-foreground">of {formatMoney(c.initial_minor, c.currency)}</span></td><td className="px-3 py-2"><Pill tone={TONE[c.status]}>{c.status.charAt(0).toUpperCase() + c.status.slice(1)}</Pill></td><td className="px-3 py-2">{new Date(c.created_at).toLocaleDateString()}</td>
                 <td className="space-x-1 px-3 py-2 text-right"><Button size="sm" variant="outline" touch onClick={() => setHist(c)}>History</Button>{c.status === "active" && <Button size="sm" variant="ghost" touch onClick={() => void voidCard(c)}>Void</Button>}</td></tr>
             ))}</tbody></table>
         </TableScroller>

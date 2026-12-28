@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexDe: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "Anzahlung für {label}",
+  "email.depositRequest.body": "{greeting}\n\nEine Anzahlung von {amount} für {label} ist fällig. {refundLine}\n\nHier bezahlen: {url}\n\n{from}",
+  "email.depositRequest.refundable": "Sie erhalten sie zurück, wenn Sie absagen.",
+  "email.depositRequest.refundableUntil": "Sie erhalten sie zurück, wenn Sie mindestens {hours} Stunden vorher absagen.",
+  "email.depositRequest.notRefundable": "Sie wird bei einer Absage nicht erstattet.",
+  "email.depositRefunded.subject": "Ihre Anzahlung bei {from} wurde erstattet",
+  "email.depositRefunded.body": "{greeting}\n\nWir haben {amount} Ihrer Anzahlung für {label} erstattet. Es kann einige Tage dauern, bis das Geld ankommt.\n\n{from}",
+  "email.planInvite.subject": "Ratenplan für Rechnung {number}",
+  "email.planInvite.body": "{greeting}\n\nSie können Rechnung {number} ({total}) in {count} Raten zahlen. Plan ansehen und zustimmen: {url}\n\n{from}",
+  "email.planReminder.subject": "Rate für Rechnung {number} bald fällig",
+  "email.planReminder.body": "{greeting}\n\nDie nächste Rate von {amount} für Rechnung {number} ist am {date} fällig. Ihr Plan: {url}\n\n{from}",
+  "email.planPaid.subject": "Zahlung für Rechnung {number} erhalten",
+  "email.planPaid.body": "{greeting}\n\nWir haben {amount} für Rechnung {number} erhalten. Noch offen: {left}.\n\n{from}",
+  "email.planFailed.subject": "Zahlung für Rechnung {number} fehlt",
+  "email.planFailed.body": "{greeting}\n\nDie Zahlung von {amount} für Rechnung {number} ist nicht eingegangen. Hier bezahlen: {url}\n\n{from}",
+  "email.cardRequest.subject": "Karte bei {from} speichern",
+  "email.cardRequest.body": "{greeting}\n\nBitte speichern Sie eine Karte, um Ihre Buchung zu halten. Insgesamt können bis zu {max} abgebucht werden, nur wie auf der Seite beschrieben: {url}\n\n{from}",
+  "email.cardCharged.subject": "Abbuchung von {from}",
+  "email.cardCharged.body": "{greeting}\n\nWir haben {amount} von Ihrer gespeicherten Karte abgebucht. Grund: {reason}\n\nWenn das nicht stimmt, antworten Sie auf diese Nachricht.\n\n{from}",
+  "email.textToPay.sms": "{from}: Rechnung {number}, {amount}. Hier bezahlen: {url} Mit STOP abmelden.",
+  "email.reviewRequest.subject": "Wie war es bei uns? {org}",
+  "email.reviewRequest.body": "Hallo {first},\n\ndanke, dass Sie {org} gewählt haben. Wir möchten wissen, wie es war, gut oder schlecht. Schreiben Sie eine öffentliche Bewertung oder sagen Sie es uns privat:\n\n{url}\n\nAbmelden: {unsub}",
+  "email.reviewRequest.sms": "{org}: Wie war es bei uns? Bewerten Sie uns oder schreiben Sie uns privat: {url} Mit STOP abmelden.",
+};

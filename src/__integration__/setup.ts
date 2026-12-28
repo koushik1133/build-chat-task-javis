@@ -5,46 +5,29 @@
  * Gate: every suite is wrapped in `describeDb(...)`, which is
  * `describe.skipIf(process.env.DB_INTEGRATION !== "1")`, so the default
  * `vitest run` stays hermetic. Run with `npm run test:integration` or
- * `DB_INTEGRATION=1 npx vitest run src/__integration__`.
+ * `DB_INTEGRATION=1 npx vitest run src/__integration__`. Database settings
+ * (DB_USER, DB_PASSWORD, DB_NAME) come from the shell, never from `.env.local`.
  *
  * Auth: test files mock `@/lib/auth/scope` and `@/lib/supabase/server` via
  * `scopeMockFactory` / `supabaseMockFactory` below. The synthetic scope is
  * controlled per test with `setScope()`; `emitEvent` stays real so the
  * `events` table can be asserted.
  */
-import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { describe, expect } from "vitest";
 import { NextRequest } from "next/server";
 import type { QueryResultRow } from "pg";
 import type { Area, AreaPermission, Role } from "@/lib/auth/roles";
 import { DEFAULT_MATRIX } from "@/lib/auth/roles";
+import { guardIntegrationDb } from "./db-guard";
 
 // ─── env ─────────────────────────────────────────────────────────────────────
 
 export const INTEGRATION = process.env.DB_INTEGRATION === "1";
 
-function loadEnvLocal(): void {
-  const file = join(process.cwd(), ".env.local");
-  if (!existsSync(file)) return;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    const t = line.trim();
-    if (!t || t.startsWith("#")) continue;
-    const eq = t.indexOf("=");
-    if (eq === -1) continue;
-    const key = t.slice(0, eq).trim();
-    let val = t.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-    if (!process.env[key]) process.env[key] = val;
-  }
-}
-
 if (INTEGRATION) {
-  loadEnvLocal();
-  // Never let the integration suite reach a remote cluster.
-  const ep = process.env.DSQL_ENDPOINT;
-  if (ep !== "localhost" && ep !== "127.0.0.1") process.env.DSQL_ENDPOINT = "127.0.0.1";
+  // `.env.local` is never read here; `db-guard` refuses any database host that is not local.
+  guardIntegrationDb();
   process.env.DB_USER = process.env.DB_USER || "postgres";
   process.env.DB_NAME = process.env.DB_NAME || "postgres";
   process.env.CRON_SECRET = process.env.CRON_SECRET || "integration-cron-secret";
@@ -215,6 +198,18 @@ export async function scopeMockFactory(): Promise<ScopeModule> {
 
 type SupabaseServerModule = typeof import("@/lib/supabase/server");
 
+/** The synthetic session: just signed in with one factor, so step-up checks pass unless a test changes it. */
+export const sessionSecurity: import("@/lib/supabase/server").SessionSecurity = {
+  hasFactor: false,
+  aal: "aal1",
+  recoveryUntil: null,
+  viaSso: false,
+  sessionId: "integration-session",
+  lastAuthAt: Date.now(),
+  lastSecondFactorAt: null,
+  stepUpUntil: null,
+};
+
 /** vi.mock factory for "@/lib/supabase/server": requireUser() returns the current scope actor. */
 export async function supabaseMockFactory(): Promise<SupabaseServerModule> {
   const requireUser = (async () => {
@@ -236,7 +231,12 @@ export async function supabaseMockFactory(): Promise<SupabaseServerModule> {
   const createAdminClient = (() => {
     throw new Error("supabase admin client not available in integration tests");
   }) as unknown as SupabaseServerModule["createAdminClient"];
-  return { requireUser, getServerSession, createClient, createAdminClient };
+  const getSessionGate = (async () => (scopeState.dataId ? "ok" : "signed_out")) as SupabaseServerModule["getSessionGate"];
+  const getSessionSecurity = (async () => {
+    if (!scopeState.dataId) return null;
+    return { ...sessionSecurity, userId: scopeState.userId };
+  }) as SupabaseServerModule["getSessionSecurity"];
+  return { requireUser, getServerSession, getSessionGate, getSessionSecurity, createClient, createAdminClient };
 }
 
 // ─── request helpers ──────────────────────────────────────────────────────────

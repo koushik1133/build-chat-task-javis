@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailAr: SecurityMailTranslations = {
+  "email.security.wrap": "مرحبًا،\n\n{message}\n\nالحساب: {email}\n\nإذا لم تكن أنت من فعل ذلك، فغيّر كلمة المرور وسجّل الخروج من كل الأجهزة: {url}",
+  "email.security.newDevice.subject": "تسجيل دخول جديد إلى حسابك",
+  "email.security.newDevice.body": "سجّل أحدهم الدخول إلى حسابك من جهاز لم نره من قبل: {device} (الشبكة {network}).",
+  "email.security.code.subject": "{code} هو رمز التأكيد الخاص بك",
+  "email.security.code.body": "رمز التأكيد الخاص بك هو {code}. يعمل مرة واحدة وتنتهي صلاحيته خلال 10 دقائق. لا تشاركه مع أي شخص.",
+  "email.security.twoStepOn.subject": "تم تفعيل تسجيل الدخول بخطوتين",
+  "email.security.twoStepOn.body": "تم تفعيل تسجيل الدخول بخطوتين لحسابك.",
+  "email.security.twoStepOff.subject": "تمت إزالة تسجيل الدخول بخطوتين",
+  "email.security.twoStepOff.body": "تمت إزالة تطبيق مصادقة من حسابك.",
+  "email.security.recoveryUsed.subject": "تم استخدام رمز استرداد",
+  "email.security.recoveryUsed.body": "تم استخدام رمز استرداد في حسابك. الرموز المتبقية: {left}.",
+  "email.security.codesReplaced.subject": "تم استبدال رموز الاسترداد",
+  "email.security.codesReplaced.body": "تم إنشاء رموز استرداد جديدة لحسابك. الرموز القديمة لم تعد تعمل.",
+  "email.security.resetRequested.subject": "طلبت إعادة ضبط تسجيل الدخول بخطوتين",
+  "email.security.resetRequested.body": "تم طلب إعادة ضبط تسجيل الدخول بخطوتين من {workspace}. يمكن لمسؤول هناك الآن إزالة تطبيق المصادقة. ينتهي الطلب بعد 24 ساعة.",
+  "email.security.resetDone.subject": "تمت إعادة ضبط تسجيل الدخول بخطوتين",
+  "email.security.resetDone.body": "أعاد مسؤول في {workspace} ضبط تسجيل الدخول بخطوتين لحسابك. تم تسجيل الخروج من كل أجهزتك. أعد إعداده عند تسجيل الدخول التالي.",
+  "email.security.signedOutAll.subject": "تم تسجيل خروجك من كل مكان",
+  "email.security.signedOutAll.body": "تم تسجيل خروج حسابك من أجهزتك الأخرى.",
+  "email.security.ownerTransferred.subject": "تغيّرت ملكية {workspace}",
+  "email.security.ownerTransferred.body": "تم نقل ملكية {workspace} إلى {member}.",
+};

@@ -1,3 +1,4 @@
+import { joinAuthors } from "@/lib/agents/authority";
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
@@ -39,18 +40,18 @@ async function entityExists(dataId: string, kind: ListingKind, entityId: string)
   }
 }
 
-async function installAgent(dataId: string, listing: ListingDTO): Promise<{ entityId: string; note: string | null }> {
+async function installAgent(dataId: string, listing: ListingDTO, authors?: readonly string[]): Promise<{ entityId: string; note: string | null }> {
   const def = assertDefinition(listing);
   if (def.kind !== "agent") throw new Error("Definition mismatch");
   const d = def.definition;
   const row = await queryOne<{ id: string }>(
-    `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, tools, model, autonomy_level, max_steps)
-     VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6, $7, $8, $9) RETURNING id::text AS id`,
-    [dataId, d.name, d.role, d.system_prompt, d.template_id ?? null, d.tools ? JSON.stringify(d.tools) : null, d.model, d.autonomy_level, d.max_steps]
+    `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, tools, model, autonomy_level, max_steps, created_by)
+     VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6, $7, $8, $9, $10) RETURNING id::text AS id`,
+    [dataId, d.name, d.role, d.system_prompt, d.template_id ?? null, d.tools ? JSON.stringify(d.tools) : null, d.model, d.autonomy_level, d.max_steps, joinAuthors(authors)]
   ).catch(async () =>
     queryOne<{ id: string }>(
-      `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed) VALUES ($1, $2, $3, $4, $5, 'idle', 0) RETURNING id::text AS id`,
-      [dataId, d.name, d.role, d.system_prompt, d.template_id ?? null]
+      `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, created_by) VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6) RETURNING id::text AS id`,
+      [dataId, d.name, d.role, d.system_prompt, d.template_id ?? null, joinAuthors(authors)]
     )
   );
   if (!row) throw new Error("Could not create the agent");
@@ -70,7 +71,7 @@ async function installPlaybook(dataId: string, listing: ListingDTO): Promise<{ e
   return { entityId: pb.id, note: `Playbook "${pb.name}" enabled. It runs automatically when the situation is detected.` };
 }
 
-async function installAutomation(dataId: string, listing: ListingDTO): Promise<{ entityId: string; note: string | null }> {
+async function installAutomation(dataId: string, listing: ListingDTO, authors?: readonly string[]): Promise<{ entityId: string; note: string | null }> {
   const def = assertDefinition(listing);
   if (def.kind !== "automation") throw new Error("Definition mismatch");
   const d = def.definition;
@@ -85,7 +86,7 @@ async function installAutomation(dataId: string, listing: ListingDTO): Promise<{
         enabled: false,
       };
   // Always installed paused, gated on approval, so scrubbed placeholders (webhook URL, agent, recipients) get reviewed first.
-  const row = await createAutomation(dataId, { ...v2, enabled: false, autonomy: "approve" }, { templateKey: `marketplace:${listing.id}` });
+  const row = await createAutomation(dataId, { ...v2, enabled: false, autonomy: "approve" }, { templateKey: `marketplace:${listing.id}`, authors });
   return { entityId: row.id, note: `Automation "${v2.name}" installed paused. Review its steps (recipients, webhook URL, agent) and enable it from Automations.` };
 }
 
@@ -121,7 +122,7 @@ async function installPack(dataId: string, listing: ListingDTO): Promise<{ entit
   return { entityId: first, note: `Pack "${d.name}": ${parts.join("; ") || "nothing to do"}.` };
 }
 
-export async function installListing(dataId: string, listingId: string): Promise<InstallResult> {
+export async function installListing(dataId: string, listingId: string, opts: { authors?: readonly string[] } = {}): Promise<InstallResult> {
   const listing = await getListing(dataId, listingId);
   if (!listing) throw new Error("Listing not found");
   const tablesReady = await tableExists("marketplace_installs");
@@ -139,13 +140,13 @@ export async function installListing(dataId: string, listingId: string): Promise
   let out: { entityId: string; note: string | null };
   switch (listing.kind) {
     case "agent":
-      out = await installAgent(dataId, listing);
+      out = await installAgent(dataId, listing, opts.authors);
       break;
     case "playbook":
       out = await installPlaybook(dataId, listing);
       break;
     case "automation":
-      out = await installAutomation(dataId, listing);
+      out = await installAutomation(dataId, listing, opts.authors);
       break;
     case "pack":
       out = await installPack(dataId, listing);

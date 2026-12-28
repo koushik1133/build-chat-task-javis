@@ -21,7 +21,7 @@ export function ReferralsTab() {
         <TableScroller label="Referrals">
           <table className="w-full text-sm"><thead className={THEAD}><tr><th className={TH}>Referrer</th><th className={TH}>Friend</th><th className={TH}>Status</th><th className={TH}>Reward</th><th className={TH}>Date</th></tr></thead>
             <tbody className="divide-y divide-border">{rows.map((r) => (
-              <tr key={r.id}><td className="px-3 py-2">{r.referrer_name ?? "Contact"}</td><td className="px-3 py-2">{r.referee_name ?? "-"}</td><td className="px-3 py-2"><Pill tone={TONE[r.status as keyof typeof TONE] ?? "neutral"}>{r.status}</Pill></td><td className="px-3 py-2 tabular-nums">{r.reward_points} pts</td><td className="px-3 py-2">{new Date(r.created_at).toLocaleDateString()}</td></tr>
+              <tr key={r.id}><td className="px-3 py-2">{r.referrer_name ?? "Contact"}</td><td className="px-3 py-2">{r.referee_name ?? "-"}</td><td className="px-3 py-2"><Pill tone={TONE[r.status as keyof typeof TONE] ?? "neutral"}>{r.status.charAt(0).toUpperCase() + r.status.slice(1)}</Pill></td><td className="px-3 py-2 tabular-nums">{r.reward_points} points</td><td className="px-3 py-2">{new Date(r.created_at).toLocaleDateString()}</td></tr>
             ))}</tbody></table>
         </TableScroller>
       )}

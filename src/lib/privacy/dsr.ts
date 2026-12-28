@@ -1,5 +1,5 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "crypto";
-import { query, queryOne } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
 import { recordAudit } from "@/lib/audit";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
@@ -8,10 +8,13 @@ import { revokeShareTokens } from "@/lib/share-tokens";
 import { tableExists } from "@/lib/table-exists";
 import { runBatchedStatement } from "@/lib/db/batch";
 import { anonymizeRow, ERASED_CUSTOMER_LABEL, ERASED_NAME, REDACTED, stripInternalKeys, tombstonesFor } from "./anonymize";
-import { computeDueAt, DSR_REMINDER_DAYS, type DsrKind, type DsrStatus, type DsrSubjectKind } from "./constants";
+import { computeDueAt, DSR_REMINDER_DAYS, isDsrKind, type DsrKind, type DsrStatus, type DsrSubjectKind } from "./constants";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { listForSubject, writeTombstones } from "./consent";
 import { getPrivacySettings } from "./settings";
 import { attachmentsForSubject, eraseAttachmentsForSubject } from "@/lib/attachments/store";
+import { eraseCandidate, exportCandidate, resolveCandidateIdentity, type CandidateExport } from "@/lib/recruiting/privacy";
 
 /**
  * Data subject requests: intake, verification (email OTP, same pattern as
@@ -68,6 +71,7 @@ interface SubjectIdentity {
 
 /** Resolve the display identity of a subject (contact or lead). */
 export async function resolveSubject(dataId: string, subject: Subject): Promise<SubjectIdentity | null> {
+  if (subject.kind === "candidate") return resolveCandidateIdentity(dataId, subject.id);
   if (subject.kind === "contact") {
     const c = await queryOne<{ full_name: string; email: string | null; phone: string | null }>(
       `SELECT full_name, email, phone FROM crm_contacts WHERE user_id = $1 AND id = $2`,
@@ -159,12 +163,15 @@ export async function sendVerification(dataId: string, requestId: string): Promi
   const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
   await query(`UPDATE dsr_requests SET export_token_hash = $2, otp_expires_at = $3, otp_attempts = 0, status = 'verifying' WHERE id = $1 AND user_id = $4`, [requestId, hashOtp(requestId, otp), expiresAt, dataId]);
+  const { locale } = await getRecipientI18n(dataId, { contactId: r.subject_kind === "contact" ? r.subject_id : null, email: r.subject_email });
+  const kindKey = `email.dsrVerification.kind.${r.kind}` as const;
+  const msg = renderEmail("dsrVerification", locale, { kind: isDsrKind(r.kind) ? emailText(kindKey, locale) : r.kind, code: otp });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: r.subject_email,
-    subject: "Your verification code",
-    body: `We received a ${r.kind} request about your personal data. Your one-time verification code is: ${otp}\n\nIt expires in 10 minutes. If you did not make this request, ignore this email.`,
-    data: { kind: "dsr_otp", request_id: requestId },
+    subject: msg.subject,
+    body: msg.body,
+    data: { kind: "dsr_otp", request_id: requestId, locale },
   });
   return { expiresAt };
 }
@@ -266,6 +273,16 @@ export interface SubjectExport {
   /** Files attached to the subject's entities — metadata only (name, type, size, hash), never bytes. */
   attachments: Array<Record<string, unknown>>;
   documents: Array<Record<string, unknown>>;
+  /** Candidate subjects only: applications, interviews, submitted scorecards, offers and CV file metadata. */
+  recruiting?: CandidateExport;
+  /** Form answers, deals and lead score. */
+  sales?: Record<string, unknown>;
+  /** Rental applications, leases, stays (with the guest register) and hire bookings. */
+  property?: Record<string, unknown>;
+  /** Reviews, deposits, payment plans and saved cards. */
+  reputation?: Record<string, unknown>;
+  /** Class seats, waitlists, event tickets and shop orders. */
+  visits?: Record<string, unknown>;
 }
 
 /** Column whitelists — never SELECT *; never staff ids. */
@@ -328,6 +345,8 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
   const profile =
     subject.kind === "contact"
       ? expandJson(await safeRows("crm_contacts", `SELECT ${W.contact} FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id]), ["tags"])[0] ?? null
+      : subject.kind === "candidate"
+      ? null // the candidate profile lives in `recruiting.profile`
       : expandJson(await safeRows("site_leads", `SELECT ${W.lead} FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]), ["data"])[0] ?? null;
 
   const byContactOrEmail = (col = "contact_id", emailCol = "email") =>
@@ -352,6 +371,12 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
   const ticketMessages = tickets.length
     ? await safeRows<Record<string, unknown> & { ticket_id: string }>("ticket_messages", `SELECT ticket_id, ${W.ticketMsg} FROM ticket_messages WHERE user_id = $1 AND ticket_id = ANY($2) AND is_internal = FALSE ORDER BY created_at ASC LIMIT 5000`, [dataId, tickets.map((t) => t.id)])
     : [];
+  // Where a home visit was booked: its own query, so a database without that column still exports the bookings.
+  const visitAddresses = bookings.length
+    ? await safeRows<{ id: string; site_address: string | null }>("bookings", `SELECT id, site_address FROM bookings WHERE ${byContactOrEmail()} AND site_address IS NOT NULL LIMIT 500`, [dataId, contactId, email])
+    : [];
+  const addressOf = new Map(visitAddresses.map((a) => [a.id, safeParse(a.site_address ?? "")] as const));
+  const bookingRows = bookings.map((b) => (addressOf.has(String(b.id)) ? { ...b, site_address: addressOf.get(String(b.id)) } : b));
   const payments = invoices.length
     ? await safeRows<Record<string, unknown> & { invoice_id: string }>("invoice_payments", `SELECT invoice_id, ${W.payment} FROM invoice_payments WHERE invoice_id = ANY($1) ORDER BY created_at ASC LIMIT 5000`, [invoices.map((i) => i.id)])
     : [];
@@ -360,7 +385,7 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     generated_at: new Date().toISOString(),
     subject: { kind: subject.kind, id: subject.id, name: identity.name, email: identity.email, phone: identity.phone },
     profile,
-    bookings: expandJson(bookings, []),
+    bookings: expandJson([...bookingRows, ...(await safeRows("rest_reservations", `SELECT id, name, email, phone, starts_at, ends_at, status, source, note AS notes, created_at FROM rest_reservations WHERE ${byContactOrEmail()} ORDER BY starts_at DESC LIMIT 500`, [dataId, contactId, email]))], []),
     tickets: expandJson(tickets, []).map((t) => ({ ...t, messages: expandJson(ticketMessages.filter((m) => m.ticket_id === t.id).map((m) => omit(m, "ticket_id")), []) })),
     quotes: expandJson(quotes, []),
     invoices: expandJson(invoices, ["items"]).map((i) => ({ ...i, payments: expandJson(payments.filter((p) => p.invoice_id === i.id).map((p) => omit(p, "invoice_id")), []) })),
@@ -373,8 +398,12 @@ export async function buildSubjectExport(dataId: string, subject: Subject): Prom
     requests: requests.map((r) => ({ id: r.id, kind: r.kind, status: r.status, requested_at: r.requested_at, due_at: r.due_at, completed_at: r.completed_at })),
     attachments: attachments.map((a) => ({ id: a.id, entity_kind: a.entity_kind, entity_id: a.entity_id, file_name: a.file_name, content_type: a.content_type, size_bytes: a.size_bytes, sha256: a.sha256, visibility: a.visibility, created_at: a.created_at })),
     documents: expandJson(documents, []),
+    ...(subject.kind === "candidate" ? { recruiting: await exportCandidate(dataId, subject.id) } : {}),
+    sales: await (await import("@/lib/sales/privacy")).exportSalesSubject(dataId, contactId, email),
+    reputation: await (await import("@/lib/payment-plans/privacy")).exportReputationSubject(dataId, contactId),
+    visits: await (await import("@/lib/privacy/visits")).exportVisitsSubject(dataId, contactId, email),
   };
-  return stripInternalKeys(bundle);
+  return stripInternalKeys({ ...bundle, property: await (await import("@/lib/property/privacy")).exportPropertySubject(dataId, contactId, email) });
 }
 
 /* ---------- erasure ---------- */
@@ -421,21 +450,29 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
   await writeTombstones(dataId, hashes);
 
   if (subject.kind === "contact") {
-    affected.crm_contacts = del
-      ? await run("crm_contacts", `DELETE FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id])
-      : await run("crm_contacts", `UPDATE crm_contacts SET full_name = $3, email = NULL, phone = NULL, company = NULL, role = NULL, notes = NULL, tags = '[]', deleted_at = COALESCE(deleted_at, NOW()), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, subject.id, ERASED_NAME]);
+    if (!del) affected.crm_contacts = await run("crm_contacts", `UPDATE crm_contacts SET full_name = $3, email = NULL, phone = NULL, company = NULL, role = NULL, notes = NULL, tags = '[]', deleted_at = COALESCE(deleted_at, NOW()), updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, subject.id, ERASED_NAME]);
     affected.crm_activities = await run("crm_activities", `DELETE FROM crm_activities WHERE user_id = $1 AND contact_id = $2`, [dataId, subject.id]);
+  } else if (subject.kind === "candidate") {
+    Object.assign(affected, await eraseCandidate(dataId, subject.id, opts.mode));
   } else {
-    affected.site_leads = del
-      ? await run("site_leads", `DELETE FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id])
-      : await run("site_leads", `UPDATE site_leads SET data = '{}', research_summary = NULL, draft_email_subject = NULL, draft_email_body = NULL WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]);
+    if (!del) affected.site_leads = await run("site_leads", `UPDATE site_leads SET data = '{}', research_summary = NULL, draft_email_subject = NULL, draft_email_body = NULL WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]);
   }
 
   const match = (col = "contact_id", emailCol = "email") => `user_id = $1 AND (($2::text IS NOT NULL AND ${col} = $2) OR ($3::text IS NOT NULL AND lower(${emailCol}) = $3))`;
 
+  // The address given for a home visit is the customer's home: it goes before the email/contact link that finds the row.
+  // Its own statement, so a database without the column still erases the rest.
+  if (!del) await run("bookings", `UPDATE bookings SET site_address = NULL WHERE ${match()} AND site_address IS NOT NULL`, [dataId, contactId, email]).catch((err) => { if (!isUndefinedColumn(err)) throw err; return 0; });
   affected.bookings = del
     ? await run("bookings", `DELETE FROM bookings WHERE ${match()}`, [dataId, contactId, email])
     : await run("bookings", `UPDATE bookings SET name = $4, email = NULL, phone = NULL, notes = NULL, updated_at = NOW() WHERE ${match()}`, [dataId, contactId, email, ERASED_CUSTOMER_LABEL]);
+
+  // Kept without the person for covers and no show figures.
+  affected.rest_reservations = await run("rest_reservations", `UPDATE rest_reservations SET name = $4, email = NULL, phone = NULL, note = NULL, staff_note = NULL, contact_id = NULL, updated_at = NOW() WHERE ${match()}`, [dataId, contactId, email, ERASED_CUSTOMER_LABEL]);
+  if (contactId) affected.rest_tabs = await run("rest_tabs", `UPDATE rest_tabs SET customer_name = $3, customer_phone = NULL, customer_address = NULL, note = NULL, contact_id = NULL, updated_at = NOW() WHERE user_id = $1 AND contact_id = $2`, [dataId, contactId, ERASED_CUSTOMER_LABEL]);
+
+  Object.assign(affected, await (await import("@/lib/property/privacy")).erasePropertySubject(dataId, contactId, email, ERASED_CUSTOMER_LABEL));
+  Object.assign(affected, await (await import("@/lib/privacy/visits")).eraseVisitsSubject(dataId, contactId, email, phone, ERASED_CUSTOMER_LABEL));
 
   const ticketIds = (await query<{ id: string }>(`SELECT id FROM tickets WHERE ${match("contact_id", "requester_email")}`, [dataId, contactId, email]).catch(() => [])).map((t) => t.id);
   if (ticketIds.length) {
@@ -473,8 +510,14 @@ export async function eraseSubject(dataId: string, subject: Subject, opts: { mod
     affected.voice_calls = await run("voice_calls", `UPDATE voice_calls SET recording_url = NULL, transcript = NULL WHERE user_id = $1 AND target_id IN (SELECT id FROM voice_campaign_targets WHERE user_id = $1 AND phone = $2)`, [dataId, phone]);
     affected.voice_targets_phone = await run("voice_campaign_targets", `UPDATE voice_campaign_targets SET first_name = NULL, status = CASE WHEN status = 'queued' THEN 'opted_out' ELSE status END WHERE user_id = $1 AND phone = $2`, [dataId, phone]);
   }
+  Object.assign(affected, await (await import("@/lib/sales/privacy")).eraseSalesSubject(dataId, contactId, email, phone));
+  Object.assign(affected, await (await import("@/lib/payment-plans/privacy")).eraseReputationSubject(dataId, contactId));
   // Opt-out rows keep working through hashes; the plaintext identifiers go.
   affected.contact_optouts = await run("contact_optouts", `UPDATE contact_optouts SET email = NULL, phone = NULL, reason = COALESCE(reason, '') || ' [erased]' WHERE user_id = $1 AND (($2::text IS NOT NULL AND contact_id = $2) OR ($3::text IS NOT NULL AND lower(email) = $3) OR ($4::text IS NOT NULL AND phone = $4))`, [dataId, contactId, email, phone]);
+
+  // The row that identifies the person goes last, so an interrupted deletion can be run again.
+  if (del && subject.kind === "contact") affected.crm_contacts = await run("crm_contacts", `DELETE FROM crm_contacts WHERE user_id = $1 AND id = $2`, [dataId, subject.id]);
+  if (del && subject.kind === "lead") affected.site_leads = await run("site_leads", `DELETE FROM site_leads WHERE user_id = $1 AND id::text = $2`, [dataId, subject.id]);
 
   // Vector store: any chunks indexed under `contact:<id>` (best effort; no key → skipped).
   let pinecone: EraseResult["pinecone"] = "skipped";

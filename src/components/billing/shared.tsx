@@ -4,10 +4,16 @@ import { useEffect, useMemo, useState } from "react";
 import { Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fmtMoney, STATUS_TONE } from "@/lib/money/format";
+import { inputMinor, minorStep, minorToMajor } from "@/lib/money/minor";
 import { computeTotals as computeTaxTotals, rateLabel, type TaxBreakdownRow, type TaxRateLike } from "@/lib/money/tax";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
+import { buildItemsTableView, docStatusLabel, type ItemsTableView } from "@/lib/billing/doc-view";
+import { useDocI18n } from "./public-doc";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { CatalogDescription } from "./catalog-description";
+import { fillFromProduct } from "@/lib/money/catalog-line";
 
 export interface LineItem {
   description: string;
@@ -27,56 +33,69 @@ export interface TaxRateOption extends TaxRateLike {
   active: boolean;
 }
 
+/** Status chip for quotes/invoices; the label is localized (public catalog, English inside the app). */
 export function StatusPill({ status }: { status: string }) {
+  const { t } = useDocI18n();
   return (
-    <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium capitalize", STATUS_TONE[status] ?? "bg-secondary")}>
-      {status.replace(/_/g, " ")}
+    <span className={cn("inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium", STATUS_TONE[status] ?? "bg-secondary")}>
+      {docStatusLabel(status, t)}
     </span>
   );
 }
 
-export function ItemsTable({ items, currency, totals, breakdown }: {
-  items: LineItem[];
-  currency: string;
-  totals: { subtotal_minor: number; tax_minor: number; total_minor: number };
+/** Read-only line items + totals. Pass `view` (from `buildItemsTableView`) or the raw items to build it here. */
+export function ItemsTable({ items, currency, totals, breakdown, view }: {
+  items?: LineItem[];
+  currency?: string;
+  totals?: { subtotal_minor: number; tax_minor: number; total_minor: number };
   breakdown?: TaxBreakdownRow[];
+  view?: ItemsTableView;
 }) {
+  const workspaceCurrency = useWorkspaceCurrency();
+  const i18n = useDocI18n();
+  const v = view ?? buildItemsTableView(items ?? [], currency ?? workspaceCurrency, totals ?? { subtotal_minor: 0, tax_minor: 0, total_minor: 0 }, i18n, breakdown);
   return (
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-sm">
-        <thead className="bg-secondary/40 text-left text-xs uppercase tracking-wide text-muted-foreground">
+        <caption className="sr-only">{v.caption}</caption>
+        <thead className="bg-secondary/40 text-start text-xs uppercase tracking-wide text-muted-foreground">
           <tr>
-            <th className="px-3 py-2">Description</th>
-            <th className="px-3 py-2 text-right">Qty</th>
-            <th className="px-3 py-2 text-right">Unit</th>
-            <th className="px-3 py-2 text-right">Tax</th>
-            <th className="px-3 py-2 text-right">Amount</th>
+            <th scope="col" className="px-3 py-2 text-start">{v.headers.description}</th>
+            <th scope="col" className="hidden px-3 py-2 text-end sm:table-cell">{v.headers.qty}</th>
+            <th scope="col" className="hidden px-3 py-2 text-end sm:table-cell">{v.headers.unit}</th>
+            <th scope="col" className="hidden px-3 py-2 text-end sm:table-cell">{v.headers.tax}</th>
+            <th scope="col" className="px-3 py-2 text-end">{v.headers.amount}</th>
           </tr>
         </thead>
         <tbody>
-          {items.map((it, i) => (
+          {v.rows.map((r, i) => (
             <tr key={i} className="border-t border-border">
-              <td className="px-3 py-2">{it.description}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{it.qty}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(it.unit_minor, currency)}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{it.tax_rate_id ? "see below" : `${(it.tax_rate_bp / 100).toFixed(2)}%`}</td>
-              <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(Math.floor(it.qty * it.unit_minor + 0.5), currency)}</td>
+              <td className="px-3 py-2 [overflow-wrap:anywhere]">
+                {r.description}
+                {/* Five columns do not fit a phone, so quantity, price and tax move under the description. */}
+                <span className="block text-xs tabular-nums text-muted-foreground sm:hidden">
+                  <bdi>{r.qty} × {r.unit}</bdi> · {v.headers.tax} <bdi>{r.tax}</bdi>
+                </span>
+              </td>
+              <td className="hidden px-3 py-2 text-end tabular-nums sm:table-cell">{r.qty}</td>
+              <td className="hidden whitespace-nowrap px-3 py-2 text-end tabular-nums sm:table-cell">{r.unit}</td>
+              <td className="hidden whitespace-nowrap px-3 py-2 text-end tabular-nums sm:table-cell">{r.tax}</td>
+              <td className="whitespace-nowrap px-3 py-2 text-end align-top tabular-nums sm:align-middle">{r.amount}</td>
             </tr>
           ))}
-          {items.length === 0 && (
-            <tr><td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">No line items</td></tr>
+          {v.empty && (
+            <tr><td colSpan={5} className="px-3 py-6 text-center text-muted-foreground">{v.empty}</td></tr>
           )}
         </tbody>
         <tfoot className="border-t border-border text-sm">
-          <tr><td colSpan={4} className="px-3 py-1.5 text-right text-muted-foreground">Subtotal</td><td className="px-3 py-1.5 text-right tabular-nums">{fmtMoney(totals.subtotal_minor, currency)}</td></tr>
-          {breakdown && breakdown.length > 0 ? (
-            breakdown.map((b, i) => (
-              <tr key={i}><td colSpan={4} className="px-3 py-1.5 text-right text-muted-foreground">{rateLabel(b)}</td><td className="px-3 py-1.5 text-right tabular-nums">{fmtMoney(b.tax_minor, currency)}</td></tr>
-            ))
-          ) : (
-            <tr><td colSpan={4} className="px-3 py-1.5 text-right text-muted-foreground">Tax</td><td className="px-3 py-1.5 text-right tabular-nums">{fmtMoney(totals.tax_minor, currency)}</td></tr>
-          )}
-          <tr className="font-semibold"><td colSpan={4} className="px-3 py-2 text-right">Total</td><td className="px-3 py-2 text-right tabular-nums">{fmtMoney(totals.total_minor, currency)}</td></tr>
+          {v.totals.map((row, i) => (
+            <tr key={i} className={row.strong ? "font-semibold" : undefined}>
+              {/* Two label cells: the hidden columns do not exist on a phone, so the label spans one there and four from sm up. */}
+              <td className={cn("px-3 text-end sm:hidden", row.strong ? "py-2" : "py-1.5 text-muted-foreground")}>{row.label}</td>
+              <td colSpan={4} className={cn("hidden px-3 text-end sm:table-cell", row.strong ? "py-2" : "py-1.5 text-muted-foreground")}>{row.label}</td>
+              <td className={cn("whitespace-nowrap px-3 text-end tabular-nums", row.strong ? "py-2" : "py-1.5")}>{row.value}</td>
+            </tr>
+          ))}
         </tfoot>
       </table>
     </div>
@@ -87,9 +106,9 @@ export function PublicShell({ children, business, title }: { children: React.Rea
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:py-12">
       <header className="mb-6 flex items-baseline justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs uppercase tracking-wide text-muted-foreground">{business ?? ""}</p>
-          <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+          <h1 className="break-words text-2xl font-semibold tracking-tight">{title}</h1>
         </div>
       </header>
       {children}
@@ -139,21 +158,26 @@ export const BLANK_ITEM: LineItem = { description: "", qty: 1, unit_minor: 0, ta
  * notes. Tax is picked from the catalogue when one exists; otherwise a manual
  * percentage is typed. Totals (with breakdown) are computed client-side.
  */
-export function LineItemsEditor({ items, onChange, rates, max = 100, currency, unitLabel = "Unit price" }: {
+export function LineItemsEditor({ items, onChange, rates, max = 100, currency, unitLabel = "Unit price", catalog = false }: {
   items: LineItem[];
   onChange: (next: LineItem[]) => void;
   rates: TaxRateOption[];
   max?: number;
-  /** When given, each line shows its net amount (useful on phones where columns stack). */
-  currency?: string;
+  /** Prices are typed in this currency's own decimals. */
+  currency: string;
   /** Column label for `unit_minor` ("Unit cost" on purchase orders). */
   unitLabel?: string;
+  /** Suggest products and services from the catalogue while typing a description (sales documents). */
+  catalog?: boolean;
 }) {
   const hasCatalogue = rates.length > 0;
+  // What a catalogue pick could not fill in, by line: shown under that line.
+  const [fillNotes, setFillNotes] = useState<Record<number, string>>({});
   const setItem = (i: number, patch: Partial<LineItem>) => onChange(items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
   return (
     <fieldset className="min-w-0">
       <legend className="mb-2 text-xs font-medium">Line items</legend>
+      {catalog && <p className="-mt-1 mb-2 text-xs text-muted-foreground">Start typing a description to pick a product or service from your catalogue, or type anything you like.</p>}
       <ol className="space-y-3" aria-label="Line items">
         {items.map((it, i) => {
           // Labels stay visible on phones (fields stack); from `sm` up only the first row shows them as column headers.
@@ -163,13 +187,31 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
             <li key={i} className="rounded-lg border border-border p-3 sm:border-0 sm:p-0">
               <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_5rem_7rem_8rem_2.75rem]">
                 <Field label={`Description${i > 0 ? ` (line ${i + 1})` : ""}`} className={`col-span-2 sm:col-span-1 ${srOnly}`}>
-                  <Input placeholder="Service or product" value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} />
+                  {catalog ? (
+                    <CatalogDescription
+                      placeholder="Service or product"
+                      value={it.description}
+                      onText={(text) => setItem(i, { description: text })}
+                      onPick={(p) => {
+                        const { patch, note } = fillFromProduct(p, { currency, rates });
+                        setItem(i, patch);
+                        setFillNotes((n) => {
+                          const next = { ...n };
+                          if (note) next[i] = note;
+                          else delete next[i];
+                          return next;
+                        });
+                      }}
+                    />
+                  ) : (
+                    <Input placeholder="Service or product" value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} />
+                  )}
                 </Field>
                 <Field label="Qty" className={srOnly}>
                   <Input type="number" inputMode="decimal" min={0} step="0.01" value={it.qty} onChange={(e) => setItem(i, { qty: Number(e.target.value) || 0 })} />
                 </Field>
                 <Field label={unitLabel} className={srOnly}>
-                  <Input type="number" inputMode="decimal" min={0} step="0.01" value={(it.unit_minor / 100).toString()} onChange={(e) => setItem(i, { unit_minor: Math.round((Number(e.target.value) || 0) * 100) })} />
+                  <Input type="number" inputMode="decimal" min={0} step={minorStep(currency)} value={minorToMajor(it.unit_minor, currency).toString()} onChange={(e) => setItem(i, { unit_minor: inputMinor(e.target.value, currency) })} />
                 </Field>
                 {hasCatalogue ? (
                   <Field label="Tax rate" className={srOnly}>
@@ -185,10 +227,11 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
                     <Input type="number" inputMode="decimal" min={0} max={100} step="0.01" value={(it.tax_rate_bp / 100).toString()} onChange={(e) => setItem(i, { tax_rate_bp: Math.round((Number(e.target.value) || 0) * 100) })} />
                   </Field>
                 )}
-                <Button type="button" variant="ghost" size="icon" touch className="justify-self-end" onClick={() => onChange(items.filter((_, idx) => idx !== i))} aria-label={`Remove line ${i + 1}`} disabled={items.length === 1}>
+                <Button type="button" variant="ghost" size="icon" touch className="justify-self-end" onClick={() => { setFillNotes({}); onChange(items.filter((_, idx) => idx !== i)); }} aria-label={`Remove line ${i + 1}`} disabled={items.length === 1}>
                   <X className="h-4 w-4" aria-hidden />
                 </Button>
               </div>
+              {fillNotes[i] && <p role="status" className="mt-1 text-xs text-muted-foreground">{fillNotes[i]}</p>}
               {currency && (
                 <p className="mt-1.5 text-right text-xs tabular-nums text-muted-foreground sm:hidden">
                   Line amount <span className="font-medium text-foreground">{fmtMoney(net, currency)}</span>

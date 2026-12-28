@@ -3,7 +3,8 @@ import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { rateLimitAsync } from "@/lib/request-limits";
-import { formatMoney } from "@/lib/money/items";
+import { emailMoney, recipientI18n } from "@/lib/money/email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { GIFT_CFG, InsufficientBalanceError, postDelta, type PostResult } from "./ledger";
 import { formatGiftCode, isWellFormedGiftCode, normalizeGiftCode } from "./pure";
 
@@ -39,11 +40,11 @@ export interface GiftCardDTO {
   recipient_email: string | null;
   message: string | null;
   expires_at: string | null;
-  issued_via: "manual" | "storefront";
+  issued_via: "manual" | "storefront" | "store_credit";
   order_id: string | null;
   created_at: string;
 }
-interface Row { id: string; code_last4: string; initial_minor: string | number; balance_minor: string | number; currency: string; status: GiftCardStatus; purchaser_contact_id: string | null; recipient_email: string | null; message: string | null; expires_at: string | Date | null; issued_via: "manual" | "storefront"; order_id: string | null; created_at: string | Date }
+interface Row { id: string; code_last4: string; initial_minor: string | number; balance_minor: string | number; currency: string; status: GiftCardStatus; purchaser_contact_id: string | null; recipient_email: string | null; message: string | null; expires_at: string | Date | null; issued_via: GiftCardDTO["issued_via"]; order_id: string | null; created_at: string | Date }
 const COLS = "id, code_last4, initial_minor, balance_minor, currency, status, purchaser_contact_id, recipient_email, message, expires_at, issued_via, order_id, created_at";
 const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
 export const toGiftCardDTO = (r: Row): GiftCardDTO => ({ ...r, initial_minor: Number(r.initial_minor), balance_minor: Number(r.balance_minor), expires_at: iso(r.expires_at), created_at: iso(r.created_at) ?? "" });
@@ -55,7 +56,7 @@ export interface IssueInput {
   recipientEmail?: string | null;
   message?: string | null;
   expiresAt?: string | null;
-  issuedVia: "manual" | "storefront";
+  issuedVia: GiftCardDTO["issued_via"];
   orderId?: string | null;
   /** Idempotency for storefront issuance: one card per (order, line index). */
   refId?: string | null;
@@ -95,15 +96,7 @@ export async function issueGiftCard(dataId: string, input: IssueInput): Promise<
   if (!row) throw new Error("Gift card vanished after insert");
   const card = toGiftCardDTO(row);
   void emitEvent(dataId, { type: "gift_card.issued", entity: "gift_card", entityId: id, data: { amount_minor: input.amountMinor, currency: card.currency, issued_via: input.issuedVia } });
-  if (input.sendEmail !== false && card.recipient_email) {
-    await enqueueNotification(dataId, {
-      channel: "email",
-      recipient: card.recipient_email,
-      subject: `Your gift card (${formatMoney(card.initial_minor, card.currency)})`,
-      body: `You have received a gift card worth ${formatMoney(card.initial_minor, card.currency)}.\n\n${card.message ? `"${card.message}"\n\n` : ""}Your code: ${code}\n\nEnter it at checkout to use your balance. Keep this email safe: the code cannot be shown again.`,
-      data: { kind: "gift_card", category: "orders", gift_card_id: id },
-    }).catch((e) => console.error("[giftcards] email failed:", e));
-  }
+  if (input.sendEmail !== false) await emailGiftCode(dataId, card, code, card.initial_minor).catch((e) => console.error("[giftcards] email failed:", e));
   return { card, code };
 }
 
@@ -166,6 +159,44 @@ export async function redeemGiftCard(dataId: string, cardId: string, amountMinor
   }
 }
 
+/**
+ * Give a card a new code and email it. For a card whose code nobody was ever given; the old code stops working. False
+ * when the card is not usable or the email was not queued.
+ */
+export async function reissueGiftCardCode(dataId: string, cardId: string, email: string): Promise<boolean> {
+  const to = email.trim().toLowerCase();
+  for (let attempt = 0; ; attempt++) {
+    const code = generateGiftCode();
+    try {
+      const row = await queryOne<Row>(`UPDATE gift_cards SET code_hash = $3, code_last4 = $4, recipient_email = $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'active' AND balance_minor > 0 RETURNING ${COLS}`, [cardId, dataId, hashGiftCode(dataId, code), code.slice(-4), to]);
+      if (!row) return false;
+      const card = toGiftCardDTO(row);
+      return await emailGiftCode(dataId, card, code, card.balance_minor);
+    } catch (err) {
+      const c = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+      if (c !== "23505" || attempt > 3) throw err;
+    }
+  }
+}
+
+async function emailGiftCode(dataId: string, card: GiftCardDTO, code: string, amountMinor: number): Promise<boolean> {
+  if (!card.recipient_email) return false;
+  const i18n = await recipientI18n(dataId, { email: card.recipient_email });
+  const mail = renderEmail("giftCard", i18n.locale, {
+    amount: emailMoney(i18n, amountMinor, card.currency),
+    messageLine: card.message ? emailText("email.giftCard.messageLine", i18n.locale, { message: card.message }) : "",
+    code,
+  });
+  const id = await enqueueNotification(dataId, {
+    channel: "email",
+    recipient: card.recipient_email,
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "gift_card", category: "orders", gift_card_id: card.id, locale: i18n.locale },
+  });
+  return !id.startsWith("skipped:");
+}
+
 /** Put money back on a card (order cancelled / refunded to the card). Reactivates a fully-used card. */
 export async function refundToGiftCard(dataId: string, cardId: string, amountMinor: number, ref: { refKind: string; refId: string }): Promise<PostResult> {
   const res = await postDelta(GIFT_CFG, dataId, cardId, Math.trunc(amountMinor), { kind: "refund", refKind: ref.refKind, refId: ref.refId });
@@ -183,11 +214,26 @@ export async function adjustGiftCard(dataId: string, id: string, deltaMinor: num
   return res;
 }
 
+/**
+ * Void a card. The status flips first, so no new redemption can start, then what is left on the card is taken
+ * off it with one ledger row (the unique ref makes repeats and races harmless) which releases the liability in the books.
+ */
 export async function voidGiftCard(dataId: string, id: string): Promise<GiftCardDTO> {
   await query(`UPDATE gift_cards SET status = 'void', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status <> 'void'`, [id, dataId]);
-  const c = await getGiftCard(dataId, id);
-  if (!c) throw new Error("Gift card not found");
-  return c;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const c = await getGiftCard(dataId, id);
+    if (!c) throw new Error("Gift card not found");
+    if (c.balance_minor <= 0) return c;
+    try {
+      const res = await postDelta(GIFT_CFG, dataId, id, -c.balance_minor, { kind: "void", refKind: "void", refId: id });
+      // Already released once; anything on the card since then is a refund, which stays owed.
+      if (res.duplicate) return (await getGiftCard(dataId, id)) ?? c;
+    } catch (err) {
+      // A redemption already under way took some of it: read again and release the rest.
+      if (!(err instanceof InsufficientBalanceError)) throw err;
+    }
+  }
+  throw new Error("The card balance is changing; try again");
 }
 
 /** Cron: mark cards past expires_at as expired. */
@@ -202,7 +248,8 @@ export async function expireGiftCards(limit = 100): Promise<number> {
  * Used by order cancellation and (later) returns.
  */
 export async function creditGiftCardOrIssueStoreCredit(dataId: string, input: { orderId: string; amountMinor: number; currency: string; contactId?: string | null; email?: string | null; preferCardId?: string | null }): Promise<{ cardId: string; code: string | null }> {
-  if (input.preferCardId) {
+  // Money never goes back onto a voided card: the customer gets a new one.
+  if (input.preferCardId && (await getGiftCard(dataId, input.preferCardId))?.status !== "void") {
     await refundToGiftCard(dataId, input.preferCardId, input.amountMinor, { refKind: "order_refund", refId: input.orderId });
     return { cardId: input.preferCardId, code: null };
   }

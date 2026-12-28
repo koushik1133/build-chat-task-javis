@@ -222,3 +222,274 @@ export function isValidTimeZone(tz: unknown): tz is string {
     return false;
   }
 }
+
+// ── Time, calendars ─────────────────────────────────────────────────────────
+
+export interface TimeOptions {
+  timeZone?: string;
+  /** Append the short timezone name ("10:30 CET"). */
+  withZone?: boolean;
+  /** Force 12h/24h; default follows the locale (en-US 12h, de-DE 24h, …). */
+  hour12?: boolean;
+}
+
+/** Clock time in the locale's own 12/24-hour convention. Returns "—" for invalid input. */
+export function formatTime(
+  input: string | number | Date | null | undefined,
+  locale = "en-US",
+  opts: TimeOptions = {}
+): string {
+  const d = toDate(input);
+  if (!d) return "—";
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      hour: "numeric",
+      minute: "2-digit",
+      ...(opts.hour12 === undefined ? {} : { hour12: opts.hour12 }),
+      ...(opts.timeZone ? { timeZone: opts.timeZone } : {}),
+      ...(opts.withZone ? { timeZoneName: "short" } : {}),
+    }).format(d);
+  } catch {
+    return d.toISOString().slice(11, 16);
+  }
+}
+
+/** True when the locale writes clock time with AM/PM by default. */
+export function uses12Hour(locale = "en-US"): boolean {
+  try {
+    const o = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
+    if (typeof o.hour12 === "boolean") return o.hour12;
+    return o.hourCycle === "h12" || o.hourCycle === "h11";
+  } catch {
+    return true;
+  }
+}
+
+/** Regions whose week starts on Sunday / Saturday; everywhere else Monday (ISO 8601). */
+const SUNDAY_FIRST = new Set([
+  "US", "CA", "MX", "BR", "JP", "IN", "ID", "IL", "KR", "TW", "HK", "PH", "TH", "ZA", "AU", "CO", "PE", "VE", "SA", "PK", "BD", "NP", "KE", "ZW", "GT", "HN", "SV", "NI", "PA", "DO", "PR", "PT", "CN",
+]);
+const SATURDAY_FIRST = new Set(["AE", "EG", "DZ", "BH", "IQ", "JO", "KW", "LY", "OM", "QA", "SY", "AF", "IR", "DJ", "SD"]);
+
+/**
+ * First day of the week for a locale tag: 0 = Sunday, 1 = Monday, 6 = Saturday.
+ * Uses `Intl.Locale#getWeekInfo()` where the runtime has it, else a region table.
+ */
+export function firstDayOfWeek(locale = "en-US"): 0 | 1 | 6 {
+  try {
+    const loc = new Intl.Locale(locale) as Intl.Locale & {
+      getWeekInfo?: () => { firstDay?: number };
+      weekInfo?: { firstDay?: number };
+    };
+    const info = typeof loc.getWeekInfo === "function" ? loc.getWeekInfo() : loc.weekInfo;
+    const fd = info?.firstDay;
+    if (fd === 7) return 0;
+    if (fd === 1 || fd === 6) return fd;
+    const region = (loc.maximize().region ?? "").toUpperCase();
+    if (SATURDAY_FIRST.has(region)) return 6;
+    if (SUNDAY_FIRST.has(region)) return 0;
+    return 1;
+  } catch {
+    return 0;
+  }
+}
+
+/** Localised weekday names ordered from the locale's first day of the week. */
+export function weekdayNames(locale = "en-US", width: "narrow" | "short" | "long" = "short"): string[] {
+  const first = firstDayOfWeek(locale);
+  const fmt = new Intl.DateTimeFormat(locale, { weekday: width, timeZone: "UTC" });
+  // 2024-01-07 is a Sunday.
+  return Array.from({ length: 7 }, (_, i) => fmt.format(new Date(Date.UTC(2024, 0, 7 + ((first + i) % 7)))));
+}
+
+// ── Postal addresses ────────────────────────────────────────────────────────
+
+export interface PostalAddress {
+  name?: string | null;
+  company?: string | null;
+  line1?: string | null;
+  line2?: string | null;
+  city?: string | null;
+  /** State / province / prefecture / emirate. */
+  region?: string | null;
+  postalCode?: string | null;
+  /** ISO 3166-1 alpha-2 (preferred) or a country name. */
+  country?: string | null;
+}
+
+type AddressToken = "name" | "company" | "line1" | "line2" | "city" | "region" | "postalCode";
+/** Each inner array is one printed line; strings that are not tokens are literal separators. */
+type AddressLayout = Array<Array<AddressToken | string>>;
+
+const STREET: AddressLayout = [["name"], ["company"], ["line1"], ["line2"]];
+
+const ADDRESS_LAYOUTS: Record<string, AddressLayout> = {
+  // City, ST 12345
+  US: [...STREET, ["city", ", ", "region", " ", "postalCode"]],
+  CA: [...STREET, ["city", " ", "region", " ", "postalCode"]],
+  AU: [...STREET, ["city", " ", "region", " ", "postalCode"]],
+  // City on its own line, postcode last
+  GB: [...STREET, ["city"], ["region"], ["postalCode"]],
+  IE: [...STREET, ["city"], ["region"], ["postalCode"]],
+  // City 560001 / State
+  IN: [...STREET, ["city", " ", "postalCode"], ["region"]],
+  // 12345 City (postcode first, no region)
+  DE: [...STREET, ["postalCode", " ", "city"]],
+  FR: [...STREET, ["postalCode", " ", "city"]],
+  ES: [...STREET, ["postalCode", " ", "city"], ["region"]],
+  IT: [...STREET, ["postalCode", " ", "city", " ", "region"]],
+  NL: [...STREET, ["postalCode", " ", "city"]],
+  CH: [...STREET, ["postalCode", " ", "city"]],
+  AT: [...STREET, ["postalCode", " ", "city"]],
+  BE: [...STREET, ["postalCode", " ", "city"]],
+  SE: [...STREET, ["postalCode", " ", "city"]],
+  NO: [...STREET, ["postalCode", " ", "city"]],
+  DK: [...STREET, ["postalCode", " ", "city"]],
+  FI: [...STREET, ["postalCode", " ", "city"]],
+  PL: [...STREET, ["postalCode", " ", "city"]],
+  PT: [...STREET, ["postalCode", " ", "city"]],
+  TR: [...STREET, ["postalCode", " ", "city", "/", "region"]],
+  // City - ST / 01310-100
+  BR: [...STREET, ["city", " - ", "region"], ["postalCode"]],
+  MX: [...STREET, ["postalCode", " ", "city", ", ", "region"]],
+  // 〒100-0001 / Prefecture City / street / name (largest unit first)
+  JP: [["〒", "postalCode"], ["region", " ", "city"], ["line1"], ["line2"], ["company"], ["name"]],
+  CN: [["postalCode"], ["region", " ", "city"], ["line1"], ["line2"], ["company"], ["name"]],
+  KR: [...STREET, ["city", " ", "region"], ["postalCode"]],
+  ID: [...STREET, ["city", " ", "postalCode"], ["region"]],
+  SG: [...STREET, ["city", " ", "postalCode"]],
+  // No postal codes in common use: PO box lives in line2; city then emirate.
+  AE: [...STREET, ["city"], ["region"]],
+  SA: [...STREET, ["city", " ", "postalCode"], ["region"]],
+  ZA: [...STREET, ["city"], ["region"], ["postalCode"]],
+  NG: [...STREET, ["city", " ", "postalCode"], ["region"]],
+};
+
+const DEFAULT_LAYOUT: AddressLayout = [...STREET, ["city", ", ", "region", " ", "postalCode"]];
+
+const TOKENS = new Set<string>(["name", "company", "line1", "line2", "city", "region", "postalCode"]);
+
+function countryCode(country: string | null | undefined): string | null {
+  const c = (country ?? "").trim();
+  return /^[A-Za-z]{2}$/.test(c) ? c.toUpperCase() : null;
+}
+
+/** Country display name in the reader's language ("DE" → "Allemagne" for fr). */
+export function countryName(country: string | null | undefined, locale = "en-US"): string {
+  const code = countryCode(country);
+  if (!code) return (country ?? "").trim();
+  try {
+    return new Intl.DisplayNames([locale], { type: "region" }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+export interface AddressFormatOptions {
+  /** Language for the country line (default en-US). */
+  locale?: string;
+  /** Append the country as the last line (default true; pass false for domestic mail). */
+  includeCountry?: boolean;
+}
+
+/**
+ * Postal address as printable lines in the destination country's own order
+ * (postcode before or after the city, region placement, largest-unit-first in
+ * JP/CN). Empty parts and dangling separators are dropped.
+ */
+export function formatAddressLines(address: PostalAddress | null | undefined, opts: AddressFormatOptions = {}): string[] {
+  if (!address) return [];
+  const code = countryCode(address.country);
+  const layout = (code && ADDRESS_LAYOUTS[code]) || DEFAULT_LAYOUT;
+  const lines: string[] = [];
+  for (const row of layout) {
+    let line = "";
+    let pendingSep = "";
+    let prefix = "";
+    for (const part of row) {
+      if (TOKENS.has(part)) {
+        const value = String(address[part as AddressToken] ?? "").trim();
+        if (!value) {
+          // A missing value swallows the separator that led up to it.
+          pendingSep = "";
+          continue;
+        }
+        line += (line ? pendingSep : prefix) + value;
+        pendingSep = "";
+        prefix = "";
+      } else if (line) {
+        pendingSep = part;
+      } else {
+        // Literal before any value on the line (e.g. "〒") only prints if a value follows.
+        prefix = part;
+      }
+    }
+    if (line.trim()) lines.push(line.trim());
+  }
+  if (opts.includeCountry !== false) {
+    const name = countryName(address.country, opts.locale ?? "en-US");
+    if (name) lines.push(name);
+  }
+  return lines;
+}
+
+/** Single-string variant: lines joined by `separator` (default newline). */
+export function formatAddress(address: PostalAddress | null | undefined, opts: AddressFormatOptions & { separator?: string } = {}): string {
+  return formatAddressLines(address, opts).join(opts.separator ?? "\n");
+}
+
+// ── Phone numbers ───────────────────────────────────────────────────────────
+
+/** [calling code, national-number digit groups] for the countries we group natively. */
+const PHONE_GROUPS: Array<[string, number[]]> = [
+  ["1", [3, 3, 4]],
+  ["44", [4, 6]],
+  ["91", [5, 5]],
+  ["49", [3, 8]],
+  ["33", [1, 2, 2, 2, 2]],
+  ["34", [3, 3, 3]],
+  ["55", [2, 5, 4]],
+  ["81", [2, 4, 4]],
+  ["86", [3, 4, 4]],
+  ["62", [3, 4, 4]],
+  ["971", [2, 3, 4]],
+  ["966", [2, 3, 4]],
+  ["61", [3, 3, 3]],
+  ["52", [2, 4, 4]],
+  ["65", [4, 4]],
+  ["27", [2, 3, 4]],
+  ["234", [3, 3, 4]],
+];
+
+/**
+ * Display a phone number in international format with readable grouping:
+ * "+14155550123" → "+1 415 555 0123", "+919876543210" → "+91 98765 43210".
+ * Numbers without a leading "+" (national format, extensions) are returned
+ * trimmed but otherwise untouched — we never guess a country code.
+ * The result is wrapped in LTR isolates by the caller when placed in RTL text
+ * (see `ltrIsolate`).
+ */
+export function formatPhone(input: string | null | undefined): string {
+  const raw = (input ?? "").trim();
+  if (!raw) return "";
+  if (!raw.startsWith("+")) return raw;
+  const digits = raw.slice(1).replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) return raw;
+  const match = PHONE_GROUPS.filter(([cc]) => digits.startsWith(cc)).sort((a, b) => b[0].length - a[0].length)[0];
+  if (!match) return `+${digits}`;
+  const [cc, groups] = match;
+  const national = digits.slice(cc.length);
+  if (national.length !== groups.reduce((a, b) => a + b, 0)) return `+${cc} ${national}`;
+  const parts: string[] = [];
+  let i = 0;
+  for (const g of groups) {
+    parts.push(national.slice(i, i + g));
+    i += g;
+  }
+  return `+${cc} ${parts.join(" ")}`;
+}
+
+/** Wrap a left-to-right run (phone, order number, amount) so it keeps its order inside RTL text. */
+export function ltrIsolate(text: string): string {
+  return text ? `⁦${text}⁩` : text;
+}

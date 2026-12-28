@@ -42,6 +42,7 @@ export function CountsTab({ locations, onChanged, onNotice }: { locations: Locat
           <Plus className="h-4 w-4" aria-hidden /> Start a count
         </Button>
       </div>
+      {locations.length === 0 && <Banner tone="info">Add a location on the Locations tab first. A count is taken for one location at a time.</Banner>}
       {error && (
         <Banner tone="error" onDismiss={() => setError(null)}>
           {error}
@@ -117,7 +118,7 @@ function OpenDialog({ locations, onClose, onOpened }: { locations: LocationItem[
     }
   }
   return (
-    <Dialog title="Start a stock count" description="Expected quantities are frozen when you start." onClose={onClose} size="sm">
+    <Dialog title="Start a stock count" description="The expected quantity for each product is taken when you save its counted number, so sales while you count do not skew the result." onClose={onClose} size="sm">
       <form onSubmit={submit} className="space-y-4">
         <Field label="Location">
           <Select data-autofocus value={loc} onChange={(e) => setLoc(e.target.value)}>

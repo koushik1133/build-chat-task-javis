@@ -43,7 +43,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ provider: s
     return settingsRedirect(req, { error: provider.unavailableReason() ?? `${provider.label} is not configured.` });
   }
   if (!isEncryptionConfigured()) {
-    return settingsRedirect(req, { error: "Set CREDENTIAL_ENCRYPTION_KEY before connecting a mailbox — tokens are stored encrypted." });
+    return settingsRedirect(req, { error: "Connecting a mailbox is not set up on this system yet. Ask whoever runs it." });
   }
 
   const state = createOauthState(provider.id);

@@ -122,13 +122,13 @@ export async function completeOnboarding(dataId: string, actorId: string, input:
     for (const t of starterAgentsFor(input.industry)) {
       if (have.has(t.id)) continue;
       await query(
-        `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, tools, model, autonomy_level, max_steps)
-         VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6, NULL, $7, NULL)`,
-        [dataId, t.name, t.role, t.system_prompt, t.id, t.tools ? JSON.stringify(t.tools) : null, input.ai.autonomy]
+        `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, tools, model, autonomy_level, max_steps, created_by)
+         VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6, NULL, $7, NULL, $8)`,
+        [dataId, t.name, t.role, t.system_prompt, t.id, t.tools ? JSON.stringify(t.tools) : null, input.ai.autonomy, actorId]
       ).catch(() =>
         query(
-          `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed) VALUES ($1, $2, $3, $4, $5, 'idle', 0)`,
-          [dataId, t.name, t.role, t.system_prompt, t.id]
+          `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, created_by) VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6)`,
+          [dataId, t.name, t.role, t.system_prompt, t.id, actorId]
         )
       );
       n++;

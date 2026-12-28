@@ -5,6 +5,7 @@ import {
   toPublicView,
   upsertUserIntegrations,
 } from "@/lib/user-integrations";
+import { samePhoneNumber } from "@/lib/phone-number";
 
 export async function GET() {
   let scope;
@@ -30,11 +31,25 @@ export async function PATCH(req: Request) {
   const str = (v: unknown) => (typeof v === "string" ? v : undefined);
   const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
 
+  // Incoming texts and calls are routed by this number and nothing here can prove who it belongs to, so whoever runs
+  // the system connects it. A workspace may remove its number, or send back the one it already has.
+  const wanted = str(b.twilio_from_number)?.trim();
+  if (wanted) {
+    const current = await getUserIntegrations(scope.dataId);
+    if (wanted !== current?.twilio_from_number && !samePhoneNumber(wanted, current?.twilio_from_number)) {
+      return NextResponse.json(
+        { error: "Phone numbers are connected by the team that runs KernelHub. Ask them to add this one." },
+        { status: 403 }
+      );
+    }
+  }
+
   const row = await upsertUserIntegrations(scope.dataId, {
     slack_webhook_url: str(b.slack_webhook_url),
     slack_channel_name: str(b.slack_channel_name),
     email_from_name: str(b.email_from_name),
-    twilio_from_number: str(b.twilio_from_number),
+    // A number sent back unchanged is left exactly as stored.
+    twilio_from_number: wanted === "" ? "" : undefined,
     messaging_auto_reply: bool(b.messaging_auto_reply),
     upload_post_profile: str(b.upload_post_profile),
   });
@@ -42,7 +57,7 @@ export async function PATCH(req: Request) {
   if (!row) {
     return NextResponse.json({
       error: "Failed to save connections",
-      detail: "Make sure the user_integrations table exists in your database.",
+      detail: "Please try again in a moment.",
     }, { status: 500 });
   }
 

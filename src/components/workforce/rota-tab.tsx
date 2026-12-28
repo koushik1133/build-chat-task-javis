@@ -157,7 +157,7 @@ export function RotaTab({ staff, notify }: { staff: StaffDTO[]; notify: (tone: N
               <Button asChild touch>
                 <Link href="/workforce?tab=staff">Add staff</Link>
               </Button>
-              <Button variant="outline" touch onClick={() => setEditing({ shift: null, day: weekStart })}>
+              <Button data-creates variant="outline" touch onClick={() => setEditing({ shift: null, day: weekStart })}>
                 Add an open shift
               </Button>
             </>

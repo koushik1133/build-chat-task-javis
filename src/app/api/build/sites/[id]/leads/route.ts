@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
+import { parseModelJson } from "@/lib/model-json";
 
 export const runtime = "nodejs";
 
@@ -25,7 +26,8 @@ export async function GET(
     `SELECT id, data, created_at
      FROM site_leads
      WHERE site_id = $1
-     ORDER BY created_at DESC`,
+     ORDER BY created_at DESC
+     LIMIT 500`,
     [id]
   );
 
@@ -33,7 +35,8 @@ export async function GET(
   const leads = rows.map((r) => ({
     id: r.id,
     created_at: r.created_at,
-    data: r.data ? JSON.parse(r.data as string) : {},
+    // One unreadable row must not hide every other message.
+    data: parseModelJson<Record<string, unknown>>(r.data as string | null) ?? {},
   }));
 
   return NextResponse.json({ leads });

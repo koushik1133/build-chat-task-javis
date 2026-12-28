@@ -1,4 +1,5 @@
 import { getPath } from "./conditions";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * `{{ }}` template rendering (client-safe; the builder shows live previews).
@@ -36,11 +37,11 @@ function stringify(v: unknown): string {
   }
 }
 
-function applyFilter(v: unknown, filter: string): unknown {
+function applyFilter(v: unknown, filter: string, currency: string): unknown {
   switch (filter) {
     case "money": {
       const n = typeof v === "number" ? v : Number(v);
-      return Number.isFinite(n) ? (n / 100).toFixed(2) : stringify(v);
+      return Number.isFinite(n) ? minorToText(n, currency) : stringify(v);
     }
     case "upper":
       return stringify(v).toUpperCase();
@@ -69,6 +70,13 @@ function parseLiteral(raw: string): unknown {
   return undefined;
 }
 
+/** Currency an amount is in: the one next to it ("invoice.total_minor" → "invoice.currency"), else the context's own. */
+function currencyBeside(path: string, context: unknown): string {
+  const parent = path.split(".").slice(0, -1).join(".");
+  const found = (parent ? getPath(context, `${parent}.currency`) : undefined) ?? getPath(context, "currency");
+  return typeof found === "string" && /^[A-Za-z]{3}$/.test(found) ? found : "USD";
+}
+
 /** Evaluate one expression body (the part between the braces) to a raw value. */
 export function evaluateExpression(expr: string, context: unknown): unknown {
   const [pathPart, ...filters] = expr.split("|").map((s) => s.trim());
@@ -78,7 +86,7 @@ export function evaluateExpression(expr: string, context: unknown): unknown {
     const lit = parseLiteral(fallbackRaw);
     v = lit !== undefined ? lit : getPath(context, fallbackRaw);
   }
-  for (const f of filters) v = applyFilter(v, f);
+  for (const f of filters) v = applyFilter(v, f, currencyBeside(path, context));
   return v;
 }
 

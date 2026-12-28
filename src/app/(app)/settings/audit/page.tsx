@@ -7,6 +7,15 @@ import { LoadMore } from "@/components/ui/load-more";
 import { PageContainer } from "@/components/page-container";
 import { cn, timeAgo } from "@/lib/utils";
 import { AUDIT_CATEGORIES, AUDIT_CATEGORY_LABELS } from "@/lib/audit-categories";
+import { eventName } from "@/components/settings/event-name";
+import { RecordPicker } from "@/components/ui/record-picker";
+import type { LookupKind } from "@/lib/lookup/kinds";
+
+/** Record types whose history can be found by searching for the record itself. */
+const SEARCHABLE: Record<string, LookupKind> = {
+  contact: "contact", crm_contact: "contact", invoice: "invoice", quote: "quote", booking: "booking", service_job: "service_job",
+  product: "product", supplier: "supplier", expense: "expense",
+};
 
 interface AuditEntry {
   id: string;
@@ -26,6 +35,8 @@ const ACTION_STYLES: Record<string, string> = {
   delete: "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300",
   restore: "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300",
 };
+
+const words = (s: string) => (s.charAt(0).toUpperCase() + s.slice(1)).replace(/_/g, " ");
 
 function fmt(v: unknown): string {
   if (v === null || v === undefined) return "—";
@@ -94,19 +105,24 @@ export default function AuditSettingsPage() {
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-end gap-3">
           <label className="block text-sm">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Entity</span>
-            <input list="audit-entities" value={entity} onChange={(e) => setEntity(e.target.value)}
-              placeholder="All entities"
+            <span className="mb-1 block text-xs font-medium text-muted-foreground">Record type</span>
+            <input list="audit-entities" value={entity} onChange={(e) => { setEntity(e.target.value); setEntityId(""); }}
+              placeholder="All records"
               className="w-44 rounded-md border border-border bg-background px-3 py-2 text-sm" />
             <datalist id="audit-entities">
               {entities.map((e) => <option key={e} value={e} />)}
             </datalist>
           </label>
-          <label className="block text-sm">
-            <span className="mb-1 block text-xs font-medium text-muted-foreground">Entity id</span>
-            <input value={entityId} onChange={(e) => setEntityId(e.target.value)} placeholder="Any"
-              className="w-56 rounded-md border border-border bg-background px-3 py-2 text-sm font-mono" />
-          </label>
+          {SEARCHABLE[entity.trim()] ? (
+            <div className="w-64 text-sm">
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">Which one</span>
+              <RecordPicker kind={SEARCHABLE[entity.trim()]} value={entityId} onChange={(next) => setEntityId(next)} aria-label="Which record" placeholder="Any" />
+            </div>
+          ) : entityId ? (
+            <Button variant="outline" onClick={() => setEntityId("")}>
+              <X className="h-4 w-4" aria-hidden /> Showing one record. Show all
+            </Button>
+          ) : null}
           <label className="block text-sm">
             <span className="mb-1 block text-xs font-medium text-muted-foreground">Category</span>
             <select value={category} onChange={(e) => setCategory(e.target.value)} className="w-48 rounded-md border border-border bg-background px-3 py-2 text-sm">
@@ -169,23 +185,27 @@ export default function AuditSettingsPage() {
                   <div className="flex flex-wrap items-center gap-2 text-sm">
                     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium",
                       ACTION_STYLES[e.action] ?? "bg-secondary text-secondary-foreground")}>
-                      {e.action}
+                      {e.action.includes(".") ? eventName(e.action) : e.action}
                     </span>
-                    <span className="font-medium">{e.entity}</span>
-                    {e.entity_id && <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{e.entity_id}</code>}
+                    <span className="font-medium">{words(e.entity)}</span>
+                    {e.entity_id && e.entity_id !== entityId && (
+                      <button type="button" onClick={() => { setEntity(e.entity); setEntityId(e.entity_id ?? ""); }} className="rounded text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                        Only this one
+                      </button>
+                    )}
                     <span className="ml-auto text-xs text-muted-foreground" title={new Date(e.created_at).toLocaleString()}>
                       {timeAgo(e.created_at)}
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    by {e.actor_email ?? e.actor_id ?? "system"}{e.ip ? ` · ${e.ip}` : ""}
+                    by {e.actor_email ?? (e.actor_id ? `someone (${e.actor_id.slice(0, 8)})` : "the system")}{e.ip ? ` · ${e.ip}` : ""}
                   </p>
                   {diffKeys.length > 0 && (
                     <table className="mt-3 w-full text-xs">
                       <tbody>
                         {diffKeys.map((k) => (
                           <tr key={k} className="border-t border-border/60">
-                            <td className="py-1 pr-3 align-top font-mono text-muted-foreground">{k}</td>
+                            <td className="py-1 pr-3 align-top text-muted-foreground">{words(k)}</td>
                             <td className="py-1 pr-3 align-top text-red-700 line-through dark:text-red-400">{fmt(e.diff?.[k]?.[0])}</td>
                             <td className="py-1 align-top text-emerald-700 dark:text-emerald-400">{fmt(e.diff?.[k]?.[1])}</td>
                           </tr>

@@ -5,8 +5,8 @@ export default function FilesPage() {
   return (
     <PageContainer
       title="Files"
-      description="Upload reference material. KernelHub will retrieve relevant chunks on every chat."
-      tooltip="Upload documents here. The AI reads them and uses the content to answer your questions more accurately."
+      description="Price lists, policies and notes. The AI chat reads them when it answers you."
+      tooltip="The AI reads these documents and uses them to answer your questions more accurately."
     >
       <FileUploader />
     </PageContainer>

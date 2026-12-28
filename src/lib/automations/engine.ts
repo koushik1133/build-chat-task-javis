@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { ensureToolsLoaded } from "@/lib/agents/tools/index";
+import { authorsOf, canForAuthors, mergeAuthors, parseAuthors } from "@/lib/agents/authority";
 import { defaultDeps, executeStep, planStep, runTool, type StepDeps, type StepEnv } from "./actions";
 import { evaluateConditions } from "./conditions";
 import { definitionOf, getAutomation, RUN_COLS, type AutomationRow, type RunRow } from "./store";
@@ -61,6 +62,14 @@ async function finish(run: RunRow, status: Extract<RunStatus, "done" | "failed" 
   });
 }
 
+/** Tool and agent steps act for whoever wrote the automation and whoever started the run. */
+async function withAccess(env: StepEnv, step: Step, run: RunRow, automation: AutomationRow): Promise<void> {
+  if (env.authors || (step.kind !== "tool" && step.kind !== "agent")) return;
+  const authors = mergeAuthors(parseAuthors(run.acting_for), authorsOf(automation));
+  env.can = await canForAuthors(run.user_id, authors);
+  env.authors = authors;
+}
+
 function indexOfStep(steps: Step[], id: string): number {
   return steps.findIndex((s) => s.id === id);
 }
@@ -90,6 +99,7 @@ export async function executeRun(run: RunRow, automation: AutomationRow, deps: D
     const started = Date.now();
     let exec;
     try {
+      await withAccess(env, step, run, automation);
       exec = await executeStep(step, env, deps);
     } catch (err) {
       exec = { status: "failed" as const, summary: `${step.kind} step crashed`, error: err instanceof Error ? err.message : String(err) };
@@ -183,8 +193,8 @@ async function reapStaleRunning(): Promise<number> {
  */
 async function settleDecidedApprovals(limit: number, deps: Deps): Promise<number> {
   await query(`UPDATE approvals SET status = 'expired', decided_at = NOW() WHERE status = 'pending' AND run_id LIKE $1 AND expires_at IS NOT NULL AND expires_at < NOW()`, [`${APPROVAL_RUN_PREFIX}%`]).catch(() => undefined);
-  const rows = await query<{ run_id: string; user_id: string; approval_id: string; status: string; tool_name: string; input: string | null }>(
-    `SELECT r.id AS run_id, r.user_id, a.id AS approval_id, a.status, a.tool_name, a.input
+  const rows = await query<{ run_id: string; user_id: string; approval_id: string; status: string; tool_name: string; input: string | null; decided_by: string | null }>(
+    `SELECT r.id AS run_id, r.user_id, a.id AS approval_id, a.status, a.tool_name, a.input, a.decided_by
        FROM automation_runs r JOIN approvals a ON a.id = r.approval_id
       WHERE r.status = 'waiting' AND r.approval_id IS NOT NULL AND a.status <> 'pending'
       ORDER BY a.decided_at ASC NULLS FIRST LIMIT $1`,
@@ -193,7 +203,7 @@ async function settleDecidedApprovals(limit: number, deps: Deps): Promise<number
   let settled = 0;
   for (const r of rows) {
     try {
-      const status = await resumeAutomationRun(r.user_id, r.run_id, { id: r.approval_id, status: r.status, tool_name: r.tool_name, input: r.input }, deps);
+      const status = await resumeAutomationRun(r.user_id, r.run_id, { id: r.approval_id, status: r.status, tool_name: r.tool_name, input: r.input, decided_by: r.decided_by }, deps);
       if (status) settled++;
     } catch (err) {
       console.error(`[automations] settling approval ${r.approval_id} for run ${r.run_id} failed:`, err);
@@ -259,6 +269,8 @@ export interface DecidedApproval {
   status: string;
   tool_name: string;
   input: string | null;
+  /** Who decided (passed on to the tool). */
+  decided_by?: string | null;
 }
 
 /**
@@ -301,8 +313,9 @@ export async function resumeAutomationRun(dataId: string, runId: string, approva
 
   let exec;
   if (step.kind === "tool") {
+    await withAccess(env, step, run, automation);
     const input = parseJson<unknown>(approval.input, {});
-    exec = await runTool(env, approval.tool_name, input, deps, true);
+    exec = await runTool(env, approval.tool_name, input, deps, true, approval.decided_by ?? null);
   } else {
     exec = { status: "ok" as const, summary: "Approved", output: { approved: true, approval_id: approval.id } };
   }

@@ -7,11 +7,17 @@ import { tableExists } from "@/lib/table-exists";
 import { recordAudit } from "@/lib/audit";
 import { getBranding } from "@/lib/branding";
 import { appOrigin } from "@/lib/share-tokens";
-import { adjustStock } from "@/lib/inventory/stock";
+import { restockSoldGoods, type ReturnCondition } from "@/lib/inventory/restock";
 import { getInvoice, listPayments } from "@/lib/money/invoices";
+import { refundToStoreCredit, settleOldStoreCredit } from "@/lib/money/credit-notes";
 import { formatMoney } from "@/lib/money/items";
-import { getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
+import { closeIfFullyRefunded, getOrder, refundOrder, type OrderDTO } from "@/lib/storefront/orders";
 import { getStorefront } from "@/lib/storefront/settings";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { formatMoney as formatLocaleMoney } from "@/lib/i18n/format";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import type { I18nBundle } from "@/lib/i18n/public";
+import type { TVars } from "@/lib/i18n/core";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { DEFAULT_RETURN_WINDOW_DAYS, cappedRefund, returnLinesValue, withinReturnWindow } from "./rules";
 import { insertReturnShipment, issueTrackingLink, listShipments, type ShipmentDTO, type ShipmentItem } from "./shipments";
@@ -129,10 +135,16 @@ export const ReturnRequestSchema = z
   .strict();
 export type ReturnRequestInput = z.infer<typeof ReturnRequestSchema>;
 
+const EXCHANGE_NOTE = "Exchange: replacement to be sent";
+
+/** Units already in a return. A closed one still counts when it was settled (money, store credit or a replacement). */
 async function alreadyReturned(dataId: string, orderId: string): Promise<Map<string, number>> {
   const used = new Map<string, number>();
-  const rows = await query<ReturnRow>(`SELECT ${COLS} FROM return_requests WHERE user_id = $1 AND order_id = $2 AND status NOT IN ('rejected','closed')`, [dataId, orderId]);
-  for (const r of rows) for (const l of parseJson<ReturnLine[]>(r.items, [])) used.set(l.product_id ?? l.description, (used.get(l.product_id ?? l.description) ?? 0) + l.qty);
+  const rows = await query<ReturnRow>(`SELECT ${COLS} FROM return_requests WHERE user_id = $1 AND order_id = $2 AND status <> 'rejected'`, [dataId, orderId]);
+  for (const r of rows) {
+    if (r.status === "closed" && !(Number(r.refund_minor) > 0 || r.notes?.includes(EXCHANGE_NOTE))) continue;
+    for (const l of parseJson<ReturnLine[]>(r.items, [])) used.set(l.product_id ?? l.description, (used.get(l.product_id ?? l.description) ?? 0) + l.qty);
+  }
   return used;
 }
 
@@ -151,12 +163,23 @@ export async function normalizeReturnLines(dataId: string, order: OrderDTO, line
   return out;
 }
 
-async function mail(dataId: string, order: OrderDTO, subject: string, text: string, kind: string, extra: Record<string, unknown> = {}): Promise<void> {
+type ReturnTemplate = "returnRequested" | "returnApproved" | "returnRejected" | "returnLabel" | "returnRefunded";
+type MailLocale = Pick<I18nBundle, "locale" | "tag">;
+
+/** Amount inside a customer email: the legacy formatter for English, else the recipient's locale (same minor-unit maths). */
+function moneyFor(minor: number, currency: string, l: MailLocale): string {
+  return l.locale === "en" ? formatMoney(minor, currency) : formatLocaleMoney(minor, currency, l.tag);
+}
+
+/** Email the order's customer in their language (`vars` may use the resolved locale for fragments/amounts). */
+async function mail(dataId: string, order: OrderDTO, template: ReturnTemplate, vars: (l: MailLocale) => TVars, kind: string, extra: Record<string, unknown> = {}): Promise<void> {
   try {
+    const i18n = await getRecipientI18n(dataId, { contactId: order.contact_id, email: order.customer_email });
     const sf = await getStorefront(dataId);
     const b = await getBranding(dataId).catch(() => null);
-    const from = sf.title ?? b?.brand_name ?? "Our shop";
-    await enqueueNotification(dataId, { channel: "email", recipient: order.customer_email, subject: `${subject} — ${from}`, body: `Hi ${order.customer_name},\n\n${text}\n\n${from}`, data: { kind, category: "orders", order_id: order.id, number: order.number, ...extra } });
+    const from = sf.title ?? b?.brand_name ?? emailText("email.notify.shopFallback", i18n.locale);
+    const msg = renderEmail(template, i18n.locale, { ...vars(i18n), number: order.number, shop: from, name: order.customer_name });
+    await enqueueNotification(dataId, { channel: "email", recipient: order.customer_email, subject: msg.subject, body: msg.body, data: { kind, category: "orders", order_id: order.id, number: order.number, ...extra, locale: i18n.locale } });
   } catch (err) {
     console.error(`[returns] ${kind} email failed:`, err);
   }
@@ -175,7 +198,7 @@ export async function createReturnRequest(dataId: string, orderId: string, input
   await query(`INSERT INTO return_requests (id, user_id, order_id, contact_id, status, reason, items, resolution) VALUES ($1,$2,$3,$4,'requested',$5,$6,$7)`, [id, dataId, orderId, order.contact_id, input.reason, JSON.stringify(lines), input.resolution ?? "refund"]);
   void emitEvent(dataId, { type: "return.requested", entity: "return", entityId: id, data: { order_id: orderId, number: order.number, customer_email: order.customer_email, contact_id: order.contact_id, lines: lines.length, source: opts.source } });
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.requested", entity: "return", entityId: id, after: { order_id: orderId, source: opts.source } });
-  await mail(dataId, order, `We received your return request for ${order.number}`, "We have received your return request and will review it shortly. You will get another email when it is approved.", "return_requested", { return_id: id });
+  await mail(dataId, order, "returnRequested", () => ({}), "return_requested", { return_id: id });
   return (await getReturn(dataId, id)) as ReturnDTO;
 }
 
@@ -207,9 +230,10 @@ export async function decideReturn(dataId: string, id: string, decision: "approv
   if (!(await move(dataId, id, ["requested"], to, { notes: appendNote(ret.notes, opts.notes), resolution: opts.resolution }))) throw new ShippingError("conflict", `Return is ${ret.status}; only requested returns can be ${to}`, 409);
   if (decision === "approve") {
     void emitEvent(dataId, { type: "return.approved", entity: "return", entityId: id, data: { order_id: order.id, number: order.number, customer_email: order.customer_email, contact_id: order.contact_id } });
-    await mail(dataId, order, `Your return for ${order.number} is approved`, "Your return has been approved. We will send you a prepaid label or return instructions shortly.", "return_approved", { return_id: id });
+    await mail(dataId, order, "returnApproved", () => ({}), "return_approved", { return_id: id });
   } else {
-    await mail(dataId, order, `Update on your return for ${order.number}`, `We are unable to accept this return.${opts.notes?.trim() ? `\n\n${opts.notes.trim()}` : ""}`, "return_rejected", { return_id: id });
+    const notes = opts.notes?.trim() ? `\n\n${opts.notes.trim()}` : "";
+    await mail(dataId, order, "returnRejected", () => ({ notes }), "return_rejected", { return_id: id });
   }
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: `return.${to}`, entity: "return", entityId: id, after: { notes: opts.notes ?? null } });
   return (await getReturn(dataId, id)) as ReturnDTO;
@@ -220,33 +244,53 @@ export async function sendReturnLabel(dataId: string, id: string, opts: { provid
   const { ret, order } = await load(dataId, id);
   if (ret.status !== "approved" && ret.status !== "label_sent") throw new ShippingError("conflict", `Return is ${ret.status}; approve it first`, 409);
   let shipment: ShipmentDTO | null = null;
-  let body: string;
+  let details: (l: MailLocale) => string;
   if (opts.instructions?.trim() && !opts.manual && !opts.provider) {
-    body = `Your return is approved. Please follow these instructions:\n\n${opts.instructions.trim()}`;
+    const instructions = opts.instructions.trim();
+    details = (l) => emailText("email.returnLabel.instructions", l.locale, { instructions });
   } else {
     const items: ShipmentItem[] = ret.items.map((l) => ({ product_id: l.product_id ?? null, description: l.description, qty: l.qty }));
-    shipment = await insertReturnShipment(dataId, id, order, { provider: opts.provider, manual: opts.manual, items, actorId: opts.actorId });
-    const link = await issueTrackingLink(dataId, shipment.id, order.customer_email, 60);
-    body = `Your return is approved. Print your return label here:\n${link.url}\n\n${shipment.carrier ? `Carrier: ${shipment.carrier}${shipment.tracking_number ? ` (tracking ${shipment.tracking_number})` : ""}\n` : ""}${opts.instructions?.trim() ?? ""}`.trim();
+    const sh = await insertReturnShipment(dataId, id, order, { provider: opts.provider, manual: opts.manual, items, actorId: opts.actorId });
+    shipment = sh;
+    const link = await issueTrackingLink(dataId, sh.id, order.customer_email, 60);
+    details = (l) => {
+      const tracking = sh.tracking_number ? emailText("email.returnLabel.tracking", l.locale, { trackingNumber: sh.tracking_number }) : "";
+      const carrierLine = sh.carrier ? emailText("email.returnLabel.carrierLine", l.locale, { carrier: sh.carrier, tracking }) : "";
+      return emailText("email.returnLabel.printLabel", l.locale, { url: link.url, carrierLine, instructions: opts.instructions?.trim() ?? "" }).trim();
+    };
   }
   await move(dataId, id, ["approved", "label_sent"], "label_sent", { notes: appendNote(ret.notes, opts.instructions) });
-  await mail(dataId, order, `Return label for ${order.number}`, body, "return_label", { return_id: id });
+  await mail(dataId, order, "returnLabel", (l) => ({ details: details(l) }), "return_label", { return_id: id });
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.label_sent", entity: "return", entityId: id, after: { shipment_id: shipment?.id ?? null } });
   return { ret: (await getReturn(dataId, id)) as ReturnDTO, shipment };
 }
 
-/** Goods arrived. `restock` receives the returned lines back into inventory. */
-export async function markReturnReceived(dataId: string, id: string, opts: { restock?: boolean; actorId?: string | null } = {}): Promise<ReturnDTO> {
-  const { ret } = await load(dataId, id);
+/**
+ * Goods arrived. `restock` puts the returned lines back into inventory: only units that were really taken from
+ * stock for the order, kits as their components, at the location they left from, and never more than has not
+ * already come back. A `damaged` return is recorded but not put back on the shelf.
+ */
+export async function markReturnReceived(dataId: string, id: string, opts: { restock?: boolean; condition?: ReturnCondition; actorId?: string | null } = {}): Promise<ReturnDTO> {
+  const { ret, order } = await load(dataId, id);
   if (ret.status === "received") return ret;
   if (!(await move(dataId, id, ["approved", "label_sent"], "received"))) throw new ShippingError("conflict", `Return is ${ret.status}; it must be approved before it is received`, 409);
+  const condition: ReturnCondition = opts.condition === "damaged" ? "damaged" : "sellable";
   if (opts.restock) {
-    for (const l of ret.items) {
-      if (!l.product_id) continue;
-      await adjustStock(dataId, l.product_id, { kind: "receive", qty: l.qty, ref_kind: "return", ref_id: id, note: "Customer return: restocked" }, opts.actorId ?? null).catch((e) => console.error("[returns] restock failed:", e));
-    }
+    await restockSoldGoods(dataId, {
+      invoiceId: order.invoice_id,
+      orderId: order.id,
+      lines: ret.items.filter((l) => l.product_id).map((l) => ({ product_id: l.product_id, qty: l.qty })),
+      ref: { kind: "return", id },
+      condition,
+      actorId: opts.actorId ?? null,
+      note: "Customer return: restocked",
+    }).catch(async (e) => {
+      console.error("[returns] restock failed:", e);
+      // The goods are in; say on the return that the stock figure still needs correcting.
+      await move(dataId, id, ["received"], "received", { notes: appendNote(ret.notes, "Restock failed: adjust the stock by hand") }).catch(() => undefined);
+    });
   }
-  void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.received", entity: "return", entityId: id, after: { restock: Boolean(opts.restock) } });
+  void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.received", entity: "return", entityId: id, after: { restock: Boolean(opts.restock), condition } });
   return (await getReturn(dataId, id)) as ReturnDTO;
 }
 
@@ -259,31 +303,62 @@ export async function refundableMinor(order: OrderDTO, dataId: string): Promise<
   return { paid: pays.reduce((s, p) => s + Number(p.amount_minor), 0), refunded: pays.reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0) };
 }
 
-/** Suggested refund: returned lines at paid prices plus their share of tax. */
-export function suggestedRefund(order: OrderDTO, lines: ReturnLine[]): number {
+/**
+ * What was paid for the returned lines, and the tax inside it: their discounted share, each at its own tax rate. Shops
+ * whose prices already include tax get the price back and no more.
+ */
+export function returnedValue(order: OrderDTO, lines: ReturnLine[]): { total_minor: number; tax_minor: number } {
+  const value = (i: { qty: number; unit_minor: number }) => Math.round(i.qty * i.unit_minor);
   const listGoods = returnLinesValue(order.items, lines);
   // Voucher / points lines are negative: refund the returned goods at their discounted share, never at list price.
-  const positive = order.items.reduce((s, i) => (i.unit_minor > 0 ? s + Math.round(i.qty * i.unit_minor) : s), 0);
-  const discounts = order.items.reduce((s, i) => (i.unit_minor < 0 ? s + Math.round(i.qty * i.unit_minor) : s), 0);
+  const positive = order.items.reduce((s, i) => (i.unit_minor > 0 ? s + value(i) : s), 0);
+  const discounts = order.items.reduce((s, i) => (i.unit_minor < 0 ? s + value(i) : s), 0);
   const goods = positive > 0 && discounts < 0 ? Math.round((listGoods * Math.max(0, positive + discounts)) / positive) : listGoods;
-  const share = order.subtotal_minor > 0 ? order.tax_minor / order.subtotal_minor : 0;
-  return Math.round(goods * (1 + share));
+  // Tax on the goods alone: the order's breakdown never holds the tax on shipping.
+  const goodsTax = order.tax_breakdown?.length ? order.tax_breakdown.reduce((s, b) => s + b.tax_minor, 0) : order.tax_minor;
+  // Weighted by each line's own rate; when no line states one (tax worked out by destination) by price alone.
+  const rated = order.items.reduce((s, i) => (i.unit_minor > 0 ? s + value(i) * (i.tax_rate_bp ?? 0) : s), 0);
+  const back = lines.reduce((s, l) => {
+    const match = order.items.find((o) => (l.product_id && o.product_id === l.product_id) || (!l.product_id && o.description === l.description));
+    return match && match.unit_minor > 0 ? s + Math.round(Math.min(l.qty, match.qty) * match.unit_minor) * (match.tax_rate_bp ?? 0) : s;
+  }, 0);
+  const tax = Math.round(goodsTax * (rated > 0 ? back / rated : positive > 0 ? listGoods / positive : 0));
+  // Prices that include tax: the lines already add up to the tax-free subtotal plus the tax.
+  const net = positive + discounts;
+  const inclusive = goodsTax > 0 && Math.abs(net - order.subtotal_minor - goodsTax) < Math.abs(net - order.subtotal_minor);
+  return inclusive ? { total_minor: goods, tax_minor: Math.min(tax, goods) } : { total_minor: goods + tax, tax_minor: tax };
 }
 
-export async function refundReturn(dataId: string, id: string, opts: { amount_minor?: number; resolution?: ReturnResolution; actorId?: string | null } = {}): Promise<{ ret: ReturnDTO; refunded_minor: number }> {
+/** The order's own lines for what came back, with the quantity returned. */
+function returnedItems(order: OrderDTO, lines: ReturnLine[]): OrderDTO["items"] {
+  return lines.flatMap((l) => {
+    const match = order.items.find((o) => o.unit_minor > 0 && (l.product_id ? o.product_id === l.product_id : o.description === l.description));
+    return match ? [{ ...match, qty: Math.min(l.qty, match.qty) }] : [];
+  });
+}
+
+/** Suggested refund: the returned lines as they were paid for, tax included. */
+export function suggestedRefund(order: OrderDTO, lines: ReturnLine[]): number {
+  return returnedValue(order, lines).total_minor;
+}
+
+export async function refundReturn(dataId: string, id: string, opts: { amount_minor?: number; resolution?: ReturnResolution; actorId?: string | null; onSent?: () => void } = {}): Promise<{ ret: ReturnDTO; refunded_minor: number }> {
   const { ret, order } = await load(dataId, id);
   if (ret.status === "refunded") return { ret, refunded_minor: ret.refund_minor };
   if (ret.status !== "received") throw new ShippingError("conflict", `Return is ${ret.status}; mark it received before refunding`, 409);
   const resolution = opts.resolution ?? ret.resolution;
   const requested = opts.amount_minor ?? suggestedRefund(order, ret.items);
+  if (order.invoice_id) await settleOldStoreCredit(dataId, order.invoice_id);
   const { paid, refunded } = await refundableMinor(order, dataId);
   const amount = resolution === "exchange" ? 0 : cappedRefund(requested, paid, refunded);
+  // The credit note takes its tax from the goods that came back, each at its own rate.
+  const returned = returnedItems(order, ret.items);
   if (resolution === "refund") {
     if (amount <= 0) throw new ShippingError("invalid", "Nothing left to refund on this order", 409);
     // The conditional move first: a double click must not refund twice.
     if (!(await move(dataId, id, ["received"], "refunded", { refund_minor: amount, resolution }))) throw new ShippingError("conflict", "Return changed; reload and try again", 409);
     try {
-      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}` });
+      const done = await refundOrder(dataId, order, { amount_minor: amount, reason: `Return ${id.slice(0, 8)}`, onSent: opts.onSent, returned });
       if (done !== amount) await query(`UPDATE return_requests SET refund_minor = $3 WHERE id = $1 AND user_id = $2`, [id, dataId, done]);
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);
@@ -293,20 +368,30 @@ export async function refundReturn(dataId: string, id: string, opts: { amount_mi
     if (!(await move(dataId, id, ["received"], "refunded", { refund_minor: amount, resolution, notes: appendNote(ret.notes, `Store credit of ${formatMoney(amount, order.currency)} issued as a gift card`) }))) throw new ShippingError("conflict", "Return changed; reload and try again", 409);
     try {
       const { issueGiftCard } = await import("@/lib/engagement/giftcards");
-      if (amount <= 0) throw new ShippingError("invalid", "Nothing left to credit on this order", 409);
-      // refId per return: replays return the existing card instead of minting another.
-      await issueGiftCard(dataId, { amountMinor: amount, currency: order.currency, purchaserContactId: order.contact_id ?? null, recipientEmail: order.customer_email ?? null, message: `Store credit for return of ${order.number}`, issuedVia: "manual", orderId: order.id, refId: `credit:return:${id}` });
+      if (amount <= 0 || !order.invoice_id) throw new ShippingError("invalid", "Nothing left to credit on this order", 409);
+      // Recorded like a refund (the sale is credited and the money cannot be given back again), with a card instead of cash.
+      await refundToStoreCredit(dataId, order.invoice_id, {
+        amount_minor: amount,
+        reason: `Return ${id.slice(0, 8)}`,
+        returned,
+        // refId per return: replays return the existing card instead of minting another.
+        issue: async () => {
+          await issueGiftCard(dataId, { amountMinor: amount, currency: order.currency, purchaserContactId: order.contact_id ?? null, recipientEmail: order.customer_email ?? null, message: `Store credit for return of ${order.number}`, issuedVia: "store_credit", orderId: order.id, refId: `storecredit:return:${id}` });
+        },
+      });
+      await closeIfFullyRefunded(dataId, order.id, order.invoice_id);
+      opts.onSent?.();
     } catch (err) {
       await move(dataId, id, ["refunded"], "received", { refund_minor: 0 }).catch(() => undefined);
       throw err;
     }
-  } else if (!(await move(dataId, id, ["received"], "closed", { resolution, notes: appendNote(ret.notes, "Exchange: replacement to be sent") }))) {
+  } else if (!(await move(dataId, id, ["received"], "closed", { resolution, notes: appendNote(ret.notes, EXCHANGE_NOTE) }))) {
     throw new ShippingError("conflict", "Return changed; reload and try again", 409);
   }
   const fresh = (await getReturn(dataId, id)) as ReturnDTO;
   if (resolution !== "exchange") {
     void emitEvent(dataId, { type: "return.refunded", entity: "return", entityId: id, data: { order_id: order.id, number: order.number, resolution, refund_minor: fresh.refund_minor, currency: order.currency, customer_email: order.customer_email, contact_id: order.contact_id } });
-    await mail(dataId, order, `Your return for ${order.number} is complete`, resolution === "refund" ? `We have refunded ${formatMoney(fresh.refund_minor, order.currency)} to your original payment method.` : `We have issued store credit of ${formatMoney(fresh.refund_minor, order.currency)} as a gift card; the code is in a separate email.`, "return_refunded", { return_id: id });
+    await mail(dataId, order, "returnRefunded", (l) => ({ outcome: emailText(resolution === "refund" ? "email.returnRefunded.refund" : "email.returnRefunded.storeCredit", l.locale, { amount: moneyFor(fresh.refund_minor, order.currency, l) }) }), "return_refunded", { return_id: id });
   }
   void recordAudit({ dataId, userId: opts.actorId ?? null }, { action: "return.refunded", entity: "return", entityId: id, after: { resolution, refund_minor: fresh.refund_minor } });
   return { ret: fresh, refunded_minor: fresh.refund_minor };

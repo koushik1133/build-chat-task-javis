@@ -50,6 +50,18 @@ export function parseSearchQuery(raw: string): ParsedQuery {
   return { text: rest.join(" ").replace(/"/g, "").trim(), kinds, areas };
 }
 
+let lastNeedle = "";
+let lastWordStart = /(?!)/;
+
+/** The word-start pattern for a needle, kept while the same needle scores many rows. */
+function wordStart(n: string): RegExp {
+  if (n !== lastNeedle) {
+    lastWordStart = new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+    lastNeedle = n;
+  }
+  return lastWordStart;
+}
+
 /** Rank score: 4 exact, 3 prefix, 2 word-start, 1 substring, 0.5 typo-tolerant prefix, 0 none. */
 export function matchScore(haystack: string, needle: string): number {
   const h = haystack.toLowerCase();
@@ -57,7 +69,7 @@ export function matchScore(haystack: string, needle: string): number {
   if (!n) return 0;
   if (h === n) return 4;
   if (h.startsWith(n)) return 3;
-  if (new RegExp(`(^|[^a-z0-9])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(h)) return 2;
+  if (wordStart(n).test(h)) return 2;
   if (h.includes(n)) return 1;
   const stem = fuzzyStem(n);
   if (stem && h.includes(stem)) return 0.5;

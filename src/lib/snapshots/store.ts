@@ -247,13 +247,13 @@ export async function planSnapshot(dataId: string, doc: SnapshotDoc, opts: { sec
 export async function applySnapshot(
   dataId: string,
   doc: SnapshotDoc,
-  opts: { sections?: readonly string[]; mode?: ApplyMode; actorId?: string | null; snapshotId?: string | null; snapshotSha?: string | null; can?: (area: Area, edit?: boolean) => boolean }
+  opts: { sections?: readonly string[]; mode?: ApplyMode; actorId?: string | null; snapshotId?: string | null; snapshotSha?: string | null; can?: (area: Area, edit?: boolean) => boolean; authors?: readonly string[] }
 ): Promise<ApplyResult> {
   const mode: ApplyMode = opts.mode === "merge" ? "merge" : "skip_existing";
   const wanted = new Set(normaliseSections(opts.sections));
   const present = new Set(sectionsPresent(doc));
   const snapshotSha = opts.snapshotSha ?? sha256(JSON.stringify(doc));
-  const ctx = { dataId, actorId: opts.actorId ?? null };
+  const ctx = { dataId, actorId: opts.actorId ?? null, authors: opts.authors ?? (opts.actorId ? [opts.actorId] : undefined) };
   const errors: ApplyError[] = [];
   const plan: SnapshotPlan = { mode, sections: [], totals: { create: 0, update: 0, skip: 0, conflicts: 0 } };
   let created = 0;

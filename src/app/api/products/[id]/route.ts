@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { paramId, parseBody } from "@/lib/money/http";
 import { financeErrorResponse } from "@/lib/finance/http";
-import { deleteProduct, getProduct, ProductPatchSchema, updateProduct } from "@/lib/inventory/products";
+import { deleteProduct, getProduct } from "@/lib/inventory/products";
+import { ProductUpdateSchema, updateProductWithOptions } from "@/lib/inventory/save";
 import { listMovements } from "@/lib/inventory/stock";
 
 export const runtime = "nodejs";
@@ -23,9 +24,9 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 export async function PATCH(req: NextRequest, ctx: Ctx) {
   try {
     const scope = await requireScope({ area: "billing", edit: true });
-    const body = await parseBody(req, ProductPatchSchema);
+    const body = await parseBody(req, ProductUpdateSchema, 256_000);
     if (!body.ok) return body.res;
-    const product = await updateProduct(scope.dataId, await paramId(ctx), body.data);
+    const product = await updateProductWithOptions(scope.dataId, await paramId(ctx), body.data, scope.userId);
     return NextResponse.json({ product });
   } catch (err) {
     return financeErrorResponse(err, "products.id.PATCH");

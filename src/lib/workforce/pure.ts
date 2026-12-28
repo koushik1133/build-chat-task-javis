@@ -21,7 +21,7 @@ export type LeaveKind = (typeof LEAVE_KINDS)[number];
 export const LEAVE_STATUSES = ["pending", "approved", "rejected", "cancelled"] as const;
 export type LeaveStatus = (typeof LEAVE_STATUSES)[number];
 
-export const ATTENDANCE_SOURCES = ["crew", "manual", "shift"] as const;
+export const ATTENDANCE_SOURCES = ["crew", "manual", "shift", "kiosk", "self", "fix"] as const;
 export type AttendanceSource = (typeof ATTENDANCE_SOURCES)[number];
 
 /** Leave kinds that are paid at the hourly rate in the payroll export. */

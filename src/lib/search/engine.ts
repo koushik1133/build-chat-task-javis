@@ -1,5 +1,6 @@
 import { query } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
+import { phoneDigitsOf } from "@/lib/crm/phone-search";
 import { formatMoney } from "@/lib/i18n/format";
 import type { Area } from "@/lib/auth/roles";
 import { PER_KIND, capResults, likePatterns, parseSearchQuery, rankItems, type Rankable } from "./rank";
@@ -13,7 +14,7 @@ import { PER_KIND, capResults, likePatterns, parseSearchQuery, rankItems, type R
 export type SearchKind =
   | "page" | "contact" | "lead" | "task" | "quote" | "invoice" | "booking" | "ticket" | "record" | "article"
   | "order" | "project" | "supplier" | "purchase_order" | "bill" | "staff" | "document" | "campaign" | "audience"
-  | "sequence" | "product" | "expense" | "message" | "automation" | "report" | "snapshot" | "booking_type" | "location" | "transfer" | "tax_filing" | "shipment" | "return" | "membership_plan" | "member" | "voucher" | "gift_card" | "survey";
+  | "sequence" | "product" | "expense" | "message" | "automation" | "report" | "snapshot" | "booking_type" | "location" | "transfer" | "tax_filing" | "shipment" | "return" | "membership_plan" | "member" | "voucher" | "gift_card" | "survey" | "production_order" | "bom" | "asset" | "service_job";
 
 export interface SearchItem extends Rankable {
   kind: SearchKind;
@@ -59,6 +60,8 @@ interface Spec<R> {
   cols: string[];
   order: string;
   userCol?: string;
+  /** A phone column: a search made only of digits and number punctuation also matches it by digits, however the number was saved. */
+  phoneCol?: string;
   map(r: R, ctx: KindCtx): Omit<SearchItem, "kind" | "icon">;
 }
 
@@ -69,12 +72,19 @@ function make<R extends Record<string, unknown>>(spec: Spec<R>): KindDef {
     table: spec.table,
     icon: spec.icon,
     async run(ctx) {
-      const match = spec.cols.map((c) => `${c} ILIKE ANY($2)`).join(" OR ");
+      let match = spec.cols.map((c) => `${c} ILIKE ANY($2)`).join(" OR ");
+      const params: unknown[] = [ctx.dataId, ctx.pats];
+      // "+1 (555) 010-2030" and "5550102030" are one phone.
+      const digits = spec.phoneCol ? phoneDigitsOf(ctx.q) : null;
+      if (spec.phoneCol && digits) {
+        params.push(`%${digits}%`);
+        match += ` OR regexp_replace(COALESCE(${spec.phoneCol}, ''), '[^0-9]', '', 'g') LIKE $3`;
+      }
       const rows = await query<R>(
         `SELECT ${spec.select} FROM ${spec.from ?? spec.table}
           WHERE ${spec.userCol ?? "user_id"} = $1${spec.where ? ` AND ${spec.where}` : ""} AND (${match})
           ORDER BY ${spec.order} LIMIT ${FETCH}`,
-        [ctx.dataId, ctx.pats]
+        params
       );
       return rows.map((r) => ({ kind: spec.kind, icon: spec.icon, ...spec.map(r, ctx) }));
     },
@@ -92,6 +102,11 @@ function parseLead(data: string | null): Record<string, unknown> {
 const money = (minor: unknown, cur: unknown, locale: string) => formatMoney(Number(minor) || 0, s(cur) || "USD", locale);
 
 export const KIND_DEFS: KindDef[] = [
+  make<{ id: string; number: string; title: string; status: string; created_at: string }>({
+    kind: "service_job", area: "calendar", table: "service_jobs", icon: "wrench",
+    select: "id, number, title, status, created_at", cols: ["number", "title"], order: "created_at DESC",
+    map: (r) => ({ id: r.id, title: `${r.number} · ${r.title}`, subtitle: r.status.replace(/_/g, " "), href: `/dispatch?job=${enc(r.id)}`, at: r.created_at }),
+  }),
   make<{ id: string; tracking_number: string | null; carrier: string | null; status: string; created_at: string }>({
     kind: "shipment", area: "billing", table: "shipments", icon: "truck",
     select: "id, tracking_number, carrier, status, created_at", cols: ["COALESCE(tracking_number, '')", "COALESCE(carrier, '')"], order: "created_at DESC",
@@ -116,7 +131,7 @@ export const KIND_DEFS: KindDef[] = [
   }),
   make<{ id: string; full_name: string; email: string | null; company: string | null; updated_at: string }>({
     kind: "contact", area: "crm", table: "crm_contacts", icon: "users", where: "deleted_at IS NULL",
-    select: "id, full_name, email, company, updated_at", cols: ["full_name", "email", "company"], order: "updated_at DESC",
+    select: "id, full_name, email, company, updated_at", cols: ["full_name", "email", "company"], phoneCol: "phone", order: "updated_at DESC",
     map: (r) => ({ id: r.id, title: r.full_name, subtitle: join(r.company, r.email), href: `/crm?contact=${enc(r.id)}`, at: r.updated_at }),
   }),
   make<{ id: string; data: string | null; status: string | null; created_at: string }>({
@@ -259,6 +274,22 @@ export const KIND_DEFS: KindDef[] = [
     select: "t.id, t.number, t.status, lf.name AS from_name, lt.name AS to_name, t.created_at",
     from: "stock_transfers t LEFT JOIN locations lf ON lf.id = t.from_location_id LEFT JOIN locations lt ON lt.id = t.to_location_id", userCol: "t.user_id", cols: ["t.number", "lf.name", "lt.name"], order: "t.created_at DESC",
     map: (r) => ({ id: r.id, title: r.number, subtitle: `${r.from_name ?? "?"} → ${r.to_name ?? "?"} · ${r.status.replace(/_/g, " ")}`, href: `/inventory?tab=transfers&q=${enc(r.number)}`, at: r.created_at }),
+  }),
+  make<{ id: string; number: string; status: string; product_name: string | null; qty_planned: number; qty_completed: number; created_at: string }>({
+    kind: "production_order", area: "billing", table: "production_orders", icon: "factory",
+    select: "o.id, o.number, o.status, p.name AS product_name, o.qty_planned, o.qty_completed, o.created_at",
+    from: "production_orders o LEFT JOIN products p ON p.id = o.product_id AND p.user_id = o.user_id", userCol: "o.user_id", cols: ["o.number", "COALESCE(p.name, '')"], order: "o.created_at DESC",
+    map: (r) => ({ id: r.id, title: `${r.number} · ${r.product_name ?? "Product"}`, subtitle: `${r.status.replace(/_/g, " ")} · ${r.qty_completed}/${r.qty_planned}`, href: `/manufacturing?order=${enc(r.id)}`, at: r.created_at }),
+  }),
+  make<{ id: string; name: string; status: string; version: number; updated_at: string }>({
+    kind: "bom", area: "billing", table: "boms", icon: "list-tree",
+    select: "id, name, status, version, updated_at", cols: ["name"], order: "updated_at DESC",
+    map: (r) => ({ id: r.id, title: r.name, subtitle: `Bill of materials · v${r.version} · ${r.status}`, href: `/manufacturing?tab=boms&bom=${enc(r.id)}`, at: r.updated_at }),
+  }),
+  make<{ id: string; code: string; name: string; category: string | null; serial_number: string | null; status: string; updated_at: string }>({
+    kind: "asset", area: "billing", table: "assets", icon: "hard-drive",
+    select: "id, code, name, category, serial_number, status, updated_at", cols: ["name", "code", "COALESCE(serial_number, '')", "COALESCE(category, '')"], order: "updated_at DESC",
+    map: (r) => ({ id: r.id, title: `${r.name} (${r.code})`, subtitle: join(r.category, r.status.replace(/_/g, " ")), href: `/assets?asset=${enc(r.code)}`, at: r.updated_at }),
   }),
   make<{ id: string; sku: string | null; name: string; stock_on_hand: number; updated_at: string }>({
     kind: "product", area: "billing", table: "products", icon: "boxes",

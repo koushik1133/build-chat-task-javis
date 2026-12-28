@@ -14,6 +14,7 @@ import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { isAbortError, useAbortable, useDebouncedValue } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import { ExportEverythingCard } from "@/components/snapshots/export-everything-card";
+import { ContactPicker, type PickedContact } from "@/components/sales/contact-picker";
 import {
   breachHoursRemaining,
   CONSENT_PURPOSE_LABELS,
@@ -81,6 +82,21 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
   const [eraseMode, setEraseMode] = useState<"anonymize" | "delete" | null>(null);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({ subject_kind: "contact", subject_id: "", kind: "access", email: "" });
+  const [person, setPerson] = useState<PickedContact | null>(null);
+  const [leads, setLeads] = useState<Array<{ id: string; label: string }> | null>(null);
+  // Enquiries are picked by name, never by typing an internal id.
+  useEffect(() => {
+    if (!creating || form.subject_kind !== "lead" || leads) return;
+    let live = true;
+    fetch("/api/leads/inbox")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error())))
+      .then((d: { leads?: Array<{ id: string; fields: { name?: string | null; email?: string | null } }> }) =>
+        live && setLeads((d.leads ?? []).map((l) => ({ id: l.id, label: [l.fields.name, l.fields.email].filter(Boolean).join(" · ") || "Enquiry without a name" }))))
+      .catch(() => live && setLeads([]));
+    return () => {
+      live = false;
+    };
+  }, [creating, form.subject_kind, leads]);
   const titleId = useId();
   const nextSignal = useAbortable();
 
@@ -148,7 +164,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
         <Empty
           icon={<Inbox className="h-5 w-5" />}
           title={filter === "open" ? "No open requests" : "No requests yet"}
-          text="Access, erasure and correction requests from clients appear here with their due dates. You can also open one on a subject's behalf."
+          text="Access, erasure and correction requests from clients appear here with their due dates. You can also record one for someone yourself."
           action={
             <Button touch onClick={() => setCreating(true)}>
               <Plus className="h-4 w-4" aria-hidden /> New request
@@ -161,7 +177,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
             <thead className={THEAD}>
               <tr>
                 <th className={TH}>Kind</th>
-                <th className={TH}>Subject</th>
+                <th className={TH}>Person</th>
                 <th className={TH}>Status</th>
                 <th className={TH}>Due</th>
                 <th className={TH}>Source</th>
@@ -185,7 +201,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
                 >
                   <td className="px-3 py-2">{cap(r.kind)}</td>
                   <td className="px-3 py-2">
-                    <div className="max-w-[16rem] break-all">{r.subject_email ?? r.subject_id}</div>
+                    <div className="max-w-[16rem] break-words">{r.subject_email ?? r.subject_id}</div>
                     <div className="text-xs text-muted-foreground">{r.subject_kind} · {timeAgo(r.requested_at)}</div>
                   </td>
                   <td className="px-3 py-2"><Pill tone={STATUS_TONE[r.status] ?? "neutral"}>{cap(r.status)}</Pill></td>
@@ -199,7 +215,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
       )}
 
       {creating && (
-        <Dialog title="Open a request on behalf of a subject" onClose={() => setCreating(false)}>
+        <Dialog title="New privacy request" description="Record a request someone made to you by phone, email or in person." onClose={() => setCreating(false)}>
           <form
             className="space-y-3"
             onSubmit={(e) => {
@@ -208,19 +224,29 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
                 "create",
                 () => api("/api/privacy/requests", { method: "POST", body: JSON.stringify({ subject_kind: form.subject_kind, subject_id: form.subject_id.trim(), kind: form.kind, email: form.email.trim() || null }) }),
                 "Request opened."
-              ).then(() => setCreating(false));
+              ).then(() => { setCreating(false); setPerson(null); setForm({ subject_kind: "contact", subject_id: "", kind: "access", email: "" }); });
             }}
           >
-            <Field label="Subject type">
-              <Select value={form.subject_kind} onChange={(e) => setForm({ ...form, subject_kind: e.target.value })}>
-                <option value="contact">Contact</option>
-                <option value="lead">Lead</option>
+            <Field label="Who is asking?">
+              <Select value={form.subject_kind} onChange={(e) => { setPerson(null); setForm({ ...form, subject_kind: e.target.value, subject_id: "" }); }}>
+                <option value="contact">A customer or contact</option>
+                <option value="lead">Someone who sent an enquiry</option>
               </Select>
             </Field>
-            <Field label="Subject id" hint="Contact or lead id from the CRM / Leads page" required>
-              <Input value={form.subject_id} onChange={(e) => setForm({ ...form, subject_id: e.target.value })} required />
-            </Field>
-            <Field label="Request kind">
+            {form.subject_kind === "contact" ? (
+              <div>
+                <label htmlFor="dsr-contact" className="mb-1 block text-xs font-medium">Find them <span className="text-destructive" aria-hidden>*</span></label>
+                <ContactPicker id="dsr-contact" value={person} onChange={(c) => { setPerson(c); setForm((f) => ({ ...f, subject_id: c?.id ?? "" })); }} />
+              </div>
+            ) : (
+              <Field label="Enquiry" required hint={leads && leads.length === 0 ? "There are no enquiries to choose from." : undefined}>
+                <Select value={form.subject_id} onChange={(e) => setForm({ ...form, subject_id: e.target.value })} required>
+                  <option value="">{leads ? "Choose an enquiry" : "Loading…"}</option>
+                  {(leads ?? []).map((l) => <option key={l.id} value={l.id}>{l.label}</option>)}
+                </Select>
+              </Field>
+            )}
+            <Field label="What do they want?">
               <Select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
                 {DSR_KINDS.map((k) => <option key={k} value={k}>{cap(k)}</option>)}
               </Select>
@@ -243,7 +269,7 @@ function RequestsTab({ onNotice }: { onNotice: (n: Notice) => void }) {
           header={
             <div className="min-w-0">
               <h2 id={titleId} className="text-base font-semibold">{cap(open.kind)} request</h2>
-              <p className="mt-0.5 break-all text-xs text-muted-foreground">{cap(open.subject_kind)} {open.subject_id} · {open.subject_email ?? "no email"}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{cap(open.subject_kind)} {open.subject_id} · {open.subject_email ?? "no email"}</p>
             </div>
           }
         >
@@ -814,7 +840,7 @@ export default function PrivacySettingsPage() {
     <PageContainer
       wide
       title="Privacy & data"
-      description="Consent, data-subject requests, retention, notices and breach log — the controls behind DPDP and GDPR duties."
+      description="Consent, requests about personal data, how long you keep it, privacy notices and a record of data leaks. This is what privacy laws ask of you."
       icon={<Fingerprint className="h-5 w-5" aria-hidden />}
       actions={
         <Button variant="outline" touch asChild>

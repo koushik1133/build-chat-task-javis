@@ -25,13 +25,15 @@ import { cn } from "@/lib/utils";
 
 const ROLES = ["owner", "admin", "manager", "member", "viewer"] as const;
 const BUILTINS: Array<{ key: NonNullable<LayoutItemDTO["builtin"]>; label: string }> = [
-  { key: "kpis", label: "KPI tiles" },
+  { key: "kpis", label: "Key numbers" },
   { key: "needs_you", label: "Needs you" },
   { key: "job_costing", label: "Job costing" },
   { key: "agency_rollup", label: "Client workspaces (agency)" },
   { key: "cashflow", label: "Cash-flow forecast" },
 ];
 const WIDTHS = [3, 4, 6, 8, 12];
+const WIDTH_LABEL: Record<number, string> = { 3: "Quarter", 4: "Third", 6: "Half", 8: "Two thirds", 12: "Full width" };
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 interface Props {
   reports: SavedReportDTO[];
@@ -108,7 +110,7 @@ export function Dashboards({ reports, role, canAdmin }: Props) {
             <Field label="Default for role">
               <Select value={viewRole} onChange={(e) => { setViewRole(e.target.value); setEditing(false); }}>
                 {ROLES.map((r) => (
-                  <option key={r} value={r} className="capitalize">{r}</option>
+                  <option key={r} value={r}>{cap(r)}</option>
                 ))}
               </Select>
             </Field>
@@ -164,11 +166,11 @@ export function Dashboards({ reports, role, canAdmin }: Props) {
 
       {loading && !dash ? (
         <SkeletonList count={3} itemClassName="h-40" />
-      ) : layout.length === 0 ? (
+      ) : error && !dash ? null : layout.length === 0 ? (
         <Empty
           icon={<LayoutDashboard className="h-5 w-5" aria-hidden />}
           title="Empty dashboard"
-          text={canAdmin ? "Add KPI tiles, built-in widgets or saved reports." : "An admin has not set up a dashboard for your role yet."}
+          text={canAdmin ? "Add key numbers, built-in widgets or your saved reports." : "An admin has not set up a dashboard for your role yet."}
           action={canAdmin && !editing ? <Button variant="outline" touch onClick={() => setEditing(true)}>Edit layout</Button> : undefined}
         />
       ) : (
@@ -182,9 +184,9 @@ export function Dashboards({ reports, role, canAdmin }: Props) {
                   <h3 className="truncate text-sm font-semibold">{title}</h3>
                   {editing && (
                     <div className="flex shrink-0 flex-wrap items-center gap-1" role="group" aria-label={`Arrange ${title}`}>
-                      <Select aria-label={`Width of ${title}`} value={item.w} onChange={(e) => patch(i, { w: Number(e.target.value) })} className="h-11 w-20 py-0 text-xs sm:h-8">
+                      <Select aria-label={`Width of ${title}`} value={item.w} onChange={(e) => patch(i, { w: Number(e.target.value) })} className="h-11 w-28 py-0 text-xs sm:h-8">
                         {WIDTHS.map((w) => (
-                          <option key={w} value={w}>{w}/12</option>
+                          <option key={w} value={w}>{WIDTH_LABEL[w] ?? `${w}/12`}</option>
                         ))}
                       </Select>
                       <Button size="icon" variant="ghost" touch onClick={() => patch(i, { h: Math.max(1, item.h - 1) })} aria-label={`Make ${title} shorter`} disabled={item.h <= 1}><Minus className="h-4 w-4" aria-hidden /></Button>
@@ -269,7 +271,7 @@ function HomeWidget({ kind }: { kind: "kpis" | "needs_you" | "cashflow" }) {
   if (!s) return <SkeletonList count={1} itemClassName="h-24" />;
   if (kind === "kpis") {
     const tiles: KpiTile[] = s.kpis ?? [];
-    if (tiles.length === 0) return <p className="text-sm text-muted-foreground">No KPIs for your role.</p>;
+    if (tiles.length === 0) return <p className="text-sm text-muted-foreground">No key numbers for your role.</p>;
     return (
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map((t) => (

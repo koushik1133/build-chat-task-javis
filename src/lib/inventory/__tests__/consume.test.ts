@@ -72,6 +72,7 @@ describe("consumeForInvoice idempotency", () => {
         ];
       }
       if (sql.includes("FROM products")) return [productRow("pA"), productRow("pB")];
+      if (sql.startsWith("SELECT") && sql.includes("ref_kind = 'service_job'")) return [];
       throw new Error(`unexpected write: ${sql.slice(0, 40)}`);
     });
     const out = await consumeForInvoice("o1", "inv1", items);

@@ -29,6 +29,18 @@ describe("snapshot schema", () => {
     expect(r.ok).toBe(false);
   });
 
+  it("round-trips every storefront setting a saved storefront carries, and keeps the bounds", () => {
+    const ok = (settings: Record<string, unknown>) => parseSnapshot(base({ storefront: { title: "Shop", settings } })).ok;
+    expect(ok({ max_qty_per_line: 10, cart_ttl_hours: 72, shipping_tax_bp: 2000, order_hold_minutes: 60 })).toBe(true);
+    expect(ok({ order_hold_minutes: 15 })).toBe(true);
+    expect(ok({ order_hold_minutes: 10_080 })).toBe(true);
+    expect(ok({ order_hold_minutes: 14 })).toBe(false);
+    expect(ok({ order_hold_minutes: 10_081 })).toBe(false);
+    expect(ok({ shipping_tax_bp: 10_001 })).toBe(false);
+    expect(ok({ shipping_tax_bp: -1 })).toBe(false);
+    expect(ok({ unknown_setting: 1 })).toBe(false);
+  });
+
   it("only accepts https logo URLs", () => {
     expect(parseSnapshot(base({ branding: { logo_url: "http://x.test/l.png" } })).ok).toBe(false);
     expect(parseSnapshot(base({ branding: { logo_url: "javascript:alert(1)" } })).ok).toBe(false);

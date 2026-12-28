@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsEs: VisitsTranslations = {
+  "email.bookingReminder.subject": "Recordatorio: {label}, {when}",
+  "email.bookingReminder.body": "Hola, {name}:\n\nTe recordamos tu {label}: {when}.\n\nSi no puedes venir, avísanos o usa el enlace de tu confirmación.\n\n{from}",
+  "email.bookingReminder.sms": "{from}: te recordamos tu {label}, {when}.",
+  "email.classReminder.subject": "Recordatorio: {class}, {when}",
+  "email.classReminder.body": "Hola, {name}:\n\nTe recordamos que {class} empieza el {when}. ¡Te esperamos!\n",
+  "email.class.yours": "tu clase",
+  "email.classCancelled.subject": "Cancelada: {class}, {when}",
+  "email.classCancelled.body": "Hola, {name}:\n\n{class} ({when}) se ha cancelado.{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "La clase",
+  "email.classCancelled.reasonLine": "\n\nMotivo: {reason}",
+  "email.classCancelled.creditLine": "\n\nTe hemos devuelto el crédito de sesión.",
+  "email.waitlistOffer.subject": "Hay una plaza libre: {class}, {when}",
+  "email.waitlistOffer.body": "Hola, {name}:\n\nHay una plaza libre en {class} ({when}). Resérvala en los próximos {minutes} minutos: {url}\n\nDespués, la plaza pasará a la siguiente persona de la lista de espera.\n",
+  "email.waitlistOffer.sms": "Hay una plaza libre en {class} ({when}). Resérvala en los próximos {minutes} minutos: {url}",
+  "email.jobReminder.subject": "Recordatorio de visita: {when}",
+  "email.jobReminder.body": "Hola, {name}:\n\nRecordatorio: tu visita para {title} (trabajo {number}) está programada para el {when}.\n",
+  "email.jobReminder.sms": "Recordatorio: tu visita para {title} (trabajo {number}) está programada para el {when}.",
+  "email.jobReminder.fallbackName": "cliente",
+  "email.donationGiftFailed.subject": "No pudimos cobrar tu donación a {org}",
+  "email.donationGiftFailed.body": "Estimado/a {donor_name}:\n\nTu donación periódica de {amount} no se pudo cobrar. Lo intentaremos de nuevo el {date}.\n\nSi tu tarjeta ha cambiado, responde a este correo y te ayudaremos.\n\n{org}",
+  "email.donationGiftStopped.subject": "Tu donación periódica a {org} se ha detenido",
+  "email.donationGiftStopped.body": "Estimado/a {donor_name}:\n\nNo pudimos cobrar tu donación periódica de {amount} después de varios intentos, así que se ha detenido. Puedes volver a activarla cuando quieras.\n\nGracias por tu apoyo,\n{org}",
+  "email.donationPledgeReminder.subject": "Un recordatorio sobre tu compromiso con {org}",
+  "email.donationPledgeReminder.body": "Estimado/a {donor_name}:\n\nGracias por tu compromiso. Tu próxima cuota de {amount} vence el {date}.\n\nSi ya has donado, gracias; no tengas en cuenta este mensaje.\n\n{org}",
+};

@@ -1,11 +1,21 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { recordConsent, type ConsentSubject } from "@/lib/privacy/consent";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { captureContactLanguage } from "@/lib/crm/contact-language";
+import { emailText, renderEmail } from "@/lib/i18n/email";
+import { formatDate, formatTime } from "@/lib/i18n/format";
+import { getRecipientI18n } from "@/lib/i18n/public-server";
+import type { I18nBundle } from "@/lib/i18n/public";
 import { externalBusyIntervals } from "@/lib/calsync/busy";
 import { listSlots, wouldClash, zonedParts, type AvailabilityRule, type Interval } from "@/lib/calendar/slots";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { advancedSlots, isAdvanced, loadTypeConfig, moveAllocations, releaseAllocations, resolveAssignment, resourceConflicts, setAllocations, staffAllocation, staffConflicts, type TypeConfig } from "@/lib/scheduling/availability";
+import type { OfferedSlot } from "@/lib/scheduling/engine";
+import { parseAddress, parseStringArray, type SiteAddress } from "@/lib/scheduling/pure";
+import { checkPeople } from "./move-checks";
+import type { JobMove, MoveWarning } from "./move-request";
 
 /**
  * Booking domain: calendars, availability, booking types, bookings.
@@ -223,6 +233,12 @@ export async function availableSlots(
   to: Date,
   now = new Date()
 ): Promise<{ timezone: string; slots: string[] }> {
+  // Scheduling 2.0: staff assignment, required resources and group seats go through the extended engine.
+  const cfg = await loadTypeConfig(type.user_id, type.id);
+  if (isAdvanced(cfg)) {
+    const adv = await advancedSlots(type, cfg, from, to, now);
+    return { timezone: adv.timezone, slots: adv.slots.map((s) => s.start) };
+  }
   const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1`, [type.calendar_id]);
   const timezone = cal?.timezone ?? "UTC";
   const [rules, busy] = await Promise.all([listRules(type.calendar_id), busyIntervals(type.calendar_id, from, to, type.user_id)]);
@@ -246,6 +262,16 @@ export interface CreateBookingInput {
   source: BookingSource;
   /** Skip availability-rule checks (manual/agent bookings may sit outside hours). */
   ignoreRules?: boolean;
+  /** Ask for a specific staff member (booking types with staff assignment). */
+  staffId?: string | null;
+  /** Recurring appointment series this booking belongs to (`recurrences.id`). */
+  seriesId?: string | null;
+  /** Suppress the per-booking customer email (a series sends one summary instead). */
+  quiet?: boolean;
+  /** Booker's language (BCP-47) — stored on the CRM contact when it has none yet. */
+  language?: string | null;
+  /** Where a home-visit appointment takes place (already validated with `parseVisitAddress`). */
+  siteAddress?: SiteAddress | null;
 }
 
 export interface CreatedBooking {
@@ -254,6 +280,8 @@ export interface CreatedBooking {
   cancelToken: string;
   /** True when this booking created the CRM contact (vs matched an existing one or none). */
   contactCreated: boolean;
+  /** Links the customer needs to keep the time: a deposit to pay, a card to save. */
+  payment: { depositUrl: string | null; cardUrl: string | null };
 }
 
 function fmtWhen(iso: string, timezone: string): string {
@@ -272,8 +300,17 @@ function fmtWhen(iso: string, timezone: string): string {
   }
 }
 
+/** Booking time inside a customer message: the legacy format for English, else the recipient's locale (same timezone). */
+export function whenFor(iso: string, timezone: string, i18n: Pick<I18nBundle, "locale" | "tag">): string {
+  if (i18n.locale === "en") return fmtWhen(iso, timezone);
+  return emailText("email.notify.dateAtTime", i18n.locale, {
+    date: formatDate(iso, i18n.tag, { dateStyle: "full", timeZone: timezone }),
+    time: formatTime(iso, i18n.tag, { timeZone: timezone, withZone: true }),
+  });
+}
+
 /** Find an existing contact by email/phone, or create one. Returns the id and whether this booking created it. */
-async function upsertContact(dataId: string, input: { name: string; email?: string | null; phone?: string | null }): Promise<{ id: string; created: boolean } | null> {
+export async function upsertBookingContact(dataId: string, input: { name: string; email?: string | null; phone?: string | null; language?: string | null }): Promise<{ id: string; created: boolean } | null> {
   try {
     const email = input.email?.trim().toLowerCase() || null;
     const phone = input.phone?.trim() || null;
@@ -282,13 +319,17 @@ async function upsertContact(dataId: string, input: { name: string; email?: stri
       `SELECT id FROM crm_contacts WHERE user_id = $1 AND ((($2::text IS NOT NULL) AND LOWER(email) = $2) OR (($3::text IS NOT NULL) AND phone = $3)) LIMIT 1`,
       [dataId, email, phone]
     );
-    if (existing) return { id: existing.id, created: false };
+    if (existing) {
+      if (input.language) await captureContactLanguage(dataId, existing.id, input.language);
+      return { id: existing.id, created: false };
+    }
     const id = randomUUID();
     await query(
       `INSERT INTO crm_contacts (id, user_id, domain, full_name, email, phone, tags, lifecycle, notes, last_contact)
        VALUES ($1, $2, 'general', $3, $4, $5, '["booking"]', 'lead', NULL, NOW())`,
       [id, dataId, input.name.trim().slice(0, 200), email, phone]
     );
+    if (input.language) await captureContactLanguage(dataId, id, input.language);
     await emitEvent(dataId, { type: "crm.contact.created", entity: "contact", entityId: id, data: { source: "booking" } });
     return { id, created: true };
   } catch (err) {
@@ -346,8 +387,20 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
   const end = new Date(start.getTime() + duration * MS_PER_MIN);
   const buffers = { before: type?.buffer_before ?? 0, after: type?.buffer_after ?? 0 };
 
+  // Scheduling 2.0 types resolve a staff member / resources / a seat instead of the calendar-wide clash test.
+  let cfg: TypeConfig | null = null;
+  let assignment: OfferedSlot | null = null;
+  if (type) {
+    const c = await loadTypeConfig(dataId, type.id);
+    if (isAdvanced(c)) {
+      cfg = c;
+      assignment = await resolveAssignment(type, c, start, { staffId: input.staffId ?? null, ignoreRules: input.ignoreRules, skipExternal: input.ignoreRules });
+      if (!assignment) throw new BookingConflictError();
+    }
+  }
+
   // Rule/notice/horizon check for public + portal + agent bookings.
-  if (!input.ignoreRules) {
+  if (!input.ignoreRules && !cfg) {
     const t = type ?? { duration_minutes: duration, buffer_before: 0, buffer_after: 0, min_notice_minutes: 0, max_days_ahead: 365 };
     const rules = await listRules(calendarId);
     const { existing, blocks, external } = await busyIntervals(calendarId, start, end, dataId);
@@ -365,13 +418,14 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
     if (!slots.includes(start.toISOString())) throw new BookingConflictError();
   }
 
-  const upserted = input.contactId ? null : await upsertContact(dataId, input);
+  const upserted = input.contactId ? null : await upsertBookingContact(dataId, input);
   const contactId = input.contactId ?? upserted?.id ?? null;
   const contactCreated = upserted?.created ?? false;
   const id = randomUUID();
   const cancelToken = randomBytes(24).toString("base64url");
 
   await withRetry(() => transaction(async (client) => {
+    await lockForBooking((s, p) => client.query(s, p), dataId, calendarId, assignment);
     const lo = new Date(start.getTime() - 24 * 60 * MS_PER_MIN).toISOString();
     const hi = new Date(end.getTime() + 24 * 60 * MS_PER_MIN).toISOString();
     const rows = await client.query<{ starts_at: string; ends_at: string }>(
@@ -382,8 +436,55 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
       `SELECT starts_at, ends_at FROM calendar_blocks WHERE calendar_id = $1 AND starts_at < $3 AND ends_at > $2`,
       [calendarId, lo, hi]
     );
-    const busy: Interval[] = [...rows.rows, ...blocks.rows].map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) }));
-    if (wouldClash({ start, end }, busy, buffers)) throw new BookingConflictError();
+    if (cfg && assignment && type) {
+      // Re-check inside the transaction: blocks, the assigned staff, the required resources and the seat count.
+      if (wouldClash({ start, end }, blocks.rows.map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) })))) throw new BookingConflictError();
+      const seats = await client.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM bookings WHERE user_id = $1 AND booking_type_id = $2 AND status = 'confirmed' AND starts_at = $3`,
+        [dataId, type.id, start.toISOString()]
+      );
+      const taken = Number(seats.rows[0]?.n ?? 0);
+      if (taken >= cfg.capacity) throw new BookingConflictError();
+      if (taken === 0) {
+        if (assignment.staffIds.length > 0) {
+          const sb = await client.query<{ starts_at: string; ends_at: string }>(
+            `SELECT starts_at, ends_at FROM bookings WHERE user_id = $1 AND staff_id = ANY($2::text[]) AND status = 'confirmed' AND starts_at < $4 AND ends_at > $3`,
+            [dataId, assignment.staffIds, lo, hi]
+          );
+          if (wouldClash({ start, end }, sb.rows.map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) })), buffers)) throw new BookingConflictError();
+        }
+        if (assignment.staffIds.length > 0) {
+          const held = await client.query<{ starts_at: string; ends_at: string }>(
+            `SELECT starts_at, ends_at FROM resource_allocations WHERE user_id = $1 AND resource_id = ANY($2::text[]) AND starts_at < $4 AND ends_at > $3`,
+            [dataId, assignment.staffIds.map(staffAllocation), lo, hi]
+          );
+          if (wouldClash({ start, end }, held.rows.map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) })), buffers)) throw new BookingConflictError();
+          // The row names one person; everyone else on a collective booking is held too.
+          for (const sid of assignment.staffIds.slice(1)) {
+            await client.query(
+              `INSERT INTO resource_allocations (id, user_id, resource_id, ref_kind, ref_id, starts_at, ends_at, created_at) VALUES ($1, $2, $3, 'booking', $4, $5, $6, NOW())`,
+              [randomUUID(), dataId, staffAllocation(sid), id, start.toISOString(), end.toISOString()]
+            );
+          }
+        }
+        if (assignment.resourceIds.length > 0) {
+          const rb = await client.query<{ starts_at: string; ends_at: string }>(
+            `SELECT starts_at, ends_at FROM resource_allocations WHERE user_id = $1 AND resource_id = ANY($2::text[]) AND starts_at < $4 AND ends_at > $3`,
+            [dataId, assignment.resourceIds, lo, hi]
+          );
+          if (wouldClash({ start, end }, rb.rows.map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) })), buffers)) throw new BookingConflictError();
+          for (const rid of assignment.resourceIds) {
+            await client.query(
+              `INSERT INTO resource_allocations (id, user_id, resource_id, ref_kind, ref_id, starts_at, ends_at, created_at) VALUES ($1, $2, $3, 'booking', $4, $5, $6, NOW())`,
+              [randomUUID(), dataId, rid, id, start.toISOString(), end.toISOString()]
+            );
+          }
+        }
+      }
+    } else {
+      const busy: Interval[] = [...rows.rows, ...blocks.rows].map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) }));
+      if (wouldClash({ start, end }, busy, buffers)) throw new BookingConflictError();
+    }
     await client.query(
       `INSERT INTO bookings (id, user_id, calendar_id, booking_type_id, contact_id, name, email, phone, starts_at, ends_at, status, notes, source, cancel_token_hash)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'confirmed', $11, $12, $13)`,
@@ -403,23 +504,40 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
         hashCancelToken(cancelToken),
       ]
     );
+    // Separate statement so a database without the scheduling 2.0 columns still takes plain bookings.
+    const staffId = assignment?.staffIds[0] ?? null;
+    if (staffId || input.seriesId) {
+      await client.query(`UPDATE bookings SET staff_id = $3, series_id = $4 WHERE user_id = $1 AND id = $2`, [dataId, id, staffId, input.seriesId ?? null]);
+    }
   }));
 
   const booking = await queryOne<BookingRow>(`SELECT ${BOOKING_COLS} FROM bookings WHERE id = $1`, [id]);
   if (!booking) throw new Error("booking insert failed");
+  if (input.siteAddress) {
+    // Its own statement: a database without the column still takes the booking (the address is logged, not lost silently).
+    await query(`UPDATE bookings SET site_address = $3 WHERE user_id = $1 AND id = $2`, [dataId, id, JSON.stringify(input.siteAddress)]).catch((err) => console.error("[booking] site address not stored:", err));
+  }
 
   const when = fmtWhen(booking.starts_at, cal.timezone);
   const label = type?.name ?? "Appointment";
   const cancelUrl = `${(process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/book/cancel/${cancelToken}`;
 
   try {
-    if (booking.email) {
+    if (booking.email && !input.quiet) {
+      const i18n = await getRecipientI18n(dataId, { contactId: booking.contact_id, email: booking.email });
+      const msg = renderEmail("bookingConfirmed", i18n.locale, {
+        label: type?.name ?? emailText("email.bookingConfirmed.defaultLabel", i18n.locale),
+        when: whenFor(booking.starts_at, cal.timezone, i18n),
+        name: booking.name,
+        duration,
+        cancelUrl,
+      });
       await enqueueNotification(dataId, {
         channel: "email",
         recipient: booking.email,
-        subject: `Confirmed: ${label} on ${when}`,
-        body: `Hi ${booking.name},\n\nYour ${label} is confirmed for ${when} (${duration} min).\n\nNeed to cancel? ${cancelUrl}\n`,
-        data: { bookingId: id, kind: "booking.confirmation" },
+        subject: msg.subject,
+        body: msg.body,
+        data: { bookingId: id, kind: "booking.confirmation", locale: i18n.locale },
       });
     }
     await enqueueNotification(dataId, {
@@ -440,11 +558,62 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
     data: { name: booking.name, email: booking.email, startsAt: booking.starts_at, endsAt: booking.ends_at, bookingTypeId: type?.id ?? null, source: booking.source, contactId },
   });
 
-  return { booking, cancelToken, contactCreated };
+  let payment: CreatedBooking["payment"] = { depositUrl: null, cardUrl: null };
+  if (type && input.source !== "manual") {
+    try {
+      const { requestBookingPayment } = await import("@/lib/payment-plans/hooks");
+      payment = await requestBookingPayment(dataId, { id, contactId, email: booking.email, label: type.name, bookingTypeId: type.id });
+    } catch (err) {
+      console.error("[booking] payment request failed:", err);
+    }
+  }
+  return { booking, cancelToken, contactCreated, payment };
 }
 
 export async function getBooking(dataId: string, id: string): Promise<BookingRow | null> {
   return queryOne<BookingRow>(`SELECT ${BOOKING_COLS} FROM bookings WHERE user_id = $1 AND id = $2`, [dataId, id]);
+}
+
+export interface BookingExtras {
+  /** Where a home-visit appointment takes place. */
+  site_address: SiteAddress | null;
+  /** The invoice raised for the finished appointment (may be void: see `getBookingBilling`). */
+  invoice_id: string | null;
+}
+
+/**
+ * Columns added after the first release (`site_address`, `invoice_id`) are read on their own, so a database that has
+ * not been migrated yet still serves plain bookings.
+ */
+export async function getBookingExtras(dataId: string, ids: readonly string[]): Promise<Map<string, BookingExtras>> {
+  const out = new Map<string, BookingExtras>();
+  if (ids.length === 0) return out;
+  try {
+    const rows = await query<{ id: string; site_address: string | null; invoice_id: string | null }>(`SELECT id, site_address, invoice_id FROM bookings WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, [...new Set(ids)]]);
+    for (const r of rows) out.set(r.id, { site_address: parseAddress(r.site_address), invoice_id: r.invoice_id });
+  } catch (err) {
+    if (!isUndefinedColumn(err)) throw err;
+  }
+  return out;
+}
+
+/** Booking types whose public page asks for the visit address (`booking_types.home_visit`). */
+export async function homeVisitTypeIds(dataId: string, typeIds?: readonly string[]): Promise<Set<string>> {
+  try {
+    const rows = typeIds
+      ? typeIds.length === 0 ? [] : await query<{ id: string }>(`SELECT id FROM booking_types WHERE user_id = $1 AND home_visit = TRUE AND id = ANY($2::text[])`, [dataId, [...typeIds]])
+      : await query<{ id: string }>(`SELECT id FROM booking_types WHERE user_id = $1 AND home_visit = TRUE`, [dataId]);
+    return new Set(rows.map((r) => r.id));
+  } catch (err) {
+    if (!isUndefinedColumn(err)) throw err;
+    return new Set();
+  }
+}
+
+/** Turn the "ask for the visit address" setting on or off. False when the type is not in this workspace. */
+export async function setTypeHomeVisit(dataId: string, typeId: string, on: boolean): Promise<boolean> {
+  const rows = await query<{ id: string }>(`UPDATE booking_types SET home_visit = $3 WHERE user_id = $1 AND id = $2 RETURNING id`, [dataId, typeId, on]);
+  return rows.length > 0;
 }
 
 export interface ListBookingsOptions {
@@ -487,22 +656,56 @@ export async function listBookingTypes(dataId: string, opts: { activeOnly?: bool
   );
 }
 
+/**
+ * Writes the rows two bookings would fight over before anything is read: the calendar, the assigned
+ * staff and the resources. Postgres queues the second transaction behind the first; DSQL fails the
+ * loser with an OCC conflict that withRetry replays. Either way the clash check below sees the winner.
+ */
+async function lockForBooking(run: (sql: string, params: unknown[]) => Promise<unknown>, dataId: string, calendarId: string, a: Pick<OfferedSlot, "staffIds" | "resourceIds"> | null): Promise<void> {
+  await run(`UPDATE calendars SET timezone = timezone WHERE id = $1 AND user_id = $2`, [calendarId, dataId]);
+  for (const sid of [...(a?.staffIds ?? [])].sort()) await run(`UPDATE staff_profiles SET display_name = display_name WHERE id = $1 AND user_id = $2`, [sid, dataId]);
+  for (const rid of [...(a?.resourceIds ?? [])].sort()) await run(`UPDATE resources SET name = name WHERE id = $1 AND user_id = $2`, [rid, dataId]);
+}
+
+/**
+ * Group appointments: the first booking of a slot holds its staff member and resources. When it leaves
+ * (cancelled or moved) they pass to another attendee of the same slot instead of being freed under them.
+ */
+async function handOverGroup(dataId: string, b: Pick<BookingRow, "id" | "booking_type_id" | "starts_at">): Promise<boolean> {
+  if (!b.booking_type_id) return false;
+  const cfg = await loadTypeConfig(dataId, b.booking_type_id);
+  if (cfg.capacity <= 1) return false;
+  const heir = await queryOne<{ id: string }>(`SELECT id FROM bookings WHERE user_id = $1 AND booking_type_id = $2 AND status = 'confirmed' AND starts_at = $3 AND id <> $4 ORDER BY created_at ASC LIMIT 1`, [dataId, b.booking_type_id, b.starts_at, b.id]);
+  if (!heir) return false;
+  await query(`UPDATE bookings SET staff_id = (SELECT staff_id FROM bookings WHERE id = $2 AND user_id = $1) WHERE user_id = $1 AND id = $3 AND staff_id IS NULL`, [dataId, b.id, heir.id]);
+  await query(`UPDATE resource_allocations SET ref_id = $3 WHERE user_id = $1 AND ref_kind = 'booking' AND ref_id = $2`, [dataId, b.id, heir.id]);
+  return true;
+}
+
 export async function cancelBooking(dataId: string, id: string, reason?: string): Promise<BookingRow | null> {
   const existing = await getBooking(dataId, id);
   if (!existing) return null;
   if (existing.status === "cancelled") return existing;
   await query(`UPDATE bookings SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id]);
+  if (!(await handOverGroup(dataId, existing))) await releaseAllocations(dataId, { kind: "booking", id });
   const updated = { ...existing, status: "cancelled" as const };
   const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1`, [existing.calendar_id]);
   const when = fmtWhen(existing.starts_at, cal?.timezone ?? "UTC");
   try {
     if (existing.email) {
+      const i18n = await getRecipientI18n(dataId, { contactId: existing.contact_id, email: existing.email });
+      const reasonText = reason === CUSTOMER_CANCEL_REASON ? emailText("email.bookingCancelled.byCustomer", i18n.locale) : reason;
+      const msg = renderEmail("bookingCancelled", i18n.locale, {
+        name: existing.name,
+        when: whenFor(existing.starts_at, cal?.timezone ?? "UTC", i18n),
+        reasonLine: reasonText ? emailText("email.bookingCancelled.reasonLine", i18n.locale, { reason: reasonText }) : "",
+      });
       await enqueueNotification(dataId, {
         channel: "email",
         recipient: existing.email,
-        subject: `Cancelled: your appointment on ${when}`,
-        body: `Hi ${existing.name},\n\nYour appointment on ${when} has been cancelled.${reason ? `\n\nReason: ${reason}` : ""}\n`,
-        data: { bookingId: id, kind: "booking.cancelled" },
+        subject: msg.subject,
+        body: msg.body,
+        data: { bookingId: id, kind: "booking.cancelled", locale: i18n.locale },
       });
     }
     await enqueueNotification(dataId, {
@@ -521,6 +724,8 @@ export async function cancelBooking(dataId: string, id: string, reason?: string)
     entityId: id,
     data: { name: existing.name, startsAt: existing.starts_at, reason: reason ?? null },
   });
+  const { onBookingEnded } = await import("@/lib/payment-plans/deposits");
+  await onBookingEnded(dataId, existing, reason === CUSTOMER_CANCEL_REASON || reason?.startsWith(PORTAL_CANCEL_REASON) ? "customer" : "business");
   return updated;
 }
 
@@ -531,13 +736,31 @@ export async function cancelBookingByToken(token: string): Promise<BookingRow | 
     [hashCancelToken(token)]
   );
   if (!row) return null;
-  return cancelBooking(row.user_id, row.id, "Cancelled by the customer");
+  return cancelBooking(row.user_id, row.id, CUSTOMER_CANCEL_REASON);
 }
+
+/** Reason recorded when the customer cancels with their token (localized in the email). */
+const CUSTOMER_CANCEL_REASON = "Cancelled by the customer";
+/** Prefix used by the client portal routes. */
+const PORTAL_CANCEL_REASON = "Cancelled via client portal";
 
 export async function setBookingStatus(dataId: string, id: string, status: "completed" | "no_show"): Promise<BookingRow | null> {
   const existing = await getBooking(dataId, id);
   if (!existing) return null;
+  // Only an appointment that is still on can be ended: a cancelled one is not "done", and a finished one does not flip
+  // to no-show (that would forfeit a deposit already applied to its invoice). Repeating the same outcome is harmless.
+  if (existing.status !== "confirmed" && existing.status !== status) throw new BookingValidationError(`This appointment is ${existing.status.replace("_", " ")}, so it cannot be marked ${status.replace("_", " ")}.`);
   await query(`UPDATE bookings SET status = $3, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, id, status]);
+  const deposits = await import("@/lib/payment-plans/deposits");
+  if (status === "no_show") await deposits.onBookingEnded(dataId, existing, "no_show");
+  else {
+    const depositInvoice = await deposits.invoiceForBookingDeposit(dataId, id).catch((err: unknown) => {
+      console.error("[booking] deposit invoice failed:", err);
+      return null;
+    });
+    // The invoice a deposit drafts is this appointment's invoice: link it, so staff are not offered a second one.
+    if (depositInvoice) await import("./booking-invoice").then((m) => m.linkDepositInvoice(dataId, id, depositInvoice)).catch(() => undefined);
+  }
   return { ...existing, status };
 }
 
@@ -576,18 +799,49 @@ export async function bookingChangeWindowHours(dataId: string): Promise<number> 
   }
 }
 
+/** A staff move onto blocked time, leave or off hours: it goes ahead only when sent again with `force`. */
+export class BookingMoveWarning extends Error {
+  constructor(public readonly warnings: MoveWarning[]) {
+    super(warnings.map((w) => w.message).join(" "));
+    this.name = "BookingMoveWarning";
+  }
+}
+
+interface LinkedJob {
+  id: string;
+  number: string;
+  status: string;
+  scheduled_start: string | Date | null;
+  scheduled_end: string | Date | null;
+  assigned_staff_ids: string | null;
+  resource_id: string | null;
+}
+
+/** Field jobs made from a booking, newest first. */
+async function linkedJobs(dataId: string, bookingId: string): Promise<LinkedJob[]> {
+  try {
+    return await query<LinkedJob>(`SELECT id, number, status, scheduled_start, scheduled_end, assigned_staff_ids, resource_id FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND status <> 'cancelled' ORDER BY created_at DESC`, [dataId, bookingId]);
+  } catch (err) {
+    // A database without field jobs yet has none to move.
+    if (isUndefinedColumn(err) || (err as { code?: unknown }).code === "42P01") return [];
+    throw err;
+  }
+}
+
 /**
  * Move a booking to a new start (duration preserved). Customers (`by: "contact"`) must be outside the
  * change window and land on an open slot (rules, min notice, horizon); staff/agents may override rules
- * but never double-book. Throws BookingConflictError (409) / BookingPolicyError / BookingValidationError.
+ * but never double-book. Staff are asked first (BookingMoveWarning) about blocked time, leave and off
+ * hours, and pass `force` to go ahead. `moveJob` moves the scheduled field job made from the booking to
+ * the same start. Throws BookingConflictError (409) / BookingPolicyError / BookingValidationError.
  */
 export async function rescheduleBooking(
   dataId: string,
   bookingId: string,
   startsAt: string | Date,
   by: RescheduleBy = "staff",
-  opts: { windowHours?: number; now?: Date } = {}
-): Promise<BookingRow> {
+  opts: { windowHours?: number; now?: Date; force?: boolean; moveJob?: boolean; actor?: string | null; notify?: boolean } = {}
+): Promise<BookingRow & { job_move?: JobMove | null }> {
   const existing = await getBooking(dataId, bookingId);
   if (!existing) throw new BookingValidationError("booking not found");
   if (existing.status !== "confirmed") throw new BookingValidationError("only confirmed bookings can be rescheduled");
@@ -609,11 +863,11 @@ export async function rescheduleBooking(
   if (!cal) throw new BookingValidationError("unknown calendar");
   const buffers = { before: type?.buffer_before ?? 0, after: type?.buffer_after ?? 0 };
 
-  const loadBusy = async (q: (sql: string, p: unknown[]) => Promise<Array<{ starts_at: string; ends_at: string }>>): Promise<Interval[]> => {
+  const loadBusy = async (q: (sql: string, p: unknown[]) => Promise<Array<{ starts_at: string; ends_at: string }>>, blocksOnly = false): Promise<Interval[]> => {
     const lo = new Date(start.getTime() - 24 * 60 * MS_PER_MIN).toISOString();
     const hi = new Date(end.getTime() + 24 * 60 * MS_PER_MIN).toISOString();
     const [b, k] = await Promise.all([
-      q(`SELECT starts_at, ends_at FROM bookings WHERE calendar_id = $1 AND status = 'confirmed' AND id <> $4 AND starts_at < $3 AND ends_at > $2`, [existing.calendar_id, lo, hi, existing.id]),
+      blocksOnly ? Promise.resolve([]) : q(`SELECT starts_at, ends_at FROM bookings WHERE calendar_id = $1 AND status = 'confirmed' AND id <> $4 AND starts_at < $3 AND ends_at > $2`, [existing.calendar_id, lo, hi, existing.id]),
       q(`SELECT starts_at, ends_at FROM calendar_blocks WHERE calendar_id = $1 AND starts_at < $3 AND ends_at > $2`, [existing.calendar_id, lo, hi]),
     ]);
     return [...b, ...k].map((r) => ({ start: new Date(r.starts_at), end: new Date(r.ends_at) }));
@@ -622,31 +876,124 @@ export async function rescheduleBooking(
   // Customers/agents must also respect the owner's synced external (Google/Outlook) busy time; staff may override.
   const external = by !== "staff" ? await externalBusyIntervals(dataId, new Date(start.getTime() - 24 * 60 * MS_PER_MIN), new Date(end.getTime() + 24 * 60 * MS_PER_MIN)) : [];
 
+  const typeCfg = type ? await loadTypeConfig(dataId, type.id) : null;
+  const moving = new Date(existing.starts_at).getTime() !== start.getTime();
+  const jobs = await linkedJobs(dataId, existing.id);
+  const jobIds = jobs.map((j) => j.id);
+  const job = opts.moveJob && by === "staff" && moving ? jobs.find((j) => j.status === "scheduled" && j.scheduled_start) : undefined;
+  // The job keeps its own length and starts when the customer was told the visit starts.
+  const jobSpan = job?.scheduled_start && job.scheduled_end ? new Date(job.scheduled_end).getTime() - new Date(job.scheduled_start).getTime() : durationMs;
+  const jobEnd = new Date(start.getTime() + (jobSpan > 0 ? jobSpan : durationMs));
+
+  /** Ask staff before going ahead. Called after the hard clash checks, so a yes is never followed by a refusal. */
+  const askFirst = async (people: string[], checkBlocks: boolean) => {
+    if (by !== "staff" || opts.force || !moving) return;
+    const found: MoveWarning[] = [];
+    if (checkBlocks) {
+      const blocked = await query<{ id: string }>(`SELECT id FROM calendar_blocks WHERE calendar_id = $1 AND starts_at < $3 AND ends_at > $2 LIMIT 1`, [existing.calendar_id, start.toISOString(), end.toISOString()]);
+      if (blocked.length > 0) found.push({ code: "blocked_time", message: "That time is blocked on the calendar." });
+    }
+    const jobStaff = job ? parseStringArray(job.assigned_staff_ids) : [];
+    if (people.length > 0 || jobStaff.length > 0) {
+      const rules = await listRules(existing.calendar_id);
+      const exclude = { bookingId: existing.id, jobIds };
+      found.push(...(await checkPeople(dataId, people, start, end, cal.timezone, rules, exclude)).warnings);
+      if (job) {
+        const onJob = await checkPeople(dataId, jobStaff, start, jobEnd, cal.timezone, rules, exclude);
+        found.push(...onJob.warnings, ...onJob.busy.map((p): MoveWarning => ({ code: "job_clash", message: `Job ${job.number}: ${p.name} already has other work then.` })));
+      }
+    }
+    if (job?.resource_id && (await resourceConflicts(dataId, [job.resource_id], start, jobEnd, { kind: "job", id: job.id })).length > 0) {
+      found.push({ code: "job_clash", message: `Job ${job.number}: its vehicle or equipment is already in use then.` });
+    }
+    const warnings = found.filter((w, i) => found.findIndex((x) => x.message === w.message) === i);
+    if (warnings.length > 0) throw new BookingMoveWarning(warnings);
+  };
+
   if (by !== "staff") {
     const rules = await listRules(existing.calendar_id);
-    const busy = await loadBusy((s, p) => query<{ starts_at: string; ends_at: string }>(s, p));
+    // Staffed / resourced / group types clash per person and resource (checked below), not with the whole calendar.
+    const busy = await loadBusy((s, p) => query<{ starts_at: string; ends_at: string }>(s, p), Boolean(typeCfg && isAdvanced(typeCfg)));
     const t = type ?? { duration_minutes: Math.round(durationMs / MS_PER_MIN), buffer_before: 0, buffer_after: 0, min_notice_minutes: 0, max_days_ahead: 365 };
     const slots = listSlots({ rules, existing: busy, blocks: [], busy: external, type: t, from: new Date(start.getTime() - 1), to: new Date(end.getTime() + 1), now, timezone: cal.timezone });
     if (!slots.includes(start.toISOString())) throw new BookingConflictError();
   }
 
+  if (type && typeCfg && typeCfg.capacity > 1) {
+    // Group appointments join (or open) the group at the new time; the old slot keeps its staff and resources while others remain in it.
+    if (moving) {
+      const target = await resolveAssignment(type, typeCfg, start, { excludeBookingId: existing.id, excludeJobIds: jobIds, ignoreRules: by === "staff", skipExternal: by === "staff", now });
+      if (!target) throw new BookingConflictError();
+      // Blocks, leave and shifts already refused a group move above; opening hours and the job are left to ask about.
+      await askFirst(target.staffIds, false);
+      await withRetry(() => transaction(async (client) => {
+        await lockForBooking((q, v) => client.query(q, v), dataId, existing.calendar_id, target);
+        const seats = await client.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM bookings WHERE user_id = $1 AND booking_type_id = $2 AND status = 'confirmed' AND starts_at = $3 AND id <> $4`, [dataId, type.id, start.toISOString(), existing.id]);
+        const taken = Number(seats.rows[0]?.n ?? 0);
+        // A group that opened there since we looked already holds its own staff; ours was resolved for an empty slot.
+        if (taken >= typeCfg.capacity || (taken > 0 && target.staffIds.length + target.resourceIds.length > 0)) throw new BookingConflictError();
+        await client.query(`UPDATE bookings SET starts_at = $3, ends_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, existing.id, start.toISOString(), end.toISOString()]);
+      }));
+      await handOverGroup(dataId, existing);
+      await query(`UPDATE bookings SET staff_id = $3 WHERE user_id = $1 AND id = $2`, [dataId, existing.id, target.staffIds[0] ?? null]);
+      await setAllocations(dataId, { kind: "booking", id: existing.id }, [...target.resourceIds, ...target.staffIds.slice(1).map(staffAllocation)], start, end);
+    }
+  } else {
+  // Scheduling 2.0 bookings keep their staff member and resources: both must be free at the new time.
+  const assigned = await queryOne<{ staff_id: string | null }>(`SELECT staff_id FROM bookings WHERE user_id = $1 AND id = $2`, [dataId, existing.id]).catch(() => null);
+  const held = await query<{ resource_id: string }>(`SELECT resource_id FROM resource_allocations WHERE user_id = $1 AND ref_kind = 'booking' AND ref_id = $2`, [dataId, existing.id]).catch(() => [] as Array<{ resource_id: string }>);
+  const advanced = Boolean(assigned?.staff_id) || held.length > 0;
+  // Everyone on the appointment: the named person, plus the others on a collective booking.
+  const people = [...new Set([...(assigned?.staff_id ? [assigned.staff_id] : []), ...held.filter((h) => h.resource_id.startsWith(staffAllocation(""))).map((h) => h.resource_id.slice(staffAllocation("").length))])];
+  if (by !== "staff") {
+    if (people.length > 0 && (await staffConflicts(dataId, people, start, end, cal.timezone, { bookingId: existing.id, jobIds })).length > 0) throw new BookingConflictError();
+  } else if ((await checkPeople(dataId, people, start, end, cal.timezone, [], { bookingId: existing.id, jobIds })).busy.length > 0) {
+    // Read on its own: leave or an off day must not hide that the same person is also booked.
+    throw new BookingConflictError();
+  }
+  if (held.length > 0 && (await resourceConflicts(dataId, held.map((h) => h.resource_id), start, end, { kind: "booking", id: existing.id })).length > 0) throw new BookingConflictError();
+  if (by === "staff" && !advanced && wouldClash({ start, end }, await loadBusy((s, p) => query<{ starts_at: string; ends_at: string }>(s, p)), buffers)) throw new BookingConflictError();
+  await askFirst(people, advanced);
+
   await withRetry(() => transaction(async (client) => {
-    const busy = await loadBusy(async (s, p) => (await client.query<{ starts_at: string; ends_at: string }>(s, p)).rows);
+    await lockForBooking((s, p) => client.query(s, p), dataId, existing.calendar_id, { staffIds: assigned?.staff_id ? [assigned.staff_id] : [], resourceIds: held.map((h) => h.resource_id) });
+    const busy = advanced && by === "staff" ? [] : await loadBusy(async (s, p) => (await client.query<{ starts_at: string; ends_at: string }>(s, p)).rows, advanced);
     if (wouldClash({ start, end }, [...busy, ...external], buffers)) throw new BookingConflictError();
     await client.query(`UPDATE bookings SET starts_at = $3, ends_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, existing.id, start.toISOString(), end.toISOString()]);
   }));
 
+  if (held.length > 0) await moveAllocations(dataId, { kind: "booking", id: existing.id }, start, end);
+  }
+  let jobMove: JobMove | null = null;
+  if (job) {
+    // Moving the job in Dispatch terms resets its reminder, so the customer is reminded of the new time.
+    try {
+      const { scheduleJob } = await import("@/lib/scheduling/jobs");
+      // `force`: its clashes were checked above and either found none or were accepted.
+      await scheduleJob(dataId, job.id, { scheduled_start: start.toISOString(), scheduled_end: jobEnd.toISOString(), force: true }, opts.actor ?? null);
+      jobMove = { id: job.id, number: job.number, moved: true };
+    } catch (err) {
+      console.error("[booking] job not moved:", err);
+      jobMove = { id: job.id, number: job.number, moved: false, error: err instanceof Error && err.name === "JobError" ? err.message : undefined };
+    }
+  }
   const updated = (await getBooking(dataId, existing.id)) ?? { ...existing, starts_at: start.toISOString(), ends_at: end.toISOString() };
   const when = fmtWhen(updated.starts_at, cal.timezone);
   const label = type?.name ?? "appointment";
   try {
-    if (existing.email) {
+    if (existing.email && opts.notify !== false) {
+      const i18n = await getRecipientI18n(dataId, { contactId: existing.contact_id, email: existing.email });
+      const msg = renderEmail("bookingRescheduled", i18n.locale, {
+        label: type?.name ?? emailText("email.bookingRescheduled.defaultLabel", i18n.locale),
+        when: whenFor(updated.starts_at, cal.timezone, i18n),
+        name: existing.name,
+      });
       await enqueueNotification(dataId, {
         channel: "email",
         recipient: existing.email,
-        subject: `Rescheduled: your ${label} is now ${when}`,
-        body: `Hi ${existing.name},\n\nYour ${label} has been moved to ${when}.\n`,
-        data: { bookingId: existing.id, kind: "booking.rescheduled" },
+        subject: msg.subject,
+        body: msg.body,
+        data: { bookingId: existing.id, kind: "booking.rescheduled", locale: i18n.locale },
       });
     }
     await enqueueNotification(dataId, {
@@ -665,5 +1012,5 @@ export async function rescheduleBooking(
     entityId: existing.id,
     data: { name: existing.name, from: existing.starts_at, to: updated.starts_at, by },
   });
-  return updated;
+  return { ...updated, job_move: jobMove };
 }

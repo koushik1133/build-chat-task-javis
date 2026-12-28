@@ -80,7 +80,7 @@ registerTool<InstallT>({
   preview: (i) => `Install marketplace listing ${i.listing_id}`,
   async run(ctx, input) {
     try {
-      const out = await installListing(ctx.userId, input.listing_id);
+      const out = await installListing(ctx.userId, input.listing_id, { authors: ctx.authors });
       return {
         ok: true,
         data: { listing_id: out.listing.id, title: out.listing.title, entity_kind: out.entityKind, entity_id: out.entityId, created: out.created, note: out.note },

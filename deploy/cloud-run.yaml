@@ -68,7 +68,7 @@ spec:
                   name: groq-api-key
                   key: latest
             - name: GROQ_MODEL
-              value: "llama-3.3-70b-versatile"
+              value: "openai/gpt-oss-120b"
             - name: PINECONE_API_KEY
               valueFrom:
                 secretKeyRef:

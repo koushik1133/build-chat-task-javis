@@ -89,3 +89,54 @@ describe("parseCsv (headers + rows)", () => {
     expect(rowsToObjects(parsed)).toEqual([{ a: "1", a_2: "2" }]);
   });
 });
+
+/** The parser takes runs of ordinary text in one slice. This is the plain one-character-at-a-time reading of the same rules. */
+function oneCharAtATime(input: string, d: string, maxRows: number): string[][] {
+  const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
+  const records: string[][] = [];
+  let fields: string[] = [];
+  let field = "";
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch !== '"') field += ch;
+      else if (text[i + 1] === '"') {
+        field += '"';
+        i++;
+      } else inQuotes = false;
+    } else if (ch === '"') {
+      if (field.length === 0) inQuotes = true;
+      else field += ch;
+    } else if (ch === d) {
+      fields.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      records.push([...fields, field]);
+      fields = [];
+      field = "";
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      if (records.length > maxRows + 1) return records;
+    } else field += ch;
+  }
+  if (field.length > 0 || fields.length > 0) records.push([...fields, field]);
+  return records;
+}
+
+describe("parseCsvRecords reads exactly as a character-by-character parser does", () => {
+  const PIECES = ["a", "bc", " ", "é", ",", ";", "\t", "|", '"', '""', "\r", "\n", "\r\n", "\ufeff", "long plain run of text"];
+  let seed = 12345;
+  const next = (n: number) => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return Math.floor((seed / 2147483648) * n);
+  };
+
+  it("on five thousand mixed inputs, with every delimiter and a row cap", () => {
+    for (let round = 0; round < 5_000; round++) {
+      const input = Array.from({ length: next(40) }, () => PIECES[next(PIECES.length)]).join("");
+      const d = [",", ";", "\t", "|"][next(4)];
+      const maxRows = next(3) === 0 ? next(4) : 50_000;
+      expect(parseCsvRecords(input, d, maxRows).records, JSON.stringify({ input, d, maxRows })).toEqual(oneCharAtATime(input, d, maxRows));
+    }
+  });
+});

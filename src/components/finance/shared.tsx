@@ -2,6 +2,8 @@
 
 /** Shared client bits for the inventory / finance / reports pages. */
 
+import { minorToText } from "@/lib/money/minor";
+
 export { Banner, Empty, ErrorState, Loading, Skeleton, SkeletonList } from "@/components/ui/feedback";
 export { Dialog, DialogFooter } from "@/components/ui/dialog";
 export { Field } from "@/components/ui/field";
@@ -13,16 +15,16 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const fieldErr = data?.detail?.fieldErrors ? Object.entries(data.detail.fieldErrors as Record<string, string[]>).map(([k, v]) => `${k}: ${v.join(", ")}`)[0] : null;
-    throw new Error(data?.detail?.formErrors?.[0] ?? fieldErr ?? (typeof data?.detail === "string" ? data.detail : null) ?? data?.error ?? `Request failed (${res.status})`);
+    // The answer itself travels with the error, for a caller that has to act on more than the words.
+    throw Object.assign(new Error(data?.detail?.formErrors?.[0] ?? fieldErr ?? (typeof data?.detail === "string" ? data.detail : null) ?? data?.error ?? `Request failed (${res.status})`), { data });
   }
   return data as T;
 }
 
-export function toMinor(v: string): number {
-  return Math.round((Number(v) || 0) * 100);
-}
-export function fromMinor(minor: number): string {
-  return ((minor || 0) / 100).toFixed(2);
+/** Amounts typed in and shown in the currency's own minor units. */
+export { inputMinor as toMinor, minorStep } from "@/lib/money/minor";
+export function fromMinor(minor: number, currency: string): string {
+  return minorToText(minor || 0, currency);
 }
 
 export function fmtMinutes(min: number | null | undefined): string {

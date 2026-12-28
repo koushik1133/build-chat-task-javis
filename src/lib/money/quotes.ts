@@ -5,7 +5,9 @@ import { issueShareToken } from "@/lib/share-tokens";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { releaseForQuote } from "@/lib/inventory/stock";
 import { emitEvent } from "@/lib/events/bus";
-import { formatMoney, parseItems, type LineItem } from "./items";
+import { parseItems, type LineItem } from "./items";
+import { emailDate, emailMoney, recipientI18n } from "./email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 import { resolveDocumentTotals } from "./tax-rates";
 import { assertNonNegativeTotal } from "./totals-guard";
 import { saveComplianceMeta } from "./compliance-meta";
@@ -13,6 +15,7 @@ import { getBillingSettings } from "./settings";
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { deleteInBatches } from "@/lib/db/batch";
+import { resolveCurrency } from "./workspace-currency";
 
 export { computeTotals } from "./items";
 export type { LineItem } from "./items";
@@ -153,7 +156,7 @@ export async function createQuote(dataId: string, input: CreateQuoteInput): Prom
   const [settings, totals] = await Promise.all([getBillingSettings(dataId), resolveDocumentTotals(dataId, input.items, { contactId: input.contact_id ?? null })]);
   assertNonNegativeTotal(totals);
   const number = await nextDocNumber(dataId, "quote", settings.quote_prefix);
-  const currency = (input.currency ?? "USD").toUpperCase();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO quotes (id, user_id, contact_id, number, status, currency, subtotal_minor, tax_minor, total_minor,
        valid_until, terms_version, terms_text, notes, current_version, tax_breakdown)
@@ -194,8 +197,11 @@ export async function updateQuote(dataId: string, id: string, input: UpdateQuote
   const q = await getQuote(dataId, id);
   if (!q) throw new Error("Quote not found");
   if (q.status === "accepted" || q.status === "declined") throw new Error(`Quote is ${q.status} and cannot be edited`);
-
-  if (input.items) await updateQuoteItems(dataId, id, input.items);
+  // A customer from another workspace can never be attached by a made-up id.
+  if (input.contact_id) {
+    const c = await queryOne(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contact_id, dataId]);
+    if (!c) throw new Error("Contact not found");
+  }
 
   const sets: string[] = ["updated_at = NOW()"];
   const params: unknown[] = [id, dataId];
@@ -209,6 +215,8 @@ export async function updateQuote(dataId: string, id: string, input: UpdateQuote
   if (input.terms_text !== undefined) push("terms_text", input.terms_text);
   if (input.notes !== undefined) push("notes", input.notes);
   await query(`UPDATE quotes SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2`, params);
+  // After the customer and currency are saved: the new version's tax is worked out for the customer it now belongs to.
+  if (input.items) await updateQuoteItems(dataId, id, input.items);
 
   const out = await getQuote(dataId, id);
   if (!out) throw new Error("Quote not found");
@@ -281,16 +289,22 @@ export async function sendQuote(
       WHERE id = $1 AND user_id = $2`,
     [id, dataId]
   );
+  const toContact = to.toLowerCase() === (q.contact_email ?? "").trim().toLowerCase();
+  const i18n = await recipientI18n(dataId, toContact ? { contactId: q.contact_id } : { email: to });
+  const mail = renderEmail("quoteSent", i18n.locale, {
+    message: opts.message?.trim() ? opts.message.trim() + "\n\n" : "",
+    from,
+    number: q.number,
+    amount: emailMoney(i18n, q.total_minor, q.currency),
+    url: link.url,
+    validLine: q.valid_until ? emailText("email.quoteSent.validLine", i18n.locale, { date: emailDate(i18n, q.valid_until) }) : "",
+  });
   await enqueueNotification(dataId, {
     channel: "email",
     recipient: to,
-    subject: `Quote ${q.number} from ${from}`,
-    body:
-      `${opts.message?.trim() ? opts.message.trim() + "\n\n" : ""}` +
-      `${from} has sent you quote ${q.number} for ${formatMoney(q.total_minor, q.currency)}.\n\n` +
-      `Review and accept it here: ${link.url}\n\n` +
-      (q.valid_until ? `This quote is valid until ${new Date(q.valid_until).toDateString()}.\n` : ""),
-    data: { kind: "quote", quote_id: id, number: q.number, url: link.url },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "quote", quote_id: id, number: q.number, url: link.url, locale: i18n.locale },
   });
   const out = await getQuote(dataId, id);
   void emitEvent(dataId, { type: "quote.sent", entity: "quote", entityId: id, data: { number: q.number, to, total_minor: q.total_minor, currency: q.currency } });

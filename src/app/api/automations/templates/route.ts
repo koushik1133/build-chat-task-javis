@@ -31,7 +31,7 @@ export async function POST(req: Request) {
   if (!body.success) return NextResponse.json({ error: "key required" }, { status: 400 });
   ensureToolsLoaded();
   try {
-    const { row, swapped } = await installTemplate(scope.dataId, body.data.key);
+    const { row, swapped } = await installTemplate(scope.dataId, body.data.key, { authors: [scope.userId] });
     void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: "automation.template_installed", entity: "automation", entityId: row.id, after: { key: body.data.key } }).catch(() => undefined);
     return NextResponse.json({ automation: toAutomationDTO(row), swapped_tool: swapped }, { status: 201 });
   } catch (err) {

@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexPt: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "Sinal para {label}",
+  "email.depositRequest.body": "{greeting}\n\nUm sinal de {amount} para {label} está pendente. {refundLine}\n\nPague aqui: {url}\n\n{from}",
+  "email.depositRequest.refundable": "É devolvido se você cancelar.",
+  "email.depositRequest.refundableUntil": "É devolvido se você cancelar com pelo menos {hours} horas de antecedência.",
+  "email.depositRequest.notRefundable": "Não é devolvido se você cancelar.",
+  "email.depositRefunded.subject": "O seu sinal de {from} foi devolvido",
+  "email.depositRefunded.body": "{greeting}\n\nDevolvemos {amount} do seu sinal para {label}. Pode levar alguns dias para chegar.\n\n{from}",
+  "email.planInvite.subject": "Plano de pagamento da fatura {number}",
+  "email.planInvite.body": "{greeting}\n\nVocê pode pagar a fatura {number} ({total}) em {count} parcelas. Veja o calendário e aceite aqui: {url}\n\n{from}",
+  "email.planReminder.subject": "Parcela próxima da fatura {number}",
+  "email.planReminder.body": "{greeting}\n\nA próxima parcela de {amount} da fatura {number} vence em {date}. Veja o seu plano aqui: {url}\n\n{from}",
+  "email.planPaid.subject": "Pagamento recebido da fatura {number}",
+  "email.planPaid.body": "{greeting}\n\nRecebemos {amount} da fatura {number}. Falta pagar: {left}.\n\n{from}",
+  "email.planFailed.subject": "Falta um pagamento da fatura {number}",
+  "email.planFailed.body": "{greeting}\n\nNão recebemos o pagamento de {amount} da fatura {number}. Pague aqui: {url}\n\n{from}",
+  "email.cardRequest.subject": "Salve um cartão com {from}",
+  "email.cardRequest.body": "{greeting}\n\nSalve um cartão para manter a sua reserva. Até {max} no total podem ser cobrados, só como descrito na página: {url}\n\n{from}",
+  "email.cardCharged.subject": "Cobrança no cartão de {from}",
+  "email.cardCharged.body": "{greeting}\n\nCobramos {amount} no seu cartão salvo. Motivo: {reason}\n\nSe algo estiver errado, responda a esta mensagem.\n\n{from}",
+  "email.textToPay.sms": "{from}: fatura {number}, {amount}. Pague aqui: {url} Responda STOP para não receber mais.",
+  "email.reviewRequest.subject": "Como nos saímos? {org}",
+  "email.reviewRequest.body": "Olá, {first},\n\nObrigado por escolher {org}. Queremos saber como foi, bom ou ruim. Escreva uma avaliação pública ou conte em particular:\n\n{url}\n\nCancelar inscrição: {unsub}",
+  "email.reviewRequest.sms": "{org}: como nos saímos? Avalie ou conte em particular: {url} Responda STOP para não receber mais.",
+};

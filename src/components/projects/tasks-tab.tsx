@@ -9,7 +9,8 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { TASK_PRIORITIES, type MilestoneDTO, type ProjectDTO, type ProjectTaskDTO, type TaskPriority } from "@/lib/projects/pure";
+import { TASK_PRIORITIES } from "@/lib/projects/pure.shared";
+import type { MilestoneDTO, ProjectDTO, ProjectTaskDTO, TaskPriority } from "@/lib/projects/pure";
 import { cn } from "@/lib/utils";
 import type { Notice } from "./types";
 import { PRIORITY_TONE, cap, fmtDue, hours, isPast, isoToLocal, jsonFetch, localToIso, memberLabel, type MemberOption } from "./shared";
@@ -299,7 +300,7 @@ function TaskDialog({ task, milestones, members, tasks, readOnly, onClose, onSav
                   {m.label}
                 </option>
               ))}
-              {assignee && !members.some((m) => m.id === assignee) && <option value={assignee}>{assignee.slice(0, 8)}…</option>}
+              {assignee && !members.some((m) => m.id === assignee) && <option value={assignee}>A teammate</option>}
             </Select>
           </Field>
           <Field label="Due">

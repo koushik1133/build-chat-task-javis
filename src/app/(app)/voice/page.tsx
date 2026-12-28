@@ -4,6 +4,7 @@ import { memo, Suspense, useCallback, useEffect, useMemo, useState } from "react
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Pause, PhoneCall, PhoneOutgoing, Play, Plus, RefreshCw, Square, UserPlus } from "lucide-react";
 import { PageContainer } from "@/components/page-container";
+import { OperatorDetails } from "@/components/settings/operator-details";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -130,8 +131,10 @@ function VoiceInner() {
       )}
       {mode === "simulated" && !loading && (
         <Banner tone="info">
-          <strong>Simulated dialer.</strong> No real calls are placed; outcomes are drawn at random so you can test the flow. Set{" "}
-          <code className="font-mono">TWILIO_ACCOUNT_SID</code>, <code className="font-mono">TWILIO_AUTH_TOKEN</code> and <code className="font-mono">TWILIO_FROM_NUMBER</code> to go live.
+          <strong>Practice mode.</strong> No real calls are made, and the results shown are made up so you can try it out.
+          <OperatorDetails>
+            Set <code className="font-mono">TWILIO_ACCOUNT_SID</code>, <code className="font-mono">TWILIO_AUTH_TOKEN</code> and <code className="font-mono">TWILIO_FROM_NUMBER</code> to place real calls.
+          </OperatorDetails>
         </Banner>
       )}
 

@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { majorToMinor } from "@/lib/money/minor";
 import { FIELD_TYPES, type FieldDef, type RecordData, type RecordTypeViews, type StageDef } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 const keyRe = /^[a-z][a-z0-9_]{0,39}$/;
 
@@ -56,7 +58,7 @@ export const RecordTypeInputSchema = z.object({
 });
 export type RecordTypeInput = z.infer<typeof RecordTypeInputSchema>;
 
-export const RecordTypePatchSchema = RecordTypeInputSchema.partial();
+export const RecordTypePatchSchema = partialOf(RecordTypeInputSchema);
 
 export function slugifyRecordType(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 40);
@@ -91,18 +93,18 @@ export class RecordValidationError extends Error {
 const isBlank = (v: unknown) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
 
 /** Parse a money input (number of major units or "12.34") to minor units. */
-export function toMinor(v: unknown): number | null {
-  if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) : null;
+export function toMinor(v: unknown, currency = "USD"): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? majorToMinor(v, currency) : null;
   if (typeof v === "string") {
     const cleaned = v.replace(/[^0-9.\-]/g, "");
     if (!cleaned) return null;
     const n = Number(cleaned);
-    return Number.isFinite(n) ? Math.round(n * 100) : null;
+    return Number.isFinite(n) ? majorToMinor(n, currency) : null;
   }
   return null;
 }
 
-function coerceOne(field: FieldDef, raw: unknown): { value: unknown; error?: string } {
+function coerceOne(field: FieldDef, raw: unknown, currency: string): { value: unknown; error?: string } {
   const err = (m: string) => ({ value: undefined, error: `${field.label}: ${m}` });
   switch (field.type) {
     case "text":
@@ -134,7 +136,7 @@ function coerceOne(field: FieldDef, raw: unknown): { value: unknown; error?: str
         const m = Number((raw as { minor: unknown }).minor);
         return Number.isInteger(m) ? { value: m } : err("invalid amount");
       }
-      const m = toMinor(raw);
+      const m = toMinor(raw, currency);
       return m === null ? err("must be an amount") : { value: m };
     }
     case "date": {
@@ -165,7 +167,7 @@ function coerceOne(field: FieldDef, raw: unknown): { value: unknown; error?: str
  * Unknown keys are dropped (except `_legacy_id`, kept for migrations).
  * When `partial`, missing required fields are not an error.
  */
-export function validateRecordData(fields: FieldDef[], input: unknown, partial = false): RecordData {
+export function validateRecordData(fields: FieldDef[], input: unknown, partial = false, currency = "USD"): RecordData {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new RecordValidationError(["data must be an object"]);
   }
@@ -181,7 +183,7 @@ export function validateRecordData(fields: FieldDef[], input: unknown, partial =
       else if (f.key in src) out[f.key] = null;
       continue;
     }
-    const r = coerceOne(f, raw);
+    const r = coerceOne(f, raw, currency);
     if (r.error) issues.push(r.error);
     else out[f.key] = r.value;
   }

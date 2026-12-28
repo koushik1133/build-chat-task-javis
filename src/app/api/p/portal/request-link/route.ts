@@ -6,6 +6,8 @@ import { clientIp } from "@/lib/portal-auth";
 import { resolveOrgBySlug } from "@/lib/calendar/booking";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { appOrigin, issueShareToken } from "@/lib/share-tokens";
+import { recipientI18n } from "@/lib/money/email-locale";
+import { renderEmail } from "@/lib/i18n/email";
 
 export const runtime = "nodejs";
 
@@ -28,12 +30,14 @@ async function sendLink(orgSlug: string, email: string): Promise<void> {
   // Per-address cap regardless of caller IP: a victim's inbox cannot be flooded.
   if (!(await rateLimitAsync(`portal-link-addr:${org.dataId}:${email}`, 3, 3_600_000)).allowed) return;
   const link = await issueShareToken(org.dataId, "portal", contact.id, 7);
+  const { locale } = await recipientI18n(org.dataId, { contactId: contact.id });
+  const mail = renderEmail("portalMagicLink", locale, { org: org.name, name: contact.full_name, url: `${appOrigin()}/p/c/${link.token}` });
   await enqueueNotification(org.dataId, {
     channel: "email",
     recipient: email,
-    subject: `Your ${org.name} portal link`,
-    body: `Hi ${contact.full_name},\n\nHere is your private link to view your appointments, invoices and messages:\n${appOrigin()}/p/c/${link.token}\n\nIt expires in 7 days. If you did not ask for this, you can ignore this email.`,
-    data: { kind: "portal.link", category: "customers", transactional: true, contactId: contact.id },
+    subject: mail.subject,
+    body: mail.body,
+    data: { kind: "portal.link", category: "customers", transactional: true, contactId: contact.id, locale },
   });
 }
 

@@ -1,9 +1,11 @@
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
+import { notifyNewEnquiry } from "@/lib/leads/notify";
 import { handleInboundMessage } from "@/lib/receptionist/inbound-agent";
 import { parseConversation, saveConversation, type ConversationTurn } from "@/lib/twilio-webhook";
 import { recordConsent } from "@/lib/privacy/consent";
+import { captureContactLanguage } from "@/lib/crm/contact-language";
 import { MAX_VISITOR_MESSAGE, type VisitorMessage } from "./config";
 import { getSessionByConversation, setSessionStatus, touchSession, type ChatSessionRow } from "./session";
 
@@ -95,6 +97,8 @@ export interface HandoffInput {
   message?: string | null;
   consent?: { marketing: boolean } | null;
   evidence?: { ip?: string | null; ua?: string | null };
+  /** Visitor's language (BCP-47) — stored on the session's contact when it has none yet. */
+  language?: string | null;
 }
 
 export interface HandoffResult {
@@ -132,6 +136,8 @@ export async function requestHandoff(session: ChatSessionRow, input: HandoffInpu
     if (contactId) void emitEvent(session.user_id, { type: "crm.contact.created", entity: "crm_contact", entityId: contactId, data: { source: "webchat", possible_duplicate_of: matchedContactId } });
   }
   if (!contactId) throw new Error("could not create contact");
+  // Only the contact this session owns (never the email-matched one) takes the visitor's language.
+  if (input.language) await captureContactLanguage(session.user_id, contactId, input.language);
 
   const { turns } = await loadTurns(session);
   const transcript = turns.filter((t) => !t.pending).slice(-10).map((t) => `${t.role === "user" ? "Visitor" : "Assistant"}: ${t.content}`).join("\n");
@@ -141,6 +147,7 @@ export async function requestHandoff(session: ChatSessionRow, input: HandoffInpu
     [leadId, session.site_id, session.user_id, JSON.stringify({ name, email, phone, message: input.message?.trim().slice(0, 2000) || null, source: "webchat", page_url: session.page_url, transcript: transcript.slice(0, 4000), possible_contact_id: matchedContactId })]
   );
   void emitEvent(session.user_id, { type: "lead.captured", entity: "site_lead", entityId: leadId, data: { siteId: session.site_id, source: "webchat" } });
+  await notifyNewEnquiry(session.user_id, { id: leadId, data: { name, email, phone } });
 
   if (input.consent && typeof input.consent.marketing === "boolean") {
     const evidence = { ip: input.evidence?.ip ?? null, ua: input.evidence?.ua ?? null, text_version: `site:${session.site_id}` };

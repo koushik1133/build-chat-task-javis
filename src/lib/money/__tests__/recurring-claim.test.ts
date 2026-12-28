@@ -10,6 +10,8 @@ const db = vi.hoisted(() => ({
   queryOne: vi.fn<(sql: string, values?: unknown[]) => Promise<unknown>>(async () => null),
 }));
 vi.mock("@/lib/dsql", () => db);
+// The workspace currency lookup is its own query; this test is about the stored dates.
+vi.mock("@/lib/money/workspace-currency", () => ({ resolveCurrency: async (_d: string, c?: string | null) => c ?? "USD" }));
 vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
 const invoices = vi.hoisted(() => ({

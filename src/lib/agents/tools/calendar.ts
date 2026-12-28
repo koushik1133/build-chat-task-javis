@@ -5,6 +5,7 @@ import type { ToolResult } from "@/lib/agents/types";
 import {
   BOOKING_TYPE_COLS,
   BookingConflictError,
+  BookingMoveWarning,
   BookingValidationError,
   availableSlots,
   cancelBooking,
@@ -14,6 +15,7 @@ import {
   getBooking,
   getBookingType,
   getBookingTypeBySlug,
+  rescheduleBooking,
   type BookingTypeRow,
 } from "@/lib/calendar/booking";
 import { groupSlotsByDay } from "@/lib/calendar/slots";
@@ -190,58 +192,73 @@ registerTool<CancelInputT>({
 });
 
 /* ═══ Phase 6: reschedule ═══ */
-import { emitEvent } from "@/lib/events/bus";
-import { enqueueNotification } from "@/lib/notifications/outbox";
 
 const RescheduleInput = z.object({
   booking_id: z.string().min(1).max(80),
   starts_at: z.string().min(10).max(40).describe("New ISO start; duration is preserved"),
   notify: z.boolean().optional().describe("Email the customer (default true)"),
+  move_job: z.boolean().optional().describe("Move the scheduled field job made from the booking too (default true)"),
+  override: z.boolean().optional().describe("Move even onto blocked time, leave or off hours; only after the user said yes"),
 });
 type RescheduleInputT = z.infer<typeof RescheduleInput>;
 
 registerTool<RescheduleInputT>({
   name: "calendar.reschedule",
   module: "calendar",
-  description: "Move an existing booking to a new start time (same duration). Checks the slot is free and notifies the customer.",
+  description:
+    "Move an existing booking to a new start time (same duration) and notify the customer. Double-bookings are refused. When the time is blocked, or someone is on leave or off then, nothing moves: tell the user and ask before calling again with override true.",
   input: RescheduleInput,
   parameters: {
     type: "object",
-    properties: { booking_id: { type: "string" }, starts_at: { type: "string", description: "New ISO start" }, notify: { type: "boolean" } },
+    properties: {
+      booking_id: { type: "string" },
+      starts_at: { type: "string", description: "New ISO start" },
+      notify: { type: "boolean" },
+      move_job: { type: "boolean", description: "Move the linked field job too (default true)" },
+      override: { type: "boolean", description: "Only after the user agreed to the warnings from a first try" },
+    },
     required: ["booking_id", "starts_at"],
   },
   scope: "write",
   requiresApproval: (_i, ctx) => ctx.autonomy !== "auto",
-  preview: (i) => `Reschedule booking ${i.booking_id} to ${i.starts_at}`,
+  alwaysAsk: (i) => i.override === true,
+  preview: (i) => `Reschedule booking ${i.booking_id} to ${i.starts_at}${i.override ? ", even if that time is blocked or someone is on leave or off" : ""}`,
   async run(ctx, input) {
+    // The approval is the "yes": without one, the model setting override on its own moves nothing.
+    if (input.override && !ctx.approvedBy) return fail("Moving onto blocked time, leave or off hours needs a person to approve it.");
     try {
-      const existing = await getBooking(ctx.userId, input.booking_id);
-      if (!existing) return fail("Booking not found");
-      if (existing.status === "cancelled") return fail("That booking is cancelled; book a new slot instead.");
-      const start = new Date(input.starts_at);
-      if (Number.isNaN(start.getTime())) return fail("starts_at must be an ISO date");
-      const durationMs = new Date(existing.ends_at).getTime() - new Date(existing.starts_at).getTime();
-      const end = new Date(start.getTime() + Math.max(durationMs, 5 * 60_000));
-      const clash = await query<{ id: string }>(
-        `SELECT id FROM bookings WHERE user_id = $1 AND calendar_id = $2 AND id <> $3 AND status <> 'cancelled' AND starts_at < $5 AND ends_at > $4 LIMIT 1`,
-        [ctx.userId, existing.calendar_id, existing.id, start.toISOString(), end.toISOString()]
-      );
-      if (clash.length) return fail("That time overlaps another booking; call calendar.propose_slots for open times.");
-      await query(`UPDATE bookings SET starts_at = $3, ends_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [ctx.userId, existing.id, start.toISOString(), end.toISOString()]);
-      const cal = await query<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1`, [existing.calendar_id]);
+      // The same move, with the same checks, as the calendar screen.
+      const { job_move, ...moved } = await rescheduleBooking(ctx.userId, input.booking_id, input.starts_at, "staff", {
+        force: input.override === true,
+        moveJob: input.move_job !== false,
+        notify: input.notify,
+        actor: ctx.approvedBy ?? null,
+      });
+      const cal = await query<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1`, [moved.calendar_id]);
       const tz = cal[0]?.timezone ?? "UTC";
-      if (input.notify !== false && existing.email) {
-        await enqueueNotification(ctx.userId, {
-          channel: "email",
-          recipient: existing.email,
-          subject: `Rescheduled: your appointment is now ${describeInstant(start.toISOString(), tz)}`,
-          body: `Hi ${existing.name},\n\nYour appointment has been moved to ${describeInstant(start.toISOString(), tz)}.\n`,
-          data: { bookingId: existing.id, kind: "booking.rescheduled" },
-        }).catch((err) => console.error("[calendar.reschedule] notify failed", err));
-      }
-      await emitEvent(ctx.userId, { type: "booking.rescheduled", entity: "booking", entityId: existing.id, data: { name: existing.name, from: existing.starts_at, to: start.toISOString() } });
-      return { ok: true, data: { id: existing.id, startsAt: start.toISOString(), endsAt: end.toISOString(), local: describeInstant(start.toISOString(), tz) }, summary: `Moved ${existing.name}'s booking to ${describeInstant(start.toISOString(), tz)}` };
+      const startsAt = new Date(moved.starts_at).toISOString();
+      const local = describeInstant(startsAt, tz);
+      // A job that did not come along keeps its own time and reminders: say so.
+      const left = job_move
+        ? null
+        : (await query<{ number: string }>(`SELECT number FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND status IN ('scheduled', 'en_route', 'on_site') ORDER BY created_at DESC LIMIT 1`, [ctx.userId, moved.id]).catch(() => []))[0];
+      const jobNote = job_move?.moved
+        ? ` Job ${job_move.number} moved with it.`
+        : job_move
+          ? ` Job ${job_move.number} could not be moved: change its time in Dispatch.`
+          : left
+            ? ` Job ${left.number} was not moved: change its time in Dispatch too.`
+            : "";
+      return {
+        ok: true,
+        data: { id: moved.id, startsAt, endsAt: new Date(moved.ends_at).toISOString(), local, job: job_move ?? null, note: jobNote.trim() || undefined },
+        summary: `Moved ${moved.name}'s booking to ${local}.${jobNote}`,
+      };
     } catch (err) {
+      if (err instanceof BookingMoveWarning) {
+        return fail(`Nothing was moved. ${err.message} Ask the user whether to move it anyway; only if they say yes, call calendar.reschedule again with override true.`);
+      }
+      if (err instanceof BookingConflictError) return fail("That time is already taken by another booking, a blocked time or the team member's work, and cannot be overridden; call calendar.propose_slots for open times.");
       return fail(errMsg(err));
     }
   },

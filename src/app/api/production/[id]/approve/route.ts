@@ -29,12 +29,12 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
 
   const current = cols.find(c => c.id === task.status);
   if (!current?.hitl) {
-    return NextResponse.json({ error: "Card is not in a HITL gate column" }, { status: 400 });
+    return NextResponse.json({ error: "This card is not waiting for approval." }, { status: 400 });
   }
 
   const next = nextColumn(cols, task.status);
   if (!next) {
-    return NextResponse.json({ error: "No column after HITL gate" }, { status: 400 });
+    return NextResponse.json({ error: "There is no column to move this card to after approval. Add one first." }, { status: 400 });
   }
 
   const updated = await queryOne(

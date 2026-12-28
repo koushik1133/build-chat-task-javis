@@ -1,13 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarClock, Plus, Trash2, UserRound } from "lucide-react";
+import { CalendarClock, Pencil, Plus, Trash2, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { LoadMore } from "@/components/ui/load-more";
 import { Pill, type Tone } from "@/components/ui/pill";
-import { ErrorState } from "@/components/ui/feedback";
-import { timeAgo } from "@/lib/utils";
+import { ErrorState, Loading } from "@/components/ui/feedback";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { cn, timeAgo } from "@/lib/utils";
 
 /** Mirrors TASK_PRIORITIES in src/lib/tasks/store.ts (client-safe copy: the store imports the DB). */
 const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
@@ -51,6 +52,8 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const confirm = useConfirm();
 
   const listUrl = useCallback((c?: string | null) => `/api/tasks?limit=50${overdueOnly ? "&overdue=1" : ""}${c ? `&cursor=${encodeURIComponent(c)}` : ""}`, [overdueOnly]);
 
@@ -62,6 +65,8 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
       setCursor(typeof r.next_cursor === "string" ? r.next_cursor : null);
     } catch {
       setError("Could not load tasks.");
+    } finally {
+      setLoaded(true);
     }
   }, [listUrl]);
 
@@ -127,8 +132,15 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   }
 
   async function remove(id: string) {
+    const task = tasks.find((x) => x.id === id);
+    const ok = await confirm({ title: `Delete “${task?.title ?? "this task"}”?`, confirmLabel: "Delete task", tone: "danger" });
+    if (!ok) return;
     setTasks((arr) => arr.filter((x) => x.id !== id));
-    await fetch("/api/tasks", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) });
+    const res = await fetch("/api/tasks", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }) }).catch(() => null);
+    if (!res?.ok) {
+      setError("Could not delete the task.");
+      void refresh();
+    }
   }
 
   const open = tasks.filter((t) => !t.done);
@@ -137,14 +149,17 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   return (
     <div className="space-y-6">
       <form
-        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto_auto_auto]"
+        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto_auto]"
         onSubmit={(e) => {
           e.preventDefault();
           void add();
         }}
       >
-        <Input id="kh-new-task" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a task…" aria-label="Task title" />
-        <Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" className="min-w-0" />
+        <Input id="kh-new-task" className="sm:col-span-full" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Add a task…" aria-label="Task title" />
+        <label className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs text-muted-foreground">Due</span>
+          <Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" className="min-w-0" />
+        </label>
         <Select value={assignee} onChange={(e) => setAssignee(e.target.value)} aria-label="Assignee">
           <option value="">Unassigned</option>
           {members.map((m) => (
@@ -161,7 +176,7 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
           ))}
         </Select>
         <Button type="submit" touch disabled={!draft.trim()} aria-label="Add task">
-          <Plus className="h-4 w-4" aria-hidden />
+          <Plus className="h-4 w-4" aria-hidden /> <span className="sm:hidden">Add task</span>
         </Button>
       </form>
 
@@ -171,7 +186,11 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
 
       {error ? <ErrorState message={error} onRetry={() => void refresh()} /> : null}
 
-      <Section title={`Open (${open.length})`} tasks={open} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} />
+      {!loaded ? (
+        <Loading label="Loading tasks…" />
+      ) : (
+        <Section title={`Open (${open.length})`} tasks={open} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} />
+      )}
       {done.length > 0 && <Section title={`Done (${done.length})`} tasks={done} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} dim />}
       <LoadMore hasMore={Boolean(cursor)} loading={loadingMore} count={tasks.length} onMore={loadMore} noun="tasks" />
     </div>
@@ -199,6 +218,8 @@ function Section({
   onDelete: (id: string) => void;
   dim?: boolean;
 }) {
+  // On a phone the three pickers are folded away so a list of tasks stays readable.
+  const [editing, setEditing] = useState<string | null>(null);
   return (
     <div>
       <h2 className="mb-2 text-sm font-semibold">{title}</h2>
@@ -231,7 +252,7 @@ function Section({
                 </div>
               </div>
               {!dim ? (
-                <div className="grid w-full grid-cols-2 gap-1 sm:flex sm:w-auto sm:items-center">
+                <div className={cn("order-last w-full grid-cols-2 gap-1 sm:order-none sm:flex sm:w-auto sm:items-center", editing === t.id ? "grid" : "hidden")}>
                   <Select value={t.priority} onChange={(e) => onPatch(t.id, { priority: e.target.value as Priority })} aria-label={`Priority of ${t.title}`} className="sm:h-8 sm:w-auto sm:text-xs">
                     {PRIORITIES.map((p) => (
                       <option key={p} value={p}>
@@ -259,7 +280,12 @@ function Section({
                   />
                 </div>
               ) : null}
-              <Button variant="ghost" size="icon" touch className="ml-auto sm:ml-0" onClick={() => onDelete(t.id)} aria-label={`Delete ${t.title}`}>
+              {!dim ? (
+                <Button variant="ghost" size="icon" touch className="sm:hidden" onClick={() => setEditing(editing === t.id ? null : t.id)} aria-expanded={editing === t.id} aria-label={`Change ${t.title}`}>
+                  <Pencil className="h-4 w-4" aria-hidden />
+                </Button>
+              ) : null}
+              <Button variant="ghost" size="icon" touch onClick={() => onDelete(t.id)} aria-label={`Delete ${t.title}`}>
                 <Trash2 className="h-4 w-4" aria-hidden />
               </Button>
             </li>

@@ -13,6 +13,7 @@ import { PageContainer } from "@/components/page-container";
 import { AiLimits, type LimitsBudget, type TopRun } from "@/components/settings/ai-limits";
 import { CreditsSection } from "@/components/credits/credits-section";
 import { cn } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 interface Totals { calls: number; promptTokens: number; completionTokens: number; costMicros: number }
 interface FeatureRow extends Totals { feature: string }
@@ -158,7 +159,10 @@ export default function AiSettingsPage() {
       )}
       {noneConfigured && (
         <Banner tone="warn">
-          No model provider is configured. Set <code className="font-mono">GROQ_API_KEY</code> or <code className="font-mono">GEMINI_API_KEY</code> in the deployment environment to enable AI features.
+          AI features are not switched on for this system yet, so agents and the copilot cannot answer.
+          <OperatorDetails>
+            Set <code className="font-mono">GROQ_API_KEY</code> or <code className="font-mono">GEMINI_API_KEY</code> in the server environment.
+          </OperatorDetails>
         </Banner>
       )}
 
@@ -268,7 +272,7 @@ export default function AiSettingsPage() {
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="font-medium">{p.label}</span>
                             <code className="text-xs text-muted-foreground">{p.model}</code>
-                            <Pill tone={p.configured ? "success" : "warning"}>{p.configured ? "configured" : `set ${p.envKey}`}</Pill>
+                            <Pill tone={p.configured ? "success" : "warning"}>{p.configured ? "switched on" : "not switched on"}</Pill>
                             {p.supportsTools && <Pill tone="neutral">tools</Pill>}
                           </span>
                         }

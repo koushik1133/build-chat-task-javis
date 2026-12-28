@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/input";
 import { Markdown } from "@/components/markdown";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { KERNELHUB_TAGLINE } from "@/lib/brand";
+import { CHATS_CHANGED_EVENT } from "@/lib/nav/shell-store";
 import {
   buildChatSuggestions,
   chatEmptySubtitle,
@@ -50,6 +51,7 @@ export function ChatWindow({
   }, [chatId]);
 
   useEffect(() => {
+    if (messages.length === 0) return; // the welcome screen starts at its top
     scrollerRef.current?.scrollTo({
       top: scrollerRef.current.scrollHeight,
       behavior: "smooth",
@@ -74,8 +76,8 @@ export function ChatWindow({
         body: JSON.stringify({ chatId, message: text }),
       });
       if (!res.ok || !res.body) {
-        const err = await res.text().catch(() => "");
-        throw new Error(err || `HTTP ${res.status}`);
+        const detail = await res.json().then((d: { detail?: string }) => d.detail).catch(() => undefined);
+        throw new Error(detail || "Sorry, I could not answer just now. Please try again.");
       }
       const newId = res.headers.get("X-Chat-Id");
       const reader = res.body.getReader();
@@ -96,12 +98,13 @@ export function ChatWindow({
       // First-message case: server created the chat — slot us into its URL
       // so reloads show history and the sidebar highlights correctly.
       if (!chatId && newId) router.replace(`/chat/${newId}`);
+      else window.dispatchEvent(new Event(CHATS_CHANGED_EVENT));
     } catch (e) {
       setMessages((m) => {
         const copy = [...m];
         copy[copy.length - 1] = {
           role: "assistant",
-          content: `_Error: ${(e as Error).message}_`,
+          content: `_${(e as Error).message}_`,
         };
         return copy;
       });
@@ -127,6 +130,7 @@ export function ChatWindow({
       <div className="border-t border-border bg-background/80 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-end gap-2">
           <Textarea
+            aria-label="Message"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
@@ -139,12 +143,12 @@ export function ChatWindow({
             rows={2}
             className="resize-none"
           />
-          <Button onClick={send} disabled={streaming || !input.trim()} size="icon">
+          <Button onClick={send} disabled={streaming || !input.trim()} size="icon" aria-label="Send">
             {streaming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           </Button>
         </div>
         <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-muted-foreground">
-          Business AI grounded in your Business DNA and uploaded files. Shift+Enter for newline.
+          AI can make mistakes. Check anything important.<span className="hidden sm:inline"> Shift+Enter starts a new line.</span>
         </p>
       </div>
     </div>

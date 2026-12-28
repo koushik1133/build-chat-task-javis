@@ -11,7 +11,8 @@ import { isAbortError, useAbortable, useDebouncedValue } from "@/components/ui/h
 import { api } from "@/components/finance/shared";
 import { ReportChart } from "./report-chart";
 import { ReportTable } from "./report-table";
-import { CHART_TYPES, type ChartConfig, type ReportFilter, type ReportSpec } from "@/lib/reports/spec";
+import { CHART_TYPES } from "@/lib/reports/spec.shared";
+import type { ChartConfig, ReportFilter, ReportSpec } from "@/lib/reports/spec";
 import type { DatasetDescription } from "@/lib/reports/datasets";
 import { EMPTY_CHART, OP_LABELS, PRESET_LABELS, type Catalogue, type RunResult, type SavedReportDTO } from "./types";
 import { cn } from "@/lib/utils";
@@ -35,7 +36,8 @@ const FILTER_OPS_BY_KIND: Record<string, string[]> = {
 };
 
 function pretty(k: string) {
-  return k.replace(/_/g, " ");
+  const words = k.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export function ReportBuilder({ catalogue, initial, onSaved, canEdit }: Props) {
@@ -87,13 +89,13 @@ export function ReportBuilder({ catalogue, initial, onSaved, canEdit }: Props) {
   const update = (patch: Partial<ReportSpec>) => setSpec((s) => ({ ...s, ...patch }));
   const setFilter = (i: number, f: ReportFilter) => update({ filters: spec.filters.map((x, j) => (j === i ? f : x)) });
 
-  if (!catalogue) return <SkeletonList count={4} itemClassName="h-12" label="Loading datasets…" />;
-  if (catalogue.datasets.length === 0) return <Empty title="No datasets available" text="Your role cannot view any reportable module yet. Ask an admin to grant view access to a module." />;
+  if (!catalogue) return <SkeletonList count={4} itemClassName="h-12" label="Loading report options…" />;
+  if (catalogue.datasets.length === 0) return <Empty title="Nothing to report on yet" text="Your role cannot see any records that reports cover. Ask the owner or an admin for access." />;
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
       <aside className="space-y-5" aria-label="Report definition">
-        <Field label="Dataset" hint={ds?.description}>
+        <Field label="What to report on" hint={ds?.description}>
           <Select value={spec.dataset} onChange={(e) => pickDataset(e.target.value)}>
             {catalogue.datasets.map((d) => (
               <option key={d.key} value={d.key}>{d.label}</option>
@@ -101,8 +103,8 @@ export function ReportBuilder({ catalogue, initial, onSaved, canEdit }: Props) {
           </Select>
         </Field>
 
-        <Section title="Group by" onAdd={spec.group_by.length < 4 && dims.length > 0 ? () => update({ group_by: [...spec.group_by, { field: dims[0].key }] }) : undefined} addLabel="Add dimension">
-          {spec.group_by.length === 0 && <p className="text-xs text-muted-foreground">No grouping: measures are totals across the dataset.</p>}
+        <Section title="Group by" onAdd={spec.group_by.length < 4 && dims.length > 0 ? () => update({ group_by: [...spec.group_by, { field: dims[0].key }] }) : undefined} addLabel="Add grouping">
+          {spec.group_by.length === 0 && <p className="text-xs text-muted-foreground">Not grouped: each total covers everything.</p>}
           {spec.group_by.map((g, i) => {
             const f = ds?.fields.find((x) => x.key === g.field);
             return (
@@ -124,7 +126,7 @@ export function ReportBuilder({ catalogue, initial, onSaved, canEdit }: Props) {
           })}
         </Section>
 
-        <Section title="Measures" onAdd={spec.measures.length < 8 ? () => update({ measures: [...spec.measures, measures[0] ? { field: measures[0].key, agg: "sum" } : { agg: "count" }] }) : undefined} addLabel="Add measure">
+        <Section title="Totals to show" onAdd={spec.measures.length < 8 ? () => update({ measures: [...spec.measures, measures[0] ? { field: measures[0].key, agg: "sum" } : { agg: "count" }] }) : undefined} addLabel="Add total">
           {spec.measures.map((m, i) => {
             const f = ds?.fields.find((x) => x.key === m.field);
             const aggs = m.field ? (f?.aggregations ?? catalogue.aggregations) : ["count"];
@@ -136,7 +138,7 @@ export function ReportBuilder({ catalogue, initial, onSaved, canEdit }: Props) {
                   ))}
                 </Select>
                 <Select aria-label={`Measure ${i + 1} field`} value={m.field ?? ""} onChange={(e) => update({ measures: spec.measures.map((x, j) => (j === i ? { agg: e.target.value ? (x.agg === "count" ? "sum" : x.agg) : "count", field: e.target.value || undefined } : x)) })}>
-                  <option value="">rows</option>
+                  <option value="">Records</option>
                   {(ds?.fields ?? []).map((d) => (
                     <option key={d.key} value={d.key}>{d.label}</option>
                   ))}

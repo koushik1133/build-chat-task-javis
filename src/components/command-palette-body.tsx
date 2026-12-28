@@ -51,6 +51,7 @@ import type { MessageKey } from "@/lib/i18n";
 import { buildGroups, quickActionsFor, type PaletteGroup, type PaletteItem, type Permissions } from "@/lib/search/palette";
 import { OPEN_SHORTCUTS_EVENT } from "@/components/global-shortcuts";
 import { createClient } from "@/lib/supabase/client";
+import { FAVORITES_CHANGED_EVENT } from "@/lib/nav/shell-store";
 
 type Item = PaletteItem;
 type Group = PaletteGroup;
@@ -79,7 +80,7 @@ const ICONS: Record<string, LucideIcon> = {
 
 const SYSTEM_ACTIONS: Array<{ id: string; key: MessageKey; href: string; icon: LucideIcon }> = [
   { id: "copilot", key: "search.action.askCopilot", href: OPEN_COPILOT, icon: Sparkles },
-  { id: "settings", key: "search.action.openSettings", href: "/settings/branding", icon: Settings },
+  { id: "settings", key: "search.action.openSettings", href: "/settings", icon: Settings },
   { id: "workspace", key: "search.action.switchWorkspace", href: CMD_WORKSPACE, icon: Building2 },
   { id: "dark", key: "search.action.toggleDark", href: CMD_DARK, icon: Moon },
   { id: "shortcuts", key: "search.action.shortcuts", href: CMD_SHORTCUTS, icon: Keyboard },
@@ -257,6 +258,7 @@ export default function CommandPaletteBody() {
         /* pins are best-effort */
       }
       refreshPins();
+      window.dispatchEvent(new Event(FAVORITES_CHANGED_EVENT));
     },
     [refreshPins]
   );
@@ -432,7 +434,7 @@ export default function CommandPaletteBody() {
                     role="presentation"
                     onMouseEnter={() => setSelected(i)}
                     className={cn(
-                      "flex min-h-11 w-full items-center gap-1 pr-2 text-sm transition-colors motion-reduce:transition-none",
+                      "flex min-h-11 w-full items-center gap-1 pe-2 text-sm transition-colors motion-reduce:transition-none",
                       active ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground"
                     )}
                   >
@@ -443,7 +445,7 @@ export default function CommandPaletteBody() {
                       aria-selected={active}
                       tabIndex={-1}
                       onClick={() => void go(item)}
-                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left"
+                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 py-2.5 ps-4 text-start"
                     >
                       <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden />
                       <span className="min-w-0 flex-1">

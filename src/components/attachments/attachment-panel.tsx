@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/input";
 import { Banner, Empty, Skeleton } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import { cn } from "@/lib/utils";
+import { useViewOnly } from "@/lib/nav/use-shell";
 import { ATTACHMENT_ACCEPT, formatBytes, validateAttachmentMeta, type AttachmentDTO, type AttachmentEntityKind } from "@/lib/attachments/types";
 
 /**
@@ -63,7 +64,9 @@ function uploadWithProgress(form: FormData, onProgress: (pct: number) => void): 
   });
 }
 
-export function AttachmentPanel({ entityKind, entityId, canEdit = true, allowPortal = false, compact = false, className, onChange }: AttachmentPanelProps) {
+export function AttachmentPanel({ entityKind, entityId, canEdit: allowed = true, allowPortal = false, compact = false, className, onChange }: AttachmentPanelProps) {
+  const viewOnly = useViewOnly();
+  const canEdit = allowed && !viewOnly;
   const [files, setFiles] = useState<AttachmentDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploads, setUploads] = useState<UploadState[]>([]);
@@ -160,7 +163,7 @@ export function AttachmentPanel({ entityKind, entityId, canEdit = true, allowPor
           {files && files.length > 0 && <Pill tone="neutral">{files.length}</Pill>}
         </h3>
         {canEdit && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div data-creates className="flex flex-wrap items-center gap-2">
             {allowPortal && (
               <Checkbox checked={portal} onChange={(e) => setPortal(e.target.checked)} label={<span className="text-xs">Visible in client portal</span>} />
             )}
@@ -189,6 +192,7 @@ export function AttachmentPanel({ entityKind, entityId, canEdit = true, allowPor
 
       {canEdit && !compact && (
         <div
+          data-creates
           role="button"
           tabIndex={0}
           aria-label="Drop files here, or press Enter to choose files"

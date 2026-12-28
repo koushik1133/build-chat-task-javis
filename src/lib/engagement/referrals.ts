@@ -60,7 +60,7 @@ export async function captureReferral(dataId: string, input: { code: string; ref
   if (isSelfReferral(referrer, referee)) return { ok: false, reason: "self_referral" };
   const existing = await queryOne(`SELECT id FROM referrals WHERE user_id = $1 AND referee_contact_id = $2`, [dataId, referee.id]);
   if (existing) return { ok: false, reason: "already_referred" };
-  const prior = await queryOne(`SELECT id FROM invoices WHERE user_id = $1 AND contact_id = $2 AND status = 'paid' LIMIT 1`, [dataId, referee.id]);
+  const prior = await queryOne(`SELECT id FROM invoices WHERE user_id = $1 AND contact_id = $2 AND status = 'paid' AND paid_minor > 0 LIMIT 1`, [dataId, referee.id]);
   if (prior) return { ok: false, reason: "returning_customer" };
   const id = randomUUID();
   try {

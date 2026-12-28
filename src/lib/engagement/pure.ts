@@ -6,6 +6,7 @@
  */
 import { z } from "zod";
 import type { LineItem } from "@/lib/money/items";
+export * from "./pure.shared";
 
 /* ── surveys ───────────────────────────────────────────────────────────── */
 
@@ -35,12 +36,6 @@ export function parseQuestions(raw: string | null | undefined): Question[] {
   } catch {
     return [];
   }
-}
-
-export function defaultQuestions(kind: SurveyKind): Question[] {
-  if (kind === "nps") return [{ id: "score", type: "nps", label: "How likely are you to recommend us to a friend or colleague?", required: true }, { id: "comment", type: "text", label: "What is the main reason for your score?" }];
-  if (kind === "csat") return [{ id: "score", type: "rating", label: "How satisfied were you with your experience?", required: true }, { id: "comment", type: "text", label: "Anything we could do better?" }];
-  return [{ id: "q1", type: "text", label: "Tell us how we did", required: true }];
 }
 
 /** Score range for the primary question of a survey kind. */
@@ -90,12 +85,6 @@ export function isDetractor(kind: SurveyKind, score: number | null): boolean {
   if (kind === "nps") return score <= 6;
   if (kind === "csat") return score <= 2;
   return false;
-}
-
-/** Public review prompt is offered only for promoters (NPS >= 9 or a 5-star CSAT). */
-export function qualifiesForReviewPrompt(kind: SurveyKind, score: number | null): boolean {
-  if (score === null) return false;
-  return kind === "nps" ? score >= 9 : kind === "csat" ? score >= 5 : false;
 }
 
 /** Only https URLs are ever shown as a review link. */
@@ -179,6 +168,8 @@ export const VOUCHER_MESSAGES: Record<VoucherRejection, string> = {
 
 export interface DiscountItem {
   product_id?: string | null;
+  /** Set when the product is one choice of a product with options: a code for the main product covers it. */
+  parent_id?: string | null;
   kind?: string | null;
   /** Line subtotal (qty x unit), before tax. */
   line_minor: number;
@@ -204,7 +195,7 @@ export function eligibleSubtotal(v: Pick<VoucherLike, "applies_to" | "applies_co
   const cfg = v.applies_config ?? {};
   if (v.applies_to === "products") {
     const ids = new Set(cfg.product_ids ?? []);
-    return items.filter((i) => i.product_id && ids.has(i.product_id)).reduce((s, i) => s + Math.max(0, i.line_minor), 0);
+    return items.filter((i) => (i.product_id && ids.has(i.product_id)) || (i.parent_id && ids.has(i.parent_id))).reduce((s, i) => s + Math.max(0, i.line_minor), 0);
   }
   const kinds = new Set((cfg.kinds ?? []).map((k) => k.toLowerCase()));
   return items.filter((i) => i.kind && kinds.has(i.kind.toLowerCase())).reduce((s, i) => s + Math.max(0, i.line_minor), 0);

@@ -16,7 +16,8 @@ registerTool<z.infer<typeof SummaryInput>>({
   preview: () => "Workspace summary",
   async run(ctx): Promise<ToolResult> {
     try {
-      const s = await buildHomeSummary({ dataId: ctx.userId, can: () => true });
+      // Show only what the person or key behind this call may open. No `can` means an owner-run job.
+      const s = await buildHomeSummary({ dataId: ctx.userId, can: ctx.can ?? (() => true) });
       const kpis = (s.kpis ?? []).map((k) => `${k.label}: ${k.value}${k.hint ? ` (${k.hint})` : ""}`);
       return {
         ok: true,

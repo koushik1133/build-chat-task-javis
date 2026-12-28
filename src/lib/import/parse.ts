@@ -81,8 +81,11 @@ export function parseCsvRecords(input: string, delimiter?: string, maxRows = 50_
         i++;
         continue;
       }
-      field += ch;
-      i++;
+      // Take the whole run up to the next quote in one slice.
+      let q = text.indexOf('"', i + 1);
+      if (q === -1) q = n;
+      field += text.slice(i, q);
+      i = q;
       continue;
     }
     if (ch === '"') {
@@ -109,8 +112,15 @@ export function parseCsvRecords(input: string, delimiter?: string, maxRows = 50_
       if (records.length > maxRows + 1) break;
       continue;
     }
-    field += ch;
-    i++;
+    // Take the whole run of ordinary characters in one slice.
+    let j = i + 1;
+    while (j < n) {
+      const c = text[j];
+      if (c === d || c === '"' || c === "\r" || c === "\n") break;
+      j++;
+    }
+    field += text.slice(i, j);
+    i = j;
   }
   // Flush the trailing record when the file does not end with a newline.
   if (field.length > 0 || fields.length > 0) endRecord();

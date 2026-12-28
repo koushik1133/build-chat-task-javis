@@ -27,6 +27,9 @@ export function isPublishablePlatform(v: string): boolean {
   return id !== null && PUBLISHABLE_PLATFORMS.includes(id);
 }
 
+/** Said to the business owner; the setup steps are under Connections for whoever runs the system. */
+export const PUBLISHING_OFF = "Publishing to social networks is not switched on yet. Ask whoever runs this system.";
+
 function apiKey(): string | undefined {
   return process.env.UPLOAD_POST_API_KEY?.trim() || undefined;
 }
@@ -77,7 +80,7 @@ interface PublishOptions {
 export async function publishPost(opts: PublishOptions): Promise<PublishResult> {
   const key = apiKey();
   if (!key) {
-    return { ok: false, error: "Publishing is not configured (UPLOAD_POST_API_KEY is unset)." };
+    return { ok: false, error: PUBLISHING_OFF };
   }
 
   const platforms = opts.platforms

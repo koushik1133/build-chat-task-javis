@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
-import { publishPost, isPublishingConfigured } from "@/lib/social/upload-post";
+import { publishPost, isPublishingConfigured, PUBLISHING_OFF } from "@/lib/social/upload-post";
 import { emitEvent } from "@/lib/events/bus";
 
 export const runtime = "nodejs";
@@ -46,8 +46,7 @@ export async function POST() {
   if (!isPublishingConfigured()) {
     return NextResponse.json(
       {
-        error:
-          "Publishing is not configured. Set UPLOAD_POST_API_KEY to publish to connected accounts.",
+        error: PUBLISHING_OFF,
         due: due.length,
       },
       { status: 503 }
@@ -64,8 +63,7 @@ export async function POST() {
   if (!profile) {
     return NextResponse.json(
       {
-        error:
-          "No publishing profile is connected. Add one in Settings → Integrations before publishing.",
+        error: "No publishing profile is connected yet. Add one under Connections, then publish.",
         due: due.length,
       },
       { status: 409 }

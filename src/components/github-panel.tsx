@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Github, ScanSearch, FileText } from "lucide-react";
+import { Loader2, ScanSearch, FileText } from "lucide-react";
+import { Github } from "@/components/brand-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Markdown } from "@/components/markdown";
@@ -9,7 +10,7 @@ import { Markdown } from "@/components/markdown";
 type Mode = "review" | "readme";
 
 export function GithubPanel() {
-  const [url, setUrl] = useState("https://github.com/koushik1133/jarvis");
+  const [url, setUrl] = useState("");
   const [mode, setMode] = useState<Mode>("review");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,6 +50,7 @@ export function GithubPanel() {
           <Github className="h-4 w-4" /> GitHub repo
         </div>
         <Input
+          aria-label="Repository address"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
           placeholder="https://github.com/owner/repo"

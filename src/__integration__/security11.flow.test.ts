@@ -51,6 +51,9 @@ describeDb("security 11 flow", () => {
     const input = { contact: { name: "T Person", email: "trial@example.test" }, quantity: 1, consent: { terms: true as const } };
     const first = await subscribe(org.dataId, plan.slug, input);
     expect(first.status).toBe("trialing");
+    // While that trial runs, signing up again makes nothing new.
+    expect((await subscribe(org.dataId, plan.slug, input)).subscription_id).toBe(first.subscription_id);
+    await sql(`UPDATE customer_subscriptions SET status = 'cancelled' WHERE id = $1`, [first.subscription_id]);
     const second = await subscribe(org.dataId, plan.slug, input);
     expect(second.status).not.toBe("trialing");
     expect(second.trial_ends_at).toBeNull();

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
+import { joinAuthors, mergeAuthors, parseAuthors } from "@/lib/agents/authority";
 import { isLegacyRow, legacyToV2, type LegacyRow } from "./legacy";
 import { getTemplate } from "./templates";
 import { REDACTED_SECRET } from "./secrets";
@@ -25,10 +26,13 @@ export interface AutomationRow extends LegacyRow {
   last_error: string | null;
   created_at: string | Date;
   updated_at: string | Date | null;
+  /** Who it answers to when it runs (src/lib/agents/authority.ts). */
+  created_by?: string | null;
+  edited_by?: string | null;
 }
 
 export const AUTOMATION_COLS = `id::text AS id, user_id, name, trigger_event, action_type, kanban_label, action_config, schedule_time, schedule_timezone, schedule_days, status,
-  trigger_type, trigger_config, conditions, steps, version, enabled, autonomy, description, template_key, run_count, error_count, last_run_at, last_error, created_at, updated_at`;
+  trigger_type, trigger_config, conditions, steps, version, enabled, autonomy, description, template_key, run_count, error_count, last_run_at, last_error, created_at, updated_at, created_by, edited_by`;
 
 const iso = (v: string | Date | null | undefined): string | null => (v == null ? null : v instanceof Date ? v.toISOString() : String(v));
 
@@ -120,12 +124,12 @@ function legacyColumnsFor(def: AutomationDefinition): { trigger_event: string; a
   };
 }
 
-export async function createAutomation(dataId: string, def: AutomationDefinition, opts: { templateKey?: string | null } = {}): Promise<AutomationRow> {
+export async function createAutomation(dataId: string, def: AutomationDefinition, opts: { templateKey?: string | null; authors?: readonly string[] } = {}): Promise<AutomationRow> {
   const legacy = legacyColumnsFor(def);
   const row = await queryOne<AutomationRow>(
     `INSERT INTO automations (user_id, name, trigger_event, action_type, kanban_label, action_config, schedule_time, schedule_timezone, schedule_days, status, run_count,
-       trigger_type, trigger_config, conditions, steps, version, enabled, autonomy, description, template_key, error_count, updated_at)
-     VALUES ($1, $2, $3, $4, NULL, '{}', $5, $6, $7, $8, 0, $9, $10, $11, $12, 1, $13, $14, $15, $16, 0, NOW())
+       trigger_type, trigger_config, conditions, steps, version, enabled, autonomy, description, template_key, error_count, updated_at, created_by)
+     VALUES ($1, $2, $3, $4, NULL, '{}', $5, $6, $7, $8, 0, $9, $10, $11, $12, 1, $13, $14, $15, $16, 0, NOW(), $17)
      RETURNING ${AUTOMATION_COLS}`,
     [
       dataId,
@@ -144,19 +148,23 @@ export async function createAutomation(dataId: string, def: AutomationDefinition
       def.autonomy,
       def.description ?? null,
       opts.templateKey ?? null,
+      joinAuthors(opts.authors),
     ]
   );
   if (!row) throw new Error("insert returned no row");
   return row;
 }
 
-/** Replace the definition (full v2 shape). Bumps `version`; converts a legacy row on first save. */
-export async function saveAutomation(dataId: string, id: string, def: AutomationDefinition): Promise<AutomationRow | null> {
+/**
+ * Replace the definition (full v2 shape). Bumps `version`; converts a legacy row on first save. Pass `authors` when
+ * what the automation does changed: it now answers to them.
+ */
+export async function saveAutomation(dataId: string, id: string, def: AutomationDefinition, opts: { authors?: readonly string[] } = {}): Promise<AutomationRow | null> {
   const legacy = legacyColumnsFor(def);
   return queryOne<AutomationRow>(
     `UPDATE automations SET name = $3, trigger_event = $4, action_type = $5, schedule_time = $6, schedule_timezone = $7, schedule_days = $8, status = $9,
        trigger_type = $10, trigger_config = $11, conditions = $12, steps = $13, enabled = $14, autonomy = $15, description = $16,
-       version = COALESCE(version, 0) + 1, updated_at = NOW()
+       version = COALESCE(version, 0) + 1, updated_at = NOW(), edited_by = COALESCE($17, edited_by)
      WHERE id::text = $1 AND user_id = $2 RETURNING ${AUTOMATION_COLS}`,
     [
       id,
@@ -175,6 +183,7 @@ export async function saveAutomation(dataId: string, id: string, def: Automation
       def.enabled,
       def.autonomy,
       def.description ?? null,
+      joinAuthors(opts.authors),
     ]
   );
 }
@@ -227,9 +236,11 @@ export interface RunRow {
   resume_at: string | Date | null;
   created_at: string | Date;
   automation_name?: string | null;
+  /** Who started it by hand (manual run or retry). */
+  acting_for?: string | null;
 }
 
-export const RUN_COLS = `r.id, r.user_id, r.automation_id, r.trigger_event_id, r.status, r.context, r.step_results, r.step_index, r.approval_id, r.error, r.attempt, r.started_at, r.finished_at, r.resume_at, r.created_at`;
+export const RUN_COLS = `r.id, r.user_id, r.automation_id, r.trigger_event_id, r.status, r.context, r.step_results, r.step_index, r.approval_id, r.error, r.attempt, r.started_at, r.finished_at, r.resume_at, r.created_at, r.acting_for`;
 
 export function toRunDTO(r: RunRow): AutomationRunDTO {
   return {
@@ -252,7 +263,7 @@ export function toRunDTO(r: RunRow): AutomationRunDTO {
 }
 
 /** Insert a queued run; returns null when a run for (automation, event) already exists (idempotency). */
-export async function enqueueRun(dataId: string, automationId: string, context: RunContext, triggerEventId: string | null): Promise<string | null> {
+export async function enqueueRun(dataId: string, automationId: string, context: RunContext, triggerEventId: string | null, authors?: readonly string[]): Promise<string | null> {
   if (triggerEventId) {
     const dup = await queryOne<{ id: string }>(`SELECT id FROM automation_runs WHERE automation_id = $1 AND trigger_event_id = $2 LIMIT 1`, [automationId, triggerEventId]);
     if (dup) return null;
@@ -260,9 +271,9 @@ export async function enqueueRun(dataId: string, automationId: string, context: 
   const id = randomUUID();
   try {
     await query(
-      `INSERT INTO automation_runs (id, user_id, automation_id, trigger_event_id, status, context, step_results, step_index, attempt)
-       VALUES ($1, $2, $3, $4, 'queued', $5, '[]', 0, 1)`,
-      [id, dataId, automationId, triggerEventId, JSON.stringify(context)]
+      `INSERT INTO automation_runs (id, user_id, automation_id, trigger_event_id, status, context, step_results, step_index, attempt, acting_for)
+       VALUES ($1, $2, $3, $4, 'queued', $5, '[]', 0, 1, $6)`,
+      [id, dataId, automationId, triggerEventId, JSON.stringify(context), joinAuthors(authors)]
     );
   } catch (err) {
     // Unique (automation_id, trigger_event_id) race: another tick got there first.
@@ -301,12 +312,16 @@ export async function getRun(dataId: string, runId: string): Promise<RunRow | nu
   );
 }
 
-/** Reset a finished run so the next `runQueued` executes it again from the first step. */
-export async function requeueRun(dataId: string, runId: string): Promise<RunRow | null> {
+/**
+ * Reset a finished run so the next `runQueued` executes it again from the first step. `authors` (whoever asked for the
+ * retry) join the ones already on the run.
+ */
+export async function requeueRun(dataId: string, runId: string, authors?: readonly string[]): Promise<RunRow | null> {
+  const prior = authors?.length ? await getRun(dataId, runId) : null;
   return queryOne<RunRow>(
-    `UPDATE automation_runs r SET status = 'queued', step_index = 0, step_results = '[]', error = NULL, approval_id = NULL, resume_at = NULL, started_at = NULL, finished_at = NULL, attempt = COALESCE(attempt, 1) + 1
+    `UPDATE automation_runs r SET status = 'queued', step_index = 0, step_results = '[]', error = NULL, approval_id = NULL, resume_at = NULL, started_at = NULL, finished_at = NULL, attempt = COALESCE(attempt, 1) + 1, acting_for = COALESCE($3, r.acting_for)
      WHERE r.id = $1 AND r.user_id = $2 AND r.status IN ('done', 'failed', 'skipped') RETURNING ${RUN_COLS}`,
-    [runId, dataId]
+    [runId, dataId, joinAuthors(mergeAuthors(parseAuthors(prior?.acting_for), authors))]
   );
 }
 
@@ -353,7 +368,7 @@ export function toPublicRunDTO(r: RunRow): Omit<AutomationRunDTO, "context" | "a
  * needs a tool that is not registered (optional module), the dependent step
  * is swapped for a `tasks.create` step so the workflow still does something useful.
  */
-export async function installTemplate(dataId: string, key: string, opts: { toolExists?: (name: string) => boolean } = {}): Promise<{ row: AutomationRow; swapped: string | null }> {
+export async function installTemplate(dataId: string, key: string, opts: { toolExists?: (name: string) => boolean; authors?: readonly string[] } = {}): Promise<{ row: AutomationRow; swapped: string | null }> {
   const tpl = getTemplate(key);
   if (!tpl) throw new Error(`unknown template ${key}`);
   const def: AutomationDefinition = JSON.parse(JSON.stringify(tpl.definition)) as AutomationDefinition;
@@ -369,6 +384,6 @@ export async function installTemplate(dataId: string, key: string, opts: { toolE
       swapped = tpl.requires_tool;
     }
   }
-  const row = await createAutomation(dataId, def, { templateKey: key });
+  const row = await createAutomation(dataId, def, { templateKey: key, authors: opts.authors });
   return { row, swapped };
 }

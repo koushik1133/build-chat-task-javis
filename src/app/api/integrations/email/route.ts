@@ -16,12 +16,12 @@ export async function POST(req: Request) {
   const { action, email, email_from_name, code } = rawBody;
 
   if (action === "send-code") {
-    if (!email?.trim()) {
+    if (typeof email !== "string" || !email.trim()) {
       return NextResponse.json({ error: "Email required" }, { status: 400 });
     }
     const result = await startEmailVerification(scope.dataId, email, email_from_name);
     if (!result.ok) {
-      return NextResponse.json({ success: false, message: result.error }, { status: 400 });
+      return NextResponse.json({ success: false, message: result.error }, { status: result.limited ? 429 : 400 });
     }
     return NextResponse.json({
       success: true,
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
   }
 
   if (action === "verify") {
-    if (!code?.trim()) {
+    if (typeof code !== "string" || !code.trim()) {
       return NextResponse.json({ error: "Code required" }, { status: 400 });
     }
     const result = await confirmEmailVerification(scope.dataId, code);

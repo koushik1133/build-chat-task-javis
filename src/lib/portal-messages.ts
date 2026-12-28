@@ -6,6 +6,8 @@ import { appOrigin, issueShareToken } from "@/lib/share-tokens";
 import { tableExists } from "@/lib/table-exists";
 import { validateMessageBody } from "@/lib/portal-rules";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
+import { recipientI18n } from "@/lib/money/email-locale";
+import { emailText, renderEmail } from "@/lib/i18n/email";
 
 /**
  * Portal messaging: a per-contact thread between the customer (portal token)
@@ -137,12 +139,18 @@ export async function replyToContact(dataId: string, contactId: string, rawBody:
     try {
       const org = await queryOne<{ name: string }>(`SELECT name FROM organizations WHERE owner_user_id = $1`, [dataId]);
       const link = await issueShareToken(dataId, "portal", contactId, 14);
+      const { locale } = await recipientI18n(dataId, { contactId });
+      const mail = renderEmail("portalMessage", locale, {
+        org: org?.name ?? emailText("email.portalMessage.orgFallback", locale),
+        name: contact.full_name,
+        url: `${appOrigin()}/p/c/${link.token}`,
+      });
       await enqueueNotification(dataId, {
         channel: "email",
         recipient: contact.email,
-        subject: `New message from ${org?.name ?? "us"}`,
-        body: `Hi ${contact.full_name},\n\nYou have a new message in your portal. Open it here:\n${appOrigin()}/p/c/${link.token}\n\n(Service message — you cannot reply to this email.)`,
-        data: { kind: "portal.message_out", category: "customers", transactional: true, contactId },
+        subject: mail.subject,
+        body: mail.body,
+        data: { kind: "portal.message_out", category: "customers", transactional: true, contactId, locale },
       });
     } catch (err) {
       console.error("[portal-messages] reply email failed:", err);

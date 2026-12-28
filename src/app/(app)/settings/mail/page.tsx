@@ -15,6 +15,7 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import type { MailAccountView, MailProviderInfo, MailProviderId } from "@/lib/mail/types";
 import { timeAgo } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 const STATUS_TONE: Record<string, Tone> = { connected: "success", error: "danger", disabled: "neutral" };
 
@@ -175,9 +176,10 @@ function MailSettingsInner() {
                     </a>
                   </Button>
                 ) : (
-                  <p className="text-xs text-amber-800 dark:text-amber-300" role="note">
-                    {p.reason ?? "Not available."}
-                  </p>
+                  <div className="text-xs text-amber-800 dark:text-amber-300" role="note">
+                    <p>Not switched on for this system yet.</p>
+                    {p.reason && <OperatorDetails>{p.reason}</OperatorDetails>}
+                  </div>
                 )}
               </li>
             ))}

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { BOOKING_COLS, BookingConflictError, BookingValidationError, createBooking, type BookingRow } from "@/lib/calendar/booking";
+import { BOOKING_COLS, BookingConflictError, BookingValidationError, createBooking, getBookingExtras, type BookingRow } from "@/lib/calendar/booking";
+import { parseVisitAddress } from "@/lib/calendar/visit-address";
 import { query } from "@/lib/dsql";
 
 export const runtime = "nodejs";
@@ -21,7 +22,10 @@ export async function GET(req: NextRequest) {
       sql += ` AND status = $${params.length}`;
     }
     sql += ` ORDER BY starts_at ASC LIMIT 500`;
-    const bookings = await query<BookingRow>(sql, params);
+    const rows = await query<BookingRow>(sql, params);
+    // Visit address and invoice link ride along (read apart: they are newer columns).
+    const extras = await getBookingExtras(scope.dataId, rows.map((r) => r.id));
+    const bookings = rows.map((r) => ({ ...r, site_address: extras.get(r.id)?.site_address ?? null, invoice_id: extras.get(r.id)?.invoice_id ?? null }));
     return NextResponse.json({ bookings });
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -43,9 +47,17 @@ export async function POST(req: NextRequest) {
       contactId?: string;
       notes?: string;
       ignoreRules?: boolean;
+      siteAddress?: unknown;
     };
     if (!body.name?.trim()) return NextResponse.json({ error: "name is required" }, { status: 400 });
     if (!body.startsAt) return NextResponse.json({ error: "startsAt is required" }, { status: 400 });
+    // Where a home visit happens is optional when staff book by hand; when given it is checked like the public form's.
+    let siteAddress = null;
+    if (body.siteAddress != null) {
+      const a = parseVisitAddress(body.siteAddress);
+      if (!a.ok) return NextResponse.json({ error: a.error }, { status: 400 });
+      siteAddress = a.address;
+    }
     const { booking } = await createBooking(scope.dataId, {
       name: body.name,
       email: body.email ?? null,
@@ -57,6 +69,7 @@ export async function POST(req: NextRequest) {
       contactId: body.contactId ?? null,
       notes: body.notes ?? null,
       source: "manual",
+      siteAddress,
       ignoreRules: body.ignoreRules !== false,
     });
     return NextResponse.json({ booking }, { status: 201 });

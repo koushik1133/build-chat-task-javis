@@ -14,7 +14,7 @@ export default function TermsOfService() {
         </Button>
         <h1 className="text-4xl font-bold mb-8">Terms of Service</h1>
         <div className="prose prose-invert max-w-none text-muted-foreground space-y-6">
-          <p>Last Updated: {new Date().toLocaleDateString()}</p>
+          <p>Last updated: September 20, 2026</p>
           
           <h2 className="text-xl font-semibold text-foreground mt-8">1. Acceptance of Terms</h2>
           <p>
@@ -27,14 +27,14 @@ export default function TermsOfService() {
           </p>
 
           <h2 className="text-xl font-semibold text-foreground mt-8">3. User Conduct</h2>
-          <p>
-            You agree to not use the Service to:
+          <div>
+            <p>You agree to not use the Service to:</p>
             <ul className="list-disc pl-6 mt-2">
               <li>Upload, post, email, transmit or otherwise make available any content that is unlawful, harmful, threatening, abusive, harassing, tortious, defamatory, vulgar, obscene, libelous, invasive of another&apos;s privacy, hateful, or racially, ethnically or otherwise objectionable.</li>
               <li>Harm minors in any way.</li>
               <li>Impersonate any person or entity.</li>
             </ul>
-          </p>
+          </div>
 
           <h2 className="text-xl font-semibold text-foreground mt-8">4. Modifications to Service</h2>
           <p>

@@ -147,21 +147,21 @@ export const AUTOMATION_TEMPLATES: AutomationTemplate[] = [
   },
   {
     key: "ticket-sla-escalation",
-    title: "Ticket SLA breached → escalate + notify owner",
+    title: "Ticket reply overdue → make a task and tell the owner",
     summary: "Raise the ticket priority to urgent and alert the workspace owner in-app.",
     category: "support",
     definition: {
-      name: "SLA breach escalation",
+      name: "Overdue ticket follow-up",
       trigger_type: "event",
       trigger_config: { event_type: "ticket.sla_breached" },
       conditions: null,
       steps: [
-        { id: "escalate", kind: "tool", name: "Escalate ticket", config: { tool: "tasks.create", input: { title: "SLA breached on ticket #{{event.data.number}} ({{event.data.kind}}) — escalate" } } },
+        { id: "escalate", kind: "tool", name: "Escalate ticket", config: { tool: "tasks.create", input: { title: "Ticket #{{event.data.number}} is overdue ({{event.data.kind}}). Follow up" } } },
         {
           id: "notify",
           kind: "notify",
           name: "Alert owner",
-          config: { channel: "in_app", to: OWNER, subject: "SLA breached: ticket #{{event.data.number}}", body: "{{entity.subject ?? \"A ticket\"}} breached its {{event.data.kind}} SLA." },
+          config: { channel: "in_app", to: OWNER, subject: "Overdue: ticket #{{event.data.number}}", body: "{{entity.subject ?? \"A ticket\"}} missed its {{event.data.kind}} target." },
         },
       ],
       autonomy: "auto",

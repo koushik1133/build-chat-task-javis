@@ -11,7 +11,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
   return (
     <PageContainer
       title="Tasks"
-      description="Auto-extracted from your chats — and you can add your own."
+      description="Your to-do list. Add your own; the AI also adds ones it spots in your chats."
       tooltip="Your personal to-do list. AI agents and automations can also create tasks here for your review. Switch to My tasks for work assigned to you inside projects."
       actions={
         <Suspense fallback={null}>

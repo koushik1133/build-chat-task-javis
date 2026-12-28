@@ -24,14 +24,15 @@ export function storageMode(env: NodeJS.ProcessEnv = process.env): StorageMode {
   return "supabase";
 }
 
+// The ignore notes stop the build from packing the whole project into every function that can read a file.
 function localRoot(): string {
-  return resolve(process.cwd(), process.env.ATTACHMENTS_LOCAL_DIR || ".data/attachments");
+  return resolve(/*turbopackIgnore: true*/ process.cwd(), process.env.ATTACHMENTS_LOCAL_DIR || ".data/attachments");
 }
 
 /** Storage keys are built server-side from ids, but guard against traversal anyway. */
 function localPath(storagePath: string): string {
   const root = localRoot();
-  const full = resolve(root, storagePath);
+  const full = resolve(/*turbopackIgnore: true*/ root, storagePath);
   if (full !== root && !full.startsWith(root + sep)) throw new Error("invalid storage path");
   return full;
 }

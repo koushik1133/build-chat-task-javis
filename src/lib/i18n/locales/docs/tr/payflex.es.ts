@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexEs: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "Depósito para {label}",
+  "email.depositRequest.body": "{greeting}\n\nHay que pagar un depósito de {amount} para {label}. {refundLine}\n\nPágalo aquí: {url}\n\n{from}",
+  "email.depositRequest.refundable": "Se devuelve si cancelas.",
+  "email.depositRequest.refundableUntil": "Se devuelve si cancelas al menos {hours} horas antes.",
+  "email.depositRequest.notRefundable": "No se devuelve si cancelas.",
+  "email.depositRefunded.subject": "Se devolvió tu depósito de {from}",
+  "email.depositRefunded.body": "{greeting}\n\nHemos devuelto {amount} de tu depósito para {label}. Puede tardar unos días en llegar.\n\n{from}",
+  "email.planInvite.subject": "Plan de pago de la factura {number}",
+  "email.planInvite.body": "{greeting}\n\nPuedes pagar la factura {number} ({total}) en {count} pagos. Consulta el calendario y acéptalo aquí: {url}\n\n{from}",
+  "email.planReminder.subject": "Pago próximo de la factura {number}",
+  "email.planReminder.body": "{greeting}\n\nEl próximo pago de {amount} de la factura {number} vence el {date}. Consulta tu plan aquí: {url}\n\n{from}",
+  "email.planPaid.subject": "Pago recibido de la factura {number}",
+  "email.planPaid.body": "{greeting}\n\nHemos recibido {amount} de la factura {number}. Pendiente: {left}.\n\n{from}",
+  "email.planFailed.subject": "Falta un pago de la factura {number}",
+  "email.planFailed.body": "{greeting}\n\nNo hemos recibido el pago de {amount} de la factura {number}. Págalo aquí: {url}\n\n{from}",
+  "email.cardRequest.subject": "Guarda una tarjeta con {from}",
+  "email.cardRequest.body": "{greeting}\n\nGuarda una tarjeta para mantener tu reserva. Se puede cobrar hasta {max} en total, solo como se describe en la página: {url}\n\n{from}",
+  "email.cardCharged.subject": "Cobro en tu tarjeta de {from}",
+  "email.cardCharged.body": "{greeting}\n\nHemos cobrado {amount} a tu tarjeta guardada. Motivo: {reason}\n\nSi no te parece correcto, responde a este mensaje.\n\n{from}",
+  "email.textToPay.sms": "{from}: factura {number}, {amount}. Paga aquí: {url} Responde STOP para no recibir más.",
+  "email.reviewRequest.subject": "¿Qué tal lo hicimos? {org}",
+  "email.reviewRequest.body": "Hola, {first}:\n\nGracias por elegir {org}. Nos gustaría saber cómo fue, bueno o malo. Puedes escribir una reseña pública o contárnoslo en privado:\n\n{url}\n\nDarse de baja: {unsub}",
+  "email.reviewRequest.sms": "{org}: ¿qué tal lo hicimos? Deja una reseña o cuéntanoslo en privado: {url} Responde STOP para no recibir más.",
+};

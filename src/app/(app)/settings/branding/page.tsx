@@ -11,7 +11,7 @@ import { PageContainer } from "@/components/page-container";
 import { useT } from "@/components/i18n/provider";
 import { cn } from "@/lib/utils";
 import { readableTextOn } from "@/lib/branding-colors";
-import { LOCALE_LABELS, LOCALES, type Locale } from "@/lib/i18n";
+import { LOCALE_LABELS, LOCALES, type Locale } from "@/lib/i18n/core";
 import { CURRENCIES, formatMoney } from "@/lib/i18n/format";
 
 /* eslint-disable @next/next/no-img-element -- org-supplied logo URLs */
@@ -329,7 +329,7 @@ export default function BrandingSettingsPage() {
                 <Field label={t("settings.branding.supportEmail")} hint={t("common.optional")}>
                   <Input type="email" value={form.support_email} onChange={(e) => update("support_email", e.target.value)} placeholder="help@yourbrand.com" spellCheck={false} autoComplete="off" />
                 </Field>
-                <Field label={t("settings.branding.customDomain")} hint="Point a CNAME at this app, then enter the hostname.">
+                <Field label={t("settings.branding.customDomain")} hint="At your domain provider, point the address at this app, then type it here. For example: book.yourshop.com.">
                   <Input value={form.custom_domain} onChange={(e) => update("custom_domain", e.target.value)} placeholder="portal.yourbrand.com" spellCheck={false} autoComplete="off" inputMode="url" />
                 </Field>
                 <UpgradePrompt feature="custom_domain" className="sm:col-span-2" />

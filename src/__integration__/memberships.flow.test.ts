@@ -99,10 +99,14 @@ describeDb("memberships flow", () => {
     await api(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "A", email }, consent: { terms: true }, extra: 1 }, params: p, expect: 400 });
 
     const before = Number((await sqlOne<{ n: string }>(`SELECT COUNT(*) AS n FROM crm_contacts WHERE user_id = $1`, [A.dataId]))?.n);
-    const existing = await api<Record<string, unknown>>(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "Someone Else", email }, consent: { terms: true, marketing: true } }, params: p, expect: 201 });
-    const fresh = await api<Record<string, unknown>>(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "New Person", email: "new@example.test" }, consent: { terms: true, marketing: false } }, params: p, expect: 201 });
-    expect(Object.keys(existing.body).sort()).toEqual(Object.keys(fresh.body).sort());
-    expect(String(existing.body.pay_url)).toContain("/p/pay/");
+    const existing = await api<Record<string, unknown>>(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "Someone Else", email }, consent: { terms: true, marketing: true } }, params: p, expect: 202 });
+    const fresh = await api<Record<string, unknown>>(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "New Person", email: "new@example.test" }, consent: { terms: true, marketing: false } }, params: p, expect: 202 });
+    expect(existing.body).toEqual({ status: "check_email" });
+    expect(fresh.body).toEqual(existing.body);
+    // The way to pay goes to each address instead.
+    const payMail = async (to: string) => sql<{ body: string }>(`SELECT body FROM notification_outbox WHERE user_id = $1 AND recipient = $2 AND data LIKE '%membership_invoice%'`, [A.dataId, to]);
+    expect((await payMail(email))[0]?.body).toContain("/p/pay/");
+    expect((await payMail("new@example.test"))[0]?.body).toContain("/p/pay/");
     const after = Number((await sqlOne<{ n: string }>(`SELECT COUNT(*) AS n FROM crm_contacts WHERE user_id = $1`, [A.dataId]))?.n);
     expect(after).toBe(before + 1); // only the new email created a contact
     // The pre-existing contact's consent ledger is untouched by an unverified submission.
@@ -110,13 +114,14 @@ describeDb("memberships flow", () => {
     expect(Number(consent?.n)).toBe(0);
 
     // A repeat submit while unpaid resumes the same sign-up.
-    const again = await api<{ pay_url: string }>(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "Someone Else", email }, consent: { terms: true } }, params: p, expect: 201 });
+    const again = await api<Record<string, unknown>>(join.POST, `/api/join/${A.slug}/${slug}`, { json: { contact: { name: "Someone Else", email }, consent: { terms: true } }, params: p, expect: 202 });
     const subs = await sql<{ id: string }>(`SELECT id FROM customer_subscriptions WHERE user_id = $1 AND contact_id = $2`, [A.dataId, contactId]);
     expect(subs).toHaveLength(1);
     subId = subs[0].id;
     const sub = await getSub();
     expect(sub.status).toBe("incomplete");
-    expect(again.body.pay_url).toContain("/p/pay/");
+    expect(again.body).toEqual({ status: "check_email" });
+    expect(await payMail(email)).toHaveLength(2);
     await expectEvents("membership.subscribed", 2);
   });
 
@@ -266,13 +271,13 @@ describeDb("memberships flow", () => {
     const { billDue, sweepExpiring } = await import("@/lib/memberships/billing");
     const join = await import("@/app/api/join/[org]/[plan]/route");
     const p = { org: A.slug, plan: trialSlug };
-    const r = await api<{ status: string; pay_url: string | null; trial_ends_at: string }>(join.POST, `/api/join/${A.slug}/${trialSlug}`, { json: { contact: { name: "Trial Tina", email: "tina@example.test" }, consent: { terms: true } }, params: p, expect: 201 });
-    expect(r.body.status).toBe("trialing");
-    expect(r.body.pay_url).toBeNull();
-    const sub = await sqlOne<{ id: string }>(`SELECT s.id FROM customer_subscriptions s JOIN crm_contacts c ON c.id = s.contact_id WHERE s.user_id = $1 AND c.email = 'tina@example.test'`, [A.dataId]);
+    const r = await api<{ status: string }>(join.POST, `/api/join/${A.slug}/${trialSlug}`, { json: { contact: { name: "Trial Tina", email: "tina@example.test" }, consent: { terms: true } }, params: p, expect: 202 });
+    expect(r.body).toEqual({ status: "check_email" });
+    const sub = await sqlOne<{ id: string; status: string; trial_ends_at: string }>(`SELECT s.id, s.status, s.trial_ends_at FROM customer_subscriptions s JOIN crm_contacts c ON c.id = s.contact_id WHERE s.user_id = $1 AND c.email = 'tina@example.test'`, [A.dataId]);
     const id = (sub as { id: string }).id;
+    expect(sub?.status).toBe("trialing");
     expect(await invoiceCount(id)).toBe(0);
-    const trialEnd = new Date(r.body.trial_ends_at);
+    const trialEnd = new Date(sub?.trial_ends_at as string);
 
     const s1 = await sweepExpiring(100, new Date(trialEnd.getTime() - 2 * DAY));
     expect(s1.trial_reminders).toBeGreaterThanOrEqual(1);
@@ -374,8 +379,8 @@ describeDb("memberships flow", () => {
     expect(pl.body.data.map((x) => x.slug)).toContain(slug);
 
     const join = await import("@/app/api/join/[org]/[plan]/route");
-    const made = await api<{ pay_url: string }>(join.POST, `/api/join/${A.slug}/${trialSlug}`, { json: { contact: { name: "V1 Vera", email: "vera@example.test" }, consent: { terms: true } }, params: { org: A.slug, plan: trialSlug }, expect: 201 });
-    expect(made.status).toBe(201);
+    const made = await api<{ status: string }>(join.POST, `/api/join/${A.slug}/${trialSlug}`, { json: { contact: { name: "V1 Vera", email: "vera@example.test" }, consent: { terms: true } }, params: { org: A.slug, plan: trialSlug }, expect: 202 });
+    expect(made.body).toEqual({ status: "check_email" });
     const list = await api<{ data: Array<{ id: string; status: string; contact_email: string }> }>(subs.GET, "/api/v1/subscriptions", { query: { status: "trialing" }, headers: bearer(full.body.key), expect: 200 });
     const vera = list.body.data.find((s) => s.contact_email === "vera@example.test");
     expect(vera).toBeTruthy();

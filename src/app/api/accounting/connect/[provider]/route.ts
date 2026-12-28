@@ -37,7 +37,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ provider: s
     }
   }
   if (!provider.configured()) return settingsRedirect(req, { error: provider.unavailableReason() ?? `${provider.label} is not configured.` });
-  if (!isEncryptionConfigured()) return settingsRedirect(req, { error: "Set CREDENTIAL_ENCRYPTION_KEY before connecting — tokens are stored encrypted." });
+  if (!isEncryptionConfigured()) return settingsRedirect(req, { error: "Connecting accounts is not set up on this system yet. Ask whoever runs it." });
 
   const state = createAccountingState(provider.id);
   const res = NextResponse.redirect(provider.oauthStartUrl(state, accountingRedirectUri(provider.id, req.url)));

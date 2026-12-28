@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { AGGREGATIONS, DATE_BUCKETS } from "./datasets";
+import { CHART_TYPES } from "./spec.shared";
+export * from "./spec.shared";
 
 /** Report spec + chart config schemas. Client-safe (zod only). */
 
@@ -43,8 +45,6 @@ export const ReportSpecSchema = z
 export type ReportSpec = z.infer<typeof ReportSpecSchema>;
 export type ReportSpecInput = z.input<typeof ReportSpecSchema>;
 export type ReportFilter = z.infer<typeof FilterSchema>;
-
-export const CHART_TYPES = ["table", "bar", "line", "pie", "kpi"] as const;
 export type ChartType = (typeof CHART_TYPES)[number];
 
 export const ChartConfigSchema = z

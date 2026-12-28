@@ -18,6 +18,7 @@ import { remindDueSoon } from "@/lib/privacy/dsr";
 import { applyRetention } from "@/lib/privacy/retention";
 import { markOverdue, sendReminders } from "@/lib/money/dunning";
 import { runDueSchedules } from "@/lib/money/recurring";
+import { businessSteps, runBusinessSweeps, systemStateStore } from "@/lib/cron/business-sweeps";
 import { pruneVitals } from "@/lib/vitals";
 import { sendDueDigests, sendDueReportSchedules } from "@/lib/reports/digest";
 import { expireDocuments } from "@/lib/documents/documents";
@@ -77,7 +78,7 @@ type PlaybookModule = {
   runPlaybookDetectors?: (userId?: string) => Promise<unknown>;
 };
 
-/** The playbooks module is owned by another lane; load it lazily so a broken module only fails playbook jobs. */
+/** The playbooks module is loaded separately; load it lazily so a broken module only fails playbook jobs. */
 async function loadPlaybooks(): Promise<PlaybookModule | null> {
   try {
     return (await import("@/lib/agents/playbooks")) as PlaybookModule;
@@ -114,7 +115,7 @@ async function processJob(job: JobRow): Promise<"done" | "failed"> {
       return "done";
     }
     case "outbox":
-      return "done"; // no-op until the outbox lane lands
+      return "done"; // no-op kept for older queued jobs
     default:
       throw new Error(`unknown job kind ${(payload as { kind: string }).kind}`);
   }
@@ -135,7 +136,7 @@ async function handleTick(req: Request) {
   const tickStart = Date.now();
   const workerId = `cron-${randomUUID().slice(0, 8)}`;
 
-  const counts = { promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, hourly_ran: 0, ms: 0 };
+  const counts = { promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, business_ran: 0, business_failed: 0, business_skipped: 0, hourly_ran: 0, ms: 0 };
 
   // Optional self-migration so a hosted deployment keeps its schema current without a shell.
   if (process.env.AUTO_MIGRATE === "1") {
@@ -209,14 +210,18 @@ async function handleTick(req: Request) {
   try { counts.accounting_events = (await processAccountingEvents(200)).pushed; } catch (err) { console.error("[cron/agents] accounting events failed:", err); }
   try { counts.accounting_push = (await pushDue(50)).pushed; } catch (err) { console.error("[cron/agents] accounting push failed:", err); }
   try { counts.accounting_pull = (await pullDue(10)).recorded; } catch (err) { console.error("[cron/agents] accounting pull failed:", err); }
+  let hourlyFailed = false;
+  const hourly = async (name: string, run: () => Promise<unknown>) => {
+    try { await run(); } catch (err) { hourlyFailed = true; console.error(`[cron/agents] ${name} failed:`, err); }
+  };
   if (await claimHourlySlot(new Date())) {
     counts.hourly_ran = 1;
-    try { counts.privacy_reminders = (await remindDueSoon(200)).reminded; } catch (err) { console.error("[cron/agents] privacy reminders failed:", err); }
-    try { const r = await applyRetention(500); counts.retention = Object.values(r.affected).reduce((a, b) => a + b, 0); } catch (err) { console.error("[cron/agents] retention failed:", err); }
+    await hourly("privacy reminders", async () => { counts.privacy_reminders = (await remindDueSoon(200)).reminded; });
+    await hourly("retention", async () => { counts.retention = Object.values((await applyRetention(500)).affected).reduce((a, b) => a + b, 0); });
     await pruneVitals(30).catch(() => 0);
-    try { counts.attachments_purged = (await purgeDeletedAttachments(30)).purged; } catch (err) { console.error("[cron/agents] attachment purge failed:", err); }
-    try { counts.shift_reminders = (await remindUpcomingShifts(200)).reminded; } catch (err) { console.error("[cron/agents] shift reminders failed:", err); }
-    try { counts.digests = (await sendDueDigests(50)).sent; } catch (err) { console.error("[cron/agents] digests failed:", err); }
+    await hourly("attachment purge", async () => { counts.attachments_purged = (await purgeDeletedAttachments(30)).purged; });
+    await hourly("shift reminders", async () => { counts.shift_reminders = (await remindUpcomingShifts(200)).reminded; });
+    await hourly("digests", async () => { counts.digests = (await sendDueDigests(50)).sent; });
   }
   try { counts.report_schedules = (await sendDueReportSchedules(20)).sent; } catch (err) { console.error("[cron/agents] report schedules failed:", err); }
   try { counts.tasks_overdue = (await markOverdueTasks(200)).notified; } catch (err) { console.error("[cron/agents] task overdue sweep failed:", err); }
@@ -237,12 +242,19 @@ async function handleTick(req: Request) {
   try { const r = await processEngagementEvents(200); counts.engagement_events = r.scheduled + r.sent; } catch (err) { console.error("[cron/agents] engagement events failed:", err); }
   try { counts.points_expired = (await expirePoints(200)).expired; } catch (err) { console.error("[cron/agents] points expiry failed:", err); }
   try { counts.gift_cards_expired = await expireGiftCards(100); } catch (err) { console.error("[cron/agents] gift card expiry failed:", err); }
-  if (counts.hourly_ran) { try { counts.tax_reminders = (await taxFilingReminders(100)).emitted; } catch (err) { console.error("[cron/agents] tax reminders failed:", err); } }
+  if (counts.hourly_ran) await hourly("tax reminders", async () => { counts.tax_reminders = (await taxFilingReminders(100)).emitted; });
+  // Every one of them can run again: after a failure they do so in ten minutes, not in an hour.
+  if (hourlyFailed) await setSystemState(HOURLY_KEY, { at: new Date(Date.now() - HOURLY_MS + 10 * 60_000).toISOString() }).catch(() => undefined);
   try { counts.alerts = (await processAlerts(50)).evaluated; } catch (err) { console.error("[cron/agents] alerts failed:", err); }
   try { counts.documents_expired = (await expireDocuments(200)).expired; } catch (err) { console.error("[cron/agents] document expiry failed:", err); }
   try { counts.invoices_overdue = (await markOverdue(200)).marked; } catch (err) { console.error("[cron/agents] overdue sweep failed:", err); }
   try { counts.invoice_reminders = (await sendReminders(100)).sent; } catch (err) { console.error("[cron/agents] reminder sweep failed:", err); }
   try { counts.recurring_invoices = (await runDueSchedules(50)).created; } catch (err) { console.error("[cron/agents] recurring sweep failed:", err); }
+  // Throttled steps keep their own slot (not the shared hourly one), so a step skipped for time runs next tick, not next hour.
+  const sweeps = await runBusinessSweeps(businessSteps(), { budgetMs: Math.max(5_000, Math.min(25_000, 55_000 - (Date.now() - tickStart))), store: systemStateStore });
+  counts.business_ran = sweeps.ran;
+  counts.business_failed = sweeps.failed;
+  counts.business_skipped = sweeps.skipped;
   await pruneRateLimits().catch(() => 0);
 
   counts.ms = Date.now() - tickStart;

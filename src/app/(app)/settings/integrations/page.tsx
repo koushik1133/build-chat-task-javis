@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { NoAccess } from "@/components/no-access";
 import Link from "next/link";
 import {
   Bell, Mail, MessageSquare, CheckCircle2, AlertCircle,
@@ -9,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { dispatchNotificationRefresh } from "@/components/notification-bell";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 type Integrations = {
   slack_connected: boolean;
@@ -30,6 +32,7 @@ type Integrations = {
 export default function ConnectionsPage() {
   const [data, setData] = useState<Integrations | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refused, setRefused] = useState(false);
   const [slackUrl, setSlackUrl] = useState("");
   const [slackChannel, setSlackChannel] = useState("");
   const [emailTo, setEmailTo] = useState("");
@@ -50,7 +53,10 @@ export default function ConnectionsPage() {
 
   useEffect(() => {
     fetch("/api/integrations")
-      .then(r => r.json())
+      .then(r => {
+        if (r.status === 403) setRefused(true);
+        return r.json();
+      })
       .then(d => {
         const i = d.integrations as Integrations;
         setData(i);
@@ -67,22 +73,20 @@ export default function ConnectionsPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  async function saveMessaging() {
+  async function saveMessaging(removeNumber = false) {
     setSavingMessaging(true);
     setTestResults(r => ({ ...r, messaging: "Saving..." }));
     const res = await fetch("/api/integrations", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        twilio_from_number: twilioNumber,
-        messaging_auto_reply: autoReply,
-      }),
+      body: JSON.stringify(removeNumber ? { twilio_from_number: "" } : { messaging_auto_reply: autoReply }),
     }).then(r => r.json()).catch(() => null);
 
     if (res?.integrations) {
       const i = res.integrations as Integrations;
       setData(i);
-      setTestResults(r => ({ ...r, messaging: "✓ Settings saved successfully." }));
+      setTwilioNumber(i.twilio_from_number ?? "");
+      setTestResults(r => ({ ...r, messaging: removeNumber ? "✓ Number removed." : "✓ Settings saved successfully." }));
     } else {
       setTestResults(r => ({ ...r, messaging: "✗ Failed to save messaging settings." }));
     }
@@ -222,6 +226,8 @@ export default function ConnectionsPage() {
     );
   }
 
+  if (refused) return <NoAccess title="Connections" />;
+
   const connectedCount = [
     data?.notifications_enabled,
     data?.email_connected,
@@ -232,7 +238,6 @@ export default function ConnectionsPage() {
     <div className="h-full overflow-y-auto overflow-x-hidden px-4 py-5 sm:px-6 sm:py-7 lg:px-8 lg:py-8">
       <div className="mx-auto w-full max-w-2xl space-y-8">
         <div>
-          <p className="mb-1 text-xs font-medium text-primary">Settings</p>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Connections</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             One-time setup. Connect Slack and email once — every automation uses these automatically.
@@ -289,9 +294,6 @@ export default function ConnectionsPage() {
             </div>
           ) : (
             <>
-              <p className="text-[11px] text-muted-foreground/80 mb-3 italic">
-                (Note: You will receive verification and alert emails from <strong>shagantikoushik@gmail.com</strong> because we did not buy a custom domain yet. Later, it will change to a genuine address like <strong>noreply@kernelhub.com</strong>)
-              </p>
               {data?.email_verified ? (
                 <div className="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-950/30 p-3 mb-3">
                   <p className="text-xs font-medium text-green-800 dark:text-green-200 flex items-center gap-1">
@@ -393,22 +395,15 @@ export default function ConnectionsPage() {
         <ConnectionCard
           icon={MessageSquare}
           title="WhatsApp & SMS"
-          subtitle="Configure Twilio to auto-reply to incoming texts using AI"
+          subtitle="Let the assistant answer incoming texts"
           connected={!!data?.twilio_from_number}
           connectedLabel={data?.twilio_from_number ? data.twilio_from_number : "Connected"}
         >
-          <div className="rounded-lg bg-secondary/50 p-3 mb-4 space-y-2">
-            <p className="text-xs font-semibold">How to connect Twilio Sandbox</p>
-            <ol className="text-xs text-muted-foreground space-y-1.5 list-decimal list-inside">
-              <li>Open Twilio Sandbox for WhatsApp</li>
-              <li>Set the Webhook URL to: <code className="bg-white/50 dark:bg-black/20 px-1 rounded">https://your-domain/api/integrations/whatsapp/webhook</code></li>
-              <li>Enter your Twilio Sandbox number below (e.g. +14155238886)</li>
-            </ol>
-          </div>
-          <Field label="Twilio From Number (or Sandbox Number)">
-            <input aria-label="+14155238886" value={twilioNumber} onChange={e => setTwilioNumber(e.target.value)}
-              placeholder="+14155238886" className={inputCls} />
-          </Field>
+          <p className="rounded-lg bg-secondary/50 p-3 mb-4 text-xs text-muted-foreground">
+            {twilioNumber
+              ? <>Your business number is <strong className="text-foreground">{twilioNumber}</strong>.</>
+              : "No number is connected yet. The team that runs KernelHub connects business numbers. Ask them to add yours."}
+          </p>
           <div className="mb-4 mt-2 flex items-center gap-2">
             <input 
               type="checkbox" 
@@ -422,9 +417,14 @@ export default function ConnectionsPage() {
             </label>
           </div>
           <div className="flex gap-2">
-            <Button size="sm" onClick={saveMessaging} disabled={savingMessaging || !twilioNumber.trim()}>
+            <Button size="sm" onClick={() => void saveMessaging()} disabled={savingMessaging || !twilioNumber}>
               {savingMessaging ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save Messaging Settings"}
             </Button>
+            {twilioNumber && (
+              <Button size="sm" variant="outline" onClick={() => void saveMessaging(true)} disabled={savingMessaging}>
+                Remove number
+              </Button>
+            )}
           </div>
           {testResults.messaging && <TestResult msg={testResults.messaging} />}
         </ConnectionCard>
@@ -447,9 +447,10 @@ export default function ConnectionsPage() {
           </div>
           {data?.publishing_available === false && (
             <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 mb-4 text-xs text-amber-800 dark:text-amber-200">
-              Publishing is not enabled on this deployment yet. An administrator must set
-              <code className="bg-white/50 dark:bg-black/20 px-1 rounded ml-1">UPLOAD_POST_API_KEY</code>.
-              You can still save your profile name now.
+              Publishing is not switched on for this system yet. You can still save your profile name now.
+              <OperatorDetails>
+                Set <code className="bg-white/50 dark:bg-black/20 px-1 rounded">UPLOAD_POST_API_KEY</code> in the server environment.
+              </OperatorDetails>
             </div>
           )}
           <Field label="Publishing Profile Name">

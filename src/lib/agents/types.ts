@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import type { ZodType } from "zod";
 import type { Area } from "@/lib/auth/roles";
 
 /**
@@ -43,11 +43,26 @@ export interface ToolContext {
    */
   can?: (area: Area, edit?: boolean) => boolean;
   /**
+   * The people this run answers to (src/lib/agents/authority.ts). Anything the run queues or creates answers to
+   * them too.
+   */
+  authors?: readonly string[];
+  /**
+   * Set for agent, automation and eval runs: `can` is checked against the area of every tool, not only Books. Such a
+   * run has nobody at the keyboard, so this is what keeps it to what its authors could see on screen.
+   */
+  everyArea?: boolean;
+  /**
    * True once untrusted (customer-originated) content has entered this run's
    * context. High-risk write tools then always need a human, whatever the
    * autonomy level (the action firewall).
    */
   tainted?: boolean;
+  /**
+   * The person who approved this exact call in the approvals inbox (an api key is "api_key:<id>").
+   * Absent when nothing was approved, so tools that act with a person's authority must refuse then.
+   */
+  approvedBy?: string | null;
 }
 
 /** Outcome of a tool call. `requiresApproval` is decided BEFORE `run` is invoked. */
@@ -67,7 +82,7 @@ export interface ToolSpec<TInput = unknown> {
   /** Module the tool belongs to — used for scoping copilots and MCP listing. */
   module: string;
   /** Validation for the model's arguments. */
-  input: ZodTypeAny;
+  input: ZodType;
   /** JSON Schema handed to the model (zod v3 has no built-in exporter). */
   parameters: Record<string, unknown>;
   scope: "read" | "write";
@@ -80,6 +95,8 @@ export interface ToolSpec<TInput = unknown> {
    * validated input (e.g. only external sends need approval).
    */
   requiresApproval?: boolean | ((input: TInput, ctx: ToolContext) => boolean);
+  /** Calls a person must confirm at every autonomy level, "auto" included: going ahead over a warning. */
+  alwaysAsk?: (input: TInput) => boolean;
   /** One-line preview shown in the approvals inbox, built from validated input. */
   preview?: (input: TInput) => string;
   run: (ctx: ToolContext, input: TInput) => Promise<ToolResult>;
@@ -135,6 +152,8 @@ export interface LlmToolCall {
   name: string;
   /** Raw JSON string of arguments from the model. */
   arguments: string;
+  /** What the provider wants back with the call (Gemini signs its calls). Opaque: pass it on unchanged. */
+  extra?: unknown;
 }
 
 export interface LlmTurnResult {
@@ -150,7 +169,7 @@ export interface LlmTurnResult {
 /** Message shapes accepted by the router (a superset of ChatMessage). */
 export type RouterMessage =
   | { role: "system" | "user" | "assistant"; content: string }
-  | { role: "assistant"; content: string | null; tool_calls: { id: string; type: "function"; function: { name: string; arguments: string } }[] }
+  | { role: "assistant"; content: string | null; tool_calls: { id: string; type: "function"; function: { name: string; arguments: string }; extra_content?: unknown }[] }
   | { role: "tool"; tool_call_id: string; content: string };
 
 /** Hard ceilings so one run can never spend without bound. */

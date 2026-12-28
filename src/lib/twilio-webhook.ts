@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { queryOne, query } from "@/lib/dsql";
 import { decryptSecret } from "@/lib/secure-store";
+import { normalisePhoneNumber, PHONE_DIGITS_SQL } from "@/lib/phone-number";
 import { handleInboundMessage, type InboundChannel, type InboundResult } from "@/lib/receptionist/inbound-agent";
 
 /** Max stored turns kept per conversation, so LLM context can't grow without bound. */
@@ -99,13 +100,23 @@ export interface TwilioIntegration {
   twilio_auth_token: string | null;
 }
 
-/** Find the tenant that owns a Twilio number. Null when unprovisioned. */
+/**
+ * Find the tenant that owns a Twilio number. Null when unprovisioned, and also when more than one workspace has the
+ * number saved: picking one would hand a business's customers to someone else.
+ */
 export async function findIntegrationByNumber(toNumber: string): Promise<TwilioIntegration | null> {
-  return queryOne<TwilioIntegration>(
+  const wanted = normalisePhoneNumber(toNumber);
+  if (!wanted) return null;
+  const rows = await query<TwilioIntegration>(
     `SELECT user_id, messaging_auto_reply, twilio_auth_token
-     FROM user_integrations WHERE twilio_from_number = $1`,
-    [toNumber]
+     FROM user_integrations WHERE ${PHONE_DIGITS_SQL} = $1 LIMIT 2`,
+    [wanted.slice(1)]
   );
+  if (rows.length > 1) {
+    console.error("[twilio] a number is saved by more than one workspace; not routing it");
+    return null;
+  }
+  return rows[0] ?? null;
 }
 
 /** Auth token may be stored encrypted (v1:…) or plain; env var is the fallback. */

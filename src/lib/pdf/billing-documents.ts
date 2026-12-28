@@ -6,16 +6,19 @@ import {
   PANEL,
   RULE,
   customerLines,
+  docText,
   drawFooters,
   drawHeader,
   drawItemsTable,
   drawParty,
   drawSection,
   drawTotals,
+  fitSize,
   fmtDateOnly,
   fmtMinor,
   issuerLines,
   taxRows,
+  type DocText,
   type DocBranding,
   type DocLineItem,
   type DocParties,
@@ -49,26 +52,32 @@ function hexColor(c: string | null | undefined): readonly [number, number, numbe
 }
 
 export function renderCreditNotePdf(note: CreditNoteDocInput, branding: DocBranding, opts: RenderOptions = {}): Uint8Array {
-  const brand = branding.brand_name?.trim() || opts.business?.trim() || "Credit note";
+  const d = docText(opts.locale);
+  const brand = branding.brand_name?.trim() || opts.business?.trim() || d.t("pdf.creditNote.name");
   const accent = hexColor(branding.primary_color) ?? [0.97, 0.45, 0.09];
-  const doc = new PdfDocument({ title: `Credit note ${note.number}`, author: brand, subject: `Credit note ${note.number}` });
+  const docTitle = d.t("pdf.creditNote.docTitle", { number: note.number });
+  const doc = new PdfDocument({ title: docTitle, author: brand, subject: docTitle });
   const meta: Array<[string, string]> = [
-    ["Date", fmtDateOnly(note.issued_at ?? note.created_at)],
-    ["Status", note.status.replace(/_/g, " ")],
+    [d.t("pdf.common.date"), d.date(note.issued_at ?? note.created_at)],
+    [d.t("pdf.common.status"), d.status(note.status)],
   ];
-  if (note.invoice_number) meta.push(["Against invoice", note.invoice_number]);
-  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: "CREDIT NOTE", number: note.number, accent, meta }, 48));
-  if (issuerLines(note.parties).length) drawParty(flow, "From", [brand, ...issuerLines(note.parties)]);
-  drawParty(flow, "Credited to", customerLines(note.contact_name, note.contact_email, note.parties));
-  drawItemsTable(flow, note.items, note.currency, note.parties?.rate_labels);
+  if (note.invoice_number) meta.push([d.t("pdf.creditNote.againstInvoice"), note.invoice_number]);
+  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: d.t("pdf.creditNote.title"), number: note.number, accent, meta, text: d }, 48));
+  if (issuerLines(note.parties, d).length) drawParty(flow, d.t("pdf.common.from"), [brand, ...issuerLines(note.parties, d)]);
+  drawParty(flow, d.t("pdf.creditNote.creditedTo"), customerLines(note.contact_name, note.contact_email, note.parties, d));
+  drawItemsTable(flow, note.items, note.currency, note.parties?.rate_labels, d);
   flow.gap(6);
-  drawTotals(flow, [
-    ["Subtotal", fmtMinor(note.subtotal_minor, note.currency)],
-    ...taxRows(note.tax_minor, note.currency, note.tax_breakdown),
-    ["Total credit", fmtMinor(note.total_minor, note.currency), true],
-  ]);
-  if (note.reason) drawSection(flow, "Reason", note.reason);
-  drawFooters(doc, [brand, branding.support_email ?? null, `Credit note ${note.number}`].filter(Boolean).join("  ·  "), 48);
+  drawTotals(
+    flow,
+    [
+      [d.t("pdf.common.subtotal"), d.money(note.subtotal_minor, note.currency)],
+      ...taxRows(note.tax_minor, note.currency, note.tax_breakdown, d),
+      [d.t("pdf.creditNote.totalCredit"), d.money(note.total_minor, note.currency), true],
+    ],
+    d
+  );
+  if (note.reason) drawSection(flow, d.t("pdf.creditNote.reason"), note.reason);
+  drawFooters(doc, [brand, branding.support_email ?? null, docTitle].filter(Boolean).join("  ·  "), 48, d);
   return doc.render();
 }
 
@@ -82,22 +91,38 @@ export interface StatementDocInput {
   parties?: DocParties;
 }
 
+/** Statement lines are generated in English by the ledger; re-word the known shapes for other locales. */
+function statementDescription(e: StatementDocInput["entries"][number], d: DocText): string {
+  if (d.en) return e.description;
+  const ref = e.ref;
+  if (e.kind === "invoice" && e.description === `Invoice ${ref}`) return d.t("pdf.statement.entry.invoice", { ref });
+  if (e.kind === "credit_note" && e.description === `Credit note ${ref}`) return d.t("pdf.statement.entry.creditNote", { ref });
+  if (e.kind === "refund" && e.description === `Refund on ${ref}`) return d.t("pdf.statement.entry.refund", { ref });
+  if (e.kind === "payment") {
+    const m = /^Payment \((.*)\) on (.*)$/.exec(e.description);
+    if (m && m[2] === ref) return d.t("pdf.statement.entry.payment", { provider: m[1], ref });
+  }
+  return e.description;
+}
+
 export function renderStatementPdf(st: StatementDocInput, branding: DocBranding, opts: RenderOptions = {}): Uint8Array {
-  const brand = branding.brand_name?.trim() || opts.business?.trim() || "Statement";
+  const d = docText(opts.locale);
+  const brand = branding.brand_name?.trim() || opts.business?.trim() || d.t("pdf.statement.name");
   const accent = hexColor(branding.primary_color) ?? [0.97, 0.45, 0.09];
-  const doc = new PdfDocument({ title: `Statement for ${st.contact.name}`, author: brand, subject: "Customer statement" });
+  const subject = d.t("pdf.statement.subject");
+  const doc = new PdfDocument({ title: d.t("pdf.statement.docTitle", { name: st.contact.name }), author: brand, subject });
   const meta: Array<[string, string]> = [
-    ["Period", `${fmtDateOnly(st.from)} to ${fmtDateOnly(st.to)}`],
-    ["Generated", fmtDateOnly(st.generated_at)],
+    [d.t("pdf.statement.period"), d.t("pdf.statement.periodRange", { from: d.date(st.from), to: d.date(st.to) })],
+    [d.t("pdf.statement.generated"), d.date(st.generated_at)],
   ];
-  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: "STATEMENT", number: st.contact.name, accent, meta }, 48));
-  if (issuerLines(st.parties).length) drawParty(flow, "From", [brand, ...issuerLines(st.parties)]);
-  drawParty(flow, "Customer", customerLines(st.contact.name, st.contact.email, { contact_tax_number: st.contact.tax_number, contact_billing_address: st.contact.billing_address }).concat(st.contact.company ? [st.contact.company] : []));
+  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: d.t("pdf.statement.title"), number: st.contact.name, accent, meta, text: d }, 48));
+  if (issuerLines(st.parties, d).length) drawParty(flow, d.t("pdf.common.from"), [brand, ...issuerLines(st.parties, d)]);
+  drawParty(flow, d.t("pdf.statement.customer"), customerLines(st.contact.name, st.contact.email, { contact_tax_number: st.contact.tax_number, contact_billing_address: st.contact.billing_address }, d).concat(st.contact.company ? [st.contact.company] : []));
 
   for (const b of st.balances) {
     const rows = st.entries.filter((e) => e.currency === b.currency);
     flow.ensure(40);
-    flow.page.text(flow.margin, flow.y, `${b.currency} ACCOUNT`, { size: 8, font: "Helvetica-Bold", color: MUTED });
+    flow.page.text(flow.margin, flow.y, d.t("pdf.statement.account", { currency: b.currency }), { size: 8, font: "Helvetica-Bold", color: MUTED });
     flow.y += 14;
 
     const x0 = flow.margin;
@@ -105,14 +130,20 @@ export function renderStatementPdf(st: StatementDocInput, branding: DocBranding,
     const xAmt = xBal - 100;
     const xRef = x0 + 70;
     const xDesc = xRef + 90;
+    const head = (text: string, width: number) => (d.en ? 8 : fitSize(text, width, 8, "Helvetica-Bold"));
     const header = () => {
       flow.ensure(24);
       flow.page.rect(x0, flow.y - 11, flow.width, 18, { fill: PANEL });
-      flow.page.text(x0 + 6, flow.y + 1, "DATE", { size: 8, font: "Helvetica-Bold", color: MUTED });
-      flow.page.text(xRef, flow.y + 1, "REF", { size: 8, font: "Helvetica-Bold", color: MUTED });
-      flow.page.text(xDesc, flow.y + 1, "DESCRIPTION", { size: 8, font: "Helvetica-Bold", color: MUTED });
-      flow.page.text(xAmt, flow.y + 1, "AMOUNT", { size: 8, font: "Helvetica-Bold", color: MUTED, align: "right" });
-      flow.page.text(xBal, flow.y + 1, "BALANCE", { size: 8, font: "Helvetica-Bold", color: MUTED, align: "right" });
+      const cDate = d.t("pdf.statement.colDate");
+      const cRef = d.t("pdf.statement.colRef");
+      const cDesc = d.t("pdf.common.colDescription");
+      const cAmt = d.t("pdf.common.colAmount");
+      const cBal = d.t("pdf.statement.colBalance");
+      flow.page.text(x0 + 6, flow.y + 1, cDate, { size: head(cDate, xRef - x0 - 10), font: "Helvetica-Bold", color: MUTED });
+      flow.page.text(xRef, flow.y + 1, cRef, { size: head(cRef, xDesc - xRef - 4), font: "Helvetica-Bold", color: MUTED });
+      flow.page.text(xDesc, flow.y + 1, cDesc, { size: head(cDesc, xAmt - xDesc - 110), font: "Helvetica-Bold", color: MUTED });
+      flow.page.text(xAmt, flow.y + 1, cAmt, { size: head(cAmt, 92), font: "Helvetica-Bold", color: MUTED, align: "right" });
+      flow.page.text(xBal, flow.y + 1, cBal, { size: head(cBal, 92), font: "Helvetica-Bold", color: MUTED, align: "right" });
       flow.y += 18;
     };
     header();
@@ -129,24 +160,28 @@ export function renderStatementPdf(st: StatementDocInput, branding: DocBranding,
       flow.y += 17;
       flow.page.line(x0, flow.y - 4, flow.right, flow.y - 4, { color: RULE });
     };
-    line(fmtDateOnly(st.from), "", "Opening balance", "", fmtMinor(b.opening_minor, b.currency), true);
-    for (const e of rows) line(fmtDateOnly(e.date), e.ref, e.description, fmtMinor(e.amount_minor, b.currency), fmtMinor(e.running_minor, b.currency));
-    line(fmtDateOnly(st.to), "", "Closing balance", "", fmtMinor(b.closing_minor, b.currency), true);
+    line(d.shortDate(st.from), "", d.t("pdf.statement.openingBalance"), "", d.money(b.opening_minor, b.currency), true);
+    for (const e of rows) line(d.shortDate(e.date), e.ref, statementDescription(e, d), d.money(e.amount_minor, b.currency), d.money(e.running_minor, b.currency));
+    line(d.shortDate(st.to), "", d.t("pdf.statement.closingBalance"), "", d.money(b.closing_minor, b.currency), true);
     flow.gap(8);
-    drawTotals(flow, [
-      ["Invoiced", fmtMinor(b.invoiced_minor, b.currency)],
-      ["Paid", fmtMinor(-b.paid_minor, b.currency)],
-      ["Credited", fmtMinor(-b.credited_minor, b.currency)],
-      ...(b.refunded_minor > 0 ? ([["Refunded", fmtMinor(b.refunded_minor, b.currency)]] as Array<[string, string, boolean?]>) : []),
-      [b.closing_minor > 0 ? "Amount due" : "Balance", fmtMinor(b.closing_minor, b.currency), true],
-    ]);
+    drawTotals(
+      flow,
+      [
+        [d.t("pdf.statement.invoiced"), d.money(b.invoiced_minor, b.currency)],
+        [d.t("pdf.common.paid"), d.money(-b.paid_minor, b.currency)],
+        [d.t("pdf.statement.credited"), d.money(-b.credited_minor, b.currency)],
+        ...(b.refunded_minor > 0 ? ([[d.t("pdf.statement.refunded"), d.money(b.refunded_minor, b.currency)]] as Array<[string, string, boolean?]>) : []),
+        [b.closing_minor > 0 ? d.t("pdf.statement.amountDue") : d.t("pdf.statement.balance"), d.money(b.closing_minor, b.currency), true],
+      ],
+      d
+    );
   }
   if (st.balances.length === 0) {
     flow.ensure(20);
-    flow.page.text(flow.margin, flow.y, "No invoices, payments or credits in this period.", { size: 10, color: MUTED });
+    flow.page.text(flow.margin, flow.y, d.t("pdf.statement.empty"), { size: 10, color: MUTED });
     flow.gap(20);
   }
-  drawFooters(doc, [brand, branding.support_email ?? null, "Customer statement"].filter(Boolean).join("  ·  "), 48);
+  drawFooters(doc, [brand, branding.support_email ?? null, subject].filter(Boolean).join("  ·  "), 48, d);
   return doc.render();
 }
 
@@ -172,26 +207,32 @@ export interface PurchaseOrderDocInput {
 
 /** Purchase order: our business orders from the supplier (unit = unit cost). */
 export function renderPurchaseOrderPdf(po: PurchaseOrderDocInput, branding: DocBranding, opts: RenderOptions = {}): Uint8Array {
-  const brand = branding.brand_name?.trim() || opts.business?.trim() || "Purchase order";
+  const d = docText(opts.locale);
+  const brand = branding.brand_name?.trim() || opts.business?.trim() || d.t("pdf.purchaseOrder.name");
   const accent = hexColor(branding.primary_color) ?? [0.97, 0.45, 0.09];
-  const doc = new PdfDocument({ title: `Purchase order ${po.number}`, author: brand, subject: `Purchase order ${po.number}` });
+  const docTitle = d.t("pdf.purchaseOrder.docTitle", { number: po.number });
+  const doc = new PdfDocument({ title: docTitle, author: brand, subject: docTitle });
   const meta: Array<[string, string]> = [
-    ["Date", fmtDateOnly(po.sent_at ?? po.created_at)],
-    ["Status", po.status.replace(/_/g, " ")],
+    [d.t("pdf.common.date"), d.date(po.sent_at ?? po.created_at)],
+    [d.t("pdf.common.status"), d.status(po.status)],
   ];
-  if (po.expected_at) meta.push(["Expected by", fmtDateOnly(po.expected_at)]);
-  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: "PURCHASE ORDER", number: po.number, accent, meta }, 48));
-  drawParty(flow, "Ordered by", [brand, ...issuerLines(po.parties)]);
-  drawParty(flow, "Supplier", customerLines(po.supplier_name, po.supplier_email, po.parties));
-  drawItemsTable(flow, po.items, po.currency, po.parties?.rate_labels);
+  if (po.expected_at) meta.push([d.t("pdf.purchaseOrder.expectedBy"), d.date(po.expected_at)]);
+  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: d.t("pdf.purchaseOrder.title"), number: po.number, accent, meta, text: d }, 48));
+  drawParty(flow, d.t("pdf.purchaseOrder.orderedBy"), [brand, ...issuerLines(po.parties, d)]);
+  drawParty(flow, d.t("pdf.common.supplier"), customerLines(po.supplier_name, po.supplier_email, po.parties, d));
+  drawItemsTable(flow, po.items, po.currency, po.parties?.rate_labels, d);
   flow.gap(6);
-  drawTotals(flow, [
-    ["Subtotal", fmtMinor(po.subtotal_minor, po.currency)],
-    ...taxRows(po.tax_minor, po.currency),
-    ["Order total", fmtMinor(po.total_minor, po.currency), true],
-  ]);
-  if (po.notes) drawSection(flow, "Notes", po.notes);
-  drawFooters(doc, [brand, branding.support_email ?? null, `Purchase order ${po.number}`].filter(Boolean).join("  ·  "), 48);
+  drawTotals(
+    flow,
+    [
+      [d.t("pdf.common.subtotal"), d.money(po.subtotal_minor, po.currency)],
+      ...taxRows(po.tax_minor, po.currency, undefined, d),
+      [d.t("pdf.purchaseOrder.orderTotal"), d.money(po.total_minor, po.currency), true],
+    ],
+    d
+  );
+  if (po.notes) drawSection(flow, d.t("pdf.common.notes"), po.notes);
+  drawFooters(doc, [brand, branding.support_email ?? null, docTitle].filter(Boolean).join("  ·  "), 48, d);
   return doc.render();
 }
 
@@ -259,18 +300,20 @@ export interface PackingSlipInput {
 
 /** Packing slip: what is in the box, no prices. Letter size, same look as the other documents. */
 export function renderPackingSlipPdf(slip: PackingSlipInput, branding: DocBranding, opts: RenderOptions = {}): Uint8Array {
-  const brand = branding.brand_name?.trim() || opts.business?.trim() || "Packing slip";
+  const d = docText(opts.locale);
+  const brand = branding.brand_name?.trim() || opts.business?.trim() || d.t("pdf.packingSlip.name");
   const accent = hexColor(branding.primary_color) ?? [0.97, 0.45, 0.09];
-  const doc = new PdfDocument({ title: `Packing slip ${slip.order_number}`, author: brand, subject: `Packing slip ${slip.order_number}` });
-  const meta: Array<[string, string]> = [["Order date", fmtDateOnly(slip.created_at)]];
-  if (slip.carrier) meta.push(["Carrier", [slip.carrier, slip.service].filter(Boolean).join(" ")]);
-  if (slip.tracking_number) meta.push(["Tracking", slip.tracking_number]);
-  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: "PACKING SLIP", number: slip.order_number, accent, meta }, 48));
-  drawParty(flow, "Ship to", [slip.customer_name, ...slip.ship_to]);
+  const docTitle = d.t("pdf.packingSlip.docTitle", { number: slip.order_number });
+  const doc = new PdfDocument({ title: docTitle, author: brand, subject: docTitle });
+  const meta: Array<[string, string]> = [[d.t("pdf.packingSlip.orderDate"), d.date(slip.created_at)]];
+  if (slip.carrier) meta.push([d.t("pdf.packingSlip.carrier"), [slip.carrier, slip.service].filter(Boolean).join(" ")]);
+  if (slip.tracking_number) meta.push([d.t("pdf.packingSlip.tracking"), slip.tracking_number]);
+  const flow = new Flow(doc, (p) => drawHeader(p, { brand, kindLabel: d.t("pdf.packingSlip.title"), number: slip.order_number, accent, meta, text: d }, 48));
+  drawParty(flow, d.t("pdf.packingSlip.shipTo"), [slip.customer_name, ...slip.ship_to]);
   flow.ensure(30);
   flow.page.rect(flow.margin, flow.y - 10, flow.width, 18, { fill: PANEL });
-  flow.page.text(flow.margin + 6, flow.y + 3, "Item", { size: 9, font: "Helvetica-Bold", color: INK });
-  flow.page.text(flow.right - 6, flow.y + 3, "Qty", { size: 9, font: "Helvetica-Bold", color: INK, align: "right" });
+  flow.page.text(flow.margin + 6, flow.y + 3, d.t("pdf.packingSlip.item"), { size: 9, font: "Helvetica-Bold", color: INK });
+  flow.page.text(flow.right - 6, flow.y + 3, d.t("pdf.packingSlip.qty"), { size: 9, font: "Helvetica-Bold", color: INK, align: "right" });
   flow.gap(22);
   for (const it of slip.items) {
     flow.ensure(18);
@@ -281,10 +324,10 @@ export function renderPackingSlipPdf(slip: PackingSlipInput, branding: DocBrandi
   }
   if (slip.notes) {
     flow.gap(6);
-    drawSection(flow, "Notes", slip.notes);
+    drawSection(flow, d.t("pdf.common.notes"), slip.notes);
   }
   flow.gap(10);
-  drawSection(flow, "Returns", "Need to send something back? Use the link in your order confirmation email to start a return.");
-  drawFooters(doc, [brand, branding.support_email ?? null, `Packing slip ${slip.order_number}`].filter(Boolean).join("  ·  "), 48);
+  drawSection(flow, d.t("pdf.packingSlip.returns"), d.t("pdf.packingSlip.returnsBody"));
+  drawFooters(doc, [brand, branding.support_email ?? null, docTitle].filter(Boolean).join("  ·  "), 48, d);
   return doc.render();
 }

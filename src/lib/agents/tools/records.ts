@@ -97,7 +97,7 @@ const CreateInput = z.object({
   type: z.string().min(1).max(60),
   title: z.string().min(1).max(300),
   stage: z.string().max(60).optional(),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().max(4000).optional(),
 });
 type CreateT = z.infer<typeof CreateInput>;
@@ -177,7 +177,7 @@ const UpdateInput = z.object({
   type: z.string().min(1).max(60),
   id: z.string().min(1),
   title: z.string().min(1).max(300).optional(),
-  data: z.record(z.unknown()).optional(),
+  data: z.record(z.string(), z.unknown()).optional(),
   summary: z.string().max(4000).nullable().optional(),
 });
 type UpdateT = z.infer<typeof UpdateInput>;

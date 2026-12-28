@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { PieChart, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabPanel } from "@/components/ui/tabs";
-import { Banner, ErrorState } from "@/components/ui/feedback";
+import { Banner, ErrorState, Loading } from "@/components/ui/feedback";
 import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import { api } from "@/components/finance/shared";
@@ -72,8 +72,8 @@ export default function ReportsPage() {
     <PageContainer
       wide
       title="Reports"
-      description="Build reports on any module, save and schedule them, and arrange dashboards per role."
-      tooltip="Datasets are limited to the modules your role can view. Dates and buckets use the workspace time zone; money is shown in each row's currency."
+      description="Your dashboards, the reports you build and save, and what each job made."
+      tooltip="You can report on the parts of the app your role can see. Dates use the workspace time zone; money is shown in each record's currency."
       icon={<PieChart className="h-5 w-5" aria-hidden />}
       actions={
         <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh">
@@ -86,7 +86,8 @@ export default function ReportsPage() {
       {notice && <Banner tone="success" onDismiss={() => setNotice(null)}>{notice}</Banner>}
 
       <TabPanel id="reports-tabs" value="dashboards" className={tab === "dashboards" ? "" : "hidden"}>
-        {tab === "dashboards" && <Dashboards reports={reports} role={me?.role ?? "member"} canAdmin={canAdmin} />}
+        {/* Waits for the role: the dashboard keeps the one it starts with. */}
+        {tab === "dashboards" && (me ? <Dashboards reports={reports} role={me.role} canAdmin={canAdmin} /> : !error && <Loading />)}
       </TabPanel>
       <TabPanel id="reports-tabs" value="builder" className={tab === "builder" ? "" : "hidden"}>
         {tab === "builder" && (

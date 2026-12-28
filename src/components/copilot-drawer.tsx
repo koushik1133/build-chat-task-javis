@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Sparkles, X, Send, Loader2, Wrench, ShieldCheck } from "lucide-react";
@@ -166,18 +167,17 @@ export function CopilotDrawer() {
 
   return (
     <>
-      {/* Floating launcher */}
-      {!open && (
-        <button
-          type="button"
-          onClick={() => setOpen(true)}
-          aria-label="Open copilot (Cmd/Ctrl+J)"
-          title="Ask copilot (⌘J)"
-          className="fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-5 z-40 inline-flex h-11 w-11 touch-manipulation items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-transform hover:scale-105 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background motion-reduce:transition-none"
-        >
-          <Sparkles className="h-5 w-5" aria-hidden />
-        </button>
-      )}
+      {/* Launcher, placed by the top bar */}
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        aria-label="Open copilot (Cmd/Ctrl+J)"
+        title="Ask copilot (⌘J)"
+        className="inline-flex h-10 min-w-10 sm:h-9 touch-manipulation items-center justify-center gap-2 rounded-lg border border-primary/40 bg-primary/10 px-2.5 text-sm font-medium text-foreground transition-colors hover:bg-primary/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
+        <Sparkles className="h-4 w-4 text-primary" aria-hidden />
+        <span className="hidden xl:inline">Ask copilot</span>
+      </button>
 
       {open && (
         <CopilotPanel
@@ -309,8 +309,10 @@ export function CopilotDrawer() {
 function CopilotPanel({ label, onClose, children }: { label: string; onClose: () => void; children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useModal(ref, onClose);
-  return (
+  // The launcher sits in the top bar's stacking context, so the panel is drawn on the body.
+  return createPortal(
     <div
+      data-edit-area="knowledge"
       className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -322,10 +324,11 @@ function CopilotPanel({ label, onClose, children }: { label: string; onClose: ()
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className="flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-2xl outline-none"
+        className="flex h-full w-full max-w-md flex-col border-s border-border bg-card shadow-2xl outline-none"
       >
         {children}
       </aside>
-    </div>
+    </div>,
+    document.body
   );
 }

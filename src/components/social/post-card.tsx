@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Clock, Edit2, Image as ImageIcon, Loader2, MoreHorizontal, Send, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { PlatformBadge } from "./platform-badge";
@@ -20,7 +20,7 @@ export type SocialPost = {
 
 const STATUS_CONFIG: Record<string, { label: string; icon: React.ReactNode; class: string }> = {
   draft:            { label: "Draft",    icon: <Edit2 className="h-3 w-3" />,        class: "bg-secondary text-muted-foreground" },
-  pending_approval: { label: "Pending",  icon: <Clock className="h-3 w-3" />,        class: "bg-yellow-50 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400" },
+  pending_approval: { label: "Waiting",  icon: <Clock className="h-3 w-3" />,        class: "bg-yellow-50 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400" },
   scheduled:        { label: "Scheduled",icon: <Clock className="h-3 w-3" />,        class: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-400" },
   published:        { label: "Published",icon: <CheckCircle2 className="h-3 w-3" />, class: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400" },
   failed:           { label: "Failed",   icon: <XCircle className="h-3 w-3" />,      class: "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-400" },
@@ -39,6 +39,17 @@ export function PostCard({ post, onApprove, onDelete, onEdit, onSchedule }: Post
   const [expanded, setExpanded] = useState(false);
   const [menu, setMenu]       = useState(false);
   const [approving, setApproving] = useState(false);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menu) return;
+    const outside = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(false); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, [menu]);
 
   const statusCfg = STATUS_CONFIG[post.status] ?? STATUS_CONFIG.draft;
 
@@ -87,15 +98,15 @@ export function PostCard({ post, onApprove, onDelete, onEdit, onSchedule }: Post
             <span className={`inline-flex items-center gap-1 text-[10px] font-medium rounded-full px-2 py-0.5 ${statusCfg.class}`}>
               {statusCfg.icon}{statusCfg.label}
             </span>
-            <div className="relative">
-              <button aria-label="More options"
+            <div className="relative" ref={menuRef}>
+              <button type="button" aria-label="More options" aria-expanded={menu}
                 onClick={() => setMenu(m => !m)}
-                className="p-1 rounded hover:bg-secondary transition-colors"
+                className="p-2 rounded hover:bg-secondary transition-colors"
               >
                 <MoreHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
               </button>
               {menu && (
-                <div className="absolute right-0 top-full mt-1 z-20 bg-card border border-border rounded-lg shadow-lg p-1 min-w-[120px]" onMouseLeave={() => setMenu(false)}>
+                <div className="absolute right-0 top-full mt-1 z-20 bg-card border border-border rounded-lg shadow-lg p-1 min-w-[120px]">
                   {onEdit && (
                     <button onClick={() => { onEdit(post); setMenu(false); }} className="w-full text-left text-xs px-3 py-1.5 rounded hover:bg-secondary flex items-center gap-2">
                       <Edit2 className="h-3 w-3" /> Edit
@@ -149,7 +160,7 @@ export function PostCard({ post, onApprove, onDelete, onEdit, onSchedule }: Post
             disabled={approving}
           >
             {approving ? <Loader2 className="h-3 w-3 animate-spin" /> : <Send className="h-3 w-3" />}
-            Approve & Schedule
+            Approve and schedule
           </Button>
         )}
       </div>

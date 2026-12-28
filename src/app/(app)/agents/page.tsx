@@ -11,7 +11,9 @@ import { dispatchNotificationRefresh } from "@/components/notification-bell";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { PageContainer } from "@/components/page-container";
 import { Dialog } from "@/components/ui/dialog";
-import { Empty } from "@/components/ui/feedback";
+import { Banner, Empty } from "@/components/ui/feedback";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { eventName } from "@/components/settings/event-name";
 import { SearchField } from "@/components/ui/search-field";
 import { useDebouncedValue } from "@/components/ui/hooks";
 
@@ -43,9 +45,9 @@ type Agent = {
 type AutonomyLevel = "draft" | "approve" | "auto";
 
 const AUTONOMY_OPTIONS: { id: AutonomyLevel; label: string; hint: string }[] = [
-  { id: "draft", label: "Draft", hint: "Never acts — every write is queued for you" },
-  { id: "approve", label: "Approve", hint: "Pauses for approval on sends/writes" },
-  { id: "auto", label: "Auto", hint: "Runs end-to-end without asking" },
+  { id: "draft", label: "Only drafts", hint: "Never acts on its own. Everything waits for you in Approvals." },
+  { id: "approve", label: "Asks me first", hint: "Waits for your approval before sending or changing anything." },
+  { id: "auto", label: "Acts on its own", hint: "Does the whole job without asking." },
 ];
 
 type TriggerSummary = { id: string; kind: string; cron_expr?: string | null; event_type?: string | null; enabled?: boolean | null };
@@ -66,6 +68,9 @@ const RUN_STATUS_STYLES: Record<string, string> = {
   failed: "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-400",
   awaiting_approval: "bg-yellow-50 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400",
 };
+
+/** A playbook agent's instructions open with what the playbook does: show only that on its card. */
+const playbookSummary = (prompt?: string | null) => prompt?.match(/^You are the "[^"]+" playbook agent\. ([^\n]+)/)?.[1];
 
 const STATUS_STYLES: Record<string, string> = {
   active: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400",
@@ -109,6 +114,8 @@ export default function AgentsPage() {
   const [saving, setSaving] = useState(false);
 
   const [confirmRunAgent, setConfirmRunAgent] = useState<Agent | null>(null);
+  const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const confirm = useConfirm();
   const [runningAgentId, setRunningAgentId] = useState<string | null>(null);
 
   const [correctingRun, setCorrectingRun] = useState<AgentRun | null>(null);
@@ -147,7 +154,7 @@ export default function AgentsPage() {
     loadPlaybooks();
   }, [loadPlaybooks]);
 
-  // Triggers route is built by another lane; a 404 simply means "no summary yet".
+  // Triggers route is built separately; a 404 simply means "no summary yet".
   useEffect(() => {
     const missing = agents.filter(a => triggers[a.id] === undefined);
     if (missing.length === 0) return;
@@ -242,7 +249,7 @@ export default function AgentsPage() {
     if (active.length === 0) return "Triggers paused";
     const parts = active.slice(0, 3).map(t =>
       t.kind === "schedule" ? `schedule ${t.cron_expr ?? ""}`.trim()
-      : t.kind === "event" ? `on ${t.event_type ?? "event"}`
+      : t.kind === "event" ? `when: ${t.event_type ? eventName(t.event_type) : "any event"}`
       : t.kind
     );
     return parts.join(" · ") + (active.length > 3 ? ` +${active.length - 3}` : "");
@@ -337,8 +344,14 @@ export default function AgentsPage() {
     setAgents(a => a.map(ag => ag.id === id ? { ...ag, status: next as Agent["status"] } : ag));
   }
 
-  async function remove(id: string) {
-    await fetch(`/api/agents/${id}`, { method: "DELETE" });
+  async function remove(id: string, name: string) {
+    const ok = await confirm({ title: `Delete ${name}?`, body: "The agent and its instructions are removed.", confirmLabel: "Delete agent", tone: "danger" });
+    if (!ok) return;
+    const res = await fetch(`/api/agents/${id}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) {
+      setNotice({ tone: "error", text: `Could not delete ${name}. Please try again.` });
+      return;
+    }
     setAgents(a => a.filter(ag => ag.id !== id));
   }
 
@@ -363,11 +376,11 @@ export default function AgentsPage() {
           dispatchNotificationRefresh(data.notification);
         }
       } else {
-        alert(data.error || "Failed to run agent.");
+        setNotice({ tone: "error", text: data.error || "The agent could not run." });
       }
     } catch (err) {
       console.error(err);
-      alert("Error occurred while triggering agent run.");
+      setNotice({ tone: "error", text: "The agent could not run. Check your connection and try again." });
     } finally {
       setRunningAgentId(null);
       setConfirmRunAgent(null);
@@ -398,13 +411,13 @@ export default function AgentsPage() {
       if (res.ok) {
         setCorrectingRun(null);
         fetch("/api/agents/corrections").then(r => r.json()).then(d => setCorrections(d.corrections ?? [])).catch(() => {});
-        alert("Correction saved! The agent will use this feedback in future runs.");
+        setNotice({ tone: "success", text: "Correction saved. The agent will use it next time." });
       } else {
-        alert("Failed to save correction.");
+        setNotice({ tone: "error", text: "Could not save the correction." });
       }
     } catch (err) {
       console.error(err);
-      alert("Error saving correction.");
+      setNotice({ tone: "error", text: "Could not save the correction." });
     } finally {
       setSavingCorrection(false);
     }
@@ -420,7 +433,7 @@ export default function AgentsPage() {
     <PageContainer
       wide
       title="AI agents"
-      description="Pick a pre-built agent, customise its system prompt, and deploy."
+      description="Ready-made AI helpers. Pick one, tell it how to work, and run it when you like."
       tooltip="Set up AI workers that run tasks on a schedule or on demand — like a virtual employee that never sleeps."
       actions={
         <>
@@ -428,18 +441,19 @@ export default function AgentsPage() {
             <Link href="/marketplace"><Store className="h-4 w-4" aria-hidden /> Marketplace</Link>
           </Button>
           <Button touch onClick={openDeploy}>
-            <Plus className="h-4 w-4" aria-hidden /> Deploy new agent
+            <Plus className="h-4 w-4" aria-hidden /> Add agent
           </Button>
         </>
       }
     >
       <div className="space-y-6">
+        {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-0">{notice.text}</Banner>}
 
         {/* Deploy modal */}
         {showDeploy && (
           <Dialog
-            title={deployStep === "pick" ? "Choose an agent template" : `Deploy ${selectedTemplate?.name ?? "agent"}`}
-            description={deployStep === "pick" ? "Pre-built roles with smart defaults — you can edit the system prompt next." : selectedTemplate?.desc}
+            title={deployStep === "pick" ? "Choose an agent template" : `Add ${selectedTemplate?.name ?? "agent"}`}
+            description={deployStep === "pick" ? "Pick the job. You can change its instructions next." : selectedTemplate?.desc}
             onClose={() => setShowDeploy(false)}
             size="lg"
           >
@@ -486,7 +500,7 @@ export default function AgentsPage() {
 
                     <div>
                       <div className="flex items-center justify-between mb-1">
-                        <label className="text-xs font-medium text-muted-foreground">System prompt</label>
+                        <label className="text-xs font-medium text-muted-foreground">Instructions</label>
                         <Button
                           variant="ghost"
                           size="sm"
@@ -511,7 +525,7 @@ export default function AgentsPage() {
 
                     {suggestions.length > 0 && (
                       <div className="space-y-2">
-                        <p className="text-xs font-medium text-muted-foreground">Suggested prompts — click to use</p>
+                        <p className="text-xs font-medium text-muted-foreground">Suggested instructions. Click to use one.</p>
                         {suggestions.map((s, i) => (
                           <button
                             key={i}
@@ -554,7 +568,7 @@ export default function AgentsPage() {
 
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-medium text-muted-foreground">System prompt</label>
+                    <label className="text-xs font-medium text-muted-foreground">Instructions</label>
                     <Button
                       variant="ghost"
                       size="sm"
@@ -581,7 +595,7 @@ export default function AgentsPage() {
 
                 {editSuggestions.length > 0 && (
                   <div className="space-y-2">
-                    <p className="text-xs font-medium text-muted-foreground">Suggested prompts — click to use</p>
+                    <p className="text-xs font-medium text-muted-foreground">Suggested instructions. Click to use one.</p>
                     {editSuggestions.map((s, i) => (
                       <button
                         key={i}
@@ -613,14 +627,14 @@ export default function AgentsPage() {
         {filtered.length === 0 ? (
           <Empty
             icon={<Bot className="h-5 w-5" />}
-            title={search ? "No agents match" : "No agents deployed"}
-            text={search ? "Try a different name or role." : "Start with a template like Lead Generator — customise the prompt, then deploy."}
+            title={search ? "No agents match" : "No agents yet"}
+            text={search ? "Try a different name or role." : "Start with a ready-made one, such as Lead Generator."}
             action={
               search ? (
                 <Button variant="outline" onClick={() => setQuery("")}>Clear search</Button>
               ) : (
                 <Button onClick={openDeploy}>
-                  <Plus className="h-4 w-4" aria-hidden /> Deploy your first agent
+                  <Plus className="h-4 w-4" aria-hidden /> Add your first agent
                 </Button>
               )
             }
@@ -652,12 +666,12 @@ export default function AgentsPage() {
                       </div>
                     </div>
                     <span className={`text-[10px] font-medium rounded-full px-2 py-0.5 capitalize ${STATUS_STYLES[agent.status]}`}>
-                      {agent.status}
+                      {agent.status === "active" ? "On" : agent.status === "paused" ? "Paused" : "Off"}
                     </span>
                   </div>
-                  {agent.system_prompt && (
-                    <p className="text-[11px] text-muted-foreground line-clamp-2 mb-3 leading-relaxed">
-                      {agent.system_prompt}
+                  {(tmpl?.desc || agent.system_prompt) && (
+                    <p className="text-xs text-muted-foreground line-clamp-2 mb-3 leading-relaxed">
+                      {tmpl?.desc || playbookSummary(agent.system_prompt) || agent.system_prompt}
                     </p>
                   )}
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground mb-2">
@@ -669,24 +683,24 @@ export default function AgentsPage() {
                       <span className="inline-flex items-center gap-1" title="Outcome pricing: charged once per run in which this event fires">
                         <Coins className="h-3 w-3" aria-hidden />
                         <span className="sr-only">Outcome pricing: </span>
-                        {Number(agent.outcome_price_credits).toLocaleString()} credits per {agent.outcome_event}
+                        {Number(agent.outcome_price_credits).toLocaleString()} credits per {eventName(agent.outcome_event)}
                       </span>
                     )}
                     <Link
                       href={`/agents/${agent.id}/evals`}
-                      aria-label={`Evals and memory for ${agent.name}`}
+                      aria-label={`Quality checks and memory for ${agent.name}`}
                       className="inline-flex min-h-11 items-center gap-1 rounded underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0"
                     >
-                      <FlaskConical className="h-3 w-3" aria-hidden /> Evals &amp; memory
+                      <FlaskConical className="h-3 w-3" aria-hidden /> Quality &amp; memory
                     </Link>
                   </div>
                   <div className="mb-4 space-y-2">
                     <div className="flex items-center gap-2 text-xs">
                       <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                      <label htmlFor={`autonomy-${agent.id}`} className="text-muted-foreground">Autonomy</label>
+                      <label htmlFor={`autonomy-${agent.id}`} className="text-muted-foreground">Before acting</label>
                       <select
                         id={`autonomy-${agent.id}`}
-                        aria-label={`Autonomy level for ${agent.name}`}
+                        aria-label={`What ${agent.name} may do before asking`}
                         value={agent.autonomy_level ?? "approve"}
                         disabled={autonomySaving === agent.id}
                         onChange={e => setAutonomy(agent, e.target.value as AutonomyLevel)}
@@ -702,8 +716,8 @@ export default function AgentsPage() {
                       <Zap className="h-3.5 w-3.5 shrink-0" />
                       <span className="truncate">
                         {triggers[agent.id] === undefined
-                          ? "Loading triggers…"
-                          : describeTriggers(triggers[agent.id]) ?? "No triggers — runs on demand"}
+                          ? "Loading…"
+                          : describeTriggers(triggers[agent.id]) ?? "Runs only when you press Run"}
                       </span>
                     </div>
                   </div>
@@ -726,10 +740,10 @@ export default function AgentsPage() {
                     >
                       <Play className="h-3.5 w-3.5 fill-primary/10" /> Run
                     </Button>
-                    <Button variant="ghost" size="sm" onClick={() => openEdit(agent)} title="Edit prompt">
+                    <Button variant="ghost" size="sm" touch onClick={() => openEdit(agent)} title="Edit" aria-label={`Edit ${agent.name}`}>
                       <Pencil className="h-3.5 w-3.5" />
                     </Button>
-                    <Button aria-label="Delete" variant="ghost" size="sm" onClick={() => remove(agent.id)}>
+                    <Button aria-label={`Delete ${agent.name}`} title="Delete" variant="ghost" size="sm" touch onClick={() => void remove(agent.id, agent.name)}>
                       <Trash2 className="h-3.5 w-3.5 text-destructive" />
                     </Button>
                   </div>
@@ -867,15 +881,10 @@ export default function AgentsPage() {
         )}
 
         {agents.length >= 2 && (
-          <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 flex items-center gap-3">
-            <Bot className="h-5 w-5 text-primary shrink-0" />
-            <div>
-              <div className="text-sm font-medium">Multi-Agent Squad Ready</div>
-              <div className="text-xs text-muted-foreground">
-                Your {agents.filter(a => a.status === "active").length} active agents can now be grouped into high-performance squads.
-              </div>
-            </div>
-          </div>
+          <p className="text-sm text-muted-foreground">
+            Want one agent to hand its work to the next?{" "}
+            <Link href="/agents/swarms" className="font-medium text-foreground underline underline-offset-2">Chain agents together</Link>
+          </p>
         )}
 
         {/* Confirmation and denial popup with right-side aligned action buttons */}
@@ -883,7 +892,7 @@ export default function AgentsPage() {
           <Dialog title="Run this agent now?" onClose={() => setConfirmRunAgent(null)} size="sm">
             <div>
               <p className="text-sm text-muted-foreground mb-6 leading-relaxed">
-                Are you sure you want to trigger a manual test run for agent <strong className="text-foreground font-semibold">{confirmRunAgent.name}</strong> ({confirmRunAgent.role})? This will start the agent job immediately.
+                <strong className="text-foreground font-semibold">{confirmRunAgent.name}</strong> will start working straight away.
               </p>
               <div className="flex justify-end gap-2.5">
                 <Button variant="outline" size="sm" onClick={() => setConfirmRunAgent(null)}>

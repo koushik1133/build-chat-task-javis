@@ -3,11 +3,19 @@ import { query, queryOne } from "@/lib/dsql";
 import { resolveShareToken, type ShareTokenRow } from "@/lib/share-tokens";
 import { tableExists } from "@/lib/table-exists";
 import { minutesBetween } from "@/lib/finance/time";
-import { clockInStaff, clockOutStaff, openAttendance } from "@/lib/workforce/attendance";
+import { openAttendance } from "@/lib/workforce/attendance";
+import { clockPolicy, clockState, punch, type PunchInput } from "@/lib/timeclock/clock";
+import { verifyClockPin } from "@/lib/timeclock/pins";
+import { requestFix, type FixInput } from "@/lib/timeclock/fixes";
+import { getClockSettings, setLocationConsent } from "@/lib/timeclock/settings";
+import type { ClockPolicy, ClockState } from "@/lib/timeclock/pure";
 import { requestLeave } from "@/lib/workforce/leave";
 import { WorkforceError } from "@/lib/workforce/staff";
 import { isValidYmd, LEAVE_KINDS, type LeaveKind } from "@/lib/workforce/pure";
 import { rateLimitAsync } from "@/lib/request-limits";
+import { JobError, getJobRow, setJobParts, setJobStatus, signJob, toJobDTO, updateChecklistItem, type JobRow } from "@/lib/scheduling/jobs";
+import { formatAddress, parseAddress, parseChecklist, parseParts, parseStringArray, type ChecklistItem, type JobPart, type JobStatus } from "@/lib/scheduling/pure";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** Crew clock-ins are ordinary time_entries rows keyed by ref_kind/ref_id = crew/<token id>. */
 export const CREW_REF_KIND = "crew";
@@ -45,6 +53,32 @@ export interface CrewShift {
   status: string;
 }
 
+/** A service job as shown to field crew (no customer email; name, phone and site only). */
+export interface CrewJob {
+  id: string;
+  number: string;
+  title: string;
+  description: string | null;
+  status: JobStatus;
+  priority: string;
+  scheduled_start: string | null;
+  scheduled_end: string | null;
+  route_order: number | null;
+  address: string;
+  lat: number | null;
+  lng: number | null;
+  customer: { name: string | null; phone: string | null } | null;
+  checklist: ChecklistItem[];
+  parts: JobPart[];
+  signed: boolean;
+}
+
+export interface CrewProduct {
+  id: string;
+  name: string;
+  sku: string | null;
+}
+
 export interface CrewDay {
   workspace: string;
   label: string;
@@ -57,10 +91,63 @@ export interface CrewDay {
   clockedInAt: string | null;
   /** Set when the crew link is tied to a staff profile (Workforce → Staff → crew link). */
   staff: { id: string; name: string } | null;
+  /** Own clock state and rules, when the link is tied to a staff profile. */
+  clock: { state: ClockState; policy: ClockPolicy } | null;
   /** Next 14 days of published shifts for the linked staff member. */
   upcomingShifts: CrewShift[];
   /** Pending leave requests for the linked staff member. */
   pendingLeave: number;
+  /** Today's service jobs: the linked person's own, or every job of the day for an unlinked crew link. */
+  jobs: CrewJob[];
+  /** Stocked products for the parts-used picker. */
+  products: CrewProduct[];
+}
+
+const CREW_JOB_COLS =
+  "id, user_id, number, contact_id, site_address, lat, lng, record_id, project_id, booking_id, quote_id, ticket_id, title, description, priority, status, scheduled_start, scheduled_end, assigned_staff_ids, resource_id, route_order, checklist, parts, labour_minutes, customer_signature, en_route_at, on_site_at, completed_at, cancelled_at, invoice_id, report_attachment_id, created_by, created_at, updated_at";
+
+async function crewJobs(dataId: string, staffId: string | null, start: Date, end: Date): Promise<CrewJob[]> {
+  const rows = await query<JobRow>(
+    `SELECT ${CREW_JOB_COLS} FROM service_jobs WHERE user_id = $1 AND scheduled_start >= $2 AND scheduled_start < $3 AND status IN ('scheduled','en_route','on_site','completed')
+      ORDER BY route_order ASC NULLS LAST, scheduled_start ASC LIMIT 100`,
+    [dataId, start.toISOString(), end.toISOString()]
+  ).catch(() => [] as JobRow[]);
+  const mine = staffId ? rows.filter((r) => parseStringArray(r.assigned_staff_ids).includes(staffId)) : rows;
+  const contactIds = [...new Set(mine.map((r) => r.contact_id).filter((v): v is string => Boolean(v)))];
+  const contacts = contactIds.length
+    ? await query<{ id: string; full_name: string | null; phone: string | null }>(`SELECT id, full_name, phone FROM crm_contacts WHERE user_id = $1 AND id = ANY($2::text[])`, [dataId, contactIds]).catch(() => [])
+    : [];
+  const byId = new Map(contacts.map((c) => [c.id, c]));
+  return mine.map((r) => {
+    const d = toJobDTO(r);
+    const c = r.contact_id ? byId.get(r.contact_id) : undefined;
+    return {
+      id: d.id,
+      number: d.number,
+      title: d.title,
+      description: d.description,
+      status: d.status,
+      priority: d.priority,
+      scheduled_start: d.scheduled_start,
+      scheduled_end: d.scheduled_end,
+      route_order: d.route_order,
+      address: formatAddress(parseAddress(r.site_address)),
+      lat: d.lat,
+      lng: d.lng,
+      customer: c ? { name: c.full_name, phone: c.phone } : null,
+      checklist: parseChecklist(r.checklist),
+      parts: parseParts(r.parts),
+      signed: Boolean(d.customer_signature),
+    };
+  });
+}
+
+/** The crew link may only touch today's-ish jobs it can see: the linked person's own, or any job of the workspace for an unlinked link. */
+export async function crewJobFor(t: CrewToken, jobId: string): Promise<JobRow> {
+  const job = await getJobRow(t.user_id, jobId).catch(() => null);
+  if (!job) throw new CrewActionError(404, "Job not found.");
+  if (t.staff_id && !parseStringArray(job.assigned_staff_ids).includes(t.staff_id)) throw new CrewActionError(403, "This job is not assigned to you.");
+  return job;
 }
 
 export function isValidTimeZone(tz: string | null | undefined): tz is string {
@@ -94,6 +181,11 @@ export async function resolveCrewToken(token: string): Promise<CrewToken | null>
   const extra = await queryOne<{ label: string | null; staff_id: string | null }>(`SELECT label, staff_id FROM share_tokens WHERE id = $1`, [row.id]).catch(
     async () => (await queryOne<{ label: string | null }>(`SELECT label FROM share_tokens WHERE id = $1`, [row.id]).catch(() => null)) as { label: string | null; staff_id?: string | null } | null
   );
+  // A link made for one person stops with them: without this it would fall back to showing everyone's day.
+  if (extra?.staff_id) {
+    const person = await queryOne<{ id: string }>(`SELECT id FROM staff_profiles WHERE user_id = $1 AND id = $2 AND active = TRUE`, [row.user_id, extra.staff_id]);
+    if (!person) return null;
+  }
   return { ...row, label: extra?.label ?? null, staff_id: extra?.staff_id ?? null };
 }
 
@@ -142,6 +234,7 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
   let staff: CrewDay["staff"] = null;
   let upcomingShifts: CrewShift[] = [];
   let pendingLeave = 0;
+  let clock: CrewDay["clock"] = null;
   if (t.staff_id) {
     const [profile, shifts, leave, openAtt] = await Promise.all([
       queryOne<{ id: string; display_name: string }>(`SELECT id, display_name FROM staff_profiles WHERE user_id = $1 AND id = $2 AND active = TRUE`, [dataId, t.staff_id]).catch(() => null),
@@ -157,10 +250,19 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
       upcomingShifts = shifts.map((s) => ({ ...s, starts_at: new Date(s.starts_at).toISOString(), ends_at: new Date(s.ends_at).toISOString() }));
       pendingLeave = Number(leave?.n ?? 0);
       if (!clockedInAt && openAtt) clockedInAt = openAtt.clock_in;
+      const [state, policy] = await Promise.all([clockState(dataId, profile.id).catch(() => null), clockPolicy(dataId, profile.id, "crew").catch(() => null)]);
+      if (state && policy) clock = { state, policy };
     }
   }
 
+  const [jobs, products] = await Promise.all([
+    crewJobs(dataId, staff?.id ?? t.staff_id, start, end),
+    query<CrewProduct>(`SELECT id, name, sku FROM products WHERE user_id = $1 AND deleted_at IS NULL AND active = TRUE AND kind <> 'service' AND options IS NULL ORDER BY name ASC LIMIT 200`, [dataId]).catch(() => [] as CrewProduct[]),
+  ]);
+
   return {
+    jobs,
+    products,
     workspace: org?.name ?? "Workspace",
     label: t.label ?? "Crew",
     timezone,
@@ -171,6 +273,7 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
     timeTracking: hasTime || Boolean(staff),
     clockedInAt,
     staff,
+    clock,
     upcomingShifts,
     pendingLeave,
   };
@@ -179,13 +282,21 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
 export type CrewAction =
   | { action: "complete_task"; taskId: string; done?: boolean }
   | { action: "add_note"; note: string; bookingId?: string | null }
-  | { action: "clock_in" }
-  | { action: "clock_out" }
-  | { action: "request_leave"; kind: LeaveKind; starts_on: string; ends_on: string; note?: string | null };
+  | ({ action: "clock_in" | "clock_out" | "break_start" | "break_end" } & Pick<PunchInput, "pin" | "location" | "location_consent">)
+  | { action: "request_fix"; pin?: string | null; fix: FixInput }
+  | { action: "withdraw_location_consent" }
+  | { action: "request_leave"; kind: LeaveKind; starts_on: string; ends_on: string; note?: string | null }
+  | { action: "job_status"; jobId: string; status: "en_route" | "on_site" | "completed"; note?: string | null }
+  | { action: "job_checklist"; jobId: string; itemId: string; done?: boolean; notes?: string | null }
+  | { action: "job_parts"; jobId: string; parts: Array<{ product_id: string; qty: number }> }
+  | { action: "job_signature"; jobId: string; name: string; svg_path?: string | null; typed_confirm?: boolean; ip?: string | null };
 
 export class CrewActionError extends Error {
-  constructor(public readonly status: number, message: string) {
+  /** Stable code for translated screens, when the rule has one. */
+  readonly code?: string;
+  constructor(public readonly status: number, message: string, code?: string) {
     super(message);
+    this.code = code;
     this.name = "CrewActionError";
   }
 }
@@ -215,12 +326,13 @@ async function crewTimeEntry(dataId: string, t: CrewToken, who: string, action: 
   if (action === "clock_in") {
     const id = randomUUID();
     const startedAt = new Date().toISOString();
+    const currency = await getWorkspaceCurrency(dataId);
     const inserted = await query<{ id: string }>(
       `INSERT INTO time_entries (id, user_id, member_id, ref_kind, ref_id, description, started_at, rate_minor, currency, billable)
-       SELECT $1, $2, NULL, $3, $4, $5, $6, 0, 'USD', FALSE
+       SELECT $1, $2, NULL, $3, $4, $5, $6, 0, $7, FALSE
         WHERE NOT EXISTS (SELECT 1 FROM time_entries WHERE user_id = $2 AND ref_kind = $3 AND ref_id = $4 AND ended_at IS NULL)
        RETURNING id`,
-      [id, dataId, CREW_REF_KIND, t.id, `Crew: ${who}`, startedAt]
+      [id, dataId, CREW_REF_KIND, t.id, `Crew: ${who}`, startedAt, currency]
     );
     if (inserted.length === 0) return null;
     if (t.staff_id) await query(`UPDATE time_entries SET staff_id = $3 WHERE id = $1 AND user_id = $2`, [id, dataId, t.staff_id]).catch(() => undefined);
@@ -238,10 +350,62 @@ async function crewTimeEntry(dataId: string, t: CrewToken, who: string, action: 
   return { entryId: rows[0].id, startedAt, endedAt };
 }
 
+/** Clock rules (PIN, location, state) → crew errors with a code. */
+function crewClockError(err: unknown): never {
+  if (err instanceof WorkforceError) {
+    const own = err.details && typeof err.details === "object" ? (err.details as { code?: unknown }).code : undefined;
+    const code = typeof own === "string" ? own : err.name === "ClockPinError" ? (err.status === 429 ? "rate_limited" : "wrong_pin") : undefined;
+    throw new CrewActionError(err.status, err.message, code);
+  }
+  throw err;
+}
+
+function crewJobError(err: unknown): never {
+  if (err instanceof JobError) throw new CrewActionError(err.status, err.message);
+  throw err;
+}
+
 export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record<string, unknown>> {
   const dataId = t.user_id;
   const who = t.label ?? "Crew";
+  const actor = `crew:${t.id}`;
   switch (a.action) {
+    case "job_status": {
+      const job = await crewJobFor(t, a.jobId);
+      // Offline queues may replay a tap: an already-applied status is a no-op, not an error.
+      if (job.status === a.status) return { job: toJobDTO(job), replayed: true };
+      try {
+        // Crew completion never raises the invoice: the office reviews and bills from the dispatch board.
+        const r = await setJobStatus(dataId, job.id, a.status, { note: a.note ?? null, actor, skipInvoice: true });
+        return { job: r.job, warnings: r.completion?.warnings ?? [] };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
+    case "job_checklist": {
+      await crewJobFor(t, a.jobId);
+      try {
+        return { job: await updateChecklistItem(dataId, a.jobId, { item_id: a.itemId, done: a.done, notes: a.notes }, actor) };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
+    case "job_parts": {
+      await crewJobFor(t, a.jobId);
+      try {
+        return { job: await setJobParts(dataId, a.jobId, a.parts, actor) };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
+    case "job_signature": {
+      await crewJobFor(t, a.jobId);
+      try {
+        return { job: await signJob(dataId, a.jobId, { name: a.name, svg_path: a.svg_path ?? null, typed_confirm: a.typed_confirm }, a.ip ?? null, actor) };
+      } catch (err) {
+        return crewJobError(err);
+      }
+    }
     case "complete_task": {
       const rows = await query<{ id: string; done: boolean }>(
         `UPDATE tasks SET done = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id, done`,
@@ -281,6 +445,25 @@ export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record
         throw err;
       }
     }
+    case "break_start":
+    case "break_end":
+    case "request_fix":
+    case "withdraw_location_consent": {
+      if (!t.staff_id) throw new CrewActionError(403, "This link is not tied to a staff profile.");
+      try {
+        if (a.action === "withdraw_location_consent") {
+          await setLocationConsent(dataId, t.staff_id, (await getClockSettings(dataId)).location_notice, false);
+          return { ok: true };
+        }
+        if (a.action === "request_fix") {
+          if ((await clockPolicy(dataId, t.staff_id, "crew")).pin_required) await verifyClockPin(dataId, t.staff_id, a.pin);
+          return { fix: await requestFix(dataId, t.staff_id, a.fix, { source: "crew", actor }) };
+        }
+        return { state: await punch(dataId, t.staff_id, a.action, "crew", { pin: a.pin }) };
+      } catch (err) {
+        return crewClockError(err);
+      }
+    }
     case "clock_in":
     case "clock_out": {
       const hasTime = await tableExists("time_entries");
@@ -290,9 +473,15 @@ export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record
         // Attendance is authoritative for staff-linked links: "already clocked in" / "not clocked in"
         // is decided here, and the time_entries mirror below is best-effort so the two trails never
         // disagree about whether this person is on the clock (payroll reads attendance.minutes).
-        const att = a.action === "clock_in" ? await clockInStaff(dataId, t.staff_id, "crew") : await clockOutStaff(dataId, t.staff_id);
-        if (!att) throw new CrewActionError(409, a.action === "clock_in" ? "Already clocked in." : "Not clocked in.");
-        const base = a.action === "clock_in" ? { attendanceId: att.id, startedAt: att.clock_in } : { attendanceId: att.id, startedAt: att.clock_in, endedAt: att.clock_out };
+        let state: ClockState;
+        const before = a.action === "clock_out" ? await openAttendance(dataId, t.staff_id) : null;
+        try {
+          state = await punch(dataId, t.staff_id, a.action, "crew", { pin: a.pin, location: a.location ?? null, location_consent: a.location_consent });
+        } catch (err) {
+          return crewClockError(err);
+        }
+        const last = state.recent.find((r) => r.id === (before?.id ?? state.attendance_id)) ?? null;
+        const base = a.action === "clock_in" ? { attendanceId: state.attendance_id, startedAt: state.clocked_in_at, state } : { attendanceId: before?.id ?? null, startedAt: before?.clock_in ?? null, endedAt: last?.clock_out ?? null, state };
         if (!hasTime) return base;
         try {
           const mirrored = await crewTimeEntry(dataId, t, who, a.action);

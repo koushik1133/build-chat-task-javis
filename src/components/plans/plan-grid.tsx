@@ -124,8 +124,8 @@ export function PlanGrid({ currency, current, initialInterval = "month", busy, o
                     touch
                     className="w-full"
                     variant={isCurrent || !p.selfServe ? "outline" : "default"}
-                    disabled={isCurrent || busy || (!p.selfServe && !onChoose)}
-                    onClick={() => (p.selfServe ? onChoose?.(p.key, interval) : window.location.assign("mailto:sales@kernelhub.app?subject=KernelHub%20Enterprise"))}
+                    disabled={isCurrent || busy}
+                    onClick={() => (p.selfServe ? onChoose?.(p.key, interval) : window.location.assign("/contact"))}
                   >
                     {label}
                   </Button>

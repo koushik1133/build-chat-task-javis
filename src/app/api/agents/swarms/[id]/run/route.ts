@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { principalFromScope } from "@/lib/agents/principal";
+import { agentAuthors, authorsOf, mergeAuthors } from "@/lib/agents/authority";
 import { runAgentJob } from "@/lib/agent-runner";
 
 export async function POST(
@@ -21,13 +22,13 @@ export async function POST(
     if (!rawBody || typeof rawBody !== "object") return Response.json({ error: "Invalid JSON body" }, { status: 400 });
     const { input } = rawBody;
 
-    const swarm = await queryOne<{ nodes: string }>(
-      `SELECT nodes FROM agent_swarms WHERE id = $1 AND user_id = $2`,
+    const swarm = await queryOne<{ nodes: string; edited_by?: string | null }>(
+      `SELECT * FROM agent_swarms WHERE id = $1 AND user_id = $2`,
       [id, scope.dataId]
     );
 
     if (!swarm) {
-      return new Response(JSON.stringify({ error: "Swarm not found" }), { status: 404 });
+      return new Response(JSON.stringify({ error: "That agent team could not be found." }), { status: 404 });
     }
 
     let nodes = [];
@@ -37,6 +38,12 @@ export async function POST(
 
     // Sort by order
     nodes.sort((a: { order: number }, b: { order: number }) => a.order - b.order);
+
+    // Each step is handed the previous step's output, so every step answers to everyone behind the whole swarm.
+    let authors = mergeAuthors(authorsOf(swarm), [scope.userId]);
+    for (const node of nodes as Array<{ agentId?: string }>) {
+      authors = mergeAuthors(authors, await agentAuthors(scope.dataId, String(node.agentId ?? "")));
+    }
 
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
@@ -77,7 +84,8 @@ export async function POST(
               {
                 prompt: taskPrompt,
                 workflowName: 'swarm',
-                principal: principalFromScope(scope)
+                principal: principalFromScope(scope),
+                authors
               }
             );
 
@@ -102,7 +110,7 @@ export async function POST(
         } catch (err: unknown) {
           const e = err as Error;
           console.error("Swarm node execution error:", e);
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'Swarm execution failed' })}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'The team could not finish.' })}\n\n`));
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         } finally {
           controller.close();

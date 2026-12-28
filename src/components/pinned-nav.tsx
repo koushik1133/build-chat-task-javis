@@ -1,30 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Pin } from "lucide-react";
 import { cn } from "@/lib/utils";
-
-interface Favorite { id: string; label: string; href: string }
+import { NavLink } from "@/components/nav-link";
+import { useShell } from "@/lib/nav/use-shell";
 
 /** Sidebar "Pinned" group: the member's favourites. Renders nothing when there are none. */
 export function PinnedNav({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
-  const [items, setItems] = useState<Favorite[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/favorites", { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { favorites?: Favorite[] } | null) => {
-        if (!cancelled && Array.isArray(d?.favorites)) setItems(d.favorites.slice(0, 8));
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [pathname]);
+  const items = useShell().favorites.slice(0, 8);
 
   if (items.length === 0) return null;
   return (
@@ -38,7 +23,7 @@ export function PinnedNav({ onNavigate }: { onNavigate?: () => void }) {
           const path = f.href.split(/[?#]/)[0];
           const active = pathname === path;
           return (
-            <Link
+            <NavLink
               key={f.id}
               href={f.href}
               onClick={onNavigate}
@@ -50,7 +35,7 @@ export function PinnedNav({ onNavigate }: { onNavigate?: () => void }) {
             >
               <Pin className="h-[18px] w-[18px] shrink-0" aria-hidden />
               <span className="truncate">{f.label}</span>
-            </Link>
+            </NavLink>
           );
         })}
       </nav>

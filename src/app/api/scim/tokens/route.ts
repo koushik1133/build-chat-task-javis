@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { dbUnavailableResponse } from "@/lib/api-db";
 import { recordAudit } from "@/lib/audit";
+import { requireStepUp, stepUpErrorResponse } from "@/lib/security/step-up";
 import { parseBody } from "@/lib/money/http";
 import { createScimToken, listScimTokens, revokeScimToken, scimBaseUrl } from "@/lib/scim/auth";
 
@@ -48,11 +49,12 @@ export async function POST(req: NextRequest) {
   const parsed = await parseBody(req, CreateBody, 2_048);
   if (!parsed.ok) return parsed.res;
   try {
+    await requireStepUp(scope, "api_key_create");
     const { token, record } = await createScimToken(scope.dataId, parsed.data.name);
     void recordAudit(scope, { action: "create", entity: "scim_token", entityId: record.id, after: { name: record.name }, req }).catch(() => undefined);
     return NextResponse.json({ token, record }, { status: 201 });
   } catch (err) {
-    return dbUnavailableResponse(err, "scim/tokens");
+    return stepUpErrorResponse(err) ?? dbUnavailableResponse(err, "scim/tokens");
   }
 }
 

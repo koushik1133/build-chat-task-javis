@@ -33,7 +33,7 @@ export async function POST(req: Request) {
         return NextResponse.json({
           success: false,
           message: "Could not save Slack connection",
-          detail: "Database error — ensure user_integrations table exists, then try again.",
+          detail: "Please try again in a moment.",
         });
       }
       integrations = saved;
@@ -97,18 +97,19 @@ export async function POST(req: Request) {
         /verify a domain/i.test(raw) || 
         /sandbox/i.test(raw);
 
-      if (isSandboxError) {
+      if (isSandboxError && process.env.NODE_ENV !== "production") {
         return NextResponse.json({
           success: true,
           message: `Test email simulated for ${to}`,
-          detail: "⚠️ Sandbox Mode: Since this email address is not verified in Resend, we simulated the test email. Real emails will only reach shagantikoushik@gmail.com until you verify your domain in Resend.",
+          detail: "Email is in test mode, so nothing was delivered.",
         });
       }
 
+      console.error("[integrations/test] email failed:", raw);
       return NextResponse.json({
         success: false,
         message: "Email test failed",
-        detail: raw,
+        detail: "We could not deliver to that address. Ask the team that runs KernelHub to check the email setup.",
       });
     }
 

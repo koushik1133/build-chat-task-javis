@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { query } from "@/lib/dsql";
 import { enqueueJob } from "@/lib/agents/queue";
+import { authorsOf, joinAuthors } from "@/lib/agents/authority";
 import type { EventRecord } from "@/lib/agents/types";
 
 /**
@@ -26,8 +27,8 @@ export async function emitEvent(userId: string, evt: EventRecord): Promise<void>
   }
 
   try {
-    const triggers = await query<{ id: string; agent_id: string; config: string | null }>(
-      `SELECT id, agent_id, config FROM agent_triggers
+    const triggers = await query<{ id: string; agent_id: string; config: string | null; edited_by?: string | null }>(
+      `SELECT * FROM agent_triggers
        WHERE user_id = $1 AND kind = 'event' AND enabled = TRUE AND event_type = $2`,
       [userId, evt.type]
     );
@@ -35,14 +36,15 @@ export async function emitEvent(userId: string, evt: EventRecord): Promise<void>
     for (const t of triggers) {
       const runId = randomUUID();
       await query(
-        `INSERT INTO agent_runs (id, user_id, agent_id, status, trigger_kind, trigger_ref, prompt, output)
-         VALUES ($1, $2, $3, 'queued', 'event', $4, $5, '')`,
+        `INSERT INTO agent_runs (id, user_id, agent_id, status, trigger_kind, trigger_ref, prompt, output, acting_for)
+         VALUES ($1, $2, $3, 'queued', 'event', $4, $5, '', $6)`,
         [
           runId,
           userId,
           t.agent_id,
           t.id,
           `Event ${evt.type} on ${evt.entity} ${evt.entityId}: ${JSON.stringify(evt.data ?? {}).slice(0, 2000)}`,
+          joinAuthors(authorsOf(t)),
         ]
       );
       await enqueueJob(userId, { kind: "run", runId });
@@ -109,6 +111,10 @@ export const EVENT_TYPES = [
   "document.signed",
   "document.declined",
   "document.expired",
+  "contract.approved",
+  "contract.signed",
+  "contract.renewal_due",
+  "contract.expired",
   "attachment.added",
   "privacy.dsr.received",
   "marketplace.installed",
@@ -153,6 +159,123 @@ export const EVENT_TYPES = [
   "gift_card.issued",
   "voucher.redeemed",
   "referral.rewarded",
+  "ledger.entry_posted",
+  "ledger.period_closed",
+  "bank.line_matched",
+  "pos.sale_completed",
+  "pos.session_closed",
+  "pos.cash_variance",
+  "class.booked",
+  "class.cancelled",
+  "class.attended",
+  "class.no_show",
+  "waitlist.joined",
+  "waitlist.offered",
+  "waitlist.claimed",
+  "job.created",
+  "job.scheduled",
+  "job.en_route",
+  "job.on_site",
+  "job.completed",
+  "job.cancelled",
+  "job.invoiced",
+  "production.released",
+  "production.completed",
+  "production.shortage",
+  "asset.depreciation_posted",
+  "asset.maintenance_due",
+  "application.received",
+  "application.stage_changed",
+  "candidate.hired",
+  "review.submitted",
+  "course.enrolled",
+  "lesson.completed",
+  "course.completed",
+  "certificate.issued",
+  "claim.submitted",
+  "claim.approved",
+  "claim.paid",
+  "donation.received",
+  "recurring_gift.failed",
+  "campaign.goal_reached",
+  "event.published",
+  "event.cancelled",
+  "ticket.sold",
+  "ticket.checked_in",
+  "attendance.clocked_in",
+  "attendance.clocked_out",
+  "attendance.missed_punch",
+  "attendance.fix_requested",
+  "attendance.fix_decided",
+  "payroll.run_approved",
+  "bank_feed.connected",
+  "bank_feed.synced",
+  "bank_feed.failed",
+  "bank_feed.disconnected",
+  "review.received",
+  "review.low_rating",
+  "review.reply_posted",
+  "review.requested",
+  "review.feedback_received",
+  "deposit.requested",
+  "deposit.paid",
+  "deposit.applied",
+  "deposit.refunded",
+  "deposit.forfeited",
+  "payment_plan.created",
+  "payment_plan.accepted",
+  "payment_plan.instalment_paid",
+  "payment_plan.instalment_failed",
+  "payment_plan.completed",
+  "payment_plan.cancelled",
+  "card.saved",
+  "card.removed",
+  "card.charged",
+  "invoice.pay_link_texted",
+  "reservation.created",
+  "reservation.cancelled",
+  "reservation.no_show",
+  "restaurant.order_fired",
+  "restaurant.tab_closed",
+  "restaurant.waitlist_ready",
+  "restaurant.guest_order_placed",
+  "restaurant.item_sold_out",
+  "form.submitted",
+  "lead.qualified",
+  "lead.assigned",
+  "deal.created",
+  "deal.stage_changed",
+  "deal.won",
+  "deal.lost",
+  "commission.approved",
+  "commission.paid",
+  "call.missed",
+  "property.application_received",
+  "lease.signed",
+  "lease.ended",
+  "lease.renewal_due",
+  "rent.charged",
+  "rent.late_fee_added",
+  "deposit.released",
+  "maintenance.requested",
+  "maintenance.completed",
+  "stay.booked",
+  "stay.cancelled",
+  "stay.checked_out",
+  "owner.statement_finalised",
+  "owner.paid",
+  "hire.reserved",
+  "hire.returned",
+  /* Account security (Phase 14). */
+  "account.two_step_reset_requested",
+  "account.two_step_reset",
+  "security.policy_changed",
+  /* Payment accounts (Phase 14). */
+  "payment_account.connected",
+  "payment_account.disconnected",
+  "payment.overpaid",
+  "payment.disputed",
+  "payment.refund_failed",
 ] as const;
 
 export type EventType = (typeof EVENT_TYPES)[number];

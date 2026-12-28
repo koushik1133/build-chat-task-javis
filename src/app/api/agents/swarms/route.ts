@@ -44,20 +44,20 @@ export async function POST(req: NextRequest) {
     if (existingId) {
       result = await queryOne(
         `UPDATE agent_swarms 
-         SET name = $1, description = $2, nodes = $3, updated_at = NOW() 
+         SET name = $1, description = $2, nodes = $3, updated_at = NOW(), edited_by = $6
          WHERE id = $4 AND user_id = $5 
          RETURNING id, name, description, nodes, created_at`,
-        [name, description || "", JSON.stringify(nodes), existingId, scope.dataId]
+        [name, description || "", JSON.stringify(nodes), existingId, scope.dataId, scope.userId]
       );
     }
 
     if (!result) {
       const id = existingId || crypto.randomUUID();
       result = await queryOne(
-        `INSERT INTO agent_swarms (id, user_id, name, description, nodes, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, NOW(), NOW())
+        `INSERT INTO agent_swarms (id, user_id, name, description, nodes, created_at, updated_at, edited_by)
+         VALUES ($1, $2, $3, $4, $5, NOW(), NOW(), $6)
          RETURNING id, name, description, nodes, created_at`,
-        [id, scope.dataId, name, description || "", JSON.stringify(nodes)]
+        [id, scope.dataId, name, description || "", JSON.stringify(nodes), scope.userId]
       );
     }
 

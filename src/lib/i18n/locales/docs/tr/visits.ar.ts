@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsAr: VisitsTranslations = {
+  "email.bookingReminder.subject": "تذكير: {label}، {when}",
+  "email.bookingReminder.body": "مرحبًا {name}،\n\nنذكّرك بـ {label}: {when}.\n\nإذا لم تتمكن من الحضور، فيُرجى إبلاغنا أو استخدام الرابط في رسالة التأكيد.\n\n{from}",
+  "email.bookingReminder.sms": "{from}: تذكير بـ {label}، {when}.",
+  "email.classReminder.subject": "تذكير: {class}، {when}",
+  "email.classReminder.body": "مرحبًا {name}،\n\nنذكّرك بأن {class} تبدأ في {when}. نراك هناك.\n",
+  "email.class.yours": "حصتك",
+  "email.classCancelled.subject": "تم الإلغاء: {class}، {when}",
+  "email.classCancelled.body": "مرحبًا {name}،\n\nتم إلغاء {class} ({when}).{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "الحصة",
+  "email.classCancelled.reasonLine": "\n\nالسبب: {reason}",
+  "email.classCancelled.creditLine": "\n\nتمت إعادة رصيد الجلسة إليك.",
+  "email.waitlistOffer.subject": "أصبح هناك مقعد متاح: {class}، {when}",
+  "email.waitlistOffer.body": "مرحبًا {name}،\n\nأصبح هناك مقعد متاح في {class} ({when}). احجزه خلال {minutes} دقيقة: {url}\n\nبعد ذلك ينتقل المقعد إلى الشخص التالي في قائمة الانتظار.\n",
+  "email.waitlistOffer.sms": "أصبح هناك مقعد متاح في {class} ({when}). احجزه خلال {minutes} دقيقة: {url}",
+  "email.jobReminder.subject": "تذكير بالزيارة: {when}",
+  "email.jobReminder.body": "مرحبًا {name}،\n\nتذكير: زيارتك بخصوص {title} (المهمة {number}) محددة في {when}.\n",
+  "email.jobReminder.sms": "تذكير: زيارتك بخصوص {title} (المهمة {number}) محددة في {when}.",
+  "email.jobReminder.fallbackName": "عميلنا",
+  "email.donationGiftFailed.subject": "لم نتمكن من تحصيل تبرعك لصالح {org}",
+  "email.donationGiftFailed.body": "عزيزي {donor_name}،\n\nلم يتم تحصيل تبرعك المنتظم بمبلغ {amount}. سنحاول مرة أخرى في {date}.\n\nإذا تغيّرت بطاقتك، فردّ على هذه الرسالة وسنساعدك.\n\n{org}",
+  "email.donationGiftStopped.subject": "توقف تبرعك المنتظم لصالح {org}",
+  "email.donationGiftStopped.body": "عزيزي {donor_name}،\n\nلم نتمكن من تحصيل تبرعك المنتظم بمبلغ {amount} بعد عدة محاولات، لذلك توقف. يمكنك تفعيله من جديد في أي وقت.\n\nشكرًا على دعمك،\n{org}",
+  "email.donationPledgeReminder.subject": "تذكير بتعهدك بالتبرع لصالح {org}",
+  "email.donationPledgeReminder.body": "عزيزي {donor_name}،\n\nشكرًا على تعهدك. يستحق قسطك التالي بمبلغ {amount} في {date}.\n\nإذا كنت قد تبرعت بالفعل، فشكرًا لك، ويُرجى تجاهل هذه الرسالة.\n\n{org}",
+};

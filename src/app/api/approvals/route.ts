@@ -1,23 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { query, queryOne } from "@/lib/dsql";
+import { query } from "@/lib/dsql";
+import { countApprovals, expireStaleApprovals } from "@/lib/approvals/pending";
 
 const STATUSES = new Set(["pending", "approved", "rejected", "expired"]);
-const EXPIRE_AFTER = "7 days";
-
 /** Columns safe to hand to the UI — never checkpoint/runtime internals. */
 const PUBLIC_COLUMNS = `
   a.id, a.run_id, a.agent_id, a.tool_name, a.input, a.preview, a.status,
   a.decided_by, a.decided_at, a.expires_at, a.created_at, ag.name AS agent_name`;
-
-async function expireStale(userId: string) {
-  await query(
-    `UPDATE approvals SET status = 'expired'
-     WHERE user_id = $1 AND status = 'pending'
-       AND (expires_at < NOW() OR created_at < NOW() - INTERVAL '${EXPIRE_AFTER}')`,
-    [userId]
-  ).catch(() => {});
-}
 
 export async function GET(req: Request) {
   let scope;
@@ -28,14 +18,10 @@ export async function GET(req: Request) {
   const status = url.searchParams.get("status") ?? "pending";
   if (!STATUSES.has(status)) return NextResponse.json({ error: "invalid status" }, { status: 400 });
 
-  await expireStale(scope.dataId);
+  await expireStaleApprovals(scope.dataId);
 
   if (url.searchParams.get("count") === "1") {
-    const row = await queryOne<{ n: string }>(
-      `SELECT COUNT(*)::text AS n FROM approvals WHERE user_id = $1 AND status = $2`,
-      [scope.dataId, status]
-    ).catch(() => null);
-    return NextResponse.json({ count: Number(row?.n ?? 0) });
+    return NextResponse.json({ count: await countApprovals(scope.dataId, status) });
   }
 
   const approvals = await query(

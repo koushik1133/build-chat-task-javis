@@ -11,7 +11,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { timeAgo } from "@/lib/utils";
 import type { TemplateRow } from "@/lib/marketing/templates";
-import { TEMPLATE_CATEGORIES } from "@/lib/marketing/types";
+import { TEMPLATE_CATEGORIES } from "@/lib/marketing/types.shared";
 import { ContentEditor, ContentPreview, jsonFetch, type ContentValue, type Notice } from "./shared";
 
 export function TemplatesTab({ notify }: { notify: (tone: Notice["tone"], text: string) => void }) {
@@ -59,7 +59,7 @@ export function TemplatesTab({ notify }: { notify: (tone: Notice["tone"], text: 
       ) : error ? (
         <ErrorState message={error} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Empty icon={<FileText className="h-5 w-5" />} title="No templates yet" text="Write once, reuse in campaigns and sequences." action={<Button type="button" touch onClick={() => setEditing("new")}>Create a template</Button>} />
+        <Empty icon={<FileText className="h-5 w-5" />} title="No templates yet" text="Write once, reuse in campaigns and sequences." action={<Button data-creates type="button" touch onClick={() => setEditing("new")}>Create a template</Button>} />
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2" aria-label="Templates">
           {rows.map((t) => (

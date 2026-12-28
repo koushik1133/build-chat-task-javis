@@ -1,4 +1,5 @@
 import { isSafeRelativePath } from "@/lib/safe-next";
+import { signInErrorCode } from "@/lib/auth/sign-in-errors";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -56,7 +57,8 @@ export async function GET(request: NextRequest) {
     if (code) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (error) {
-        redirect(`/login?error=${encodeURIComponent(error.message)}`);
+        console.warn("[auth/callback] sign-in link refused:", error.message);
+        redirect(`/login?error=${signInErrorCode(error.message)}`);
       }
       redirect(next);
     }
@@ -64,7 +66,8 @@ export async function GET(request: NextRequest) {
     if (token_hash && type) {
       const { error } = await supabase.auth.verifyOtp({ type, token_hash });
       if (error) {
-        redirect(`/login?error=${encodeURIComponent(error.message)}`);
+        console.warn("[auth/callback] sign-in link refused:", error.message);
+        redirect(`/login?error=${signInErrorCode(error.message)}`);
       }
       redirect(next);
     }
@@ -81,8 +84,6 @@ export async function GET(request: NextRequest) {
       throw err;
     }
     console.error("[auth/callback]", err);
-    const message =
-      err instanceof Error ? err.message : "Authentication callback failed";
-    redirect(`/login?error=${encodeURIComponent(message)}`);
+    redirect("/login?error=signin_failed");
   }
 }

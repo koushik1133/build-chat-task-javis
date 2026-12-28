@@ -11,7 +11,8 @@ import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { fmtMoney } from "@/lib/money/format";
-import { PROJECT_MEMBER_ROLES, type MilestoneDTO, type ProjectMemberDTO, type ProjectMemberRole } from "@/lib/projects/pure";
+import { PROJECT_MEMBER_ROLES } from "@/lib/projects/pure.shared";
+import type { MilestoneDTO, ProjectMemberDTO, ProjectMemberRole } from "@/lib/projects/pure";
 import { cn } from "@/lib/utils";
 import { cap, fmtDay, hours, jsonFetch, memberLabel, type MemberOption } from "./shared";
 
@@ -179,7 +180,7 @@ export function OverviewTab({ detail, members, reload, notify }: { detail: Proje
           <ul className="divide-y divide-border rounded-lg border border-border">
             {detail.members.map((mem) => (
               <li key={mem.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-                <span className="min-w-0 flex-1 truncate">{mem.member_user_id ? memberLabel(members, mem.member_user_id) : `Staff ${mem.staff_id?.slice(0, 8)}…`}</span>
+                <span className="min-w-0 flex-1 truncate">{mem.member_user_id ? memberLabel(members, mem.member_user_id) : "A staff member"}</span>
                 <Pill>{cap(mem.role)}</Pill>
                 {!readOnly && (
                   <Button size="icon-sm" variant="ghost" touch onClick={() => void removeMember(mem)} aria-label={`Remove ${mem.member_user_id ? memberLabel(members, mem.member_user_id) : "member"}`}>

@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsDe: VisitsTranslations = {
+  "email.bookingReminder.subject": "Erinnerung: {label}, {when}",
+  "email.bookingReminder.body": "Hallo {name},\n\nwir erinnern Sie an Ihren Termin: {label}, {when}.\n\nWenn Sie nicht kommen können, geben Sie uns bitte Bescheid oder nutzen Sie den Link in Ihrer Bestätigung.\n\n{from}",
+  "email.bookingReminder.sms": "{from}: Erinnerung an Ihren Termin: {label}, {when}.",
+  "email.classReminder.subject": "Erinnerung: {class}, {when}",
+  "email.classReminder.body": "Hallo {name},\n\nzur Erinnerung: {class} beginnt am {when}. Bis bald.\n",
+  "email.class.yours": "Ihr Kurs",
+  "email.classCancelled.subject": "Abgesagt: {class}, {when}",
+  "email.classCancelled.body": "Hallo {name},\n\n{class} ({when}) wurde abgesagt.{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "Der Kurs",
+  "email.classCancelled.reasonLine": "\n\nGrund: {reason}",
+  "email.classCancelled.creditLine": "\n\nIhr Kursguthaben wurde zurückgegeben.",
+  "email.waitlistOffer.subject": "Ein Platz ist frei geworden: {class}, {when}",
+  "email.waitlistOffer.body": "Hallo {name},\n\nfür {class} ({when}) ist ein Platz frei geworden. Sichern Sie ihn sich innerhalb von {minutes} Minuten: {url}\n\nDanach geht der Platz an die nächste Person auf der Warteliste.\n",
+  "email.waitlistOffer.sms": "Für {class} ({when}) ist ein Platz frei geworden. Sichern Sie ihn sich innerhalb von {minutes} Minuten: {url}",
+  "email.jobReminder.subject": "Erinnerung an Ihren Besuchstermin: {when}",
+  "email.jobReminder.body": "Hallo {name},\n\nzur Erinnerung: Ihr Termin für {title} (Auftrag {number}) ist für {when} geplant.\n",
+  "email.jobReminder.sms": "Erinnerung: Ihr Termin für {title} (Auftrag {number}) ist für {when} geplant.",
+  "email.jobReminder.fallbackName": "liebe Kundin, lieber Kunde",
+  "email.donationGiftFailed.subject": "Wir konnten Ihre Spende an {org} nicht einziehen",
+  "email.donationGiftFailed.body": "Guten Tag {donor_name},\n\nIhre regelmäßige Spende von {amount} konnte nicht eingezogen werden. Wir versuchen es am {date} erneut.\n\nWenn sich Ihre Karte geändert hat, antworten Sie auf diese E-Mail; wir helfen Ihnen gern.\n\n{org}",
+  "email.donationGiftStopped.subject": "Ihre regelmäßige Spende an {org} wurde beendet",
+  "email.donationGiftStopped.body": "Guten Tag {donor_name},\n\nwir konnten Ihre regelmäßige Spende von {amount} nach mehreren Versuchen nicht einziehen. Sie wurde deshalb beendet. Sie können sie jederzeit neu einrichten.\n\nVielen Dank für Ihre Unterstützung\n{org}",
+  "email.donationPledgeReminder.subject": "Erinnerung an Ihre Spendenzusage für {org}",
+  "email.donationPledgeReminder.body": "Guten Tag {donor_name},\n\nvielen Dank für Ihre Spendenzusage. Ihre nächste Rate von {amount} ist am {date} fällig.\n\nWenn Sie bereits gespendet haben, danken wir Ihnen; bitte ignorieren Sie dann diese Nachricht.\n\n{org}",
+};

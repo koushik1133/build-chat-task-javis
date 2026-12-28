@@ -1,9 +1,10 @@
 import { createHash } from "crypto";
-import { convertMinor, type FxRateLike } from "@/lib/money/fx";
+import { convertMinor, minorScale, type FxRateLike } from "@/lib/money/fx";
 import type { TaxBreakdownRow } from "@/lib/money/tax";
 import { EU_MEMBER_STATES, validateEuVat, validateGstin, vatPrefixForCountry } from "./validators";
 import { splitGstTotal } from "./resolver";
 import type { Regime } from "./regimes";
+import { minorToText } from "@/lib/money/minor";
 
 /**
  * Filing-ready report aggregation (pure). Inputs are plain documents; the DB
@@ -83,7 +84,7 @@ class Conv {
       return 0;
     }
     const one = convertMinor(100_000, c, this.target, this.rates);
-    this.notes.add(`${c} -> ${this.target} at ${one === null ? "?" : (one / 100_000).toFixed(6)} (latest stored rate, applied to all documents in the period)`);
+    this.notes.add(`${c} -> ${this.target} at ${one === null ? "?" : ((one / 100_000) * minorScale(this.target, c)).toFixed(6)} (latest stored rate, applied to all documents in the period)`);
     return out;
   }
 }
@@ -387,9 +388,9 @@ export function buildRegimeReport(invoices: RDoc[], credits: RDoc[], inputs: RIn
 
 /* ---------- CSV ---------- */
 
-function csvCell(v: Cell, money: boolean): string {
+function csvCell(v: Cell, money: boolean, currency = "USD"): string {
   if (v === null || v === undefined) return "";
-  let s = typeof v === "number" ? (money && Number.isInteger(v) ? (v / 100).toFixed(2) : String(v)) : String(v);
+  let s = typeof v === "number" ? (money && Number.isInteger(v) ? minorToText(v, currency) : String(v)) : String(v);
   if (/^[=+\-@\t\r]/.test(s) && typeof v === "string") s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
@@ -399,7 +400,7 @@ export function reportToCsv(r: Report): string {
   const out: string[] = [`# ${r.title}`, `# period ${r.period.from} to ${r.period.to}, currency ${r.currency}, hash ${r.report_hash}`];
   for (const s of r.sections) {
     out.push("", `# ${s.title}`, s.columns.map((c) => csvCell(c, false)).join(","));
-    for (const row of s.rows) out.push(row.map((v, i) => csvCell(v, MONEYISH.test(s.columns[i] ?? "") && !/rate/i.test(s.columns[i] ?? ""))).join(","));
+    for (const row of s.rows) out.push(row.map((v, i) => csvCell(v, MONEYISH.test(s.columns[i] ?? "") && !/rate/i.test(s.columns[i] ?? ""), r.currency)).join(","));
   }
   return out.join("\n") + "\n";
 }

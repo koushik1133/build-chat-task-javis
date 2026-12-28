@@ -36,13 +36,13 @@ export const ScheduleConfigSchema = z
 export const TriggerConfigSchema = z
   .object({
     event_type: z.string().trim().min(1).max(120).optional(),
-    filter: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    filter: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     schedule: ScheduleConfigSchema.optional(),
     webhook: z.object({ token: z.string().min(8).max(200) }).strict().optional(),
   })
   .strict();
 
-const TemplatedRecord = z.record(z.unknown());
+const TemplatedRecord = z.record(z.string(), z.unknown());
 
 export const ToolStepConfigSchema = z.object({ tool: z.string().regex(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/), input: TemplatedRecord }).strict();
 export const DelayStepConfigSchema = z

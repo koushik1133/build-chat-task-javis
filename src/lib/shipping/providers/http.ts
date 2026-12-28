@@ -1,4 +1,5 @@
 import { ShippingError } from "../types";
+import { majorToMinor } from "@/lib/money/minor";
 
 /** Fixed-host JSON client for carrier APIs: timeout, no redirects, errors never echo credentials. */
 export async function carrierFetch<T>(url: string, init: { method?: string; headers: Record<string, string>; body?: unknown }, what: string): Promise<T> {
@@ -29,7 +30,7 @@ export function envKey(name: "EASYPOST_API_KEY" | "SHIPPO_API_KEY"): string | nu
   return process.env[name]?.trim() || null;
 }
 
-export const minorFromDecimal = (v: unknown): number => Math.round(Number.parseFloat(String(v)) * 100) || 0;
+export const minorFromDecimal = (v: unknown, currency: string): number => majorToMinor(Number.parseFloat(String(v)), currency);
 export const gramsToOz = (g: number): number => Math.max(0.1, Math.round((g / 28.3495) * 100) / 100);
 export const cmToIn = (cm: number | undefined): number | undefined => (cm ? Math.round((cm / 2.54) * 100) / 100 : undefined);
 export const loc = (...parts: Array<string | null | undefined>): string | null => parts.filter(Boolean).join(", ").slice(0, 200) || null;

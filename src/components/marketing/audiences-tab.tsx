@@ -11,7 +11,8 @@ import { Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { timeAgo } from "@/lib/utils";
 import type { AudienceRow } from "@/lib/marketing/audiences";
-import { describeAudience, parseAudienceDefinition, type AudienceDefinition, type MarketingSendChannel } from "@/lib/marketing/types";
+import { describeAudience, readAudienceDefinition } from "@/lib/marketing/types.shared";
+import type { AudienceDefinition, MarketingSendChannel } from "@/lib/marketing/types";
 import { AudienceBuilder, EligibilitySummary, jsonFetch, useAudiencePreview, type Notice } from "./shared";
 
 export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: string) => void }) {
@@ -59,7 +60,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
       ) : error ? (
         <ErrorState message={error} onRetry={load} />
       ) : rows.length === 0 ? (
-        <Empty icon={<Users className="h-5 w-5" />} title="No audiences yet" text="Build one from lifecycle, tags, activity and consent filters." action={<Button type="button" touch onClick={() => setEditing("new")}>Create an audience</Button>} />
+        <Empty icon={<Users className="h-5 w-5" />} title="No audiences yet" text="An audience is a saved group of customers, for example everyone tagged VIP." action={<Button data-creates type="button" touch onClick={() => setEditing("new")}>Create an audience</Button>} />
       ) : (
         <ul className="grid gap-2 sm:grid-cols-2" aria-label="Audiences">
           {rows.map((a) => (
@@ -67,7 +68,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{a.name}</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{describeAudience(parseAudienceDefinition(a.definition))}</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">{describeAudience(readAudienceDefinition(a.definition))}</p>
                 </div>
                 <Pill tone="neutral" title="Cached size (refreshed on save and launch)">
                   {a.size_cache ?? "—"}
@@ -105,7 +106,7 @@ export function AudiencesTab({ notify }: { notify: (tone: Notice["tone"], text: 
 
 function AudienceDialog({ audience, onClose, onSaved }: { audience: AudienceRow | null; onClose: () => void; onSaved: (msg: string) => void }) {
   const [name, setName] = useState(audience?.name ?? "");
-  const [def, setDef] = useState<AudienceDefinition>(audience ? parseAudienceDefinition(audience.definition) : {});
+  const [def, setDef] = useState<AudienceDefinition>(audience ? readAudienceDefinition(audience.definition) : {});
   const [channel, setChannel] = useState<MarketingSendChannel>("email");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -127,7 +128,7 @@ function AudienceDialog({ audience, onClose, onSaved }: { audience: AudienceRow 
   }
 
   return (
-    <Dialog title={audience ? "Edit audience" : "New audience"} description="Every filter is combined with AND." onClose={onClose} size="lg">
+    <Dialog title={audience ? "Edit audience" : "New audience"} description="People must match every filter you set." onClose={onClose} size="lg">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -139,7 +140,7 @@ function AudienceDialog({ audience, onClose, onSaved }: { audience: AudienceRow 
           <Field label="Name" required>
             <Input value={name} onChange={(e) => setName(e.target.value.slice(0, 120))} autoFocus placeholder="Active customers" />
           </Field>
-          <Field label="Count eligibility for">
+          <Field label="Check who can receive">
             <Select value={channel} onChange={(e) => setChannel(e.target.value as MarketingSendChannel)}>
               <option value="email">Email</option>
               <option value="sms">SMS</option>

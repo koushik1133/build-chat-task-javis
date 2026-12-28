@@ -56,8 +56,8 @@ export async function POST(req: Request) {
   const model = body.model?.trim() || null;
 
   const agent = await queryOne(
-    `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, tools, model, autonomy_level, max_steps)
-     VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6, $7, $8, $9) RETURNING *`,
+    `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, tools, model, autonomy_level, max_steps, created_by)
+     VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6, $7, $8, $9, $10) RETURNING *`,
     [
       scope.dataId,
       body.name,
@@ -68,12 +68,13 @@ export async function POST(req: Request) {
       model,
       autonomy,
       maxSteps,
+      scope.userId,
     ]
   ).catch(async () =>
     queryOne(
-      `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed)
-       VALUES ($1, $2, $3, $4, $5, 'idle', 0) RETURNING *`,
-      [scope.dataId, body.name, resolvedRole, resolvedPrompt, body.template_id ?? null]
+      `INSERT INTO agents (user_id, name, role, system_prompt, template_id, status, tasks_completed, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'idle', 0, $6) RETURNING *`,
+      [scope.dataId, body.name, resolvedRole, resolvedPrompt, body.template_id ?? null, scope.userId]
     )
   );
   if (!agent) return NextResponse.json({ error: "failed to create agent" }, { status: 500 });

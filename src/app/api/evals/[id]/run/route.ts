@@ -31,7 +31,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   let run;
   try {
-    run = await startEvalRun(scope.dataId, id, { enqueue: !inline });
+    run = await startEvalRun(scope.dataId, id, { enqueue: !inline, authors: [scope.userId] });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Could not start eval run.";
     if (/not found/i.test(msg)) return NextResponse.json({ error: msg }, { status: 404 });

@@ -4,7 +4,9 @@ import { NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/dsql";
 import { requestMemo } from "@/lib/request-cache";
 import { requireUser } from "@/lib/supabase/server";
-import { AREAS, DEFAULT_MATRIX, isRole, type Area, type AreaPermission, type Role } from "@/lib/auth/roles";
+import { isMissingTable, loadOrgPolicy, policyFromRow, type OrgPolicyRow } from "@/lib/security/session-state";
+import { policyOutcome, TwoStepError, type OrgTwoStepPolicy, type TwoStepCode } from "@/lib/security/two-step-policy";
+import { DEFAULT_MATRIX, applyOverrides, isRole, type Area, type AreaPermission, type Role } from "@/lib/auth/roles";
 
 /**
  * Org-aware authorization for API routes and server components.
@@ -36,7 +38,7 @@ export const ORG_COOKIE = "kh_org";
 export class ScopeError extends Error {
   /** For code "UNAVAILABLE": the underlying infrastructure error (database down, schema not migrated). */
   public readonly underlying?: Error;
-  constructor(public readonly code: "UNAUTHORIZED" | "FORBIDDEN" | "NO_ORG" | "UNAVAILABLE", message?: string, underlying?: Error) {
+  constructor(public readonly code: "UNAUTHORIZED" | "FORBIDDEN" | "NO_ORG" | "UNAVAILABLE" | "TWO_STEP", message?: string, underlying?: Error) {
     super(message ?? code);
     this.name = "ScopeError";
     this.underlying = underlying;
@@ -101,19 +103,25 @@ export async function ensurePersonalOrg(userId: string, email: string | null): P
   return { id, name, slug, owner_user_id: userId, settings: null };
 }
 
-async function effectivePermissions(orgId: string, role: Role): Promise<Record<Area, AreaPermission>> {
-  const base: Record<Area, AreaPermission> = { ...DEFAULT_MATRIX[role] };
-  if (role === "owner") return base;
-  const overrides = await query<{ area: string; can_view: boolean | null; can_edit: boolean | null }>(
-    `SELECT area, can_view, can_edit FROM role_area_overrides WHERE org_id = $1 AND role = $2`,
-    [orgId, role]
-  ).catch(() => []);
-  for (const o of overrides) {
-    if ((AREAS as readonly string[]).includes(o.area)) {
-      base[o.area as Area] = { view: o.can_view !== false, edit: o.can_edit === true };
-    }
+/** What a role may do in one workspace right now, including the owner's role changes. */
+export async function effectivePermissions(orgId: string, role: Role): Promise<Record<Area, AreaPermission>> {
+  if (role === "owner") return { ...DEFAULT_MATRIX.owner };
+  let overrides: Array<{ area: string; can_view: boolean | null; can_edit: boolean | null }>;
+  try {
+    overrides = await query<{ area: string; can_view: boolean | null; can_edit: boolean | null }>(
+      `SELECT area, can_view, can_edit FROM role_area_overrides WHERE org_id = $1 AND role = $2`,
+      [orgId, role]
+    );
+  } catch (err) {
+    // The owner's changes could not be read. Fall back to the standard access, but never let that hand out Books and
+    // bank to a role the owner may have taken it away from (an admin always has it).
+    console.error("[scope] role overrides unreadable:", err instanceof Error ? err.message.slice(0, 200) : "error");
+    const safe = applyOverrides(role, []);
+    if (role !== "admin") safe.books = { view: false, edit: false };
+    return safe;
   }
-  return base;
+  // Clamped on read as well as on write: a viewer never edits, and team and settings are never delegated.
+  return applyOverrides(role, overrides);
 }
 
 /**
@@ -151,21 +159,82 @@ export async function loadUserOrgs(userId: string): Promise<Array<OrgRow & { rol
 /** Orgs the user belongs to (active memberships). Per-request memoised. */
 export const listUserOrgs: (userId: string) => Promise<Array<OrgRow & { role: Role }>> = requestMemo(loadUserOrgs);
 
-/**
- * Per-request memoised membership + permission lookups used by `requireScope()`.
- * Several route handlers and server components call `requireScope()` for the
- * same request (layout, page, nested data loaders); each previously re-ran the
- * personal-org SELECT, the membership JOIN and the overrides SELECT.
- */
-const memoPersonalOrg = requestMemo((userId: string, email: string | null) => ensurePersonalOrg(userId, email));
-const memoMembership = requestMemo((userId: string, orgId: string) =>
-  queryOne<OrgRow & { role: string }>(
+/** A workspace together with its two step rule, so reading both costs one round trip. */
+interface Ruled<T> {
+  org: T;
+  policy: OrgTwoStepPolicy;
+}
+
+function splitRule<T extends OrgPolicyRow>({ require_two_step, grace_until, accept_sso, ...org }: T): Ruled<Omit<T, keyof OrgPolicyRow>> {
+  return { org, policy: policyFromRow({ require_two_step, grace_until, accept_sso }) };
+}
+
+const unavailable = (err: unknown) => new ScopeError("UNAVAILABLE", "database unavailable", err instanceof Error ? err : new Error(String(err)));
+
+/** The rule on its own, for when it did not come with the workspace row. Unreadable stops the request. */
+async function ruleFor<T extends OrgRow>(org: T): Promise<Ruled<T>> {
+  try {
+    return { org, policy: await loadOrgPolicy(org.owner_user_id) };
+  } catch (err) {
+    throw unavailable(err);
+  }
+}
+
+/** The personal workspace and its rule. Created on first use. */
+async function loadPersonalRuled(userId: string, email: string | null): Promise<Ruled<OrgRow>> {
+  try {
+    const row = await queryOne<OrgRow & OrgPolicyRow>(
+      `SELECT o.id, o.name, o.slug, o.owner_user_id, o.settings, p.require_two_step, p.grace_until, p.accept_sso
+         FROM organizations o LEFT JOIN org_security_policies p ON p.user_id = o.owner_user_id
+        WHERE o.owner_user_id = $1`,
+      [userId]
+    );
+    if (row) return splitRule(row);
+  } catch (err) {
+    if (!isMissingTable(err)) throw unavailable(err);
+  }
+  let org: OrgRow;
+  try {
+    org = await ensurePersonalOrg(userId, email);
+  } catch (err) {
+    throw unavailable(err);
+  }
+  return ruleFor(org);
+}
+
+/** Another workspace the person is an active member of, with its rule; null when they are not. */
+async function loadMembershipRuled(userId: string, orgId: string): Promise<Ruled<OrgRow & { role: string }> | null> {
+  try {
+    const row = await queryOne<OrgRow & { role: string } & OrgPolicyRow>(
+      `SELECT o.id, o.name, o.slug, o.owner_user_id, o.settings, m.role, p.require_two_step, p.grace_until, p.accept_sso
+         FROM memberships m JOIN organizations o ON o.id = m.org_id
+         LEFT JOIN org_security_policies p ON p.user_id = o.owner_user_id
+        WHERE m.user_id = $1 AND m.org_id = $2 AND m.status = 'active'`,
+      [userId, orgId]
+    );
+    return row ? splitRule(row) : null;
+  } catch (err) {
+    if (!isMissingTable(err)) throw unavailable(err);
+  }
+  // No policy table yet: read the membership alone.
+  const row = await queryOne<OrgRow & { role: string }>(
     `SELECT o.id, o.name, o.slug, o.owner_user_id, o.settings, m.role
        FROM memberships m JOIN organizations o ON o.id = m.org_id
       WHERE m.user_id = $1 AND m.org_id = $2 AND m.status = 'active'`,
     [userId, orgId]
-  )
-);
+  );
+  return row ? ruleFor(row) : null;
+}
+
+/**
+ * Per-request memoised membership + permission lookups used by `requireScope()`.
+ * Several route handlers and server components call `requireScope()` for the
+ * same request (layout, page, nested data loaders); each previously re-ran the
+ * personal-org SELECT, the membership JOIN and the overrides SELECT. Nothing is
+ * kept after the request, so a role or rule change applies to the next one.
+ */
+const memoPersonalOrg = requestMemo(loadPersonalRuled);
+const memoMembership = requestMemo(loadMembershipRuled);
 const memoPermissions = requestMemo((orgId: string, role: Role) => effectivePermissions(orgId, role));
 
 /**
@@ -174,9 +243,12 @@ const memoPermissions = requestMemo((orgId: string, role: Role) => effectivePerm
  */
 export async function requireScope(opts: RequireScopeOptions = {}): Promise<Scope> {
   let user: { id: string; email?: string | null };
+  let security: Awaited<ReturnType<typeof requireUser>>["security"] | undefined;
   try {
-    ({ user } = await requireUser());
-  } catch {
+    ({ user, security } = await requireUser());
+  } catch (err) {
+    // Signed in, but the second step is still owed: say so instead of a misleading 401.
+    if (err instanceof TwoStepError) throw new ScopeError("TWO_STEP", err.code);
     throw new ScopeError("UNAUTHORIZED");
   }
   const email = user.email ?? null;
@@ -184,13 +256,7 @@ export async function requireScope(opts: RequireScopeOptions = {}): Promise<Scop
   // Personal org always exists so single-user flows keep working unchanged. A failure here is an
   // infrastructure fault (database unreachable, schema not migrated), not a sign-in problem, so it
   // is surfaced as UNAVAILABLE (HTTP 503 with an actionable message) instead of a misleading 401.
-  let personal: OrgRow;
-  try {
-    personal = await memoPersonalOrg(user.id, email);
-  } catch (err) {
-    if (err instanceof ScopeError) throw err;
-    throw new ScopeError("UNAVAILABLE", "database unavailable", err instanceof Error ? err : new Error(String(err)));
-  }
+  const personal = await memoPersonalOrg(user.id, email);
 
   let wantedOrg = opts.orgId ?? null;
   if (!wantedOrg) {
@@ -201,15 +267,22 @@ export async function requireScope(opts: RequireScopeOptions = {}): Promise<Scop
     }
   }
 
-  let org: OrgRow = personal;
+  let { org, policy } = personal;
   let role: Role = "owner";
-  if (wantedOrg && wantedOrg !== personal.id) {
+  if (wantedOrg && wantedOrg !== org.id) {
     const m = await memoMembership(user.id, wantedOrg);
     if (m) {
-      org = m;
-      role = isRole(m.role) ? m.role : "viewer";
+      ({ org, policy } = m);
+      role = isRole(m.org.role) ? m.org.role : "viewer";
     }
     // Unknown/foreign org id silently falls back to the personal org.
+  }
+
+  // The workspace's own two step rule. It arrived with the workspace row, and an unreadable rule stopped the request.
+  if (policy.requireTwoStep) {
+    const outcome = security ? policyOutcome(policy, security) : "setup_required";
+    if (outcome === "challenge_required") throw new ScopeError("TWO_STEP", "two_step_required");
+    if (outcome === "setup_required") throw new ScopeError("TWO_STEP", "two_step_setup_required");
   }
 
   const permissions = await memoPermissions(org.id, role);
@@ -241,13 +314,20 @@ export function scopeErrorResponse(err: unknown): NextResponse | null {
   if (err instanceof ScopeError) {
     if (err.code === "UNAVAILABLE") return infraErrorResponse(err.underlying ?? err);
     if (err.code === "UNAUTHORIZED") return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+    if (err.code === "TWO_STEP") return twoStepResponse(new TwoStepError(err.message as TwoStepCode));
     if (err.code === "FORBIDDEN") return NextResponse.json({ error: "forbidden", detail: err.message }, { status: 403 });
     return NextResponse.json({ error: "no_organization" }, { status: 403 });
   }
+  if (err instanceof TwoStepError) return twoStepResponse(err);
   if (err instanceof Error && err.message === "UNAUTHORIZED") {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   return null;
+}
+
+/** 403 that names the missing step and the page that fixes it. */
+export function twoStepResponse(err: TwoStepError): NextResponse {
+  return NextResponse.json({ error: err.code, code: err.code, detail: err.message, url: err.url }, { status: 403, headers: { "cache-control": "no-store" } });
 }
 
 /** 503 with an actionable message for database/schema faults (never leaks connection details). */
@@ -263,7 +343,7 @@ export function infraErrorResponse(err: Error): NextResponse {
     );
   }
   if (/DSQL_ENDPOINT is not set/i.test(text)) {
-    return NextResponse.json({ error: "The database is not configured (DSQL_ENDPOINT is missing).", code: "db_not_configured" }, { status: 503 });
+    return NextResponse.json({ error: "The database is not set up yet. Ask whoever runs this system.", code: "db_not_configured" }, { status: 503 });
   }
   return NextResponse.json({ error: "The database is temporarily unavailable. Please try again.", code: "database_unavailable" }, { status: 503 });
 }

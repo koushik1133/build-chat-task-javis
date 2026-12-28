@@ -93,5 +93,5 @@ export async function loadMemberOptions(selfId?: string | null): Promise<MemberO
 
 export function memberLabel(options: MemberOption[], id: string | null | undefined): string {
   if (!id) return "Unassigned";
-  return options.find((o) => o.id === id)?.label ?? `${id.slice(0, 8)}…`;
+  return options.find((o) => o.id === id)?.label ?? "A teammate"; // names are hidden from roles that cannot see the team
 }

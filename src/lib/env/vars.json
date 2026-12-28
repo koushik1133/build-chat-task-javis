@@ -7,6 +7,7 @@
     { "name": "DSQL_ENDPOINT", "group": "core", "required": true, "description": "Aurora DSQL cluster host, or localhost / 127.0.0.1 for plain Postgres." },
     { "name": "CRON_SECRET", "group": "core", "required": true, "secret": true, "minLength": 16, "description": "Bearer token for /api/cron/agents. openssl rand -hex 32." },
     { "name": "MARKETING_TRACKING_SECRET", "group": "core", "secret": true, "minLength": 16, "description": "HMAC secret signing marketing open/click/unsubscribe links. Required in production. openssl rand -hex 32." },
+    { "name": "TICKETING_QR_SECRET", "group": "core", "secret": true, "minLength": 16, "description": "HMAC secret signing event-ticket QR codes (door scanners reject unsigned codes). Falls back to a key derived from CREDENTIAL_ENCRYPTION_KEY / CRON_SECRET. openssl rand -hex 32." },
     { "name": "MARKETING_TRACKING_SECRET_PREVIOUS", "group": "core", "secret": true, "minLength": 16, "description": "Previous tracking secret kept during rotation so already-sent links still verify." },
     { "name": "LOG_LEVEL", "group": "flag", "description": "Structured log threshold: debug | info | warn | error | silent.", "default": "info" },
     { "name": "LOG_FORMAT", "group": "flag", "description": "Set to json to force JSON log lines outside production (production always logs JSON).", "default": "json" },
@@ -29,9 +30,9 @@
     { "name": "DYNAMODB_ANALYTICS_TABLE", "group": "provider", "provider": "dynamodb", "description": "DynamoDB table for site analytics events." },
 
     { "name": "GROQ_API_KEY", "group": "provider", "provider": "groq", "secret": true, "description": "Groq LLM key (primary model provider)." },
-    { "name": "GROQ_MODEL", "group": "provider", "description": "Groq model id.", "default": "llama-3.3-70b-versatile" },
+    { "name": "GROQ_MODEL", "group": "provider", "description": "Groq model id.", "default": "openai/gpt-oss-120b" },
     { "name": "GEMINI_API_KEY", "group": "provider", "provider": "gemini", "secret": true, "description": "Google Gemini key (secondary/fallback LLM)." },
-    { "name": "GEMINI_MODEL", "group": "provider", "description": "Gemini model id." },
+    { "name": "GEMINI_MODEL", "group": "provider", "description": "Gemini model id.", "default": "gemini-3.8-flash" },
     { "name": "OPENAI_API_KEY", "group": "provider", "provider": "openai", "secret": true, "description": "OpenAI key; only used for social post image thumbnails." },
     { "name": "AI_CREDIT_MARKUP", "group": "flag", "format": "number", "description": "Multiplier applied to raw LLM cost when charging credits.", "default": "1" },
 
@@ -60,12 +61,12 @@
 
     { "name": "CREDENTIAL_ENCRYPTION_KEY", "group": "core", "recommended": true, "secret": true, "description": "Encrypts per-tenant integration credentials at rest (openssl rand -base64 32). Required for OAuth integrations and payments." },
 
-    { "name": "PAYMENTS_PROVIDER", "group": "flag", "enum": ["simulated", "stripe", "razorpay"], "default": "simulated", "description": "Active payments provider." },
+    { "name": "PAYMENTS_PROVIDER", "group": "flag", "enum": ["simulated", "stripe", "razorpay"], "default": "simulated", "description": "Payments provider of platform plans and AI credits (customer payments use each workspace's own account)." },
     { "name": "AUTO_MIGRATE", "group": "flag", "enum": ["1", "0"], "default": "0", "description": "1 = the worker tick applies pending database migrations (bounded, resumable) before its other work. For hosted deployments without a shell; also see POST /api/admin/migrate." },
     { "name": "PLANS_ENFORCED", "group": "flag", "enum": ["true", "false"], "default": "false", "description": "true = enforce KernelHub plan limits and feature gates (HTTP 402 plan_limit). false = everything allowed; usage is still measured and shown." },
     { "name": "PAYMENTS_ALLOW_SIMULATED", "group": "flag", "enum": ["true", "false"], "default": "false", "description": "Production only: allow the simulated payment provider (self-service fake payments). Leave false unless this is a demo deployment; anyone who owns a workspace can mark their own plan and invoices as paid." },
     { "name": "PAYMENTS_SIMULATED_SECRET", "group": "provider", "secret": true, "description": "Signs simulated-provider webhook calls." },
-    { "name": "STRIPE_SECRET_KEY", "group": "provider", "provider": "stripe", "secret": true, "description": "Stripe secret key." },
+    { "name": "STRIPE_SECRET_KEY", "group": "provider", "provider": "stripe", "secret": true, "description": "Stripe secret key of the platform account." },
     { "name": "STRIPE_WEBHOOK_SECRET", "group": "provider", "provider": "stripe", "secret": true, "description": "Stripe webhook signing secret." },
     { "name": "RAZORPAY_KEY_ID", "group": "provider", "provider": "razorpay", "description": "Razorpay key id." },
     { "name": "RAZORPAY_KEY_SECRET", "group": "provider", "provider": "razorpay", "secret": true, "description": "Razorpay key secret." },
@@ -87,6 +88,7 @@
     { "name": "VAPID_PRIVATE_KEY", "group": "provider", "provider": "web_push", "secret": true, "description": "Web Push VAPID private key." },
     { "name": "VAPID_SUBJECT", "group": "provider", "description": "mailto: or https: contact; falls back to NEXT_PUBLIC_APP_URL." },
     { "name": "NEXT_PUBLIC_PWA", "group": "flag", "enum": ["0", "1"], "description": "1 = register the service worker in dev builds." },
+    { "name": "SITE_CONTACT_ORG", "group": "flag", "description": "Workspace data id that receives enquiries from the public contact form. Unset = the form shows the email address instead." },
     { "name": "NEXT_PUBLIC_VITALS_SAMPLE", "group": "flag", "format": "number", "default": "0.1", "description": "Web Vitals reporting sample rate (0..1)." },
 
     { "name": "RATE_LIMIT_STORE", "group": "flag", "enum": ["memory", "db"], "default": "memory", "description": "Rate-limit backend; use db when running more than one instance." },
@@ -105,12 +107,15 @@
     { "name": "SHIPPO_API_KEY", "group": "provider", "provider": "shippo", "secret": true, "description": "Shippo API token; development fallback only (production orgs connect their own token). Untested against the live API." },
     { "name": "SHIPPO_WEBHOOK_SECRET", "group": "provider", "provider": "shippo", "secret": true, "description": "Shared token appended as ?token= to the Shippo webhook URL /api/shipping/webhook/shippo." },
     { "name": "SHIPPING_WEBHOOK_SECRET", "group": "provider", "provider": "shipping_sim", "secret": true, "description": "HMAC secret for simulated-carrier tracking webhooks (x-kernelhub-signature)." },
+    { "name": "BANK_FEED_PROVIDER", "group": "flag", "default": "simulated", "description": "Bank feed provider id. Unknown or unset = simulated." },
+    { "name": "BANK_FEEDS_ALLOW_SIMULATED", "group": "flag", "enum": ["true", "false"], "default": "false", "description": "Allow the simulated bank in production (it is always allowed outside production). Its transactions are not real." },
     { "name": "SHIPPING_ALLOW_SIMULATED", "group": "flag", "enum": ["true", "false"], "default": "false", "description": "Allow the simulated carrier in production (it is always allowed outside production)." },
 
     { "name": "JAVIS_DEV_PORT", "group": "dev", "description": "Port for scripts/dev.mjs.", "default": "3001" },
     { "name": "VIES_ENABLED", "group": "flag", "enum": ["0", "1"], "default": "0", "description": "Set to 1 to run live EU VIES VAT-ID lookups (fixed public EC endpoint); otherwise lookups are format-only/simulated." },
     { "name": "UPDATE_GOLDEN", "group": "dev", "description": "Tests only: set to 1 to rewrite the tax e-invoice golden fixtures." },
     { "name": "MIGRATE_FRESH", "group": "dev", "description": "Tests only: 1 runs the empty-database migration test (needs a throwaway DB_NAME)." },
+    { "name": "STUDIO_PG_PORT", "group": "dev", "description": "Tests only: port of the throwaway Postgres used by the AI Studio database tests." },
     { "name": "KH_BASE_URL", "group": "dev", "description": "Base URL for scripts/seed-demo.mjs and scripts/smoke.mjs." },
     { "name": "KH_API_KEY", "group": "dev", "secret": true, "description": "API key for scripts/seed-demo.mjs." }
   ],

@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Widget demo — KernelHub", robots: { index: false, follow: false } };
 
 const Params = z.object({
-  site: z.string().uuid().optional(),
+  site: z.guid().optional(),
   mode: z.enum(WIDGET_MODES).optional(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
   position: z.enum(WIDGET_POSITIONS).optional(),

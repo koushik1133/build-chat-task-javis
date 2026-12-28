@@ -21,6 +21,7 @@ import {
   type ProjectTaskPatch,
 } from "./pure";
 import { updateInBatches } from "@/lib/db/batch";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
 
 /**
  * Projects data layer: projects, milestones, members and the project view of
@@ -216,12 +217,13 @@ export async function createProject(dataId: string, input: ProjectInput, actorId
   await assertWorkspaceMember(dataId, input.owner_member_id, "owner_member_id");
   const id = randomUUID();
   const code = input.code?.trim() || (await nextCode(dataId));
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO projects (id, user_id, name, code, description_md, contact_id, quote_id, status, starts_on, due_on, budget_minor, currency, billing_mode, hourly_rate_minor, owner_member_id, color)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
     [
       id, dataId, input.name, code, input.description_md ?? null, input.contact_id ?? null, input.quote_id ?? null, input.status,
-      input.starts_on ?? null, input.due_on ?? null, input.budget_minor, input.currency, input.billing_mode, input.hourly_rate_minor,
+      input.starts_on ?? null, input.due_on ?? null, input.budget_minor, currency, input.billing_mode, input.hourly_rate_minor,
       input.owner_member_id ?? actorId ?? null, input.color ?? null,
     ]
   );

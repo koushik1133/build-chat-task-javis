@@ -10,6 +10,8 @@ export function financeErrorResponse(err: unknown, log: string): NextResponse {
       { status: 409 }
     );
   }
+  // Written for the person at the screen; a product name inside it must not be mistaken for a database error.
+  if (err instanceof Error && err.name === "OptionsError" && !/not found/i.test(err.message)) return NextResponse.json({ error: "bad_request", detail: err.message }, { status: 400 });
   return errorResponse(err, log);
 }
 

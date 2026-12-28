@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { clientIp, rateLimitAsync, readCappedText } from "@/lib/request-limits";
-import { resolveShareToken } from "@/lib/share-tokens";
+import { appOrigin, resolveShareToken } from "@/lib/share-tokens";
 import { withRequestContext } from "@/lib/log/context";
 import { MembershipError } from "@/lib/memberships/plans";
 import { PortalActionSchema, portalMemberships, runPortalAction } from "@/lib/memberships/portal";
@@ -27,7 +27,7 @@ async function getHandler(req: NextRequest, ctx: Ctx) {
   }
 }
 
-/** POST — { action: cancel|keep|pause|resume|update_payment_method, subscription_id, until?, simulate? } */
+/** POST — { action: cancel|keep|pause|resume|update_payment_method|save_card|finish_card, subscription_id, until?, simulate?, setup? }; save_card answers with the provider page's `url` */
 async function postHandler(req: NextRequest, ctx: Ctx) {
   if (!(await rateLimitAsync(`portal:${clientIp(req)}`, 60, 60_000)).allowed) return NextResponse.json({ error: "rate_limited" }, { status: 429 });
   try {
@@ -44,8 +44,8 @@ async function postHandler(req: NextRequest, ctx: Ctx) {
     }
     const parsed = PortalActionSchema.safeParse(json);
     if (!parsed.success) return NextResponse.json({ error: "invalid_body", detail: parsed.error.flatten() }, { status: 400 });
-    await runPortalAction(t.user_id, t.entity_id, parsed.data);
-    return NextResponse.json({ ok: true, memberships: await portalMemberships(t.user_id, t.entity_id, { issueLinks: false }) }, { headers: NO_STORE });
+    const out = await runPortalAction(t.user_id, t.entity_id, parsed.data, { returnUrl: `${appOrigin()}/p/c/${encodeURIComponent(token)}` });
+    return NextResponse.json({ ok: true, ...out, memberships: await portalMemberships(t.user_id, t.entity_id, { issueLinks: false }) }, { headers: NO_STORE });
   } catch (err) {
     if (err instanceof MembershipError) return NextResponse.json({ error: err.code, message: err.message }, { status: err.status });
     logger.error("portal memberships POST failed", { err: err instanceof Error ? err.message : String(err) });

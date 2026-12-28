@@ -116,9 +116,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
 
   await query(
-    `INSERT INTO agent_triggers (id, user_id, agent_id, kind, cron_expr, timezone, event_type, secret_hash, config, enabled, next_run_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-    [triggerId, scope.dataId, id, body.kind, cronExpr, timezone, eventType, secretHash, config, enabled, nextRunAt]
+    `INSERT INTO agent_triggers (id, user_id, agent_id, kind, cron_expr, timezone, event_type, secret_hash, config, enabled, next_run_at, edited_by)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [triggerId, scope.dataId, id, body.kind, cronExpr, timezone, eventType, secretHash, config, enabled, nextRunAt, scope.userId]
   );
 
   const trigger = await queryOne<TriggerRow>(`SELECT * FROM agent_triggers WHERE id = $1 AND user_id = $2`, [triggerId, scope.dataId]);
@@ -169,11 +169,14 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     nextRunAt = next.toISOString();
   }
 
+  // Changing what it says or when it fires takes it over; switching it on or off does not.
+  const rewrites = [body.cron_expr, body.timezone, body.event_type, body.config].some((v) => v !== undefined);
+
   await query(
     `UPDATE agent_triggers
-     SET cron_expr = $3, timezone = $4, event_type = $5, config = $6, enabled = $7, next_run_at = $8
+     SET cron_expr = $3, timezone = $4, event_type = $5, config = $6, enabled = $7, next_run_at = $8, edited_by = COALESCE($9, edited_by)
      WHERE id = $1 AND user_id = $2`,
-    [existing.id, scope.dataId, cronExpr, timezone, eventType, config, enabled, nextRunAt]
+    [existing.id, scope.dataId, cronExpr, timezone, eventType, config, enabled, nextRunAt, rewrites ? scope.userId : null]
   );
 
   const trigger = await queryOne<TriggerRow>(`SELECT * FROM agent_triggers WHERE id = $1 AND user_id = $2`, [existing.id, scope.dataId]);

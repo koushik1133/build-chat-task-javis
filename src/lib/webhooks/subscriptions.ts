@@ -104,7 +104,7 @@ export const KNOWN_EVENT_TYPES: readonly string[] = EVENT_TYPES;
 export function sealSecret(plain: string, env: EnvLike = process.env): string {
   if (isEncryptionConfigured()) return encryptSecret(plain);
   if (env.NODE_ENV === "production") {
-    throw new WebhookValidationError("Webhook signing secrets cannot be stored: set CREDENTIAL_ENCRYPTION_KEY.");
+    throw new WebhookValidationError("This webhook cannot be saved yet: secure storage is not set up on this system.");
   }
   return `plain:${plain}`;
 }

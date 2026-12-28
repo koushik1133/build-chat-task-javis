@@ -17,7 +17,7 @@ const TABS: ReadonlyArray<{ id: Tab; label: string }> = [
   { id: "campaigns", label: "Campaigns" },
   { id: "audiences", label: "Audiences" },
   { id: "templates", label: "Templates" },
-  { id: "sequences", label: "Sequences" },
+  { id: "sequences", label: "Follow-ups" },
 ];
 
 export default function MarketingPage() {
@@ -55,7 +55,7 @@ function MarketingInner() {
   );
 
   return (
-    <PageContainer wide title="Marketing" description="Consent-first email and SMS campaigns, audiences, templates and drip sequences." icon={<Send className="h-5 w-5" />} tooltip="Every send checks the consent ledger, opt-outs and erasure tombstones. Contacts without consent are skipped, never sent.">
+    <PageContainer wide title="Marketing" description="Email and text customers who agreed to hear from you." icon={<Send className="h-5 w-5" />} tooltip="Before anything is sent, we check that the person agreed to receive it and has not opted out. Anyone else is skipped.">
       <NoticeBanner notice={notice} onDismiss={dismiss} />
       <Tabs id="marketing-tabs" label="Marketing sections" tabs={TABS} value={tab} onChange={(t) => setParams({ tab: t === "campaigns" ? null : t, campaign: null })} className="mb-4" />
       <TabPanel id="marketing-tabs" value="campaigns">

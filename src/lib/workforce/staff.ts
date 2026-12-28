@@ -1,8 +1,11 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
+import { isMissingTable } from "@/lib/security/session-state";
 import { CurrencySchema } from "@/lib/money/items";
 import { EMPLOYMENT_TYPES, parseSkills, type StaffDTO } from "./pure";
+import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Staff profiles: people on the rota. A profile may have no login (field crew) — `membership_id` links it to a seat when it does. */
 
@@ -71,7 +74,7 @@ export const StaffInputSchema = z
     role_title: z.string().trim().max(80).nullable().optional(),
     employment_type: z.enum(EMPLOYMENT_TYPES).default("full_time"),
     hourly_rate_minor: z.number().int().min(0).max(1_000_000_000).default(0),
-    currency: CurrencySchema.default("USD"),
+    currency: CurrencySchema.optional(),
     weekly_hours: z.number().int().min(0).max(168).default(40),
     skills: z.array(z.string().trim().min(1).max(40)).max(50).default([]),
     location: z.string().trim().max(120).nullable().optional(),
@@ -82,7 +85,7 @@ export const StaffInputSchema = z
   })
   .strict();
 export type StaffInput = z.infer<typeof StaffInputSchema>;
-export const StaffPatchSchema = StaffInputSchema.partial().strict();
+export const StaffPatchSchema = partialOf(StaffInputSchema).strict();
 export type StaffPatch = z.infer<typeof StaffPatchSchema>;
 
 export async function listStaff(dataId: string, opts: { includeInactive?: boolean; limit?: number } = {}): Promise<StaffDTO[]> {
@@ -119,6 +122,7 @@ export async function createStaff(dataId: string, input: StaffInput): Promise<St
   if (input.start_date && input.end_date && input.end_date < input.start_date) throw new WorkforceError(400, "end_date must not be before start_date");
   await assertMembership(dataId, input.membership_id);
   const id = randomUUID();
+  const currency = await resolveCurrency(dataId, input.currency);
   await query(
     `INSERT INTO staff_profiles (id, user_id, membership_id, display_name, email, phone, role_title, employment_type, hourly_rate_minor, currency, weekly_hours, skills, location, start_date, end_date, active)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
@@ -132,7 +136,7 @@ export async function createStaff(dataId: string, input: StaffInput): Promise<St
       input.role_title ?? null,
       input.employment_type,
       input.hourly_rate_minor,
-      input.currency,
+      currency,
       input.weekly_hours,
       JSON.stringify(input.skills),
       input.location ?? null,
@@ -175,14 +179,24 @@ export async function updateStaff(dataId: string, id: string, patch: StaffPatch)
       next.active,
     ]
   );
+  if (next.active === false) await revokeStaffLinks(dataId, id);
   const updated = await getStaff(dataId, id);
   if (!updated) throw new WorkforceError(404, "Staff profile not found");
   return updated;
 }
 
+/** The person's field links stop working for good: switching them on again needs a new link. */
+async function revokeStaffLinks(dataId: string, staffId: string): Promise<void> {
+  await query(`UPDATE share_tokens SET revoked_at = NOW() WHERE user_id = $1 AND staff_id = $2 AND kind = 'crew' AND revoked_at IS NULL`, [dataId, staffId]).catch((err: unknown) => {
+    // Before the column exists no link can be tied to a person.
+    if (!isUndefinedColumn(err) && !isMissingTable(err)) throw err;
+  });
+}
+
 /** Soft-deactivate: keeps history (shifts, attendance, payroll) intact. */
 export async function deactivateStaff(dataId: string, id: string): Promise<boolean> {
   const rows = await query<{ id: string }>(`UPDATE staff_profiles SET active = FALSE, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING id`, [dataId, id]);
+  if (rows.length > 0) await revokeStaffLinks(dataId, id);
   return rows.length > 0;
 }
 

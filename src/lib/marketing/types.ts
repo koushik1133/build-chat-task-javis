@@ -4,14 +4,12 @@
  */
 import { z } from "zod";
 import type { ConsentPurpose } from "@/lib/privacy/constants";
+import { CAMPAIGN_STATUSES, RECIPIENT_STATUSES, LIFECYCLES } from "./types.shared";
+export * from "./types.shared";
 
 export const MARKETING_CHANNELS = ["email", "sms"] as const;
 export type MarketingSendChannel = (typeof MARKETING_CHANNELS)[number];
-
-export const CAMPAIGN_STATUSES = ["draft", "scheduled", "sending", "sent", "paused", "cancelled"] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
-
-export const RECIPIENT_STATUSES = ["queued", "skipped_no_consent", "sent", "delivered", "bounced", "failed", "unsubscribed"] as const;
 export type RecipientStatus = (typeof RECIPIENT_STATUSES)[number];
 
 export const SEQUENCE_TRIGGERS = ["manual", "audience_join", "event"] as const;
@@ -22,20 +20,6 @@ export type SequenceStatus = (typeof SEQUENCE_STATUSES)[number];
 
 export const ENROLLMENT_STATUSES = ["active", "done", "exited"] as const;
 export type EnrollmentStatus = (typeof ENROLLMENT_STATUSES)[number];
-
-export const TEMPLATE_CATEGORIES = ["general", "newsletter", "promotion", "onboarding", "announcement", "sms"] as const;
-
-export const LIFECYCLES = ["lead", "prospect", "customer", "churned", "donor", "patient", "student"] as const;
-
-/** Merge fields available in subjects and bodies. */
-export const MERGE_FIELDS = [
-  { key: "first_name", label: "First name" },
-  { key: "full_name", label: "Full name" },
-  { key: "company", label: "Company" },
-  { key: "email", label: "Email" },
-  { key: "org_name", label: "Your business name" },
-  { key: "unsubscribe_url", label: "Unsubscribe link (required in email)" },
-] as const;
 
 /* ---------- audience definition ---------- */
 
@@ -62,20 +46,6 @@ export function parseAudienceDefinition(raw: string | null | undefined): Audienc
   } catch {
     return {};
   }
-}
-
-/** Human summary of a definition for list rows. */
-export function describeAudience(def: AudienceDefinition): string {
-  const parts: string[] = [];
-  if (def.lifecycle?.length) parts.push(`lifecycle: ${def.lifecycle.join(", ")}`);
-  if (def.tags?.length) parts.push(`tags: ${def.tags.join(", ")}`);
-  if (def.q) parts.push(`matches "${def.q}"`);
-  if (def.has_email) parts.push("has email");
-  if (def.has_phone) parts.push("has phone");
-  if (def.last_activity_days) parts.push(`active in last ${def.last_activity_days}d`);
-  if (def.consent_purpose) parts.push(`consented: ${def.consent_purpose.replace("marketing_", "")}`);
-  if (def.record_type) parts.push(`record ${def.record_type}${def.stage ? ` @ ${def.stage}` : ""}`);
-  return parts.length ? parts.join(" · ") : "All contacts";
 }
 
 /* ---------- sequences ---------- */

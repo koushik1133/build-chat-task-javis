@@ -2,6 +2,8 @@ import { z } from "zod";
 import { RecordTypeInputSchema } from "@/lib/records/schema";
 import { ConditionNodeSchema, ScheduleConfigSchema, StepsSchema } from "@/lib/automations/schema";
 import type { AutomationDefinition as EngineAutomationDefinition, Step, TriggerConfig } from "@/lib/automations/types";
+import { LISTING_KINDS, VISIBILITIES, CATEGORIES, SORTS } from "./types.shared";
+export * from "./types.shared";
 
 /**
  * Marketplace contracts — client-safe (no DB imports).
@@ -10,21 +12,10 @@ import type { AutomationDefinition as EngineAutomationDefinition, Step, TriggerC
  * agent, playbook subscription, automation or record pack in another
  * workspace, with ids and secrets stripped out.
  */
-
-export const LISTING_KINDS = ["agent", "playbook", "automation", "pack"] as const;
 export type ListingKind = (typeof LISTING_KINDS)[number];
-
-export const VISIBILITIES = ["private", "org", "public"] as const;
 export type Visibility = (typeof VISIBILITIES)[number];
-
-export const CATEGORIES = ["sales", "marketing", "support", "operations", "finance", "content", "research", "industry", "other"] as const;
 export type Category = (typeof CATEGORIES)[number];
-
-export const SORTS = ["popular", "newest", "rating", "title"] as const;
 export type Sort = (typeof SORTS)[number];
-
-export const KIND_LABELS: Record<ListingKind, string> = { agent: "Agent", playbook: "Playbook", automation: "Automation", pack: "Record pack" };
-export const KIND_PLURALS: Record<ListingKind, string> = { agent: "Agents", playbook: "Playbooks", automation: "Automations", pack: "Record packs" };
 
 const toolName = z.string().regex(/^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/, "tool names look like module.action");
 
@@ -45,7 +36,7 @@ export const PlaybookDefinitionSchema = z.object({
   /** Id of a built-in playbook (src/lib/agents/playbooks). */
   playbook_id: z.string().trim().min(1).max(80),
   enabled: z.boolean().default(true),
-  settings: z.record(z.unknown()).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
 });
 export type PlaybookDefinition = z.infer<typeof PlaybookDefinitionSchema>;
 
@@ -56,7 +47,7 @@ export const LegacyAutomationDefinitionSchema = z.object({
   action_type: z.string().trim().min(1).max(120),
   kanban_label: z.string().max(200).nullable(),
   /** Scrubbed: only non-secret, non-id keys survive (see scrubAutomationConfig). */
-  action_config: z.record(z.unknown()),
+  action_config: z.record(z.string(), z.unknown()),
   schedule_time: z.string().max(20).nullable(),
   schedule_timezone: z.string().max(64).nullable(),
   schedule_days: z.string().max(40).nullable(),
@@ -67,7 +58,7 @@ export type LegacyAutomationDefinition = z.infer<typeof LegacyAutomationDefiniti
 export const PortableTriggerConfigSchema = z
   .object({
     event_type: z.string().trim().min(1).max(120).optional(),
-    filter: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    filter: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     schedule: ScheduleConfigSchema.optional(),
   })
   .strict();
@@ -104,7 +95,7 @@ export const PackDefinitionSchema = z.object({
 });
 export type PackDefinition = z.infer<typeof PackDefinitionSchema>;
 
-export const DEFINITION_SCHEMAS: Record<ListingKind, z.ZodTypeAny> = {
+export const DEFINITION_SCHEMAS: Record<ListingKind, z.ZodType> = {
   agent: AgentDefinitionSchema,
   playbook: PlaybookDefinitionSchema,
   automation: AutomationDefinitionSchema,
@@ -121,10 +112,6 @@ export type ListingDefinition =
 export function parseDefinition(kind: ListingKind, raw: unknown): ListingDefinition {
   const parsed = DEFINITION_SCHEMAS[kind].parse(raw);
   return { kind, definition: parsed } as ListingDefinition;
-}
-
-export function isListingKind(v: unknown): v is ListingKind {
-  return typeof v === "string" && (LISTING_KINDS as readonly string[]).includes(v);
 }
 export function isVisibility(v: unknown): v is Visibility {
   return typeof v === "string" && (VISIBILITIES as readonly string[]).includes(v);

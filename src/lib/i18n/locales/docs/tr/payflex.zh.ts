@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexZh: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "{label} 的押金",
+  "email.depositRequest.body": "{greeting}\n\n{label} 需支付押金 {amount}。{refundLine}\n\n在此支付：{url}\n\n{from}",
+  "email.depositRequest.refundable": "取消后可退还。",
+  "email.depositRequest.refundableUntil": "提前至少 {hours} 小时取消可退还。",
+  "email.depositRequest.notRefundable": "取消后不予退还。",
+  "email.depositRefunded.subject": "{from} 已退还您的押金",
+  "email.depositRefunded.body": "{greeting}\n\n我们已退还 {label} 押金中的 {amount}，可能需要几天到账。\n\n{from}",
+  "email.planInvite.subject": "发票 {number} 的分期付款",
+  "email.planInvite.body": "{greeting}\n\n您可以将发票 {number}（{total}）分 {count} 期支付。查看日程并同意：{url}\n\n{from}",
+  "email.planReminder.subject": "发票 {number} 的付款即将到期",
+  "email.planReminder.body": "{greeting}\n\n发票 {number} 的下一期 {amount} 将于 {date} 到期。查看分期：{url}\n\n{from}",
+  "email.planPaid.subject": "已收到发票 {number} 的付款",
+  "email.planPaid.body": "{greeting}\n\n我们已收到发票 {number} 的 {amount}。剩余：{left}。\n\n{from}",
+  "email.planFailed.subject": "未收到发票 {number} 的付款",
+  "email.planFailed.body": "{greeting}\n\n我们尚未收到发票 {number} 的 {amount}。在此支付：{url}\n\n{from}",
+  "email.cardRequest.subject": "在 {from} 保存银行卡",
+  "email.cardRequest.body": "{greeting}\n\n请保存银行卡以保留您的预订。累计最多可扣款 {max}，仅限页面所述情形：{url}\n\n{from}",
+  "email.cardCharged.subject": "{from} 的银行卡扣款",
+  "email.cardCharged.body": "{greeting}\n\n我们从您保存的银行卡扣款 {amount}。原因：{reason}\n\n如有疑问，请回复此消息。\n\n{from}",
+  "email.textToPay.sms": "{from}：发票 {number}，{amount}。在此支付：{url} 回复 STOP 退订。",
+  "email.reviewRequest.subject": "您的体验如何？{org}",
+  "email.reviewRequest.body": "您好 {first}：\n\n感谢您选择 {org}。无论好坏，我们都想听听您的意见。您可以写公开评价或私下告诉我们：\n\n{url}\n\n退订：{unsub}",
+  "email.reviewRequest.sms": "{org}：您的体验如何？写评价或私下告诉我们：{url} 回复 STOP 退订。",
+};

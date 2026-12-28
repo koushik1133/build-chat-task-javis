@@ -5,7 +5,7 @@ import { query } from "@/lib/dsql";
  * they can be restored and remain in audit history.
  *
  * Only tables listed here carry a `deleted_at` column (see aws/migrations.sql,
- * "PHASE 2 LANE B"). Table names are validated against this list so callers
+ * "PHASE 2"). Table names are validated against this list so callers
  * can never interpolate arbitrary SQL.
  */
 export const SOFT_DELETE_TABLES = ["crm_contacts", "tasks", "production_tasks", "sites", "agents"] as const;

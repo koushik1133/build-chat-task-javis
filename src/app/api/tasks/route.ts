@@ -40,7 +40,7 @@ export async function GET(req: Request) {
 
 const Patch = z
   .object({
-    id: z.string().uuid(),
+    id: z.guid(),
     done: z.boolean().optional(),
     title: z.string().trim().min(1).max(200).optional(),
     due_at: DueAt.optional(),
@@ -71,7 +71,7 @@ export async function PATCH(req: Request) {
   }
 }
 
-const Delete = z.object({ id: z.string().uuid() }).strict();
+const Delete = z.object({ id: z.guid() }).strict();
 
 export async function DELETE(req: Request) {
   let scope;

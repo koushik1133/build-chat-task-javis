@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AREAS } from "@/lib/auth/roles";
 import { EVENT_TYPES } from "@/lib/events/bus";
+import { LOCALES } from "@/lib/i18n/core";
 import { LineItemSchema } from "@/lib/money/items";
 import { TransferCreateSchema } from "@/lib/inventory/transfers";
 import { LOCATION_KINDS } from "@/lib/inventory/locations-pure";
@@ -51,6 +52,7 @@ export const Contact = z.object({
   deal_value: z.number(),
   domain: z.string(),
   last_contact: IsoOrNull,
+  language: z.string().nullable().describe("Preferred language (locale code); null = workspace default"),
   created_at: Iso,
   updated_at: Iso,
 });
@@ -66,9 +68,10 @@ export const ContactCreate = z
     notes: z.string().max(10_000).nullable().optional(),
     deal_value: z.number().min(0).max(1_000_000_000).optional(),
     domain: z.string().trim().min(1).max(40).optional(),
+    language: z.enum(LOCALES).nullable().optional().describe("Language of emails, texts, PDFs and public pages sent to this contact; null = workspace default"),
   })
   .strict();
-export const ContactPatch = ContactCreate.partial().strict();
+export const ContactPatch = partialOf(ContactCreate).strict();
 export const ContactListQuery = SearchListQuery.extend({
   lifecycle: z.string().max(40).optional(),
   domain: z.string().max(40).optional(),
@@ -162,6 +165,9 @@ export const Invoice = z.object({
   tax_minor: Money,
   total_minor: Money,
   paid_minor: Money,
+  credited_minor: Money.describe("Issued credit notes on this invoice. Not money received."),
+  outstanding_minor: Money.describe("Still to pay: total less paid less credited, never below zero"),
+  refund_due_minor: Money.describe("Paid beyond the credited total: owed back to the customer"),
   due_at: IsoOrNull,
   terms_days: z.number().int().nullable().optional(),
   reminder_count: z.number().int().optional(),
@@ -232,6 +238,7 @@ export const InvoiceSchedule = z.object({
   next_run_at: Iso,
   end_at: IsoOrNull,
   auto_send: z.boolean(),
+  auto_bill: z.boolean(),
   terms_days: z.number().int().nullable(),
   notes: z.string().nullable(),
   status: z.enum(["active", "paused", "ended"]),
@@ -397,7 +404,7 @@ export const RecordItem = z.object({
   type_id: Id,
   title: z.string(),
   stage: z.string(),
-  data: z.record(z.unknown()).describe("Field values keyed by field key"),
+  data: z.record(z.string(), z.unknown()).describe("Field values keyed by field key"),
   summary: z.string().nullable(),
   contact_id: Id.nullable(),
   amount_minor: Money.nullable(),
@@ -411,13 +418,13 @@ export const RecordCreate = z
   .object({
     title: z.string().trim().min(1).max(300),
     stage: z.string().max(100).nullable().optional(),
-    data: z.record(z.unknown()).optional(),
+    data: z.record(z.string(), z.unknown()).optional(),
     summary: z.string().max(4000).nullable().optional(),
     currency: z.string().length(3).nullable().optional(),
     assigned_to: z.string().max(100).nullable().optional(),
   })
   .strict();
-export const RecordPatch = RecordCreate.omit({ stage: true }).partial().strict();
+export const RecordPatch = partialOf(RecordCreate.omit({ stage: true })).strict();
 export const RecordMove = z.object({ stage: z.string().min(1).max(100) }).strict();
 export const RecordListQuery = SearchListQuery.extend({ stage: z.string().max(100).optional() });
 
@@ -440,6 +447,8 @@ export const Product = z.object({
   stock_available: z.number().int(),
   reorder_point: z.number().int(),
   low_stock: z.boolean(),
+  parent_id: z.string().nullable().describe("Set when this is one choice (a size, a colour) of another product"),
+  option_values: z.record(z.string(), z.string()).nullable().describe('This choice, for example { "Size": "S" }'),
   active: z.boolean(),
   created_at: Iso,
   updated_at: Iso,
@@ -466,7 +475,7 @@ export const Location = z.object({
   name: z.string(),
   code: z.string().nullable(),
   kind: z.enum(LOCATION_KINDS),
-  address: z.record(z.unknown()).nullable(),
+  address: z.record(z.string(), z.unknown()).nullable(),
   active: z.boolean(),
   is_default: z.boolean(),
   created_at: Iso,
@@ -511,7 +520,7 @@ export const Event = z.object({
   type: z.string().describe("e.g. crm.contact.created"),
   entity: z.string(),
   entity_id: z.string(),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
   created_at: Iso,
 });
 export const EventListQuery = ListQuery.extend({
@@ -553,7 +562,7 @@ export const WebhookSample = z.object({
   created_at: Iso,
   entity: z.string(),
   entity_id: z.string(),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
 });
 
 export const WebhookEventType = z.object({
@@ -572,7 +581,7 @@ export const Me = z.object({
 });
 
 export const Deleted = z.object({ id: Id, deleted: z.literal(true) });
-export const OpenApiDoc = z.record(z.unknown()).describe("OpenAPI 3.1 document");
+export const OpenApiDoc = z.record(z.string(), z.unknown()).describe("OpenAPI 3.1 document");
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Phase 6 — API breadth. Response schemas mirror the lib DTOs; request
@@ -723,7 +732,7 @@ export const SlaPolicy = z.object({
   first_response_minutes: z.number().int(),
   resolution_minutes: z.number().int(),
   business_hours_only: z.boolean(),
-  priority_overrides: z.record(z.unknown()).nullable(),
+  priority_overrides: z.record(z.string(), z.unknown()).nullable(),
   is_default: z.boolean(),
   created_at: MaybeIso,
 });
@@ -733,11 +742,11 @@ export const SlaPolicyCreate = z
     first_response_minutes: z.number().int().min(1).max(60 * 24 * 30).optional(),
     resolution_minutes: z.number().int().min(1).max(60 * 24 * 90).optional(),
     business_hours_only: z.boolean().optional(),
-    priority_overrides: z.record(z.unknown()).nullable().optional(),
+    priority_overrides: z.record(z.string(), z.unknown()).nullable().optional(),
     is_default: z.boolean().optional(),
   })
   .strict();
-export const SlaPolicyPatch = SlaPolicyCreate.partial().strict();
+export const SlaPolicyPatch = partialOf(SlaPolicyCreate).strict();
 
 /* ─── Knowledge base ───────────────────────────────────────────────────── */
 export const KbArticle = z.object({
@@ -865,7 +874,7 @@ export const ConsentListQuery = z.object({
 export const ConsentState = z.object({
   subject_kind: z.enum(["contact", "lead", "member"]),
   subject_id: z.string(),
-  current: z.record(z.object({ status: z.enum(["granted", "withdrawn"]), at: MaybeIso, source: z.string() })).describe("Latest state per purpose"),
+  current: z.record(z.string(), z.object({ status: z.enum(["granted", "withdrawn"]), at: MaybeIso, source: z.string() })).describe("Latest state per purpose"),
   history: z.array(ConsentRecord),
 });
 export const ConsentWrite = z
@@ -920,7 +929,7 @@ export const MarketingCampaignWithStats = MarketingCampaign.extend({ stats: Mark
 export const MarketingCampaignListQuery = ListQuery.extend({ status: z.enum(["draft", "scheduled", "sending", "sent", "paused", "cancelled"]).optional() });
 export const MarketingLaunchBody = z.object({ force: z.boolean().optional().describe("Launch even when every contact lacks consent (everything is skipped)") }).strict();
 export const MarketingLaunchResult = MarketingCampaign.extend({ queued: z.number().int(), skipped_no_consent: z.number().int(), skipped_no_address: z.number().int() });
-export const MarketingAudience = z.object({ id: Id, name: z.string(), definition: z.record(z.unknown()), is_dynamic: z.boolean(), size_cache: z.number().int().nullable(), created_at: z.string(), updated_at: z.string() });
+export const MarketingAudience = z.object({ id: Id, name: z.string(), definition: z.record(z.string(), z.unknown()), is_dynamic: z.boolean(), size_cache: z.number().int().nullable(), created_at: z.string(), updated_at: z.string() });
 export const MarketingTemplate = z.object({ id: Id, name: z.string(), subject: z.string(), preheader: z.string().nullable(), body_md: z.string(), category: z.string(), created_at: z.string(), updated_at: z.string() });
 
 /* ─── Voice campaigns ──────────────────────────────────────────────────── */
@@ -1017,7 +1026,7 @@ export const AccountingConnection = z.object({
   status: z.enum(["connected", "error", "disabled"]),
   last_sync_at: MaybeIso.nullable(),
   last_error: z.string().nullable(),
-  settings: z.record(z.unknown()),
+  settings: z.record(z.string(), z.unknown()),
   created_at: MaybeIso,
 });
 export const AccountingPush = z
@@ -1072,7 +1081,7 @@ export const PricingBody = z
       .max(100),
   })
   .strict();
-export const OptimizeResult = z.record(z.unknown()).describe("Model output; see the Optimize page for field semantics");
+export const OptimizeResult = z.record(z.string(), z.unknown()).describe("Model output; see the Optimize page for field semantics");
 
 /* ─── Agents & approvals ───────────────────────────────────────────────── */
 export const Agent = z.object({
@@ -1113,7 +1122,7 @@ export const Approval = z.object({
   agent_id: z.string().nullable(),
   agent_name: z.string().nullable(),
   tool_name: z.string(),
-  input: z.record(z.unknown()),
+  input: z.record(z.string(), z.unknown()),
   preview: z.string().nullable(),
   status: z.enum(["pending", "approved", "rejected", "expired"]),
   decided_by: z.string().nullable(),
@@ -1125,7 +1134,7 @@ export const ApprovalListQuery = ListQuery.extend({ status: z.enum(["pending", "
 export const ApprovalDecide = z
   .object({
     decision: z.enum(["approved", "rejected"]),
-    edited_input: z.record(z.unknown()).optional().describe("Replace the proposed payload before approving (validated against the tool schema)"),
+    edited_input: z.record(z.string(), z.unknown()).optional().describe("Replace the proposed payload before approving (validated against the tool schema)"),
   })
   .strict();
 export const ApprovalDecided = Approval.extend({ outcome: z.string().nullable().describe("Result of executing a copilot/MCP approval inline") });
@@ -1185,7 +1194,7 @@ export const PurchaseOrderReceive = ReceiveLinesSchema;
 export const PurchaseOrderReceiveResult = z.object({
   purchase_order: PurchaseOrder,
   receipt: z.object({ id: Id, purchase_order_id: Id, received_at: MaybeIso, lines: z.array(z.object({ product_id: Id, qty: z.number().int() })), note: z.string().nullable() }),
-  recosted: z.record(Minor).describe("product id → new weighted-average unit cost"),
+  recosted: z.record(z.string(), Minor).describe("product id → new weighted-average unit cost"),
 });
 
 export const SupplierBill = z.object({
@@ -1324,8 +1333,8 @@ const ReportCell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 export const ReportResult = z.object({
   dataset: z.string(),
   columns: z.array(ReportColumn),
-  rows: z.array(z.record(ReportCell)),
-  totals: z.record(ReportCell).nullable(),
+  rows: z.array(z.record(z.string(), ReportCell)),
+  totals: z.record(z.string(), ReportCell).nullable(),
   row_count: z.number().int(),
   truncated: z.boolean(),
   mode: z.enum(["aggregate", "raw"]),
@@ -1345,7 +1354,7 @@ export const Dashboard = z.object({
   updated_at: MaybeIso,
 });
 
-/* ─── Documents (Phase 7 / Lane E) ─────────────────────────────────────── */
+/* ─── Documents (Phase 7) ─────────────────────────────────────── */
 export const DocumentSigner = z.object({
   id: Id,
   name: z.string(),
@@ -1363,7 +1372,7 @@ export const Document = z.object({
   title: z.string(),
   kind: z.enum(["contract", "proposal", "nda", "letter", "form", "other"]),
   body_md: z.string().describe("Rendered markdown (merge fields applied)"),
-  merge_data: z.record(z.string()),
+  merge_data: z.record(z.string(), z.string()),
   status: z.enum(["draft", "sent", "viewed", "signed", "declined", "expired", "void"]),
   signing_order: z.enum(["parallel", "sequential"]),
   contact_id: Id.nullable(),
@@ -1425,9 +1434,9 @@ export const Automation = z.object({
   name: z.string(),
   description: z.string().nullable().optional(),
   trigger_type: z.enum(["event", "schedule", "webhook", "manual"]),
-  trigger_config: z.record(z.unknown()),
+  trigger_config: z.record(z.string(), z.unknown()),
   conditions: z.unknown().nullable(),
-  steps: z.array(z.record(z.unknown())),
+  steps: z.array(z.record(z.string(), z.unknown())),
   autonomy: z.enum(["auto", "approve"]),
   enabled: z.boolean(),
   version: z.number().int(),
@@ -1449,7 +1458,7 @@ export const AutomationRun = z.object({
   automation_id: Id,
   trigger_event_id: z.string().nullable(),
   status: z.enum(["queued", "running", "waiting", "done", "failed", "skipped"]),
-  step_results: z.array(z.record(z.unknown())),
+  step_results: z.array(z.record(z.string(), z.unknown())),
   step_index: z.number().int(),
   approval_id: z.string().nullable(),
   error: z.string().nullable(),
@@ -1517,7 +1526,7 @@ export const ProjectTask = z.object({
 export const ProjectTaskCreate = ProjectTaskInputSchema;
 export const ProjectTaskListQuery = z.object({ done: z.enum(["true", "false"]).optional(), milestone: z.string().max(100).optional(), assignee: z.string().max(100).optional() });
 
-/* ─── Phase 8 lane B: storefront + orders ──────────────────────────────── */
+/* ─── Phase 8: storefront + orders ──────────────────────────────── */
 import { ORDER_STATUSES, ShippingAddressSchema } from "@/lib/storefront/pure";
 import { StorefrontProductPatchSchema } from "@/lib/storefront/catalog";
 
@@ -1596,7 +1605,7 @@ export const PortalMessageCreate = z
   .object({ contact_id: Id, body: z.string().trim().min(1).max(2000).describe("Plain text, up to 2000 characters") })
   .strict();
 
-/* ─── Phase 11 lane C: shipping and returns ───────────────────────────── */
+/* ─── Phase 11: shipping and returns ───────────────────────────── */
 import { AddressSchema as ShipAddress, SHIPMENT_STATUSES, RETURN_STATUSES, RETURN_RESOLUTIONS } from "@/lib/shipping/types";
 import { CreateShipmentSchema } from "@/lib/shipping/shipments";
 import { ReturnRequestSchema } from "@/lib/shipping/returns";
@@ -1647,8 +1656,9 @@ export const ReturnRequestObj = z.object({
 export const ReturnListQuery = ListQuery.extend({ status: z.enum(RETURN_STATUSES).optional(), order_id: Id.optional() });
 export const ReturnCreate = ReturnRequestSchema.extend({ order_id: Id });
 
-/* ─── Phase 11 lane B: memberships ─────────────────────────────────────── */
+/* ─── Phase 11: memberships ─────────────────────────────────────── */
 import { PLAN_INTERVALS, SUB_STATUSES } from "@/lib/memberships/pure";
+import { partialOf } from "@/lib/validation/partial";
 
 export const MembershipPlan = z.object({
   id: Id,
@@ -1706,7 +1716,7 @@ export const Subscription = z.object({
 export const SubscriptionListQuery = SearchListQuery.extend({ status: z.enum(SUB_STATUSES).optional(), plan_id: Id.optional(), contact_id: Id.optional() });
 export const SubscriptionCancel = z.object({ at_period_end: z.boolean().optional(), reason: z.string().trim().max(300).nullable().optional() }).strict();
 
-/* ═══ Phase 11 lane E: customer engagement ════════════════════════════════ */
+/* ═══ Phase 11: customer engagement ════════════════════════════════ */
 export const EngagementSurvey = z.object({
   id: Id, name: z.string(), kind: z.enum(["nps", "csat", "custom"]), trigger_event: z.string().nullable(), delay_hours: z.number().int(),
   channel: z.enum(["email", "sms", "link"]), active: z.boolean(), public_review_prompt: z.boolean(), created_at: MaybeIso,
@@ -1725,7 +1735,7 @@ export const EngagementVoucher = z.object({
 export const EngagementVoucherCreate = VoucherInputSchema;
 export const EngagementGiftCard = z.object({
   id: Id, code_last4: z.string(), initial_minor: z.number().int(), balance_minor: z.number().int(), currency: z.string(), status: z.enum(["active", "redeemed", "void", "expired"]),
-  recipient_email: z.string().nullable(), expires_at: z.string().nullable(), issued_via: z.enum(["manual", "storefront"]), created_at: MaybeIso,
+  recipient_email: z.string().nullable(), expires_at: z.string().nullable(), issued_via: z.enum(["manual", "storefront", "store_credit"]), created_at: MaybeIso,
 });
 export const EngagementGiftCardIssue = z.object({
   amount_minor: z.number().int().min(1).max(100_000_000), currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
@@ -1734,3 +1744,274 @@ export const EngagementGiftCardIssue = z.object({
 export const EngagementGiftCardIssued = z.object({ gift_card: EngagementGiftCard, code: z.string().describe("The full code. Returned once and never retrievable again.") });
 export const EngagementLoyaltyAccount = z.object({ id: Id, contact_id: Id, balance: z.number().int(), lifetime_points: z.number().int(), tier: z.string().nullable(), full_name: z.string().nullable(), email: z.string().nullable(), updated_at: MaybeIso });
 export const EngagementListQuery = z.object({ limit: z.coerce.number().int().min(1).max(200).optional() });
+
+/* ─── Point of sale (Phase 12) ──────────────────────────────────── */
+const POS_SALE_STATUSES = ["parked", "completed", "voided", "refunded", "partially_refunded"] as const;
+export const PosRegister = z.object({
+  id: Id,
+  location_id: z.string().nullable(),
+  name: z.string(),
+  receipt_header: z.string().nullable(),
+  receipt_footer: z.string().nullable(),
+  default_tax_inclusive: z.boolean(),
+  currency: Currency,
+  settings: z.object({
+    quick_keys: z.array(z.string()),
+    tip_presets: z.array(z.number()),
+    rounding: z.object({ increment: z.number().int(), mode: z.enum(["nearest", "up", "down"]) }),
+    oversell: z.enum(["allow", "block"]),
+    discount_approval_pct: z.number(),
+    void_approval_minor: Money,
+    variance_alert_minor: Money,
+  }),
+  active: z.boolean(),
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+});
+export const PosRegisterListQuery = ListQuery.extend({ include_inactive: z.enum(["true", "false"]).optional() });
+export const PosSession = z.object({
+  id: Id,
+  register_id: Id,
+  status: z.enum(["open", "closed"]),
+  opened_by: z.string().nullable(),
+  opened_at: MaybeIso,
+  opening_float_minor: Money,
+  closed_by: z.string().nullable(),
+  closed_at: IsoOrNull,
+  counted_cash_minor: Money.nullable(),
+  expected_cash_minor: Money.nullable(),
+  variance_minor: Money.nullable().describe("Counted minus expected; negative = short"),
+  notes: z.string().nullable(),
+});
+export const PosSessionListQuery = ListQuery.extend({ register_id: Id.optional(), status: z.enum(["open", "closed"]).optional() });
+const PosSaleLine = z.object({
+  product_id: z.string().nullable(),
+  name: z.string(),
+  qty: z.number(),
+  unit_minor: Money,
+  list_unit_minor: Money,
+  overridden: z.boolean(),
+  gross_minor: Money,
+  line_discount_minor: Money,
+  cart_discount_minor: Money,
+  extra_discount_minor: Money,
+  net_minor: Money,
+  tax_minor: Money,
+  total_minor: Money,
+  tax_rate_bp: z.number().int(),
+  stock_consumed: z.number().int(),
+  location_id: z.string().nullable(),
+  refunded_qty: z.number(),
+  note: z.string().nullable(),
+});
+const PosPayment = z.object({ id: Id, method: z.enum(["cash", "card", "gift_card", "store_credit", "voucher", "loyalty", "external", "split"]), amount_minor: Money, tendered_minor: Money.nullable(), change_minor: Money, refunded_minor: Money, provider: z.string().nullable(), provider_ref: z.string().nullable(), status: z.string(), created_at: MaybeIso });
+export const PosSale = z.object({
+  id: Id,
+  register_id: Id,
+  session_id: z.string().nullable(),
+  number: z.string().nullable().describe("POS-000001"),
+  order_id: z.string().nullable().describe("The linked order (channel pos)"),
+  contact_id: z.string().nullable(),
+  staff_id: z.string().nullable(),
+  status: z.enum(POS_SALE_STATUSES),
+  items: z.array(PosSaleLine),
+  subtotal_minor: Money,
+  discount_minor: Money,
+  tax_minor: Money,
+  tip_minor: Money,
+  rounding_minor: Money,
+  total_minor: Money,
+  refunded_minor: Money,
+  change_minor: Money,
+  currency: Currency,
+  client_uuid: z.string(),
+  note: z.string().nullable(),
+  created_at: MaybeIso,
+  completed_at: IsoOrNull,
+  voided_at: IsoOrNull,
+  payments: z.array(PosPayment).describe("Empty on list responses; populated by getPosSale"),
+  refunds: z.array(z.object({ id: Id, amount_minor: Money, tax_minor: Money, cash_minor: Money, restock: z.boolean(), reason: z.string().nullable(), created_at: MaybeIso })),
+});
+export const PosSaleListQuery = SearchListQuery.extend({ status: z.enum(POS_SALE_STATUSES).optional(), register_id: Id.optional(), session_id: Id.optional() });
+
+/* ═══ Phase 13: learning ═══════════════════════════════════════════ */
+export const Course = z.object({
+  id: Id,
+  slug: z.string(),
+  title: z.string(),
+  summary: z.string().nullable(),
+  description_md: z.string().nullable(),
+  status: z.enum(["draft", "published", "archived"]),
+  visibility: z.enum(["public", "members", "internal"]),
+  product_id: z.string().nullable().describe("Linked product; the course is paid when set"),
+  price: z.object({ amount_minor: Money, currency: z.string() }).nullable(),
+  membership_plan_ids: z.array(z.string()).describe("Membership plans that unlock the course"),
+  certificate_enabled: z.boolean(),
+  lessons: z.number().int().optional(),
+  enrolled: z.number().int().optional(),
+  completed: z.number().int().optional(),
+  published_at: z.string().nullable(),
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+}).passthrough();
+export const CourseListQuery = ListQuery.extend({ status: z.enum(["draft", "published", "archived"]).optional() });
+export const CourseEnrollment = z.object({
+  id: Id,
+  course_id: Id,
+  course_title: z.string().nullable(),
+  contact_id: z.string().nullable(),
+  staff_id: z.string().nullable(),
+  learner_name: z.string().nullable(),
+  source: z.enum(["purchase", "membership", "manual", "invite", "self"]),
+  status: z.enum(["active", "completed", "revoked"]),
+  progress_pct: z.number().int(),
+  enrolled_at: MaybeIso,
+  started_at: z.string().nullable(),
+  completed_at: z.string().nullable(),
+  certificate: z.object({ id: Id, number: z.string(), verification_code: z.string(), issued_at: MaybeIso, revoked: z.boolean() }).nullable(),
+  created_at: MaybeIso,
+}).passthrough();
+export const CourseEnrollmentListQuery = ListQuery.extend({ course_id: Id.optional(), contact_id: Id.optional(), staff_id: Id.optional(), status: z.enum(["active", "completed", "revoked"]).optional() });
+
+/* ─── Phase 13: employee spend (expense claims) ─────────────────── */
+const SpendViolation = z.object({ code: z.string(), severity: z.enum(["block", "warn"]), message: z.string() });
+export const ExpenseClaimItem = z.object({
+  id: Id,
+  claim_id: Id,
+  kind: z.enum(["expense", "mileage", "per_diem"]),
+  spent_on: z.string().describe("YYYY-MM-DD"),
+  merchant: z.string().nullable(),
+  category: z.string(),
+  amount_minor: Money.describe("In the claim currency, incl. tax"),
+  tax_minor: Money,
+  original_amount_minor: Money,
+  original_currency: Currency,
+  fx_rate: z.string().nullable(),
+  receipt_attachment_id: z.string().nullable(),
+  billable: z.boolean(),
+  contact_id: z.string().nullable(),
+  project_id: z.string().nullable(),
+  paid_by: z.enum(["personal", "company_card"]),
+  distance: z.number().nullable(),
+  distance_unit: z.string().nullable(),
+  vehicle: z.string().nullable(),
+  destination: z.string().nullable(),
+  days: z.number().nullable(),
+  violations: z.array(SpendViolation),
+  status: z.enum(["pending", "approved", "rejected"]),
+  rejection_reason: z.string().nullable(),
+  expense_id: z.string().nullable().describe("Finance expense created on final approval"),
+});
+export const ExpenseClaim = z.object({
+  id: Id,
+  staff_id: z.string().nullable(),
+  staff_name: z.string().nullable(),
+  claimant_user_id: z.string().nullable(),
+  title: z.string(),
+  period_start: z.string().nullable(),
+  period_end: z.string().nullable(),
+  status: z.enum(["draft", "submitted", "approved", "rejected", "paid"]),
+  currency: Currency,
+  total_minor: Money,
+  approved_minor: Money,
+  reimbursable_minor: Money,
+  tax_minor: Money,
+  item_count: z.number().int(),
+  flag_count: z.number().int(),
+  approval_stage: z.enum(["manager", "escalation", "finance"]).nullable(),
+  reimbursement_id: z.string().nullable(),
+  submitted_at: MaybeIso.nullable(),
+  approved_at: MaybeIso.nullable(),
+  paid_at: MaybeIso.nullable(),
+  created_at: MaybeIso,
+  items: z.array(ExpenseClaimItem).optional().describe("Present on getExpenseClaim"),
+});
+export const ExpenseClaimListQuery = ListQuery.extend({ status: z.enum(["draft", "submitted", "approved", "rejected", "paid"]).optional(), staff_id: Id.optional() });
+
+/* ---------- recruiting (Phase 13) ---------- */
+const RecruitingStage = z.object({ key: z.string(), label: z.string() });
+const RecruitingFormField = z.object({ key: z.string(), label: z.string(), type: z.string(), required: z.boolean(), options: z.array(z.string()).optional() });
+export const JobPosting = z.object({
+  id: Id,
+  slug: z.string(),
+  title: z.string(),
+  department: z.string().nullable(),
+  location: z.string().nullable(),
+  employment_type: z.enum(["full_time", "part_time", "contract", "temporary", "internship"]),
+  remote: z.boolean(),
+  salary_min_minor: z.number().int().nullable(),
+  salary_max_minor: z.number().int().nullable(),
+  salary_currency: z.string().nullable(),
+  salary_period: z.enum(["year", "month", "hour"]).nullable(),
+  description_md: z.string(),
+  status: z.enum(["draft", "open", "closed"]),
+  is_public: z.boolean(),
+  form_fields: z.array(RecruitingFormField),
+  stages: z.array(RecruitingStage),
+  opened_at: MaybeIso.nullable(),
+  closed_at: MaybeIso.nullable(),
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+});
+export const JobPostingListQuery = ListQuery.extend({ status: z.enum(["draft", "open", "closed"]).optional() });
+export const JobApplication = z.object({
+  id: Id,
+  posting_id: Id,
+  posting_title: z.string().nullable(),
+  candidate_id: Id,
+  candidate_name: z.string(),
+  candidate_email: z.string(),
+  stage: z.string(),
+  status: z.enum(["active", "rejected", "hired", "withdrawn"]),
+  rejection_reason: z.string().nullable(),
+  source: z.string(),
+  stage_changed_at: MaybeIso,
+  created_at: MaybeIso,
+  updated_at: MaybeIso,
+});
+export const JobApplicationListQuery = ListQuery.extend({ posting_id: Id.optional(), stage: z.string().max(40).optional(), status: z.enum(["active", "rejected", "hired", "withdrawn"]).optional() });
+export const PublicJob = z.object({
+  slug: z.string(),
+  title: z.string(),
+  department: z.string().nullable(),
+  location: z.string().nullable(),
+  employment_type: z.string(),
+  remote: z.boolean(),
+  salary_min_minor: z.number().int().nullable(),
+  salary_max_minor: z.number().int().nullable(),
+  salary_currency: z.string().nullable(),
+  salary_period: z.string().nullable(),
+  description_md: z.string(),
+  url: z.string().describe("Public job page"),
+  apply_url: z.string().describe("Multipart POST endpoint for applications"),
+  opened_at: MaybeIso.nullable(),
+});
+export const OrgSlugParams = z.object({ org: z.string().min(1).max(80).describe("Workspace public slug") });
+
+/* ═══ Phase 13: events & ticketing ═════════════════════════════════ */
+const TICKETED_EVENT_STATUSES = ["draft", "published", "cancelled", "completed"] as const;
+const EVENT_TICKET_STATUSES = ["valid", "checked_in", "refunded", "transferred", "void"] as const;
+export const TicketedEvent = z.object({
+  id: Id, slug: z.string(), title: z.string(), summary: z.string().nullable(), description_md: z.string().nullable(),
+  kind: z.enum(["conference", "workshop", "concert", "meetup", "webinar", "other"]), cover_url: z.string().nullable(),
+  location_kind: z.enum(["venue", "online", "hybrid"]), venue_name: z.string().nullable(), venue_address: z.string().nullable(), map_url: z.string().nullable(),
+  online_url: z.string().nullable().describe("Join link (shown to ticket holders only on public pages)"),
+  timezone: z.string(), starts_at: MaybeIso, ends_at: MaybeIso, status: z.enum(TICKETED_EVENT_STATUSES), visibility: z.enum(["public", "unlisted"]),
+  capacity: z.number().int().nullable(), seats_taken: z.number().int().describe("Held + sold seats"), currency: Currency,
+  organiser_name: z.string().nullable(), organiser_email: z.string().nullable(), organiser_phone: z.string().nullable(), refund_policy: z.string().nullable(),
+  agenda: z.array(z.object({ title: z.string(), starts_at: z.string().nullable().optional(), ends_at: z.string().nullable().optional(), speaker: z.string().nullable().optional() }).passthrough()),
+  questions: z.array(z.object({ id: z.string(), label: z.string(), type: z.string(), required: z.boolean() }).passthrough()),
+  published_at: IsoOrNull, cancelled_at: IsoOrNull, completed_at: IsoOrNull, created_at: MaybeIso, updated_at: MaybeIso,
+}).passthrough();
+export const TicketedEventListQuery = SearchListQuery.extend({ status: z.enum(TICKETED_EVENT_STATUSES).optional(), upcoming: z.enum(["true", "false"]).optional() });
+export const TicketType = z.object({
+  id: Id, event_id: Id, name: z.string(), description: z.string().nullable(), pricing: z.enum(["fixed", "pwyw"]), price_minor: Money, min_price_minor: Money.nullable(), currency: Currency,
+  quantity: z.number().int().nullable(), remaining: z.number().int().nullable(), sold: z.number().int(), sales_start: IsoOrNull, sales_end: IsoOrNull,
+  min_per_order: z.number().int(), max_per_order: z.number().int(), hidden: z.boolean(), has_access_code: z.boolean(), tier_group: z.string().nullable(), tier_rank: z.number().int(), active: z.boolean(),
+}).passthrough();
+export const EventAttendee = z.object({
+  id: Id, event_id: Id, ticket_type_id: Id, ticket_type_name: z.string().nullable(), order_id: Id, seat_no: z.number().int(), code: z.string(),
+  holder_name: z.string(), holder_email: z.string(), answers: z.record(z.string(), z.union([z.string(), z.boolean()])), contact_id: Id.nullable(), status: z.enum(EVENT_TICKET_STATUSES),
+  price_minor: Money, currency: Currency, refunded_minor: Money, checked_in_at: IsoOrNull, checked_in_gate: z.string().nullable(), transfer_count: z.number().int(), created_at: MaybeIso,
+});
+export const EventAttendeeListQuery = SearchListQuery.extend({ status: z.enum(EVENT_TICKET_STATUSES).optional(), ticket_type_id: Id.optional() });

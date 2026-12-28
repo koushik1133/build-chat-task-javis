@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { queryOne } from "@/lib/dsql";
 import { forgetCorrection, listCorrections, rememberCorrection } from "@/lib/agents/memory";
+import { addAgentAuthor } from "@/lib/agents/authority";
 
 export const runtime = "nodejs";
 
@@ -49,6 +50,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   }
   if (!(await agentExists(scope.dataId, id))) return NextResponse.json({ error: "not found" }, { status: 404 });
   try {
+    // A correction goes into the agent's instructions, so whoever adds one narrows what it may do to their own access.
+    await addAgentAuthor(scope.dataId, id, scope.userId);
     const correction = await rememberCorrection(scope.dataId, {
       agentId: id,
       original: parsed.data.original,

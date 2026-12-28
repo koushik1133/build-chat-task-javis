@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexAr: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "عربون مقابل {label}",
+  "email.depositRequest.body": "{greeting}\n\nيستحق عربون قدره {amount} مقابل {label}. {refundLine}\n\nادفع من هنا: {url}\n\n{from}",
+  "email.depositRequest.refundable": "يُعاد إليك إذا ألغيت.",
+  "email.depositRequest.refundableUntil": "يُعاد إليك إذا ألغيت قبل الموعد بما لا يقل عن {hours} ساعة.",
+  "email.depositRequest.notRefundable": "لا يُعاد إذا ألغيت.",
+  "email.depositRefunded.subject": "أُعيد العربون الخاص بك من {from}",
+  "email.depositRefunded.body": "{greeting}\n\nأعدنا {amount} من عربون {label}. قد يستغرق وصول المبلغ بضعة أيام.\n\n{from}",
+  "email.planInvite.subject": "خطة دفع الفاتورة {number}",
+  "email.planInvite.body": "{greeting}\n\nيمكنك دفع الفاتورة {number} ({total}) على {count} دفعات. اطّلع على الجدول ووافق هنا: {url}\n\n{from}",
+  "email.planReminder.subject": "دفعة قريبة للفاتورة {number}",
+  "email.planReminder.body": "{greeting}\n\nالدفعة التالية وقدرها {amount} للفاتورة {number} تستحق في {date}. خطتك هنا: {url}\n\n{from}",
+  "email.planPaid.subject": "استلمنا دفعة للفاتورة {number}",
+  "email.planPaid.body": "{greeting}\n\nاستلمنا {amount} للفاتورة {number}. المتبقي: {left}.\n\n{from}",
+  "email.planFailed.subject": "دفعة ناقصة للفاتورة {number}",
+  "email.planFailed.body": "{greeting}\n\nلم نستلم دفعة قدرها {amount} للفاتورة {number}. ادفع من هنا: {url}\n\n{from}",
+  "email.cardRequest.subject": "احفظ بطاقة لدى {from}",
+  "email.cardRequest.body": "{greeting}\n\nاحفظ بطاقة لتثبيت حجزك. قد يُخصم حتى {max} إجمالًا، وفق ما هو موضح في الصفحة فقط: {url}\n\n{from}",
+  "email.cardCharged.subject": "خصم من بطاقتك لدى {from}",
+  "email.cardCharged.body": "{greeting}\n\nخصمنا {amount} من بطاقتك المحفوظة. السبب: {reason}\n\nإذا كان هناك خطأ، رد على هذه الرسالة.\n\n{from}",
+  "email.textToPay.sms": "{from}: الفاتورة {number}، {amount}. ادفع من هنا: {url} أرسل STOP لإيقاف الرسائل.",
+  "email.reviewRequest.subject": "كيف كانت تجربتك؟ {org}",
+  "email.reviewRequest.body": "مرحبًا {first}،\n\nشكرًا لاختيارك {org}. نود أن نعرف كيف كانت تجربتك، جيدة أو سيئة. اكتب تقييمًا عامًا أو أخبرنا بشكل خاص:\n\n{url}\n\nإلغاء الاشتراك: {unsub}",
+  "email.reviewRequest.sms": "{org}: كيف كانت تجربتك؟ اترك تقييمًا أو أخبرنا بشكل خاص: {url} أرسل STOP لإيقاف الرسائل.",
+};

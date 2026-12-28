@@ -4,6 +4,7 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { AutomationDefinitionSchema, AutomationPatchSchema } from "@/lib/automations/schema";
 import { definitionOf, deleteAutomation, getAutomation, redactAutomationSecrets, restoreRedactedSecrets, saveAutomation, toAutomationDTO } from "@/lib/automations/store";
 import { recordAudit } from "@/lib/audit";
+import { BOOKS_FORBIDDEN, booksBlocked } from "@/lib/automations/books-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -63,7 +64,14 @@ export async function PATCH(req: Request, ctx: Ctx) {
     ...data,
   });
   if (!merged.success) return NextResponse.json({ error: "Invalid automation", details: merged.error.flatten() }, { status: 400 });
-  const saved = await saveAutomation(scope.dataId, id, merged.data);
+  // Anyone who may edit automations can switch one off; anything else needs the access its steps use.
+  const onlySwitchesOff = Object.keys(patch.data).length === 1 && patch.data.enabled === false;
+  if (!onlySwitchesOff && ((await booksBlocked(scope.dataId, current.steps, scope.can)) || (await booksBlocked(scope.dataId, merged.data.steps, scope.can)))) {
+    return NextResponse.json(BOOKS_FORBIDDEN, { status: 403 });
+  }
+  // Changing what it does takes it over: it then runs with this person's access. Renaming or pausing does not.
+  const rewrites = ["trigger_type", "trigger_config", "conditions", "steps", "autonomy"].some((k) => k in patch.data);
+  const saved = await saveAutomation(scope.dataId, id, merged.data, rewrites ? { authors: [scope.userId] } : {});
   if (!saved) return NextResponse.json({ error: "not found" }, { status: 404 });
   void recordAudit({ dataId: scope.dataId, userId: scope.userId }, { action: "automation.updated", entity: "automation", entityId: id, after: { enabled: merged.data.enabled, version: saved.version } }).catch(() => undefined);
   return NextResponse.json({ automation: toAutomationDTO(saved), ok: true });

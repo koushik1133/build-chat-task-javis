@@ -1,0 +1,27 @@
+import type { payflexMail } from "../source/payflex";
+
+export const payflexId: Record<keyof typeof payflexMail, string> = {
+  "email.depositRequest.subject": "Uang muka untuk {label}",
+  "email.depositRequest.body": "{greeting}\n\nUang muka {amount} untuk {label} perlu dibayar. {refundLine}\n\nBayar di sini: {url}\n\n{from}",
+  "email.depositRequest.refundable": "Dikembalikan jika Anda membatalkan.",
+  "email.depositRequest.refundableUntil": "Dikembalikan jika Anda membatalkan setidaknya {hours} jam sebelumnya.",
+  "email.depositRequest.notRefundable": "Tidak dikembalikan jika Anda membatalkan.",
+  "email.depositRefunded.subject": "Uang muka Anda dari {from} telah dikembalikan",
+  "email.depositRefunded.body": "{greeting}\n\nKami mengembalikan {amount} dari uang muka Anda untuk {label}. Mungkin perlu beberapa hari untuk diterima.\n\n{from}",
+  "email.planInvite.subject": "Rencana pembayaran faktur {number}",
+  "email.planInvite.body": "{greeting}\n\nAnda dapat membayar faktur {number} ({total}) dalam {count} pembayaran. Lihat jadwal dan setujui di sini: {url}\n\n{from}",
+  "email.planReminder.subject": "Pembayaran faktur {number} segera jatuh tempo",
+  "email.planReminder.body": "{greeting}\n\nPembayaran berikutnya sebesar {amount} untuk faktur {number} jatuh tempo pada {date}. Lihat rencana Anda di sini: {url}\n\n{from}",
+  "email.planPaid.subject": "Pembayaran diterima untuk faktur {number}",
+  "email.planPaid.body": "{greeting}\n\nKami menerima {amount} untuk faktur {number}. Sisa: {left}.\n\n{from}",
+  "email.planFailed.subject": "Pembayaran faktur {number} belum diterima",
+  "email.planFailed.body": "{greeting}\n\nKami belum menerima pembayaran {amount} untuk faktur {number}. Bayar di sini: {url}\n\n{from}",
+  "email.cardRequest.subject": "Simpan kartu di {from}",
+  "email.cardRequest.body": "{greeting}\n\nSimpan kartu untuk menjaga pemesanan Anda. Hingga total {max} dapat ditagih, hanya seperti dijelaskan di halaman: {url}\n\n{from}",
+  "email.cardCharged.subject": "Penagihan kartu dari {from}",
+  "email.cardCharged.body": "{greeting}\n\nKami menagih {amount} ke kartu tersimpan Anda. Alasan: {reason}\n\nJika ada yang keliru, balas pesan ini.\n\n{from}",
+  "email.textToPay.sms": "{from}: faktur {number}, {amount}. Bayar di sini: {url} Balas STOP untuk berhenti.",
+  "email.reviewRequest.subject": "Bagaimana pengalaman Anda? {org}",
+  "email.reviewRequest.body": "Halo {first},\n\nTerima kasih telah memilih {org}. Kami ingin tahu bagaimana pengalaman Anda, baik atau buruk. Tulis ulasan publik atau sampaikan secara pribadi:\n\n{url}\n\nBerhenti berlangganan: {unsub}",
+  "email.reviewRequest.sms": "{org}: bagaimana pengalaman Anda? Tulis ulasan atau sampaikan secara pribadi: {url} Balas STOP untuk berhenti.",
+};

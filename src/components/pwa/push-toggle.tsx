@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, BellOff, BellRing, CheckCircle2, Loader2, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 type State =
   | { kind: "loading" }
@@ -148,11 +149,16 @@ export function PushToggle({ className }: { className?: string }) {
             <p className="mt-1 text-sm text-muted-foreground">
               {state.kind === "loading" && "Checking this device…"}
               {state.kind === "unsupported" && state.reason}
-              {state.kind === "not_configured" && "Push is not configured on the server yet. Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT (run node scripts/gen-vapid-keys.mjs)."}
+              {state.kind === "not_configured" && "Push notifications are not switched on for this system yet."}
               {state.kind === "denied" && "Notifications are blocked for this site in your browser settings."}
               {state.kind === "off" && "Get approvals, new leads, bookings and crew notes even when the app is closed."}
               {state.kind === "on" && "Enabled. Notifications arrive even when the tab is closed."}
             </p>
+            {state.kind === "not_configured" && (
+              <div className="text-muted-foreground">
+                <OperatorDetails>Set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT. Run node scripts/gen-vapid-keys.mjs to make them.</OperatorDetails>
+              </div>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">

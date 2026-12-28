@@ -20,9 +20,13 @@
  *   - One DDL statement per transaction
  */
 
-import { Pool } from "pg";
+import { Pool, types } from "pg";
 import { AuroraDSQLPool } from "@aws/aurora-dsql-node-postgres-connector";
 import type { PoolClient, QueryResultRow } from "pg";
+
+// A DATE has no time zone. The driver's default reads it as midnight where the server happens to run, which is the day
+// before in UTC for every zone east of it; midnight UTC is the same calendar day everywhere.
+types.setTypeParser(types.builtins.DATE, (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00.000Z`) : v));
 
 let _pool: Pool | AuroraDSQLPool | null = null;
 

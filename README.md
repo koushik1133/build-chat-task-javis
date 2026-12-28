@@ -38,7 +38,7 @@ npm install
 cp .env.example .env.local        # fill in Supabase keys, CRON_SECRET, an LLM key
 # plain Postgres: DSQL_ENDPOINT=127.0.0.1 DB_USER=… DB_PASSWORD=… DB_NAME=postgres
 node scripts/check-env.mjs        # audits .env.local (missing vars, provider matrix, key sanity)
-npm run migrate                   # applies aws/migrations.sql (idempotent, hash-tracked)
+npm run migrate                   # applies aws/migrations.sql (idempotent); add -- --remote for a non-local host
 npm run dev                       # http://localhost:3001 (scripts/dev.mjs also ticks cron locally)
 npm run smoke                     # hits /api/health, /login, manifest, OpenAPI, two 401 routes
 ```
@@ -70,7 +70,7 @@ Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE
 
 ```bash
 npm test                   # hermetic unit tests (vitest)
-npm run test:integration   # real route handlers against local Postgres (DB_INTEGRATION=1)
+npm run test:integration   # real route handlers against local Postgres; DB_USER etc. from the shell, never .env.local
 scripts/integration-db.sh  # same, starting Homebrew Postgres if needed
 npm run typecheck && npm run lint
 ```

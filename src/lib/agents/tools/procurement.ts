@@ -7,6 +7,7 @@ import { createPurchaseOrder } from "@/lib/procurement/purchase-orders";
 import { AGING_BUCKET_LABELS, AGING_BUCKETS } from "@/lib/procurement/pure";
 import { reorderSuggestions } from "@/lib/procurement/reorder";
 import { getSupplier, listSuppliers } from "@/lib/procurement/suppliers";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 
 /** Procurement tools: reorder suggestions, draft purchase orders, AP aging. Scoped to ctx.userId (org data id). */
 
@@ -141,7 +142,7 @@ registerTool<z.infer<typeof AgingInput>>({
   async run(ctx) {
     try {
       const a = await apAging(ctx.userId);
-      const cur = a.currencies[0] ?? "USD";
+      const cur = a.currencies[0] ?? (await getWorkspaceCurrency(ctx.userId));
       const mixed = a.currencies.length > 1;
       return {
         ok: true,

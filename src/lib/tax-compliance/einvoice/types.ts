@@ -51,6 +51,8 @@ export interface EDoc {
   tax_minor: number;
   total_minor: number;
   paid_minor: number;
+  /** Issued credit notes: lowers what is asked for, not the invoiced totals. */
+  credited_minor?: number;
   reverse_charge: boolean;
   exempt_reason_code: string | null;
   exempt_reason_text: string | null;

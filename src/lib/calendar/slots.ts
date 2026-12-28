@@ -179,8 +179,8 @@ export function listSlots(input: ListSlotsInput): string[] {
 
   for (let i = -1; i <= dayCount; i++) {
     const d = addDays(startDay.year, startDay.month, startDay.day, i);
-    const midnight = zonedToUtc(d.year, d.month, d.day, 0, timezone);
-    const weekday = zonedParts(midnight, timezone).weekday;
+    // From the calendar date itself: in zones whose clocks jump at midnight, local 00:00 can resolve to the day before.
+    const weekday = new Date(Date.UTC(d.year, d.month - 1, d.day)).getUTCDay();
     const dayRules = rules.filter((r) => r.weekday === weekday && r.end_minute > r.start_minute);
     for (const r of dayRules) {
       for (let m = r.start_minute; m + duration <= r.end_minute; m += step) {

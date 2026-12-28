@@ -17,6 +17,8 @@ import { PageContainer } from "@/components/page-container";
 import type { AccountOption, AccountingConnectionView, AccountingEntityKind, AccountingSettings, AccountingSyncLogRow, LiveAccountingProviderId } from "@/lib/accounting/types";
 import type { LiveProviderInfo } from "@/lib/accounting/connections";
 import { cn, timeAgo } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
+import { RecordPicker } from "@/components/ui/record-picker";
 
 type Notice = { tone: "success" | "error" | "info"; text: string };
 type Detail = { connection: Omit<AccountingConnectionView, "counts">; accounts: AccountOption[]; accountsError: string | null; simulated: Array<{ id: string; kind: string; remote_id: string; source: string; payload: unknown; updated_at: string }> };
@@ -97,7 +99,7 @@ function AccountingSettings() {
       const res = await fetch(`/api/accounting/connections/${encodeURIComponent(c.id)}`, { method: "POST" });
       if (!res.ok) throw new Error(await readError(res, "Sync failed"));
       const d = (await res.json()) as { push: { pushed: number; skipped: number; errors: number }; pull: { recorded: number; skipped: number; errors: number } };
-      setNotice({ tone: d.push.errors || d.pull.errors ? "error" : "success", text: `Pushed ${d.push.pushed} (${d.push.skipped} unchanged, ${d.push.errors} failed) · pulled ${d.pull.recorded} payment(s) (${d.pull.errors} failed).` });
+      setNotice({ tone: d.push.errors || d.pull.errors ? "error" : "success", text: `Sync finished. Sent: ${d.push.pushed} (${d.push.skipped} unchanged, ${d.push.errors} failed). Payments brought in: ${d.pull.recorded} (${d.pull.errors} failed).` });
       await load();
     } catch (err) {
       setNotice({ tone: "error", text: err instanceof Error ? err.message : "Sync failed." });
@@ -138,10 +140,10 @@ function AccountingSettings() {
       }
     >
       {notice && <Banner tone={notice.tone === "success" ? "success" : notice.tone === "error" ? "error" : "info"} onDismiss={() => setNotice(null)}>{notice.text}</Banner>}
-      {!migrated && !loading && <Banner tone="warn">The accounting tables are not in this database yet. Apply <code>aws/phase5/b.sql</code> and reload.</Banner>}
+      {!migrated && !loading && <Banner tone="warn">Accounting sync is not ready on this system yet. Whoever runs it needs to apply <code>aws/phase5/b.sql</code>, then reload this page.</Banner>}
 
       <section aria-labelledby="providers-heading" className="mb-6">
-        <h2 id="providers-heading" className="mb-2 text-sm font-semibold">Ledgers</h2>
+        <h2 id="providers-heading" className="mb-2 text-sm font-semibold">Accounting software</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {providers.map((p) => (
             <ProviderCard key={p.id} p={p} connected={connections.filter((c) => c.provider === p.id)} disabled={!migrated || busy !== null} />
@@ -154,7 +156,7 @@ function AccountingSettings() {
       ) : error ? (
         <ErrorState message={error} onRetry={() => void load()} />
       ) : connections.length === 0 ? (
-        <Empty icon={<Landmark className="h-5 w-5" />} title="No ledger connected" text="Connect QuickBooks or Xero above, or start with the simulated ledger to see exactly what would be sent." />
+        <Empty icon={<Landmark className="h-5 w-5" />} title="Nothing connected yet" text="Connect QuickBooks or Xero above, or try the simulated ledger first to see exactly what would be sent." />
       ) : (
         <>
           {connections.length > 1 && current && (
@@ -211,12 +213,19 @@ function ProviderCard({ p, connected, disabled }: { p: LiveProviderInfo; connect
           <Pill tone={p.configured ? (connected.length ? "success" : "info") : "neutral"}>{connected.length ? `${connected.length} connected` : p.configured ? "Ready" : "Not configured"}</Pill>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">
-          {p.id === "simulated" ? "An in-app ledger that records every payload instead of sending it. Safe for demos and tests." : p.reason ?? `Live two-way sync with ${p.label}.`}
+          {p.id === "simulated" ? "A practice ledger: it shows what would be sent, without sending it." : p.configured ? `Live two-way sync with ${p.label}.` : `${p.label} is not switched on for this system yet.`}
         </p>
-        {p.env.length > 0 && !p.configured && (
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            Env: {p.env.map((e) => <code key={e} className="mr-1 rounded bg-secondary px-1">{e}</code>)}
-          </p>
+        {p.id !== "simulated" && !p.configured && (
+          <div className="text-muted-foreground">
+            <OperatorDetails>
+              {p.reason}
+              {p.env.length > 0 && (
+                <span className="mt-1 block">
+                  Server settings: {p.env.map((e) => <code key={e} className="me-1 rounded bg-secondary px-1">{e}</code>)}
+                </span>
+              )}
+            </OperatorDetails>
+          </div>
         )}
       </div>
       <Button asChild={p.configured && !disabled} variant={connected.length ? "outline" : "default"} size="sm" touch disabled={!p.configured || disabled}>
@@ -370,6 +379,7 @@ function AccountSelect({ label, hint, value, options, onChange, allowCustom }: {
 function PushNow({ connectionId, disabled, onNotice, onChanged }: { connectionId: string; disabled: boolean; onNotice: (n: Notice | null) => void; onChanged: () => Promise<void> }) {
   const [kind, setKind] = useState<AccountingEntityKind>("invoice");
   const [id, setId] = useState("");
+  const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   async function push(e: React.FormEvent) {
     e.preventDefault();
@@ -381,7 +391,7 @@ function PushNow({ connectionId, disabled, onNotice, onChanged }: { connectionId
       const d = (await res.json().catch(() => null)) as { results?: Array<{ status: string; remoteId?: string | null; message?: string }>; error?: string } | null;
       const r = d?.results?.[0];
       if (!res.ok && !r) throw new Error(d?.error ?? `Push failed (${res.status})`);
-      onNotice(r?.status === "ok" ? { tone: "success", text: `Pushed ${kind} ${id.trim()} → ${r.remoteId}.` } : r?.status === "skipped" ? { tone: "info", text: `Skipped: ${r.message}` } : { tone: "error", text: r?.message ?? "Push failed." });
+      onNotice(r?.status === "ok" ? { tone: "success", text: `${title || cap(kind)} was sent.` } : r?.status === "skipped" ? { tone: "info", text: `Skipped: ${r.message}` } : { tone: "error", text: r?.message ?? "Push failed." });
       await onChanged();
     } catch (err) {
       onNotice({ tone: "error", text: err instanceof Error ? err.message : "Push failed." });
@@ -391,16 +401,16 @@ function PushNow({ connectionId, disabled, onNotice, onChanged }: { connectionId
   }
   return (
     <section aria-labelledby="push-heading" className="rounded-xl border border-border bg-card p-4 sm:p-5">
-      <h2 id="push-heading" className="text-sm font-semibold">Push now</h2>
-      <p className="mt-1 text-xs text-muted-foreground">Send one record immediately (its customer and invoice go first when needed). Paste the id from Billing, Finance, CRM or Inventory.</p>
+      <h2 id="push-heading" className="text-sm font-semibold">Send one record now</h2>
+      <p className="mt-1 text-xs text-muted-foreground">Send one record immediately (its customer and invoice go first when needed). Pick the kind, then search for it.</p>
       <form className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={(e) => void push(e)}>
         <Field label="Kind" className="sm:w-40">
-          <Select value={kind} onChange={(e) => setKind(e.target.value as AccountingEntityKind)}>
+          <Select value={kind} onChange={(e) => { setKind(e.target.value as AccountingEntityKind); setId(""); }}>
             {KINDS.map((k) => <option key={k} value={k}>{cap(k)}</option>)}
           </Select>
         </Field>
-        <Field label="Record id" className="flex-1">
-          <Input value={id} onChange={(e) => setId(e.target.value)} placeholder="uuid" required />
+        <Field label="Which one" className="flex-1">
+          <RecordPicker kind={kind} value={id} onChange={(next, item) => { setId(next); setTitle(item?.title ?? ""); }} required />
         </Field>
         <Button type="submit" size="sm" touch disabled={disabled || busy || !id.trim()}>{busy ? spinner : <Send className="h-3.5 w-3.5" aria-hidden />} Push</Button>
       </form>

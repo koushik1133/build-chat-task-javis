@@ -74,7 +74,7 @@ function EventTypePicker({ all, value, onChange, disabled }: { all: readonly str
           <div key={g} className="min-w-0">
             <p className="mt-2 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{g}</p>
             {types.map((t) => (
-              <Checkbox key={t} label={<code className="text-xs">{t}</code>} checked={!wildcard && value.has(t)} disabled={wildcard} onChange={(e) => toggle(t, e.target.checked)} />
+              <Checkbox key={t} labelClassName="flex" label={<code className="min-w-0 break-all text-xs">{t}</code>} checked={!wildcard && value.has(t)} disabled={wildcard} onChange={(e) => toggle(t, e.target.checked)} />
             ))}
           </div>
         ))}

@@ -42,7 +42,7 @@ export async function POST(req: Request) {
 
   if (!isEncryptionConfigured()) {
     return NextResponse.json(
-      { error: "Credential encryption is not configured. Set CREDENTIAL_ENCRYPTION_KEY." },
+      { error: "Connecting accounts is not set up on this system yet. Ask whoever runs it." },
       { status: 503 }
     );
   }

@@ -6,6 +6,7 @@ import { getOrgSettings } from "@/lib/org-settings";
 import { ChartConfigSchema, ReportSpecSchema, type ChartConfig, type ReportSpec } from "./spec";
 import { CADENCES, nextRunAt, type Cadence } from "./schedule";
 import { deleteInBatches } from "@/lib/db/batch";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Saved reports, schedules and dashboards (CRUD keyed by org data id). */
 
@@ -81,7 +82,7 @@ export const SavedReportInputSchema = z
   })
   .strict();
 export type SavedReportInput = z.infer<typeof SavedReportInputSchema>;
-export const SavedReportPatchSchema = SavedReportInputSchema.partial();
+export const SavedReportPatchSchema = partialOf(SavedReportInputSchema);
 
 /** Private reports are only visible to their author. */
 const VISIBLE = `(visibility = 'org' OR created_by = $2)`;
@@ -200,7 +201,7 @@ export const ScheduleInputSchema = z
   })
   .strict();
 export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;
-export const SchedulePatchSchema = ScheduleInputSchema.partial().omit({ report_id: true });
+export const SchedulePatchSchema = partialOf(ScheduleInputSchema).omit({ report_id: true });
 
 export async function listSchedules(dataId: string, reportId?: string | null): Promise<ReportSchedule[]> {
   const rows = reportId
@@ -227,15 +228,16 @@ export async function createSchedule(dataId: string, actorId: string, input: Sch
   return toSchedule(row);
 }
 
-export async function updateSchedule(dataId: string, id: string, patch: z.infer<typeof SchedulePatchSchema>, now = new Date()): Promise<ReportSchedule | null> {
+/** `editorId` takes the schedule over: it is then delivered with that person's access. */
+export async function updateSchedule(dataId: string, id: string, patch: z.infer<typeof SchedulePatchSchema>, now = new Date(), editorId: string | null = null): Promise<ReportSchedule | null> {
   const cur = await getSchedule(dataId, id);
   if (!cur) return null;
   const merged = { ...cur, ...patch };
   const tz = (await getOrgSettings(dataId).catch(() => null))?.timezone ?? "UTC";
   const next = nextRunAt({ cadence: merged.cadence, hour: merged.hour, weekday: merged.weekday, dayOfMonth: merged.day_of_month }, now, tz);
   const row = await queryOne<ReportScheduleRow>(
-    `UPDATE report_schedules SET cadence = $3, hour = $4, weekday = $5, day_of_month = $6, recipients = $7, format = $8, enabled = $9, next_run_at = $10, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
-    [dataId, id, merged.cadence, merged.hour, merged.weekday ?? null, merged.day_of_month ?? null, JSON.stringify(merged.recipients), merged.format, merged.enabled, next.toISOString()]
+    `UPDATE report_schedules SET cadence = $3, hour = $4, weekday = $5, day_of_month = $6, recipients = $7, format = $8, enabled = $9, next_run_at = $10, created_by = COALESCE($11, created_by), updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
+    [dataId, id, merged.cadence, merged.hour, merged.weekday ?? null, merged.day_of_month ?? null, JSON.stringify(merged.recipients), merged.format, merged.enabled, next.toISOString(), editorId]
   );
   return row ? toSchedule(row) : null;
 }
@@ -272,7 +274,7 @@ export const DashboardInputSchema = z
   })
   .strict();
 export type DashboardInput = z.infer<typeof DashboardInputSchema>;
-export const DashboardPatchSchema = DashboardInputSchema.partial();
+export const DashboardPatchSchema = partialOf(DashboardInputSchema);
 
 export interface DashboardRow {
   id: string;

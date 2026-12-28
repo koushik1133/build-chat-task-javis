@@ -1,15 +1,11 @@
 import {
-  Instagram,
-  Facebook,
-  Linkedin,
-  Youtube,
   Music2,
-  Twitter,
   AtSign,
   Image as ImageIcon,
   Globe,
   type LucideIcon,
 } from "lucide-react";
+import { Instagram, Facebook, Linkedin, Youtube, Twitter } from "@/components/brand-icons";
 
 /**
  * The one place a social channel is defined.

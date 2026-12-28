@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { DatabaseBackup, Loader2 } from "lucide-react";
+import { fetchWithStepUp } from "@/components/security/step-up";
 import { Button } from "@/components/ui/button";
 import { Banner } from "@/components/ui/feedback";
 
@@ -36,7 +37,7 @@ export function ExportEverythingCard() {
     setMsg(null);
     try {
       const qs = from ? `?table=${encodeURIComponent(from.table)}${from.after ? `&after=${encodeURIComponent(from.after)}` : ""}${from.sig ? `&sig=${encodeURIComponent(from.sig)}` : ""}` : "";
-      const res = await fetch(`/api/workspace/export${qs}`, { method: "POST" });
+      const res = await fetchWithStepUp(`/api/workspace/export${qs}`, { method: "POST" });
       if (!res.ok) {
         const d = (await res.json().catch(() => null)) as { detail?: string; error?: string } | null;
         throw new Error(d?.detail ?? d?.error ?? `Export failed (${res.status})`);
@@ -75,7 +76,7 @@ export function ExportEverythingCard() {
             <DatabaseBackup className="h-4 w-4" aria-hidden /> Export everything
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Download all of this workspace&apos;s data as newline-delimited JSON for backup or migration. Credentials, API keys, tokens and OAuth connections are never included. Owner only, 3 per day.
+            Download all of this workspace&apos;s data as one file (JSON) for backup or for moving elsewhere. Passwords, keys and connected accounts are never included. Owner only, 3 times a day.
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">

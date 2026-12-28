@@ -16,7 +16,7 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ id: string
     const order = await getOrder(scope.dataId, await paramId(ctx));
     if (!order) return NextResponse.json({ error: "not_found" }, { status: 404 });
     const [shipments, returns, method, eligibility, refundable] = await Promise.all([shipmentsForOrder(scope.dataId, order.id), listReturns(scope.dataId, { orderId: order.id, limit: 20 }), getOrderShipping(scope.dataId, order.id), returnEligibility(scope.dataId, order), refundableMinor(order, scope.dataId)]);
-    return NextResponse.json({ shipments, returns: returns.map((r) => ({ ...r, suggested_refund_minor: suggestedRefund(order, r.items) })), shipping_method: method.method, shipping_quote: method.quote, return_eligibility: eligibility, refundable_minor: Math.max(0, refundable.paid - refundable.refunded) });
+    return NextResponse.json({ shipments, returns: returns.map((r) => ({ ...r, suggested_refund_minor: suggestedRefund(order, r.items) })), shipping_method: method.method, shipping_quote: method.quote, return_eligibility: eligibility, refundable_minor: Math.max(0, refundable.paid - refundable.refunded), currency: order.currency });
   } catch (err) {
     return shippingError(err, "shipping.order.GET");
   }

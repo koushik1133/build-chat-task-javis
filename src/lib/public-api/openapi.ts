@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import { z } from "zod";
 import { ROUTE_LIST, TAGS, type RouteDef } from "./registry";
 import { API_SCOPES } from "./scopes";
 import { RATE_LIMIT_PER_MIN } from "./auth";
@@ -6,125 +6,38 @@ import { RATE_LIMIT_PER_MIN } from "./auth";
 /**
  * OpenAPI 3.1 document generated from the route registry.
  *
- * `zodToJsonSchema` covers the zod subset used in ./schemas. Anything it
- * does not recognise degrades to `{}` (any) rather than throwing, so a new
- * schema feature can never break the docs endpoint.
+ * Zod writes the JSON schemas. Anything it cannot express becomes `{}` (any) rather than throwing, so a new schema
+ * feature can never break the docs endpoint.
  */
 
 export type JsonSchema = Record<string, unknown>;
 
-type Def = { typeName?: string } & Record<string, unknown>;
-
-function zdef(s: ZodTypeAny): Def {
-  return (s as unknown as { _def: Def })._def;
-}
-
-function withDescription(schema: JsonSchema, s: ZodTypeAny): JsonSchema {
-  const d = (s as { description?: string }).description;
-  return d ? { ...schema, description: d } : schema;
-}
-
-export function zodToJsonSchema(s: ZodTypeAny): JsonSchema {
-  const d = zdef(s);
-  const out = convert(s, d);
-  return withDescription(out, s);
-}
-
-function convert(s: ZodTypeAny, d: Def): JsonSchema {
-  switch (d.typeName) {
-    case "ZodString": {
-      const out: JsonSchema = { type: "string" };
-      for (const c of (d.checks as Array<{ kind: string; value?: unknown; regex?: RegExp }> | undefined) ?? []) {
-        if (c.kind === "min") out.minLength = c.value;
-        else if (c.kind === "max") out.maxLength = c.value;
-        else if (c.kind === "length") {
-          out.minLength = c.value;
-          out.maxLength = c.value;
-        } else if (c.kind === "email") out.format = "email";
-        else if (c.kind === "uuid") out.format = "uuid";
-        else if (c.kind === "url") out.format = "uri";
-        else if (c.kind === "datetime") out.format = "date-time";
-        else if (c.kind === "regex" && c.regex) out.pattern = c.regex.source;
+export function zodToJsonSchema(s: z.ZodType): JsonSchema {
+  const { $schema: _dialect, ...schema } = z.toJSONSchema(s, {
+    io: "input",
+    unrepresentable: "any",
+    override: ({ zodSchema, jsonSchema }) => {
+      const def = zodSchema._zod.def;
+      // `partialOf` puts "left out" in front of every field; the docs only show what may be sent.
+      if (def.type === "union" && def.options[0]?._zod.def.type === "undefined") {
+        const sent = jsonSchema.anyOf?.[1];
+        delete jsonSchema.anyOf;
+        Object.assign(jsonSchema, sent);
       }
-      return out;
-    }
-    case "ZodNumber": {
-      const out: JsonSchema = { type: "number" };
-      for (const c of (d.checks as Array<{ kind: string; value?: number; inclusive?: boolean }> | undefined) ?? []) {
-        if (c.kind === "int") out.type = "integer";
-        else if (c.kind === "min") out[c.inclusive === false ? "exclusiveMinimum" : "minimum"] = c.value;
-        else if (c.kind === "max") out[c.inclusive === false ? "exclusiveMaximum" : "maximum"] = c.value;
+      // "A string or nothing" reads better as one type than as two alternatives.
+      const [some, none] = jsonSchema.anyOf ?? [];
+      if (def.type === "nullable" && none && typeof some === "object" && typeof some.type === "string") {
+        delete jsonSchema.anyOf;
+        Object.assign(jsonSchema, some, { type: [some.type, "null"] });
       }
-      return out;
-    }
-    case "ZodBoolean":
-      return { type: "boolean" };
-    case "ZodNull":
-      return { type: "null" };
-    case "ZodDate":
-      return { type: "string", format: "date-time" };
-    case "ZodLiteral":
-      return { const: d.value };
-    case "ZodEnum":
-      return { type: "string", enum: [...(d.values as string[])] };
-    case "ZodNativeEnum":
-      return { enum: Object.values(d.values as Record<string, unknown>) };
-    case "ZodArray": {
-      const out: JsonSchema = { type: "array", items: zodToJsonSchema(d.type as ZodTypeAny) };
-      const min = d.minLength as { value: number } | null | undefined;
-      const max = d.maxLength as { value: number } | null | undefined;
-      if (min) out.minItems = min.value;
-      if (max) out.maxItems = max.value;
-      return out;
-    }
-    case "ZodObject": {
-      const shape = (d.shape as () => Record<string, ZodTypeAny>)();
-      const properties: Record<string, JsonSchema> = {};
-      const required: string[] = [];
-      for (const [key, child] of Object.entries(shape)) {
-        properties[key] = zodToJsonSchema(child);
-        if (!isOptional(child)) required.push(key);
-      }
-      const out: JsonSchema = { type: "object", properties };
-      if (required.length) out.required = required;
-      if (d.unknownKeys === "strict") out.additionalProperties = false;
-      return out;
-    }
-    case "ZodRecord":
-      return { type: "object", additionalProperties: zodToJsonSchema(d.valueType as ZodTypeAny) };
-    case "ZodOptional":
-      return zodToJsonSchema(d.innerType as ZodTypeAny);
-    case "ZodNullable": {
-      const inner = zodToJsonSchema(d.innerType as ZodTypeAny);
-      if (typeof inner.type === "string") return { ...inner, type: [inner.type, "null"] };
-      return { oneOf: [inner, { type: "null" }] };
-    }
-    case "ZodDefault": {
-      const inner = zodToJsonSchema(d.innerType as ZodTypeAny);
-      return { ...inner, default: (d.defaultValue as () => unknown)() };
-    }
-    case "ZodEffects":
-      return zodToJsonSchema(d.schema as ZodTypeAny);
-    case "ZodLazy":
-      return zodToJsonSchema((d.getter as () => ZodTypeAny)());
-    case "ZodUnion":
-    case "ZodDiscriminatedUnion":
-      return { oneOf: (d.options as ZodTypeAny[]).map(zodToJsonSchema) };
-    case "ZodTuple":
-      return { type: "array", prefixItems: (d.items as ZodTypeAny[]).map(zodToJsonSchema) };
-    case "ZodAny":
-    case "ZodUnknown":
-    default:
-      return {};
-  }
-}
-
-function isOptional(s: ZodTypeAny): boolean {
-  const d = zdef(s);
-  if (d.typeName === "ZodOptional" || d.typeName === "ZodDefault") return true;
-  if (d.typeName === "ZodEffects") return isOptional(d.schema as ZodTypeAny);
-  if (d.typeName === "ZodNullable") return isOptional(d.innerType as ZodTypeAny);
-  return false;
+      // The format's name says it; the pattern behind it is noise.
+      if (jsonSchema.format) delete jsonSchema.pattern;
+      // The largest whole number JavaScript can hold is not a limit worth printing on every field.
+      if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
+      if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
+    },
+  });
+  return schema;
 }
 
 /* ─── Document ─────────────────────────────────────────────────────────── */
@@ -161,7 +74,7 @@ function envelope(data: JsonSchema, list: boolean): JsonSchema {
 
 function parameters(def: RouteDef): JsonSchema[] {
   const out: JsonSchema[] = [];
-  const add = (where: "path" | "query", schema: ZodTypeAny) => {
+  const add = (where: "path" | "query", schema: z.ZodType) => {
     const js = zodToJsonSchema(schema);
     const props = (js.properties as Record<string, JsonSchema> | undefined) ?? {};
     const required = new Set((js.required as string[] | undefined) ?? []);

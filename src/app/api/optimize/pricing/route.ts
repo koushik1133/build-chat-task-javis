@@ -20,6 +20,7 @@ const Body = z
       )
       .min(1)
       .max(50),
+    currency: z.string().regex(/^[A-Za-z]{3}$/).optional(),
     narrate: z.boolean().optional(),
   })
   .strict();
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
   const parsed = await parseBody(req, Body, 32_000);
   if (!parsed.ok) return parsed.res;
   try {
-    const suggestion = await runPricing(scope.dataId, parsed.data.items);
+    const suggestion = await { ...(await runPricing(scope.dataId, parsed.data.items)), ...(parsed.data.currency ? { currency: parsed.data.currency.toUpperCase() } : {}) };
     return respondWithNarrative(scope.dataId, "pricing", "suggestion", suggestion, parsed.data.narrate === true);
   } catch (err) {
     return dbUnavailableResponse(err, "optimize/pricing");

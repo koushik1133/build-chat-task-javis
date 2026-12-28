@@ -232,7 +232,7 @@ describeDb("billing depth flow", () => {
     expect(p.text.startsWith("%PDF")).toBe(true);
     expect(p.text).toContain("CREDIT NOTE");
 
-    // Refund the credited amount through the simulated provider; invoice drops to partially paid.
+    // Refund the credited amount through the simulated provider: 48.00 kept of the 48.00 the invoice is worth now, so it stays settled (and the statement closes at zero).
     const refund = await import("@/app/api/invoices/[id]/refund/route");
     await api(refund.POST, `/api/invoices/${invoice.id}/refund`, { json: { paymentId, amount_minor: 999_999 }, params: { id: invoice.id }, expect: 400 });
     const r = await api<{ refund_ref: string; invoice_status: string; payment: { refunded_minor: number } }>(refund.POST, `/api/invoices/${invoice.id}/refund`, {
@@ -241,7 +241,7 @@ describeDb("billing depth flow", () => {
       expect: 201,
     });
     expect(r.body.refund_ref).toMatch(/^simrf_/);
-    expect(r.body.invoice_status).toBe("partially_paid");
+    expect(r.body.invoice_status).toBe("paid");
     expect(Number(r.body.payment.refunded_minor)).toBe(1200);
     const inv = await sqlOne<{ status: string; paid_minor: number }>(`SELECT status, paid_minor FROM invoices WHERE id = $1`, [invoice.id]);
     expect(Number(inv?.paid_minor)).toBe(4800);

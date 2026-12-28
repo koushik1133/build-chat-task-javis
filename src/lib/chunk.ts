@@ -20,10 +20,9 @@ export async function extractText(file: File): Promise<string> {
   const name = file.name.toLowerCase();
   if (name.endsWith(".pdf")) {
     const buf = Buffer.from(await file.arrayBuffer());
-    // Lazy import — pdf-parse touches fs at import-time on some setups.
-    const pdfParse = (await import("pdf-parse")).default;
-    const parsed = await pdfParse(buf);
-    return parsed.text;
+    // Lazy import: this module is also used where worker threads are unavailable.
+    const { pdfText } = await import("@/lib/pdf-text");
+    return pdfText(buf);
   }
   // Treat everything else as text (covers .md, .txt, source code).
   return await file.text();

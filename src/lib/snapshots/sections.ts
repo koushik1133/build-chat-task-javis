@@ -7,6 +7,7 @@ import { getBranding, isSafeAssetUrl, updateBranding, type BrandingPatch } from 
 import { createType, listTypes, updateType } from "@/lib/records/store";
 import { createTaxRate, listTaxRates, updateTaxRate, type TaxRateInput } from "@/lib/money/tax-rates";
 import { createPolicy, listPolicies as listSla, updatePolicy, type PolicyInput } from "@/lib/helpdesk/tickets";
+import { joinAuthors } from "@/lib/agents/authority";
 import { AUTOMATION_COLS, createAutomation, definitionOf, getAutomation, saveAutomation, type AutomationRow } from "@/lib/automations/store";
 import type { AutomationDefinition } from "@/lib/automations/types";
 import { scrubAutomationV2 } from "@/lib/marketplace/types";
@@ -41,6 +42,8 @@ export const SINGLETON_KEY = "singleton";
 export interface ApplyCtx {
   dataId: string;
   actorId: string | null;
+  /** Who the agents and automations this writes answer to when they run. */
+  authors?: readonly string[];
 }
 
 export interface SectionImpl {
@@ -300,7 +303,7 @@ const automations: SectionImpl = {
     const i = asObj(item);
     const def = { name: i.name, description: i.description ?? null, trigger_type: i.trigger_type, trigger_config: i.trigger_config ?? {}, conditions: i.conditions ?? null, steps: i.steps, autonomy: "approve", enabled: false } as unknown as AutomationDefinition;
     // Always created paused + approval-gated: scrubbed placeholders (recipients, webhook URL, agent) need review first.
-    return (await createAutomation(ctx.dataId, def, { templateKey: `snapshot:${str(i.name).slice(0, 80)}` })).id;
+    return (await createAutomation(ctx.dataId, def, { templateKey: `snapshot:${str(i.name).slice(0, 80)}`, authors: ctx.authors })).id;
   },
   async update(ctx, id, item) {
     const cur = await getAutomation(ctx.dataId, id);
@@ -308,7 +311,7 @@ const automations: SectionImpl = {
     const curDef = definitionOf(cur);
     const i = asObj(item);
     const def = { name: i.name, description: i.description ?? null, trigger_type: i.trigger_type, trigger_config: i.trigger_config ?? {}, conditions: i.conditions ?? null, steps: i.steps, autonomy: curDef.autonomy, enabled: false } as unknown as AutomationDefinition;
-    await saveAutomation(ctx.dataId, id, def);
+    await saveAutomation(ctx.dataId, id, def, { authors: ctx.authors });
   },
 };
 
@@ -349,9 +352,9 @@ const agents: SectionImpl = {
     const tools = Array.isArray(d.tools) ? JSON.stringify(d.tools) : null;
     const autonomy = safeAutonomy(d.autonomy_level);
     const row = await queryOne<{ id: string }>(
-      `INSERT INTO agents (user_id, name, role, system_prompt, status, tasks_completed, tools, model, autonomy_level, max_steps)
-       VALUES ($1, $2, $3, $4, 'idle', 0, $5, $6, $7, $8) RETURNING id::text AS id`,
-      [ctx.dataId, d.name, d.role, d.system_prompt ?? null, tools, d.model ?? null, autonomy, d.max_steps ?? null]
+      `INSERT INTO agents (user_id, name, role, system_prompt, status, tasks_completed, tools, model, autonomy_level, max_steps, created_by)
+       VALUES ($1, $2, $3, $4, 'idle', 0, $5, $6, $7, $8, $9) RETURNING id::text AS id`,
+      [ctx.dataId, d.name, d.role, d.system_prompt ?? null, tools, d.model ?? null, autonomy, d.max_steps ?? null, joinAuthors(ctx.authors)]
     );
     if (!row) throw new Error("Could not create the agent");
     return row.id;
@@ -359,8 +362,8 @@ const agents: SectionImpl = {
   async update(ctx, id, item) {
     const d = asObj(item);
     await query(
-      `UPDATE agents SET role = $3, system_prompt = $4, tools = $5, model = $6, autonomy_level = $7, max_steps = $8 WHERE id::text = $1 AND user_id = $2`,
-      [id, ctx.dataId, d.role, d.system_prompt ?? null, Array.isArray(d.tools) ? JSON.stringify(d.tools) : null, d.model ?? null, safeAutonomy(d.autonomy_level), d.max_steps ?? null]
+      `UPDATE agents SET role = $3, system_prompt = $4, tools = $5, model = $6, autonomy_level = $7, max_steps = $8, edited_by = COALESCE($9, edited_by) WHERE id::text = $1 AND user_id = $2`,
+      [id, ctx.dataId, d.role, d.system_prompt ?? null, Array.isArray(d.tools) ? JSON.stringify(d.tools) : null, d.model ?? null, safeAutonomy(d.autonomy_level), d.max_steps ?? null, joinAuthors(ctx.authors)]
     );
   },
 };

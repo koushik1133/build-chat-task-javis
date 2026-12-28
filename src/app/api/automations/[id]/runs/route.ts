@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { listRuns, toRunDTO } from "@/lib/automations/store";
+import { hideBooksRuns } from "@/lib/automations/books-guard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,5 +19,5 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
   const rows = await listRuns(scope.dataId, { automationId: id, status: url.searchParams.get("status"), limit: limit + 1, before: url.searchParams.get("before") }).catch(() => []);
   const page = rows.slice(0, limit).map(toRunDTO);
   const next_cursor = rows.length > limit ? page[page.length - 1]?.created_at ?? null : null;
-  return NextResponse.json({ runs: page, next_cursor });
+  return NextResponse.json({ runs: scope.can("books") ? page : await hideBooksRuns(scope.dataId, page), next_cursor });
 }

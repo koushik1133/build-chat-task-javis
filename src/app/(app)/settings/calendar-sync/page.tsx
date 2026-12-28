@@ -13,6 +13,7 @@ import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import type { CalendarConnectionView, CalendarProviderInfo } from "@/lib/calsync/types";
 import { timeAgo } from "@/lib/utils";
+import { OperatorDetails } from "@/components/settings/operator-details";
 
 type Notice = { tone: "success" | "error" | "info"; text: string };
 type CalendarOption = { id: string; name: string; primary: boolean };
@@ -148,8 +149,11 @@ function CalendarSync_() {
                     <Pill tone={p.configured ? (n ? "success" : "info") : "neutral"}>{n ? `${n} connected` : p.configured ? "Ready" : "Not configured"}</Pill>
                   </div>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {p.id === "simulated" ? "An in-app calendar for demos and tests. Nothing leaves the server." : p.reason ?? `Two-way sync with ${p.label}.`}
+                    {p.id === "simulated" ? "A practice calendar for trying this out. Nothing is sent anywhere." : p.configured ? `Two-way sync with ${p.label}.` : `${p.label} is not switched on for this system yet.`}
                   </p>
+                  {p.id !== "simulated" && !p.configured && p.reason && (
+                    <div className="text-muted-foreground"><OperatorDetails>{p.reason}</OperatorDetails></div>
+                  )}
                 </div>
                 <Button asChild={can} variant={n ? "outline" : "default"} size="sm" touch disabled={!can}>
                   {can ? <a href={`/api/calsync/connect/${p.id}`}>{n ? "Connect another" : "Connect"}</a> : <span>Connect</span>}
@@ -176,7 +180,7 @@ function CalendarSync_() {
 
       <section aria-labelledby="cs-feed" className="mt-8 rounded-xl border border-border bg-card p-4">
         <h2 id="cs-feed" className="text-sm font-semibold">Subscribe by link (ICS)</h2>
-        <p className="mt-1 text-xs text-muted-foreground">A private read-only feed of upcoming bookings for any calendar app. Anyone with the link can read it; rotate it to revoke the old one.</p>
+        <p className="mt-1 text-xs text-muted-foreground">A private read-only feed of upcoming bookings for any calendar app. Anyone with the link can read it. A new link replaces your earlier one, and each lasts a year. Rotate link turns off every link for this calendar.</p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" touch disabled={busy !== null || !canEdit} onClick={() => void createFeed(false)}>
             {busy === "feed" ? spinner : <Link2 className="h-4 w-4" aria-hidden />} Create link

@@ -2,9 +2,10 @@ import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
-import { getProvider, simulatedPaymentsAllowed } from "@/lib/payments";
+import { chargeSavedOnce, unsettledCharge } from "@/lib/payments/charges";
 import { logger } from "@/lib/log/logger";
-import { formatMoney } from "@/lib/money/items";
+import { emailDate, emailMoney } from "@/lib/money/email-locale";
+import { emailText } from "@/lib/i18n/email";
 import { expireSubscription, recordFailure } from "./dunning";
 import { contactEmail, notifyMember, payUrlFor } from "./notify";
 import { getPlanRowById as getPlanById, type PlanRow as PlanRowLite } from "./plans";
@@ -39,7 +40,7 @@ const iso = (d: Date): string => d.toISOString();
 const toDate = (v: string | Date): Date => new Date(v);
 
 function anchorDayOf(sub: SubRow): number {
-  return toDate(sub.trial_ends_at ?? sub.start_at).getUTCDate();
+  return toDate(sub.billing_anchor_at ?? sub.trial_ends_at ?? sub.start_at).getUTCDate();
 }
 
 async function getChargeForPeriod(subId: string, periodStart: Date): Promise<ChargeRow | null> {
@@ -110,7 +111,8 @@ export async function issueChargeInvoice(dataId: string, sub: SubRow, plan: Plan
   return { invoice: fresh, adjustmentLeft: adjustmentLeftMinor };
 }
 
-export type AttemptOutcome = "paid" | "failed" | "manual" | "already_paid";
+/** `checking`: a card charge has no known outcome yet, or the payment account cannot be used; nothing counts against the member. */
+export type AttemptOutcome = "paid" | "failed" | "manual" | "already_paid" | "checking";
 
 /** One payment attempt for an open charge: saved method → chargeSaved; otherwise email the pay link. */
 async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, charge: ChargeRow): Promise<{ outcome: AttemptOutcome; error?: string }> {
@@ -121,40 +123,54 @@ async function attemptPayment(dataId: string, sub: SubRow, plan: PlanRowLite, ch
     await onInvoicePaid(dataId, inv.id);
     return { outcome: "already_paid" };
   }
-  const outstanding = inv.total_minor - inv.paid_minor;
+  const outstanding = inv.outstanding_minor;
   const attempt = Number(charge.attempt) + 1;
   if (sub.payment_ref) {
-    try {
-      const provider = getProvider(sub.provider);
-      // A simulated test card never settles real money: refuse it where simulated payments are not allowed (production).
-      if (provider.id === "simulated" && !simulatedPaymentsAllowed()) return { outcome: "failed", error: "simulated_payments_disabled" };
-      const res = await provider.chargeSaved({
-        paymentRef: sub.payment_ref,
-        amountMinor: outstanding,
-        currency: inv.currency,
-        invoiceId: inv.id,
-        description: `${plan.name} membership`,
-        idempotencyKey: `${charge.id}:${attempt}`,
-      });
-      await query(`UPDATE subscription_charges SET attempt = $2, provider_ref = $3, error = $4 WHERE id = $1`, [charge.id, attempt, res.providerRef, res.error ?? null]);
+    // Stable until the provider gives a definite answer, so an interrupted charge is looked up and not repeated.
+    const res = await chargeSavedOnce({
+      dataId,
+      key: `${charge.id}:${attempt}`,
+      source: { kind: "membership", id: charge.id },
+      invoiceId: inv.id,
+      accountId: sub.payment_account_id,
+      providerId: sub.provider,
+      paymentRef: sub.payment_ref,
+      amountMinor: outstanding,
+      currency: inv.currency,
+      description: `${plan.name} membership`,
+      stillOwed: async () => {
+        const cur = await getInvoice(dataId, inv.id);
+        return Boolean(cur && cur.status !== "void" && cur.status !== "paid" && cur.outstanding_minor === outstanding);
+      },
+    });
+    if (res.outcome === "unknown" || res.outcome === "busy") return { outcome: "checking", error: "outcome_unknown" };
+    if (res.outcome === "superseded") return { outcome: "checking", error: "superseded" };
+    if (res.outcome === "succeeded" || res.outcome === "failed") {
+      const ref = res.outcome === "succeeded" ? res.providerRef : null;
+      await query(`UPDATE subscription_charges SET attempt = $2, provider_ref = COALESCE($3, provider_ref), error = $4 WHERE id = $1`, [charge.id, attempt, ref, res.outcome === "failed" ? res.error : null]);
       charge.attempt = attempt;
-      if (res.status === "succeeded") {
-        await recordPayment({ invoiceId: inv.id, provider: provider.id, providerRef: res.providerRef, amountMinor: outstanding, currency: inv.currency });
-        await onInvoicePaid(dataId, inv.id);
-        return { outcome: "paid" };
-      }
-      return { outcome: "failed", error: res.error ?? "charge_failed" };
-    } catch (err) {
-      return { outcome: "failed", error: err instanceof Error ? err.message : "charge_failed" };
+      if (res.outcome === "failed") return { outcome: "failed", error: res.error };
+      await recordPayment({ invoiceId: inv.id, provider: res.providerId, providerRef: res.providerRef, amountMinor: outstanding, currency: inv.currency, accountId: res.accountId });
+      await onInvoicePaid(dataId, inv.id);
+      return { outcome: "paid" };
     }
+    // Test cards never settle real money: refused where simulated payments are not allowed (production).
+    if (res.error === "simulated_payments_disabled") return { outcome: "failed", error: res.error };
+    // The account is gone: the member pays by link. Anything else (keys refused) is the business's to fix and is tried again.
+    if (res.error !== "account_disconnected" && res.error !== "account_missing") return { outcome: "checking", error: res.error };
   }
+  if (await unsettledCharge(dataId, inv.id)) return { outcome: "checking", error: "outcome_unknown" };
   // Manual pay: the customer gets the invoice link.
   const url = await payUrlFor(dataId, inv.id);
   await notifyMember(dataId, sub.contact_id, {
     kind: "membership_invoice",
     subscriptionId: sub.id,
-    subject: `Your ${plan.name} membership payment is due`,
-    body: `Your payment of ${formatMoney(outstanding, inv.currency)} for ${plan.name} is due.${url ? `\n\nPay online: ${url}` : ""}\n\nTo pay automatically next time, add a payment method in your customer portal.`,
+    template: "membershipInvoice",
+    vars: (t) => ({
+      plan: plan.name,
+      amount: emailMoney(t, outstanding, inv.currency),
+      payLine: url ? emailText("email.membershipInvoice.payLine", t.locale, { url }) : "",
+    }),
     extra: { pay_url: url },
   });
   await query(`UPDATE subscription_charges SET attempt = $2 WHERE id = $1`, [charge.id, attempt]);
@@ -170,6 +186,11 @@ async function claimDue(id: string, now: Date): Promise<SubRow | null> {
     [id, iso(new Date(now.getTime() + LEASE_MS)), iso(now)]
   );
   return rows[0] ?? null;
+}
+
+/** No outcome yet: come back soon, without counting it as a failed payment. */
+async function lookAgain(id: string, now: Date): Promise<void> {
+  await query(`UPDATE customer_subscriptions SET next_charge_at = $2, updated_at = NOW() WHERE id = $1 AND next_charge_at IS NOT NULL`, [id, iso(new Date(now.getTime() + LEASE_MS))]);
 }
 
 type Tally = Omit<BillResult, "scanned" | "claimed" | "errors">;
@@ -207,6 +228,10 @@ async function processClaimed(sub: SubRow, now: Date, tally: Tally): Promise<voi
         tally.paid++;
         return;
       }
+      if (res.outcome === "checking") {
+        await lookAgain(sub.id, now);
+        return;
+      }
       const f = await recordFailure({ dataId, sub, charge: open, reason: res.error ?? "awaiting_payment", savedMethod: Boolean(sub.payment_ref), now, currency: plan.currency });
       if (f.outcome === "expired") tally.expired++;
       else tally.failed++;
@@ -223,7 +248,7 @@ async function processClaimed(sub: SubRow, now: Date, tally: Tally): Promise<voi
     if (done.length > 0) {
       tally.cancelled++;
       await emitEvent(dataId, { type: "membership.cancelled", entity: "subscription", entityId: sub.id, data: { contact_id: sub.contact_id, reason: "period_end", by: "customer" } });
-      await notifyMember(dataId, sub.contact_id, { kind: "membership_cancelled", subscriptionId: sub.id, subject: "Your membership has ended", body: `Your ${plan.name} membership has ended as requested. Thank you for being a member.` });
+      await notifyMember(dataId, sub.contact_id, { kind: "membership_cancelled", subscriptionId: sub.id, template: "membershipCancelled", vars: () => ({ plan: plan.name }) });
     }
     return;
   }
@@ -272,6 +297,10 @@ async function processClaimed(sub: SubRow, now: Date, tally: Tally): Promise<voi
   if (res.outcome === "manual") {
     // Awaiting the customer: first dunning check after the first retry day. Counts as attempt 1, silently.
     await query(`UPDATE customer_subscriptions SET failed_attempts = 1, next_charge_at = $2, updated_at = NOW() WHERE id = $1`, [sub.id, iso(new Date(Math.max(periodStart.getTime() + RETRY_DAYS[0] * DAY_MS, now.getTime() + 3_600_000)))]);
+    return;
+  }
+  if (res.outcome === "checking") {
+    await lookAgain(sub.id, now);
     return;
   }
   sub.failed_attempts = 0;
@@ -337,7 +366,10 @@ export async function onInvoicePaid(dataId: string, invoiceId: string): Promise<
 
   const periodStart = toDate(charge.period_start);
   const periodEnd = toDate(charge.period_end);
-  const isFirst = periodStart.getTime() === toDate(sub.start_at).getTime();
+  // A back-dated member (moved across by staff) is first billed for the current period, not from their start date.
+  const isFirst =
+    periodStart.getTime() === toDate(sub.start_at).getTime() ||
+    (sub.trial_ends_at === null && !(await queryOne(`SELECT id FROM subscription_charges WHERE subscription_id = $1 AND period_start < $2 LIMIT 1`, [sub.id, iso(periodStart)])));
   const isCurrent = sub.current_period_start !== null && toDate(sub.current_period_start).getTime() === periodStart.getTime();
   const stillTrial = sub.status === "trialing" && sub.trial_ends_at !== null && periodEnd.getTime() <= toDate(sub.trial_ends_at).getTime();
   const reactivate = sub.status === "incomplete" || (sub.status === "expired" && sub.cancelled_at === null);
@@ -358,15 +390,21 @@ export async function onInvoicePaid(dataId: string, invoiceId: string): Promise<
     await notifyMember(dataId, sub.contact_id, {
       kind: "membership_welcome",
       subscriptionId: sub.id,
-      subject: `Welcome to ${plan?.name ?? "your membership"}`,
-      body: `Your payment was received and your ${plan?.name ?? ""} membership is active.${sub.current_period_end ? ` Your next payment is due ${toDate(sub.current_period_end).toDateString()}.` : ""}`,
+      template: "membershipWelcome",
+      vars: (t) => ({
+        title: plan?.name ?? emailText("email.membershipWelcome.planFallback", t.locale),
+        plan: plan?.name ?? "",
+        nextLine: sub.current_period_end ? emailText("email.membershipWelcome.nextLine", t.locale, { date: emailDate(t, toDate(sub.current_period_end)) }) : "",
+      }),
     });
   } else {
+    // What was really paid: an invoice settled by a credit note brought less, or nothing.
+    const paid = (await getInvoice(dataId, invoiceId))?.paid_minor;
     await emitEvent(dataId, {
       type: "membership.renewed",
       entity: "subscription",
       entityId: sub.id,
-      data: { contact_id: sub.contact_id, amount_minor: Number(charge.amount_minor), currency: charge.currency, period_start: iso(periodStart), period_end: iso(periodEnd), recovered: sub.status === "past_due" },
+      data: { contact_id: sub.contact_id, amount_minor: Math.min(Number(charge.amount_minor), paid ?? Number(charge.amount_minor)), currency: charge.currency, period_start: iso(periodStart), period_end: iso(periodEnd), recovered: sub.status === "past_due" },
     });
   }
   return true;
@@ -404,8 +442,15 @@ export async function sweepExpiring(limit = 100, now: Date = new Date()): Promis
     await notifyMember(t.user_id, t.contact_id, {
       kind: "membership_trial_ending",
       subscriptionId: t.id,
-      subject: `Your ${plan?.name ?? "membership"} trial ends soon`,
-      body: `Your free trial ends on ${endsAt.toDateString()}. ${plan ? `After that you will be charged ${formatMoney(Number(plan.amount_minor) * Number(t.quantity), plan.currency)}.` : ""}${t.payment_ref ? "" : " Add a payment method in your customer portal to continue without interruption."} You can cancel any time before then.`,
+      template: "membershipTrialEnding",
+      vars: (r) => ({
+        plan: plan?.name ?? emailText("email.membershipTrialEnding.planFallback", r.locale),
+        date: emailDate(r, endsAt),
+        chargeLine: plan
+          ? emailText("email.membershipTrialEnding.chargeLine", r.locale, { amount: emailMoney(r, Number(plan.amount_minor) * Number(t.quantity), plan.currency) })
+          : "",
+        addMethodLine: t.payment_ref ? "" : emailText("email.membershipTrialEnding.addMethodLine", r.locale),
+      }),
     });
   }
 

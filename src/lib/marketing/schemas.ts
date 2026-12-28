@@ -1,11 +1,12 @@
 /** Zod request schemas for /api/marketing (client-safe). */
 import { z } from "zod";
 import { AudienceDefinitionSchema, CAMPAIGN_STATUSES, MARKETING_CHANNELS, RECIPIENT_STATUSES, SEQUENCE_STATUSES, SEQUENCE_TRIGGERS, SequenceStepSchema, SequenceTriggerConfigSchema, TEMPLATE_CATEGORIES } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 const isoDate = z.string().datetime({ offset: true });
 
 export const AudienceCreateSchema = z.object({ name: z.string().trim().min(1).max(120), definition: AudienceDefinitionSchema.default({}), is_dynamic: z.boolean().optional() }).strict();
-export const AudiencePatchSchema = AudienceCreateSchema.partial().strict();
+export const AudiencePatchSchema = partialOf(AudienceCreateSchema).strict();
 export const AudiencePreviewSchema = z.object({ definition: AudienceDefinitionSchema, channel: z.enum(MARKETING_CHANNELS).optional(), limit: z.number().int().min(1).max(50).optional() }).strict();
 
 export const TemplateCreateSchema = z
@@ -17,7 +18,7 @@ export const TemplateCreateSchema = z
     category: z.enum(TEMPLATE_CATEGORIES).optional(),
   })
   .strict();
-export const TemplatePatchSchema = TemplateCreateSchema.partial().strict();
+export const TemplatePatchSchema = partialOf(TemplateCreateSchema).strict();
 
 export const CampaignCreateSchema = z
   .object({
@@ -35,7 +36,7 @@ export const CampaignCreateSchema = z
     launch: z.boolean().optional(),
   })
   .strict();
-export const CampaignPatchSchema = CampaignCreateSchema.omit({ launch: true }).partial().strict();
+export const CampaignPatchSchema = partialOf(CampaignCreateSchema.omit({ launch: true })).strict();
 export const CampaignListQuerySchema = z.object({ status: z.enum(CAMPAIGN_STATUSES).optional(), limit: z.coerce.number().int().min(1).max(200).optional(), cursor: z.string().max(512).optional() });
 export const RecipientListQuerySchema = z.object({ status: z.enum(RECIPIENT_STATUSES).optional(), limit: z.coerce.number().int().min(1).max(200).optional(), cursor: z.string().max(512).optional() });
 export const TestSendSchema = z.object({ email: z.string().email().max(320).optional(), phone: z.string().trim().min(6).max(40).optional() }).strict();
@@ -50,7 +51,7 @@ export const SequenceCreateSchema = z
     status: z.enum(SEQUENCE_STATUSES).optional(),
   })
   .strict();
-export const SequencePatchSchema = SequenceCreateSchema.partial().strict();
+export const SequencePatchSchema = partialOf(SequenceCreateSchema).strict();
 export const EnrollSchema = z.object({ contact_ids: z.array(z.string().trim().min(1).max(80)).min(1).max(500) }).strict();
 
 export const DraftSchema = z

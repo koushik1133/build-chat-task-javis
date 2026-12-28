@@ -39,8 +39,8 @@ export const ENV_VAR_NAMES: readonly string[] = ENV_VARS.map((v) => v.name);
 
 export const REQUIRED_ENV_VARS: readonly string[] = ENV_VARS.filter((v) => v.required).map((v) => v.name);
 
-function fieldFor(spec: VarSpec): z.ZodTypeAny {
-  let base: z.ZodTypeAny;
+function fieldFor(spec: VarSpec): z.ZodType {
+  let base: z.ZodType;
   if (spec.enum) base = z.enum(spec.enum as [string, ...string[]]);
   else if (spec.format === "url") base = z.string().url();
   else if (spec.format === "number") base = z.string().regex(/^\d+(\.\d+)?$/, "must be a number");

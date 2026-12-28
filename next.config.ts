@@ -2,7 +2,12 @@ import type { NextConfig } from "next";
 import path from "path";
 import { buildSecurityHeaders, EMBEDDABLE_ROUTE_SOURCES } from "./src/lib/security-headers";
 
+// Vercel's 8 GB build machine runs out of memory type checking after it has compiled. GitHub type checks and lints every
+// push (.github/workflows/ci.yml), so the Vercel build leaves it to that.
+const onVercel = process.env.VERCEL === "1";
+
 const nextConfig: NextConfig = {
+  typescript: { ignoreBuildErrors: onVercel },
   // Standalone output bundles the Node server for Docker / Cloud Run
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   // Prevent Next from using the wrong monorepo root (parent package-lock.json)
@@ -29,33 +34,12 @@ const nextConfig: NextConfig = {
         source,
         headers: buildSecurityHeaders({ ...env, embeddable: true }),
       })),
-      // Everything else: deny framing.
+      // Everything else: deny framing. Published sites (/w/) send their own, stricter headers from the route.
       {
-        source: "/((?!p/|book/|api/leads/widget/|widget-demo|api/widget).*)",
+        source: "/((?!p/|book/|f/|w/|api/leads/widget/|widget-demo|api/widget).*)",
         headers: buildSecurityHeaders({ ...env, embeddable: false }),
       },
     ];
-  },
-  webpack: (config, { isServer, dev }) => {
-    if (dev) {
-      config.cache = false;
-      config.watchOptions = {
-        poll: 1000,
-        aggregateTimeout: 300,
-        ignored: ["**/node_modules/**", "**/.git/**"],
-      };
-    }
-    if (!isServer) {
-      config.resolve.fallback = {
-        ...config.resolve.fallback,
-        fs: false,
-        path: false,
-        stream: false,
-        os: false,
-        crypto: false,
-      };
-    }
-    return config;
   },
 };
 

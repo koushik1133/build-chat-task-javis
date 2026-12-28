@@ -123,7 +123,7 @@ export function AutomationsClient() {
     <PageContainer
       wide
       title="Automations"
-      description="Event-driven workflows: when something happens, check conditions, then run tools, notify people or ask an agent."
+      description="Set things to happen on their own: when something happens, send a message, create a task or ask an AI agent to help."
       icon={<Zap className="h-5 w-5" aria-hidden />}
       actions={
         <div className="flex flex-wrap gap-2">
@@ -150,7 +150,8 @@ export function AutomationsClient() {
 
       <Tabs id="automations-tabs" label="Automations sections" tabs={[{ id: "automations", label: "Automations", count: items?.length }, { id: "runs", label: "Run history" }, { id: "templates", label: "Templates" }]} value={tab} onChange={setTab} className="mb-4" />
 
-      <TabPanel id="automations" value={tab}>
+      {tab === "automations" && (
+      <TabPanel id="automations-tabs" value={tab}>
         <SearchField label="Search automations" placeholder="Search by name or trigger" value={q} onChange={setQ} className="mb-3 sm:max-w-sm" />
         {err && !items ? (
           <ErrorState message={err} onRetry={() => void load()} />
@@ -179,7 +180,7 @@ export function AutomationsClient() {
                       {a.stats.waiting > 0 && <Pill tone="warning">{a.stats.waiting} waiting</Pill>}
                     </div>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      <span className="capitalize">{a.trigger_type}</span> · {describeTrigger(a)} · {a.steps.length} step{a.steps.length === 1 ? "" : "s"} · {a.autonomy === "auto" ? "automatic" : "approve writes"}
+                      <span className="capitalize">{a.trigger_type}</span> · {describeTrigger(a)} · {a.steps.length} step{a.steps.length === 1 ? "" : "s"} · {a.autonomy === "auto" ? "runs by itself" : "asks before changing anything"}
                     </p>
                     <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       <span className="inline-flex items-center gap-1">
@@ -213,8 +214,10 @@ export function AutomationsClient() {
           </ul>
         )}
       </TabPanel>
+      )}
 
-      <TabPanel id="runs" value={tab}>
+      {tab === "runs" && (
+      <TabPanel id="automations-tabs" value={tab}>
         {runsErr ? (
           <ErrorState message={runsErr} onRetry={() => void loadRuns()} />
         ) : runs === null ? (
@@ -254,8 +257,10 @@ export function AutomationsClient() {
           </TableScroller>
         )}
       </TabPanel>
+      )}
 
-      <TabPanel id="templates" value={tab}>
+      {tab === "templates" && (
+      <TabPanel id="automations-tabs" value={tab}>
         {tplErr && <Banner tone="error" onDismiss={() => setTplErr(null)}>{tplErr}</Banner>}
         {templates === null && !tplErr ? (
           <SkeletonList count={4} />
@@ -265,11 +270,11 @@ export function AutomationsClient() {
               <li key={t.key} className="flex flex-col rounded-xl border border-border bg-card p-4">
                 <div className="mb-1 flex items-center gap-2">
                   <Pill tone="accent">{t.category}</Pill>
-                  <span className="text-xs text-muted-foreground">{t.definition.steps.length} steps</span>
+                  <span className="text-xs text-muted-foreground">{t.definition.steps.length} step{t.definition.steps.length === 1 ? "" : "s"}</span>
                 </div>
                 <h3 className="font-medium">{t.title}</h3>
                 <p className="mt-1 flex-1 text-sm text-muted-foreground">{t.summary}</p>
-                <p className="mt-2 text-xs text-muted-foreground">Trigger: {describeTrigger(t.definition)}</p>
+                <p className="mt-2 text-xs text-muted-foreground">Starts when: {describeTrigger(t.definition)}</p>
                 <Button type="button" className="mt-3 self-start" size="sm" touch disabled={busyId === t.key} onClick={() => install(t)}>
                   <Download className="h-3.5 w-3.5" aria-hidden /> {busyId === t.key ? "Installing…" : "Install"}
                 </Button>
@@ -278,6 +283,7 @@ export function AutomationsClient() {
           </ul>
         )}
       </TabPanel>
+      )}
 
       {openRun && <RunDrawer run={openRun} onClose={() => setOpenRun(null)} onRetried={(r) => { setOpenRun(r); setRuns((rs) => rs?.map((x) => (x.id === r.id ? r : x)) ?? rs); }} />}
 

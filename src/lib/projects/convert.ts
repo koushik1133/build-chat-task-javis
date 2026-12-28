@@ -48,7 +48,7 @@ export async function convertRecordToProject(dataId: string, recordId: string, a
       starts_on: null,
       due_on: dueRaw ? ymd(String(dueRaw)) : null,
       budget_minor: Math.max(0, Math.round(Number(budget) || 0)),
-      currency: record.currency ?? "USD",
+      currency: record.currency ?? undefined, // none: the workspace currency (createProject)
       billing_mode: "none",
       hourly_rate_minor: 0,
       owner_member_id: record.assigned_to ?? actorId ?? null,

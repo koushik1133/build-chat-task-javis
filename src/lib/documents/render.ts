@@ -1,5 +1,6 @@
 import { PdfDocument, measureText, type PdfFont, type Rgb } from "@/lib/pdf/writer";
-import { CONSENT_TEXT, Flow, INK, MUTED, PANEL, RULE, documentHash, drawFooters, drawHeader, fmtDateOnly, fmtInstant } from "@/lib/pdf/quote-document";
+import { CONSENT_TEXT, Flow, INK, documentHash, docText, drawFooters, drawHeader, drawSignaturePanel, fmtInstant, PANEL, RULE, type DocText, type SignatureRow } from "@/lib/pdf/quote-document";
+import type { PdfKey } from "@/lib/i18n/pdf";
 import { emailHint, type DocumentKind } from "./types";
 import { parseInline, parseMarkdown, type InlineRun, type MdBlock } from "./markdown";
 
@@ -50,9 +51,18 @@ export interface DocumentRenderOptions {
   redactEvidence?: boolean;
   /** SHA-256 of the unsigned document; printed on every signature block. */
   documentHash?: string | null;
+  /** Label language (omitted / "en" / ar·hi·ja·zh → the original English bytes). */
+  locale?: string | null;
 }
 
-const KIND_LABEL: Record<DocumentKind, string> = { contract: "CONTRACT", proposal: "PROPOSAL", nda: "NDA", letter: "LETTER", form: "FORM", other: "DOCUMENT" };
+const KIND_KEY: Record<DocumentKind, PdfKey> = {
+  contract: "pdf.document.kind.contract",
+  proposal: "pdf.document.kind.proposal",
+  nda: "pdf.document.kind.nda",
+  letter: "pdf.document.kind.letter",
+  form: "pdf.document.kind.form",
+  other: "pdf.document.kind.other",
+};
 
 function hexColor(c: string | null | undefined): Rgb | null {
   if (!c || !/^#[0-9a-f]{6}$/i.test(c)) return null;
@@ -148,47 +158,23 @@ function drawBlocks(flow: Flow, blocks: MdBlock[]): void {
   }
 }
 
-function drawSignerBlock(flow: Flow, s: SignerStamp, docHash: string | null, tz: string | null | undefined, redact: boolean): void {
-  const inner = flow.margin + 12;
-  const labelW = 110;
-  const valueX = inner + labelW;
-  const valueW = flow.width - labelW - 24;
-  const rows: Array<[string, string, { font?: PdfFont; size?: number }?]> = [
+function drawSignerBlock(flow: Flow, s: SignerStamp, docHash: string | null, tz: string | null | undefined, redact: boolean, d: DocText): void {
+  const rows: SignatureRow[] = [
     // The public (signer) copy never prints the other signers' full addresses.
-    ["Signed by", `${s.name} <${redact ? emailHint(s.email) : s.email}>${s.role ? ` (${s.role})` : ""}`],
-    ["Signature", s.signature_text?.trim() || s.name, { font: "Helvetica-Oblique", size: 15 }],
-    ["Signed at (UTC)", fmtInstant(s.signed_at, "UTC")],
+    [d.t("pdf.sign.signedBy"), `${s.name} <${redact ? emailHint(s.email) : s.email}>${s.role ? ` (${s.role})` : ""}`],
+    [d.t("pdf.sign.signature"), s.signature_text?.trim() || s.name, { font: "Helvetica-Oblique", size: 15 }],
+    [d.t("pdf.sign.signedAtUtc"), fmtInstant(s.signed_at, "UTC")],
   ];
-  if (tz && tz !== "UTC") rows.push([`Signed at (${tz})`, fmtInstant(s.signed_at, tz)]);
-  if (redact) rows.push(["Evidence", "IP and device recorded"]);
+  if (tz && tz !== "UTC") rows.push([d.t("pdf.sign.signedAtZone", { zone: tz }), fmtInstant(s.signed_at, tz)]);
+  if (redact) rows.push([d.t("pdf.sign.evidence"), d.t("pdf.sign.evidenceRedacted")]);
   else {
-    rows.push(["IP address", s.ip || "—"]);
-    rows.push(["User agent", s.user_agent || "—"]);
+    rows.push([d.t("pdf.sign.ip"), s.ip || "—"]);
+    rows.push([d.t("pdf.sign.userAgent"), s.user_agent || "—"]);
   }
-  rows.push(["Consent", s.consent_text || CONSENT_TEXT]);
-  if (docHash) rows.push(["Document SHA-256", docHash]);
-
-  const measure = new PdfDocument({ width: flow.doc.width, height: flow.doc.height }).addPage();
-  let h = 20;
-  for (const [, value, o] of rows) {
-    const size = o?.size ?? 9.5;
-    const r = measure.textBlock(0, 0, value, { size, font: o?.font, maxWidth: valueW, lineHeight: size * 1.3 });
-    h += Math.max(size * 1.3, r.nextY) + 4;
-  }
-  h += 24;
-  flow.ensure(h);
-  const top = flow.y;
-  let y = top + 20;
-  flow.page.rect(flow.margin, top, flow.width, h, { fill: PANEL, stroke: RULE });
-  flow.page.text(inner, y, "ELECTRONICALLY SIGNED", { size: 9, font: "Helvetica-Bold", color: [0.05, 0.45, 0.25] });
-  y += 18;
-  for (const [label, value, o] of rows) {
-    const size = o?.size ?? 9.5;
-    flow.page.text(inner, y, label, { size: 8.5, color: MUTED });
-    const r = flow.page.textBlock(valueX, y, value, { size, font: o?.font, maxWidth: valueW, lineHeight: size * 1.3, color: INK });
-    y = Math.max(y + size * 1.3, r.nextY) + 4;
-  }
-  flow.y = top + h + 12;
+  // The consent text is the signer's evidence snapshot: printed exactly as recorded, never translated.
+  rows.push([d.t("pdf.sign.consent"), s.consent_text || CONSENT_TEXT]);
+  if (docHash) rows.push([d.t("pdf.sign.documentHash"), docHash]);
+  drawSignaturePanel(flow, d.t("pdf.sign.signedHeading"), rows, d);
 }
 
 /**
@@ -197,14 +183,17 @@ function drawSignerBlock(flow: Flow, s: SignerStamp, docHash: string | null, tz:
  * appended (one block per signer + the unsigned hash) on a new page.
  */
 export function renderDocumentPdf(doc: DocumentPdfInput, stamps: SignerStamp[] | null, branding: DocumentBranding, opts: DocumentRenderOptions = {}): Uint8Array {
-  const brand = branding.brand_name?.trim() || opts.business?.trim() || "Document";
+  const d = docText(opts.locale);
+  const brand = branding.brand_name?.trim() || opts.business?.trim() || d.t("pdf.document.name");
   const accent = hexColor(branding.primary_color) ?? [0.97, 0.45, 0.09];
-  const pdf = new PdfDocument({ title: doc.title, author: brand, subject: `${doc.title}${stamps ? " (signed)" : ""}` });
-  const meta: Array<[string, string]> = [["Date", fmtDateOnly(doc.sent_at ?? doc.created_at)]];
-  if (doc.expires_at && !stamps) meta.push(["Sign by", fmtDateOnly(doc.expires_at)]);
-  if (stamps && doc.completed_at) meta.push(["Completed", fmtDateOnly(doc.completed_at)]);
-  meta.push(["Status", stamps ? "signed" : doc.status]);
-  const flow = new Flow(pdf, (p) => drawHeader(p, { brand, kindLabel: KIND_LABEL[doc.kind] ?? "DOCUMENT", number: doc.reference, accent, meta }, 48));
+  const pdf = new PdfDocument({ title: doc.title, author: brand, subject: stamps ? d.t("pdf.document.subjectSigned", { title: doc.title }) : doc.title });
+  const meta: Array<[string, string]> = [[d.t("pdf.common.date"), d.date(doc.sent_at ?? doc.created_at)]];
+  if (doc.expires_at && !stamps) meta.push([d.t("pdf.document.signBy"), d.date(doc.expires_at)]);
+  if (stamps && doc.completed_at) meta.push([d.t("pdf.document.completed"), d.date(doc.completed_at)]);
+  // English printed the raw status word (no "_" → " " mapping); keep that exactly.
+  meta.push([d.t("pdf.common.status"), d.en ? (stamps ? "signed" : doc.status) : d.status(stamps ? "signed" : doc.status)]);
+  const kindLabel = d.t(KIND_KEY[doc.kind] ?? "pdf.document.kind.other");
+  const flow = new Flow(pdf, (p) => drawHeader(p, { brand, kindLabel, number: doc.reference, accent, meta, text: d }, 48));
 
   flow.ensure(30);
   flow.page.text(flow.margin, flow.y + 6, doc.title, { size: 18, font: "Helvetica-Bold", color: INK });
@@ -213,14 +202,14 @@ export function renderDocumentPdf(doc: DocumentPdfInput, stamps: SignerStamp[] |
 
   if (stamps && stamps.length) {
     flow.page = pdf.addPage();
-    flow.y = drawHeader(flow.page, { brand, kindLabel: "SIGNATURES", number: doc.reference, accent, meta }, 48);
-    flow.page.text(flow.margin, flow.y + 4, "Signature certificate", { size: 14, font: "Helvetica-Bold", color: INK });
+    flow.y = drawHeader(flow.page, { brand, kindLabel: d.t("pdf.document.signaturesTitle"), number: doc.reference, accent, meta, text: d }, 48);
+    flow.page.text(flow.margin, flow.y + 4, d.t("pdf.document.certificate"), { size: 14, font: "Helvetica-Bold", color: INK });
     flow.y += 24;
-    for (const s of stamps) drawSignerBlock(flow, s, opts.documentHash ?? null, opts.timezone, opts.redactEvidence === true);
+    for (const s of stamps) drawSignerBlock(flow, s, opts.documentHash ?? null, opts.timezone, opts.redactEvidence === true, d);
   }
 
-  const footer = [brand, branding.support_email ?? null, stamps && opts.documentHash ? `Signed copy · fingerprint ${opts.documentHash.slice(0, 16)}…` : doc.reference].filter(Boolean).join("  ·  ");
-  drawFooters(pdf, footer, 48);
+  const footer = [brand, branding.support_email ?? null, stamps && opts.documentHash ? d.t("pdf.sign.footer", { hash: opts.documentHash.slice(0, 16) }) : doc.reference].filter(Boolean).join("  ·  ");
+  drawFooters(pdf, footer, 48, d);
   return pdf.render();
 }
 

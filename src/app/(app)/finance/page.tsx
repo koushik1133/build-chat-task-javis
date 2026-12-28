@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Clock, FileDiff, Loader2, Pencil, Play, Plus, Receipt, RefreshCw, Square, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,12 @@ import { LoadMore } from "@/components/ui/load-more";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { computeTotalsClient, type LineItem } from "@/components/billing/shared";
-import { api, Banner, Dialog, DialogFooter, Empty, Field, fmtMinutes, fmtTime, fromMinor, Loading, TabPanel, Tabs, todayLocalISODate, toMinor } from "@/components/finance/shared";
+import { api, Banner, Dialog, DialogFooter, Empty, Field, fmtMinutes, fmtTime, fromMinor, Loading, minorStep, TabPanel, Tabs, todayLocalISODate, toMinor } from "@/components/finance/shared";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
+import { useCanEdit } from "@/components/billing/use-can-edit";
+import { confirmDialog } from "@/components/ui/confirm-dialog";
+import { RecordPicker, useRecordNames } from "@/components/ui/record-picker";
+import type { LookupKind } from "@/lib/lookup/kinds";
 
 interface Expense {
   id: string; category: string; vendor: string | null; description: string | null; amount_minor: number; tax_minor: number; total_minor: number; currency: string;
@@ -25,13 +30,16 @@ interface ChangeOrder {
   id: string; quote_id: string | null; invoice_id: string | null; number: number; label: string; title: string; description: string | null;
   items: LineItem[]; delta_minor: number; currency: string; status: "draft" | "sent" | "accepted" | "rejected"; accepted_at: string | null; created_at: string;
 }
-interface Doc { id: string; number: string; status: string; currency: string; contact_name: string | null }
+/** What `?view=picker` returns, and no more. */
+interface Doc { id: string; number: string; status: string; contact_name: string | null }
 type Docs = { quotes: Doc[]; invoices: Doc[] };
 type DocLabel = (kind: string | null, id: string | null) => string | null;
 
 type Tab = "expenses" | "time" | "change-orders";
 const CATEGORIES = ["general", "materials", "subcontractor", "travel", "fuel", "equipment", "software", "marketing", "meals", "fees", "other"];
-const REF_KINDS = [["", "No job"], ["invoice", "Invoice"], ["quote", "Quote"], ["booking", "Booking"], ["record", "Record"]] as const;
+const REF_KINDS = [["", "No job"], ["invoice", "Invoice"], ["quote", "Quote"], ["booking", "Booking"], ["record", "Record"], ["service_job", "Field job"]] as const;
+/** Kinds of work picked by searching; invoices and quotes have their own short lists. */
+const SEARCHED_KINDS: Record<string, LookupKind> = { booking: "booking", record: "record", service_job: "service_job" };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
 export default function FinancePage() {
@@ -43,6 +51,8 @@ export default function FinancePage() {
   const [loadingMore, setLoadingMore] = useState<"expenses" | "time" | null>(null);
   const [cos, setCos] = useState<ChangeOrder[]>([]);
   const [docs, setDocs] = useState<Docs>({ quotes: [], invoices: [] });
+  const [docsReady, setDocsReady] = useState(false);
+  const docsRun = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -51,6 +61,7 @@ export default function FinancePage() {
   const [timeDialog, setTimeDialog] = useState<TimeEntry | "new" | null>(null);
   const [coDialog, setCoDialog] = useState<ChangeOrder | "new" | null>(null);
   const router = useRouter();
+  const canEdit = useCanEdit("billing");
 
   // Deep link from Home quick actions: /finance?timer=start opens the Time tab with the timer dialog, then the URL is cleaned.
   useEffect(() => {
@@ -60,29 +71,39 @@ export default function FinancePage() {
     router.replace("/finance", { scroll: false });
   }, [router]);
 
+  // Quotes and invoices only name the job a row belongs to and fill two drop-downs, so the lists never wait for them.
+  const loadDocs = useCallback(async () => {
+    const run = ++docsRun.current;
+    const [q, i] = await Promise.all([
+      api<{ quotes: Doc[] }>("/api/quotes?view=picker").catch(() => ({ quotes: [] as Doc[] })),
+      api<{ invoices: Doc[] }>("/api/invoices?view=picker").catch(() => ({ invoices: [] as Doc[] })),
+    ]);
+    if (run !== docsRun.current) return;
+    setDocs({ quotes: q.quotes, invoices: i.invoices });
+    setDocsReady(true);
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    void loadDocs();
     try {
-      const [e, t, c, q, i] = await Promise.all([
+      const [e, t, c] = await Promise.all([
         api<{ expenses: Expense[]; next_cursor: string | null }>("/api/expenses?order=created&limit=50"),
         api<{ entries: TimeEntry[]; next_cursor: string | null }>("/api/time?order=created&limit=50"),
         api<{ change_orders: ChangeOrder[] }>("/api/change-orders"),
-        api<{ quotes: Doc[] }>("/api/quotes").catch(() => ({ quotes: [] as Doc[] })),
-        api<{ invoices: Doc[] }>("/api/invoices").catch(() => ({ invoices: [] as Doc[] })),
       ]);
       setExpenses(e.expenses);
       setExpenseCursor(e.next_cursor ?? null);
       setTime(t.entries);
       setTimeCursor(t.next_cursor ?? null);
       setCos(c.change_orders);
-      setDocs({ quotes: q.quotes, invoices: i.invoices });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load finance data.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadDocs]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -140,13 +161,24 @@ export default function FinancePage() {
   );
 
   const running = useMemo(() => time.find((t) => t.running) ?? null, [time]);
+  const names = useRecordNames(
+    useMemo(
+      () => [...expenses, ...time].flatMap((r) => {
+        const kind = r.ref_kind ? SEARCHED_KINDS[r.ref_kind] : undefined;
+        return kind && r.ref_id ? [{ kind, id: r.ref_id }] : [];
+      }),
+      [expenses, time]
+    )
+  );
   const docLabel = useCallback<DocLabel>(
     (kind, id) => {
       if (!kind || !id) return null;
       const d = kind === "invoice" ? docs.invoices.find((x) => x.id === id) : kind === "quote" ? docs.quotes.find((x) => x.id === id) : null;
-      return d ? `${d.number}${d.contact_name ? ` · ${d.contact_name}` : ""}` : `${kind} ${id.slice(0, 8)}`;
+      if (d) return `${d.number}${d.contact_name ? ` · ${d.contact_name}` : ""}`;
+      const word = kind.replace(/_/g, " ");
+      return names[`${kind}:${id}`] ?? (docsReady || (kind !== "invoice" && kind !== "quote") ? word : `${word}…`);
     },
-    [docs]
+    [docs, docsReady, names]
   );
 
   const stopTimer = useCallback(
@@ -159,8 +191,8 @@ export default function FinancePage() {
   );
   const onEditExpense = useCallback((e: Expense) => setExpenseDialog(e), []);
   const onDeleteExpense = useCallback(
-    (e: Expense) => {
-      if (!window.confirm("Delete this expense?")) return;
+    async (e: Expense) => {
+      if (!(await confirmDialog({ title: "Delete this expense?", body: `${e.vendor || e.description || e.category} · ${fmtMoney(e.total_minor, e.currency)}. This cannot be undone.`, confirmLabel: "Delete expense", tone: "danger" }))) return;
       void act(e.id, async () => {
         await api(`/api/expenses/${e.id}`, { method: "DELETE" });
         return "Expense deleted.";
@@ -170,8 +202,8 @@ export default function FinancePage() {
   );
   const onEditTime = useCallback((t: TimeEntry) => setTimeDialog(t), []);
   const onDeleteTime = useCallback(
-    (t: TimeEntry) => {
-      if (!window.confirm("Delete this time entry?")) return;
+    async (t: TimeEntry) => {
+      if (!(await confirmDialog({ title: "Delete this time entry?", body: `${t.description || "Work"} · ${fmtDate(t.started_at)}. This cannot be undone.`, confirmLabel: "Delete entry", tone: "danger" }))) return;
       void act(t.id, async () => {
         await api(`/api/time/${t.id}`, { method: "DELETE" });
         return "Time entry deleted.";
@@ -181,16 +213,19 @@ export default function FinancePage() {
   );
   const onEditCo = useCallback((c: ChangeOrder) => setCoDialog(c), []);
   const onStatusCo = useCallback(
-    (co: ChangeOrder, status: ChangeOrder["status"]) =>
-      act(co.id, async () => {
+    async (co: ChangeOrder, status: ChangeOrder["status"]) => {
+      // Accepting bills the client, so it is asked about first.
+      if (status === "accepted" && !(await confirmDialog({ title: `Accept ${co.label}?`, body: `${fmtMoney(co.delta_minor, co.currency)} is billed: the lines are added to the linked draft invoice, or to a new one.`, confirmLabel: "Accept and bill" }))) return;
+      await act(co.id, async () => {
         const r = await api<{ change_order: ChangeOrder; invoice?: { number: string } }>(`/api/change-orders/${co.id}`, { method: "PATCH", body: JSON.stringify({ status }) });
         return status === "accepted" ? `${co.label} accepted${r.invoice ? ` and billed on ${r.invoice.number}` : ""}.` : `${co.label} marked ${status}.`;
-      }),
+      });
+    },
     [act]
   );
   const onDeleteCo = useCallback(
-    (co: ChangeOrder) => {
-      if (!window.confirm(`Delete ${co.label}?`)) return;
+    async (co: ChangeOrder) => {
+      if (!(await confirmDialog({ title: `Delete ${co.label}?`, body: `${co.title}. This cannot be undone.`, confirmLabel: "Delete", tone: "danger" }))) return;
       void act(co.id, async () => {
         await api(`/api/change-orders/${co.id}`, { method: "DELETE" });
         return `${co.label} deleted.`;
@@ -214,9 +249,11 @@ export default function FinancePage() {
           <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh">
             {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
           </Button>
-          <Button touch onClick={openNew}>
-            <Plus className="h-4 w-4" aria-hidden /> {newLabel}
-          </Button>
+          {canEdit && (
+            <Button touch onClick={openNew}>
+              <Plus className="h-4 w-4" aria-hidden /> {newLabel}
+            </Button>
+          )}
         </>
       }
     >
@@ -246,7 +283,7 @@ export default function FinancePage() {
       )}
 
       {tab === "time" && (
-        <TimerBar running={running} busy={busyId === (running?.id ?? "start")} onStart={() => setTimeDialog("new")} onStop={() => running && void stopTimer(running)} />
+        <TimerBar canEdit={canEdit} running={running} busy={busyId === (running?.id ?? "start")} onStart={() => setTimeDialog("new")} onStop={() => running && void stopTimer(running)} />
       )}
 
       <TabPanel id="finance" value={tab}>
@@ -254,16 +291,16 @@ export default function FinancePage() {
           <Loading />
         ) : tab === "expenses" ? (
           <>
-            <ExpenseList expenses={expenses} busyId={busyId} docLabel={docLabel} onEdit={onEditExpense} onDelete={onDeleteExpense} onNew={() => setExpenseDialog("new")} />
+            <ExpenseList canEdit={canEdit} expenses={expenses} busyId={busyId} docLabel={docLabel} onEdit={onEditExpense} onDelete={onDeleteExpense} onNew={() => setExpenseDialog("new")} />
             {expenses.length > 0 && <LoadMore hasMore={Boolean(expenseCursor)} loading={loadingMore === "expenses"} count={expenses.length} onMore={moreExpenses} noun="expenses" />}
           </>
         ) : tab === "time" ? (
           <>
-            <TimeList entries={time} busyId={busyId} docLabel={docLabel} onEdit={onEditTime} onStop={stopTimer} onDelete={onDeleteTime} onNew={() => setTimeDialog("new")} />
+            <TimeList canEdit={canEdit} entries={time} busyId={busyId} docLabel={docLabel} onEdit={onEditTime} onStop={stopTimer} onDelete={onDeleteTime} onNew={() => setTimeDialog("new")} />
             {time.length > 0 && <LoadMore hasMore={Boolean(timeCursor)} loading={loadingMore === "time"} count={time.length} onMore={moreTime} noun="time entries" />}
           </>
         ) : (
-          <ChangeOrderList cos={cos} busyId={busyId} docLabel={docLabel} onEdit={onEditCo} onStatus={onStatusCo} onDelete={onDeleteCo} onNew={() => setCoDialog("new")} />
+          <ChangeOrderList canEdit={canEdit} cos={cos} busyId={busyId} docLabel={docLabel} onEdit={onEditCo} onStatus={onStatusCo} onDelete={onDeleteCo} onNew={() => setCoDialog("new")} />
         )}
       </TabPanel>
 
@@ -327,7 +364,7 @@ function fmtClock(ms: number): string {
   return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
 }
 
-function TimerBar({ running, busy, onStart, onStop }: { running: TimeEntry | null; busy: boolean; onStart: () => void; onStop: () => void }) {
+function TimerBar({ canEdit, running, busy, onStart, onStop }: { canEdit: boolean; running: TimeEntry | null; busy: boolean; onStart: () => void; onStop: () => void }) {
   const elapsed = useElapsed(running?.started_at ?? null);
   return (
     <div
@@ -344,7 +381,7 @@ function TimerBar({ running, busy, onStart, onStop }: { running: TimeEntry | nul
           <p className="text-xs text-muted-foreground">{running ? `${running.description || "Timer running"} · since ${fmtTime(running.started_at)}` : "No timer running"}</p>
         </div>
       </div>
-      {running ? (
+      {!canEdit ? null : running ? (
         <Button variant="destructive" touch onClick={onStop} disabled={busy}>
           {busy ? spinner : <Square className="h-4 w-4" aria-hidden />} Stop
         </Button>
@@ -366,9 +403,12 @@ function BillingPills({ billable, invoiceId }: { billable: boolean; invoiceId: s
 }
 
 const ROW = "flex flex-wrap items-center justify-between gap-3 px-4 py-3";
+/** One entry: what it is on the left; amount then buttons on the right, stacked on phones so nothing drops to a line of its own. */
+const ENTRY = "flex items-center justify-between gap-3 px-4 py-3";
+const ENTRY_SIDE = "flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-2";
 const LIST = "divide-y divide-border rounded-lg border border-border bg-card";
 
-function ExpenseList({ expenses, busyId, docLabel, onEdit, onDelete, onNew }: { expenses: Expense[]; busyId: string | null; docLabel: DocLabel; onEdit: (e: Expense) => void; onDelete: (e: Expense) => void; onNew: () => void }) {
+function ExpenseList({ canEdit, expenses, busyId, docLabel, onEdit, onDelete, onNew }: { canEdit: boolean; expenses: Expense[]; busyId: string | null; docLabel: DocLabel; onEdit: (e: Expense) => void; onDelete: (e: Expense) => void; onNew: () => void }) {
   if (expenses.length === 0) {
     return (
       <Empty
@@ -376,9 +416,11 @@ function ExpenseList({ expenses, busyId, docLabel, onEdit, onDelete, onNew }: { 
         title="No expenses logged"
         text="Record materials, subcontractors, travel — anything you paid for a job."
         action={
-          <Button onClick={onNew}>
-            <Plus className="h-4 w-4" aria-hidden /> Log expense
-          </Button>
+          canEdit ? (
+            <Button onClick={onNew}>
+              <Plus className="h-4 w-4" aria-hidden /> Log expense
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -386,46 +428,52 @@ function ExpenseList({ expenses, busyId, docLabel, onEdit, onDelete, onNew }: { 
   return (
     <ul className={LIST}>
       {expenses.map((e) => (
-        <ExpenseRow key={e.id} e={e} busy={busyId === e.id} job={docLabel(e.ref_kind, e.ref_id)} onEdit={onEdit} onDelete={onDelete} />
+        <ExpenseRow key={e.id} canEdit={canEdit} e={e} busy={busyId === e.id} job={docLabel(e.ref_kind, e.ref_id)} onEdit={onEdit} onDelete={onDelete} />
       ))}
     </ul>
   );
 }
 
-const ExpenseRow = memo(function ExpenseRow({ e, busy, job, onEdit, onDelete }: { e: Expense; busy: boolean; job: string | null; onEdit: (e: Expense) => void; onDelete: (e: Expense) => void }) {
+const ExpenseRow = memo(function ExpenseRow({ canEdit, e, busy, job, onEdit, onDelete }: { canEdit: boolean; e: Expense; busy: boolean; job: string | null; onEdit: (e: Expense) => void; onDelete: (e: Expense) => void }) {
   return (
-    <li className={ROW} aria-busy={busy || undefined}>
-      <div className="min-w-0">
-        <p className="truncate font-medium">{e.vendor || e.description || e.category}</p>
-        <p className="truncate text-sm text-muted-foreground">
+    <li className={ENTRY} aria-busy={busy || undefined}>
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">{e.vendor || e.description || <span className="capitalize">{e.category}</span>}</p>
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
           <span className="capitalize">{e.category}</span> · {fmtDate(e.spent_at)}
           {e.vendor && e.description ? ` · ${e.description}` : ""}
           {job ? ` · ${job}` : ""}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <BillingPills billable={e.billable} invoiceId={e.invoice_id} />
-        <span className="font-medium tabular-nums">{fmtMoney(e.total_minor, e.currency)}</span>
-        {e.receipt_url && (
-          <a href={e.receipt_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded text-xs underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">
-            Receipt<span className="sr-only"> (opens in a new tab)</span>
-          </a>
-        )}
-        <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onEdit(e)} aria-label="Edit expense">
-          <Pencil className="h-3.5 w-3.5" aria-hidden />
-        </Button>
-        {!e.invoice_id && (
-          <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(e)} aria-label="Delete expense">
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
-        {busy && spinner}
+      <div className={ENTRY_SIDE}>
+        <div className="flex items-center gap-2">
+          <BillingPills billable={e.billable} invoiceId={e.invoice_id} />
+          <span className="font-medium tabular-nums">{fmtMoney(e.total_minor, e.currency)}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          {busy && spinner}
+          {e.receipt_url && (
+            <a href={e.receipt_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center rounded px-1 text-xs underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0">
+              Receipt<span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
+          {canEdit && (
+            <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onEdit(e)} aria-label={`Edit expense ${e.vendor || e.description || e.category}`}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          )}
+          {canEdit && !e.invoice_id && (
+            <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(e)} aria-label={`Delete expense ${e.vendor || e.description || e.category}`}>
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          )}
+        </div>
       </div>
     </li>
   );
 });
 
-function TimeList({ entries, busyId, docLabel, onEdit, onStop, onDelete, onNew }: { entries: TimeEntry[]; busyId: string | null; docLabel: DocLabel; onEdit: (t: TimeEntry) => void; onStop: (t: TimeEntry) => void; onDelete: (t: TimeEntry) => void; onNew: () => void }) {
+function TimeList({ canEdit, entries, busyId, docLabel, onEdit, onStop, onDelete, onNew }: { canEdit: boolean; entries: TimeEntry[]; busyId: string | null; docLabel: DocLabel; onEdit: (t: TimeEntry) => void; onStop: (t: TimeEntry) => void; onDelete: (t: TimeEntry) => void; onNew: () => void }) {
   if (entries.length === 0) {
     return (
       <Empty
@@ -433,9 +481,11 @@ function TimeList({ entries, busyId, docLabel, onEdit, onStop, onDelete, onNew }
         title="No time logged"
         text="Start the timer or log hours against a job to cost your labour."
         action={
-          <Button onClick={onNew}>
-            <Play className="h-4 w-4" aria-hidden /> Log time
-          </Button>
+          canEdit ? (
+            <Button onClick={onNew}>
+              <Play className="h-4 w-4" aria-hidden /> Log time
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -443,56 +493,62 @@ function TimeList({ entries, busyId, docLabel, onEdit, onStop, onDelete, onNew }
   return (
     <ul className={LIST}>
       {entries.map((t) => (
-        <TimeRow key={t.id} t={t} busy={busyId === t.id} job={docLabel(t.ref_kind, t.ref_id)} onEdit={onEdit} onStop={onStop} onDelete={onDelete} />
+        <TimeRow key={t.id} canEdit={canEdit} t={t} busy={busyId === t.id} job={docLabel(t.ref_kind, t.ref_id)} onEdit={onEdit} onStop={onStop} onDelete={onDelete} />
       ))}
     </ul>
   );
 }
 
-const TimeRow = memo(function TimeRow({ t, busy, job, onEdit, onStop, onDelete }: { t: TimeEntry; busy: boolean; job: string | null; onEdit: (t: TimeEntry) => void; onStop: (t: TimeEntry) => void; onDelete: (t: TimeEntry) => void }) {
+const TimeRow = memo(function TimeRow({ canEdit, t, busy, job, onEdit, onStop, onDelete }: { canEdit: boolean; t: TimeEntry; busy: boolean; job: string | null; onEdit: (t: TimeEntry) => void; onStop: (t: TimeEntry) => void; onDelete: (t: TimeEntry) => void }) {
   return (
-    <li className={cn(ROW, t.running && "bg-accent/60")} aria-busy={busy || undefined}>
-      <div className="min-w-0">
+    <li className={cn(ENTRY, t.running && "bg-accent/60")} aria-busy={busy || undefined}>
+      <div className="min-w-0 flex-1">
         <p className="truncate font-medium">
           {t.description || "Work"}
           {t.running && (
-            <Pill tone="accent" className="ml-2">
+            <Pill tone="accent" className="ms-2">
               Running
             </Pill>
           )}
         </p>
-        <p className="truncate text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
           {fmtDate(t.started_at)} {fmtTime(t.started_at)}
           {t.ended_at && `–${fmtTime(t.ended_at)}`}
           {job ? ` · ${job}` : ""}
           {t.rate_minor > 0 && ` · ${fmtMoney(t.rate_minor, t.currency)}/h`}
         </p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {!t.running && <BillingPills billable={t.billable} invoiceId={t.invoice_id} />}
-        <span className="font-medium tabular-nums">{t.running ? "—" : fmtMinutes(t.minutes)}</span>
-        {!t.running && t.value_minor > 0 && <span className="text-sm tabular-nums text-muted-foreground">{fmtMoney(t.value_minor, t.currency)}</span>}
-        {t.running && (
-          <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onStop(t)}>
-            <Square className="h-3.5 w-3.5" aria-hidden /> Stop
-          </Button>
-        )}
-        <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onEdit(t)} aria-label="Edit time entry">
-          <Pencil className="h-3.5 w-3.5" aria-hidden />
-        </Button>
-        {!t.invoice_id && (
-          <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(t)} aria-label="Delete time entry">
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </Button>
-        )}
-        {busy && spinner}
+      <div className={ENTRY_SIDE}>
+        <div className="flex items-center gap-2">
+          {!t.running && <BillingPills billable={t.billable} invoiceId={t.invoice_id} />}
+          <span className="font-medium tabular-nums">{t.running ? "—" : fmtMinutes(t.minutes)}</span>
+          {!t.running && t.value_minor > 0 && <span className="text-sm tabular-nums text-muted-foreground">{fmtMoney(t.value_minor, t.currency)}</span>}
+        </div>
+        <div className="flex items-center gap-1">
+          {busy && spinner}
+          {canEdit && t.running && (
+            <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onStop(t)}>
+              <Square className="h-3.5 w-3.5" aria-hidden /> Stop
+            </Button>
+          )}
+          {canEdit && (
+            <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onEdit(t)} aria-label={`Edit time entry ${t.description || "Work"}`}>
+              <Pencil className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          )}
+          {canEdit && !t.invoice_id && (
+            <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(t)} aria-label={`Delete time entry ${t.description || "Work"}`}>
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+            </Button>
+          )}
+        </div>
       </div>
     </li>
   );
 });
 
-function ChangeOrderList({ cos, busyId, docLabel, onEdit, onStatus, onDelete, onNew }: {
-  cos: ChangeOrder[]; busyId: string | null; docLabel: DocLabel;
+function ChangeOrderList({ canEdit, cos, busyId, docLabel, onEdit, onStatus, onDelete, onNew }: {
+  canEdit: boolean; cos: ChangeOrder[]; busyId: string | null; docLabel: DocLabel;
   onEdit: (c: ChangeOrder) => void; onStatus: (c: ChangeOrder, s: ChangeOrder["status"]) => void; onDelete: (c: ChangeOrder) => void; onNew: () => void;
 }) {
   if (cos.length === 0) {
@@ -502,9 +558,11 @@ function ChangeOrderList({ cos, busyId, docLabel, onEdit, onStatus, onDelete, on
         title="No change orders"
         text="When the scope grows, price the extra work here. Accepting it bills the client automatically."
         action={
-          <Button onClick={onNew}>
-            <Plus className="h-4 w-4" aria-hidden /> New change order
-          </Button>
+          canEdit ? (
+            <Button onClick={onNew}>
+              <Plus className="h-4 w-4" aria-hidden /> New change order
+            </Button>
+          ) : undefined
         }
       />
     );
@@ -512,17 +570,17 @@ function ChangeOrderList({ cos, busyId, docLabel, onEdit, onStatus, onDelete, on
   return (
     <ul className={LIST}>
       {cos.map((co) => (
-        <ChangeOrderRow key={co.id} co={co} busy={busyId === co.id} link={docLabel("invoice", co.invoice_id) ?? docLabel("quote", co.quote_id)} onEdit={onEdit} onStatus={onStatus} onDelete={onDelete} />
+        <ChangeOrderRow key={co.id} canEdit={canEdit} co={co} busy={busyId === co.id} link={docLabel("invoice", co.invoice_id) ?? docLabel("quote", co.quote_id)} onEdit={onEdit} onStatus={onStatus} onDelete={onDelete} />
       ))}
     </ul>
   );
 }
 
-const ChangeOrderRow = memo(function ChangeOrderRow({ co, busy, link, onEdit, onStatus, onDelete }: {
-  co: ChangeOrder; busy: boolean; link: string | null;
+const ChangeOrderRow = memo(function ChangeOrderRow({ canEdit, co, busy, link, onEdit, onStatus, onDelete }: {
+  canEdit: boolean; co: ChangeOrder; busy: boolean; link: string | null;
   onEdit: (c: ChangeOrder) => void; onStatus: (c: ChangeOrder, s: ChangeOrder["status"]) => void; onDelete: (c: ChangeOrder) => void;
 }) {
-  const open = co.status === "draft" || co.status === "sent";
+  const open = canEdit && (co.status === "draft" || co.status === "sent");
   return (
     <li className={ROW} aria-busy={busy || undefined}>
       <div className="min-w-0">
@@ -530,7 +588,7 @@ const ChangeOrderRow = memo(function ChangeOrderRow({ co, busy, link, onEdit, on
           <span className="font-mono text-sm">{co.label}</span>
           <StatusPill status={co.status} />
         </div>
-        <p className="truncate text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
           {co.title} · {co.items.length} line{co.items.length === 1 ? "" : "s"}
           {link ? ` · ${link}` : ""} · {fmtDate(co.created_at)}
         </p>
@@ -540,7 +598,7 @@ const ChangeOrderRow = memo(function ChangeOrderRow({ co, busy, link, onEdit, on
           {co.delta_minor >= 0 ? "+" : ""}
           {fmtMoney(co.delta_minor, co.currency)}
         </span>
-        {co.status === "draft" && (
+        {canEdit && co.status === "draft" && (
           <Button size="sm" variant="outline" touch disabled={busy} onClick={() => onStatus(co, "sent")}>
             Mark sent
           </Button>
@@ -555,17 +613,17 @@ const ChangeOrderRow = memo(function ChangeOrderRow({ co, busy, link, onEdit, on
             Reject
           </Button>
         )}
-        {co.status === "rejected" && (
+        {canEdit && co.status === "rejected" && (
           <Button size="sm" variant="ghost" touch disabled={busy} onClick={() => onStatus(co, "draft")}>
             Reopen
           </Button>
         )}
-        {co.status !== "accepted" && (
+        {canEdit && co.status !== "accepted" && (
           <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onEdit(co)} aria-label={`Edit ${co.label}`}>
             <Pencil className="h-3.5 w-3.5" aria-hidden />
           </Button>
         )}
-        {co.status !== "accepted" && (
+        {canEdit && co.status !== "accepted" && (
           <Button size="icon-sm" variant="ghost" touch disabled={busy} onClick={() => onDelete(co)} aria-label={`Delete ${co.label}`}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden />
           </Button>
@@ -580,6 +638,8 @@ const ChangeOrderRow = memo(function ChangeOrderRow({ co, busy, link, onEdit, on
 
 function JobPicker({ kind, id, docs, onChange }: { kind: string; id: string; docs: Docs; onChange: (kind: string, id: string) => void }) {
   const list = kind === "invoice" ? docs.invoices : kind === "quote" ? docs.quotes : null;
+  const searched = SEARCHED_KINDS[kind];
+  const label = REF_KINDS.find(([v]) => v === kind)?.[1];
   return (
     <>
       <Field label="Job type">
@@ -589,10 +649,12 @@ function JobPicker({ kind, id, docs, onChange }: { kind: string; id: string; doc
               {l}
             </option>
           ))}
+          {/* Set elsewhere (a project, a production run): kept as it is unless changed here. */}
+          {kind && !label && <option value={kind}>{kind.replace(/_/g, " ")}</option>}
         </Select>
       </Field>
-      {kind && (
-        <Field label={list ? (kind === "invoice" ? "Invoice" : "Quote") : "Job ID"}>
+      {(list || searched) && (
+        <Field label={label}>
           {list ? (
             <Select value={id} onChange={(e) => onChange(kind, e.target.value)}>
               <option value="">Pick one…</option>
@@ -604,7 +666,7 @@ function JobPicker({ kind, id, docs, onChange }: { kind: string; id: string; doc
               ))}
             </Select>
           ) : (
-            <Input maxLength={100} value={id} onChange={(e) => onChange(kind, e.target.value)} placeholder="Paste the ID" spellCheck={false} autoComplete="off" />
+            <RecordPicker kind={searched} value={id} onChange={(next) => onChange(kind, next)} />
           )}
         </Field>
       )}
@@ -622,9 +684,10 @@ function FormError({ error, onDismiss }: { error: string | null; onDismiss: () =
 }
 
 function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense | null; docs: Docs; onClose: () => void; onSaved: (m: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [f, setF] = useState({
-    category: expense?.category ?? "general", vendor: expense?.vendor ?? "", description: expense?.description ?? "", amount: fromMinor(expense?.amount_minor ?? 0),
-    tax: fromMinor(expense?.tax_minor ?? 0), currency: expense?.currency ?? "USD", date: expense ? expense.spent_at.slice(0, 10) : todayLocalISODate(),
+    category: expense?.category ?? "general", vendor: expense?.vendor ?? "", description: expense?.description ?? "", amount: fromMinor(expense?.amount_minor ?? 0, expense?.currency ?? workspaceCurrency),
+    tax: fromMinor(expense?.tax_minor ?? 0, expense?.currency ?? workspaceCurrency), currency: expense?.currency ?? workspaceCurrency, date: expense ? expense.spent_at.slice(0, 10) : todayLocalISODate(),
     receipt: expense?.receipt_url ?? "", refKind: expense?.ref_kind ?? "", refId: expense?.ref_id ?? "", billable: expense?.billable ?? false,
   });
   const [saving, setSaving] = useState(false);
@@ -642,7 +705,7 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
         spent_at: new Date(f.date + "T12:00:00").toISOString(), receipt_url: f.receipt.trim() || null,
         ref_kind: f.refKind || null, ref_id: f.refKind ? f.refId.trim() || null : null, billable: f.billable,
       };
-      if (!locked) Object.assign(body, { amount_minor: toMinor(f.amount), tax_minor: toMinor(f.tax), currency: f.currency.toUpperCase() });
+      if (!locked) Object.assign(body, { amount_minor: toMinor(f.amount, f.currency), tax_minor: toMinor(f.tax, f.currency), currency: f.currency.toUpperCase() });
       await api(expense ? `/api/expenses/${expense.id}` : "/api/expenses", { method: expense ? "PATCH" : "POST", body: JSON.stringify(body) });
       onSaved(expense ? "Expense updated." : "Expense logged.");
     } catch (err) {
@@ -657,10 +720,10 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
       <form onSubmit={submit} className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="Amount (before tax)" required>
-            <Input data-autofocus required type="number" inputMode="decimal" min={0} step="0.01" value={f.amount} disabled={locked} onChange={(e) => set("amount", e.target.value)} />
+            <Input data-autofocus required type="number" inputMode="decimal" min={0} step={minorStep(f.currency)} value={f.amount} disabled={locked} onChange={(e) => set("amount", e.target.value)} />
           </Field>
           <Field label="Tax">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={f.tax} disabled={locked} onChange={(e) => set("tax", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(f.currency)} value={f.tax} disabled={locked} onChange={(e) => set("tax", e.target.value)} />
           </Field>
           <Field label="Currency">
             <Input maxLength={3} value={f.currency} disabled={locked} onChange={(e) => set("currency", e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" />
@@ -683,7 +746,7 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
           <Field label="Description" className="sm:col-span-3">
             <Input maxLength={2000} value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="What was it for?" />
           </Field>
-          <Field label="Receipt URL" className="sm:col-span-3">
+          <Field label="Receipt link" hint="Optional. A link to the photo or PDF, for example from your cloud drive." className="sm:col-span-3">
             <Input type="url" inputMode="url" maxLength={2000} value={f.receipt} onChange={(e) => set("receipt", e.target.value)} placeholder="https://…" spellCheck={false} autoComplete="off" />
           </Field>
           <JobPicker kind={f.refKind} id={f.refId} docs={docs} onChange={(k, id) => setF((p) => ({ ...p, refKind: k, refId: id }))} />
@@ -705,11 +768,12 @@ function ExpenseDialog({ expense, docs, onClose, onSaved }: { expense: Expense |
 }
 
 function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: TimeEntry | null; docs: Docs; hasRunning: boolean; onClose: () => void; onSaved: (m: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [mode, setMode] = useState<"timer" | "manual">(entry ? "manual" : hasRunning ? "manual" : "timer");
   const [f, setF] = useState({
     description: entry?.description ?? "", date: entry ? entry.started_at.slice(0, 10) : todayLocalISODate(),
     start: entry ? new Date(entry.started_at).toTimeString().slice(0, 5) : "09:00", minutes: String(entry?.minutes ?? 60),
-    rate: fromMinor(entry?.rate_minor ?? 0), currency: entry?.currency ?? "USD", refKind: entry?.ref_kind ?? "", refId: entry?.ref_id ?? "", billable: entry?.billable ?? true,
+    rate: fromMinor(entry?.rate_minor ?? 0, entry?.currency ?? workspaceCurrency), currency: entry?.currency ?? workspaceCurrency, refKind: entry?.ref_kind ?? "", refId: entry?.ref_id ?? "", billable: entry?.billable ?? true,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -722,7 +786,7 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
     setError(null);
     try {
       const body: Record<string, unknown> = {
-        description: f.description.trim() || null, rate_minor: toMinor(f.rate), currency: f.currency.toUpperCase(),
+        description: f.description.trim() || null, rate_minor: toMinor(f.rate, f.currency), currency: f.currency.toUpperCase(),
         ref_kind: f.refKind || null, ref_id: f.refKind ? f.refId.trim() || null : null, billable: f.billable,
       };
       if (locked) {
@@ -785,7 +849,7 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
             </>
           )}
           <Field label="Hourly rate" hint="Used for job costing and billing">
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={f.rate} disabled={locked} onChange={(e) => set("rate", e.target.value)} />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(f.currency)} value={f.rate} disabled={locked} onChange={(e) => set("rate", e.target.value)} />
           </Field>
           <Field label="Currency">
             <Input maxLength={3} value={f.currency} disabled={locked} onChange={(e) => set("currency", e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" />
@@ -811,11 +875,12 @@ function TimeDialog({ entry, docs, hasRunning, onClose, onSaved }: { entry: Time
 const BLANK: LineItem = { description: "", qty: 1, unit_minor: 0, tax_rate_bp: 0 };
 
 function ChangeOrderDialog({ co, docs, onClose, onSaved }: { co: ChangeOrder | null; docs: Docs; onClose: () => void; onSaved: (m: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [title, setTitle] = useState(co?.title ?? "");
   const [description, setDescription] = useState(co?.description ?? "");
   const [quoteId, setQuoteId] = useState(co?.quote_id ?? "");
   const [invoiceId, setInvoiceId] = useState(co?.invoice_id ?? "");
-  const [currency, setCurrency] = useState(co?.currency ?? "USD");
+  const [currency, setCurrency] = useState(co?.currency ?? workspaceCurrency);
   const [items, setItems] = useState<LineItem[]>(co?.items.length ? co.items : [{ ...BLANK }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -895,7 +960,7 @@ function ChangeOrderDialog({ co, docs, onClose, onSaved }: { co: ChangeOrder | n
               </label>
               <label className="col-span-4 sm:col-span-2">
                 <span className="sr-only">Line {i + 1} unit price</span>
-                <Input type="number" inputMode="decimal" step="0.01" value={fromMinor(it.unit_minor)} onChange={(e) => setItem(i, { unit_minor: toMinor(e.target.value) })} />
+                <Input type="number" inputMode="decimal" step={minorStep(currency)} value={fromMinor(it.unit_minor, currency)} onChange={(e) => setItem(i, { unit_minor: toMinor(e.target.value, currency) })} />
               </label>
               <div className="col-span-4 flex gap-1 sm:col-span-2">
                 <label className="min-w-0 flex-1">

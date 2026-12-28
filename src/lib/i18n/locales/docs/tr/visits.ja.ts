@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsJa: VisitsTranslations = {
+  "email.bookingReminder.subject": "リマインダー：{label}（{when}）",
+  "email.bookingReminder.body": "{name} 様\n\n{label}のお知らせです：{when}\n\nご都合が悪くなった場合は、ご連絡いただくか、確認メールのリンクをご利用ください。\n\n{from}",
+  "email.bookingReminder.sms": "{from}：{label}のお知らせです（{when}）。",
+  "email.classReminder.subject": "リマインダー：{class}（{when}）",
+  "email.classReminder.body": "{name} 様\n\n{class}は{when}に始まります。お待ちしております。\n",
+  "email.class.yours": "ご予約のクラス",
+  "email.classCancelled.subject": "キャンセル：{class}（{when}）",
+  "email.classCancelled.body": "{name} 様\n\n{class}（{when}）は中止になりました。{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "クラス",
+  "email.classCancelled.reasonLine": "\n\n理由：{reason}",
+  "email.classCancelled.creditLine": "\n\n回数券 1 回分をお戻ししました。",
+  "email.waitlistOffer.subject": "空きが出ました：{class}（{when}）",
+  "email.waitlistOffer.body": "{name} 様\n\n{class}（{when}）に空きが出ました。{minutes}分以内にお申し込みください：{url}\n\nその後は、キャンセル待ちの次の方にご案内します。\n",
+  "email.waitlistOffer.sms": "{class}（{when}）に空きが出ました。{minutes}分以内にお申し込みください：{url}",
+  "email.jobReminder.subject": "訪問のお知らせ：{when}",
+  "email.jobReminder.body": "{name} 様\n\n{title}（作業番号 {number}）の訪問は{when}の予定です。\n",
+  "email.jobReminder.sms": "{title}（作業番号 {number}）の訪問は{when}の予定です。",
+  "email.jobReminder.fallbackName": "お客",
+  "email.donationGiftFailed.subject": "{org} へのご寄付を決済できませんでした",
+  "email.donationGiftFailed.body": "{donor_name} 様\n\n{amount} の定期寄付を決済できませんでした。{date} に再度お試しします。\n\nカードが変わった場合は、このメールにご返信ください。お手伝いいたします。\n\n{org}",
+  "email.donationGiftStopped.subject": "{org} への定期寄付が停止しました",
+  "email.donationGiftStopped.body": "{donor_name} 様\n\n何度か試しましたが {amount} の定期寄付を決済できなかったため、停止しました。いつでも再開いただけます。\n\nご支援ありがとうございます。\n{org}",
+  "email.donationPledgeReminder.subject": "{org} へのご寄付のお約束について",
+  "email.donationPledgeReminder.body": "{donor_name} 様\n\nご寄付のお約束をありがとうございます。次回分 {amount} の期日は {date} です。\n\nすでにご寄付いただいている場合は、ありがとうございます。このお知らせは無視してください。\n\n{org}",
+};

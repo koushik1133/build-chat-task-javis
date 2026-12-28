@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Ban, Download, FileText, Loader2, PackageCheck, Pencil, Plus, RefreshCw, Send, ShoppingCart, Truck, Wallet } from "lucide-react";
+import { Ban, Download, FileText, Loader2, PackageCheck, Pencil, Plus, RefreshCw, Send, Undo2, PackageMinus, ShoppingCart, Truck, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { Pill, type Tone } from "@/components/ui/pill";
@@ -16,8 +17,10 @@ import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { BLANK_ITEM, LineItemsEditor, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "@/components/billing/shared";
 import { SkeletonList } from "@/components/ui/feedback";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
-import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
+import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
 import { AGING_BUCKET_LABELS, AGING_BUCKETS, type AgingBucket, type AgingRow, type BillStatus, type PoStatus, type ReorderGroup, type ReorderSuggestion } from "@/lib/procurement/pure";
+import { CloseShortDialog, ReturnGoodsDialog } from "@/components/procurement/supplier-return-dialogs";
+import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
 /* ── types (mirror the lib DTOs; type-only, client safe) ─────────────────── */
 
@@ -32,7 +35,7 @@ interface PurchaseOrder {
 interface Progress { product_id: string; ordered: number; received: number }
 interface Bill {
   id: string; supplier_id: string; supplier_name: string | null; purchase_order_id: string | null; po_number: string | null; number: string; supplier_ref: string | null; status: BillStatus;
-  items: LineItem[]; subtotal_minor: number; tax_minor: number; total_minor: number; paid_minor: number; outstanding_minor: number; currency: string;
+  items: LineItem[]; subtotal_minor: number; tax_minor: number; total_minor: number; paid_minor: number; credited_minor?: number; outstanding_minor: number; currency: string;
   issued_at: string | null; due_at: string | null; paid_at: string | null; overdue: boolean; notes: string | null; created_at: string;
 }
 interface Aging { as_of: string; rows: AgingRow[]; totals: Record<AgingBucket, number>; total_minor: number; currencies: string[] }
@@ -44,12 +47,10 @@ const PO_TONE: Record<PoStatus, Tone> = { draft: "neutral", sent: "info", partia
 const BILL_TONE: Record<BillStatus, Tone> = { draft: "neutral", open: "info", partially_paid: "warning", paid: "success", void: "danger" };
 const spinner = <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />;
 
+const statusText = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, " ");
+
 function StatusPill({ status, tone }: { status: string; tone: Tone }) {
-  return (
-    <Pill tone={tone} className="capitalize">
-      {status.replace(/_/g, " ")}
-    </Pill>
-  );
+  return <Pill tone={tone}>{statusText(status)}</Pill>;
 }
 
 export default function ProcurementPage() {
@@ -93,6 +94,8 @@ function ProcurementInner() {
 
   const [editingPo, setEditingPo] = useState<PurchaseOrder | "new" | null>(null);
   const [receivingPo, setReceivingPo] = useState<PurchaseOrder | null>(null);
+  const [returningPo, setReturningPo] = useState<PurchaseOrder | null>(null);
+  const [closingShortPo, setClosingShortPo] = useState<PurchaseOrder | null>(null);
   const [editingSupplier, setEditingSupplier] = useState<Supplier | "new" | null>(null);
   const [billingPo, setBillingPo] = useState<PurchaseOrder | null>(null);
   const [payingBill, setPayingBill] = useState<Bill | null>(null);
@@ -192,6 +195,8 @@ function ProcurementInner() {
     (msg: string) => {
       setEditingPo(null);
       setReceivingPo(null);
+      setReturningPo(null);
+      setClosingShortPo(null);
       setEditingSupplier(null);
       setBillingPo(null);
       setPayingBill(null);
@@ -206,7 +211,8 @@ function ProcurementInner() {
       setSendingPo(null);
       void act(po.id, async () => {
         await api(`/api/purchase-orders/${po.id}/send`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(to ? { to } : {}) });
-        return `${po.number} sent to ${to ?? po.supplier_email}.`;
+        const dest = to ?? po.supplier_email;
+        return dest ? `${po.number} sent to ${dest}.` : `${po.number} marked as sent.`;
       });
     },
     [act]
@@ -260,7 +266,7 @@ function ProcurementInner() {
             </Button>
           ) : tab === "reorder" ? (
             <Button touch onClick={() => onCreateReorderPos()} disabled={!reorder || reorder.groups.every((g) => !g.supplier_id) || busyId === "reorder"}>
-              {busyId === "reorder" ? spinner : <ShoppingCart className="h-4 w-4" aria-hidden />} Create POs
+              {busyId === "reorder" ? spinner : <ShoppingCart className="h-4 w-4" aria-hidden />} Create purchase orders
             </Button>
           ) : (
             <Button touch onClick={() => setEditingPo("new")} disabled={activeSuppliers.length === 0 && !loading}>
@@ -277,10 +283,11 @@ function ProcurementInner() {
           value={tab}
           onChange={setTab}
           tabs={[
-            { id: "orders", label: "Purchase orders", count: openOrders },
+            // Counts are things waiting on you: orders not yet fully received, and overdue bills.
+            { id: "orders", label: "Purchase orders", count: openOrders || undefined },
             { id: "suppliers", label: "Suppliers", count: activeSuppliers.length },
-            { id: "bills", label: "Bills", count: overdueBills },
-            { id: "aging", label: "AP aging" },
+            { id: "bills", label: "Bills", count: overdueBills || undefined },
+            { id: "aging", label: "What you owe" },
             { id: "reorder", label: "Reorder", count: reorder?.suggestions.length ?? 0 },
           ]}
         />
@@ -299,7 +306,7 @@ function ProcurementInner() {
       {!loading && activeSuppliers.length === 0 && tab === "orders" && (
         <Banner tone="info">
           Add a supplier before raising purchase orders.{" "}
-          <button type="button" className="rounded font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setEditingSupplier("new")}>
+          <button data-creates type="button" className="rounded font-medium underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setEditingSupplier("new")}>
             Add supplier
           </button>
         </Banner>
@@ -312,7 +319,7 @@ function ProcurementInner() {
               <Select value={poStatus} onChange={(e) => setPoStatus(e.target.value)}>
                 <option value="">All statuses</option>
                 {(["draft", "sent", "partially_received", "received", "cancelled"] as PoStatus[]).map((s) => (
-                  <option key={s} value={s}>{s.replace(/_/g, " ")}</option>
+                  <option key={s} value={s}>{statusText(s)}</option>
                 ))}
               </Select>
             </Field>
@@ -328,7 +335,7 @@ function ProcurementInner() {
             />
           ) : (
             <>
-              <OrdersList orders={orders} busyId={busyId} onEdit={setEditingPo} onSend={onSend} onReceive={setReceivingPo} onCancel={onCancel} onBill={setBillingPo} />
+              <OrdersList orders={orders} busyId={busyId} onEdit={setEditingPo} onSend={onSend} onReceive={setReceivingPo} onReturn={setReturningPo} onCloseShort={setClosingShortPo} onCancel={onCancel} onBill={setBillingPo} />
               <LoadMore hasMore={Boolean(ordersCursor)} loading={loadingMore} count={orders.length} onMore={loadMoreOrders} noun="orders" />
             </>
           )}
@@ -387,7 +394,7 @@ function ProcurementInner() {
 
       {tab === "aging" && (
         <TabPanel id="procurement" value="aging">
-          {loading && !aging ? <SkeletonList count={4} itemClassName="h-14" label="Loading aging…" /> : aging ? <AgingTable aging={aging} /> : null}
+          {loading && !aging ? <SkeletonList count={4} itemClassName="h-14" label="Loading what you owe…" /> : aging ? <AgingTable aging={aging} /> : null}
         </TabPanel>
       )}
 
@@ -405,6 +412,8 @@ function ProcurementInner() {
 
       {editingPo && <PurchaseOrderDialog po={editingPo === "new" ? null : editingPo} suppliers={activeSuppliers} onClose={() => setEditingPo(null)} onSaved={saved} />}
       {receivingPo && <ReceiveDialog po={receivingPo} onClose={() => setReceivingPo(null)} onSaved={saved} />}
+      {returningPo && <ReturnGoodsDialog po={returningPo} onClose={() => setReturningPo(null)} onSaved={saved} />}
+      {closingShortPo && <CloseShortDialog po={closingShortPo} onClose={() => setClosingShortPo(null)} onSaved={saved} />}
       {editingSupplier && <SupplierDialog supplier={editingSupplier === "new" ? null : editingSupplier} onClose={() => setEditingSupplier(null)} onSaved={saved} />}
       {billingPo && <BillFromPoDialog po={billingPo} onClose={() => setBillingPo(null)} onSaved={saved} />}
       {payingBill && <PayBillDialog bill={payingBill} onClose={() => setPayingBill(null)} onSaved={saved} />}
@@ -429,7 +438,7 @@ function SendPoDialog({ po, onClose, onSend }: { po: PurchaseOrder; onClose: () 
   return (
     <Dialog
       title={`Send ${po.number}`}
-      description={needsEmail ? `${po.supplier_name ?? "This supplier"} has no email on file. Enter one to email the order, or mark it as sent without emailing.` : `Emails the purchase order PDF to ${po.supplier_email} and marks it as sent.`}
+      description={needsEmail ? `${po.supplier_name ?? "This supplier"} has no email on file. Enter one to save it and email the order, or mark the order as sent without emailing.` : `Emails the purchase order PDF to ${po.supplier_email} and marks it as sent.`}
       onClose={onClose}
       size="sm"
     >
@@ -441,14 +450,14 @@ function SendPoDialog({ po, onClose, onSend }: { po: PurchaseOrder; onClose: () 
         }}
       >
         {needsEmail && (
-          <Field label="Send to (email)" hint="Leave blank to mark as sent without emailing.">
+          <Field label="Send to (email)" hint="Saved as this supplier's email. Leave blank to mark as sent without emailing.">
             <Input type="email" inputMode="email" autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} placeholder="orders@supplier.com" autoFocus />
           </Field>
         )}
         <DialogFooter>
           <Button type="button" variant="outline" touch onClick={onClose}>Cancel</Button>
           <Button type="submit" touch>
-            <Send className="h-4 w-4" aria-hidden /> {needsEmail && !to.trim() ? "Mark as sent" : "Send"}
+            <Send className="h-4 w-4" aria-hidden /> {needsEmail ? (to.trim() ? "Save and send" : "Mark as sent") : "Send"}
           </Button>
         </DialogFooter>
       </form>
@@ -456,9 +465,9 @@ function SendPoDialog({ po, onClose, onSend }: { po: PurchaseOrder; onClose: () 
   );
 }
 
-type PoHandlers = { onEdit: (po: PurchaseOrder) => void; onSend: (po: PurchaseOrder) => void; onReceive: (po: PurchaseOrder) => void; onCancel: (po: PurchaseOrder) => void; onBill: (po: PurchaseOrder) => void };
+type PoHandlers = { onEdit: (po: PurchaseOrder) => void; onSend: (po: PurchaseOrder) => void; onReceive: (po: PurchaseOrder) => void; onReturn: (po: PurchaseOrder) => void; onCloseShort: (po: PurchaseOrder) => void; onCancel: (po: PurchaseOrder) => void; onBill: (po: PurchaseOrder) => void };
 
-function PoActions({ po, busy, onEdit, onSend, onReceive, onCancel, onBill }: { po: PurchaseOrder; busy: boolean } & PoHandlers) {
+function PoActions({ po, busy, onEdit, onSend, onReceive, onReturn, onCloseShort, onCancel, onBill }: { po: PurchaseOrder; busy: boolean } & PoHandlers) {
   const canEdit = po.status === "draft" || po.status === "sent";
   const canReceive = po.status === "sent" || po.status === "partially_received";
   const canBill = po.status !== "draft" && po.status !== "cancelled";
@@ -466,13 +475,23 @@ function PoActions({ po, busy, onEdit, onSend, onReceive, onCancel, onBill }: { 
     <div className="flex flex-wrap items-center justify-end gap-1">
       {busy && spinner}
       {po.status === "draft" && (
-        <Button size="sm" touch onClick={() => onSend(po)} disabled={busy || po.items.length === 0}>
+        <Button size="sm" touch onClick={() => onSend(po)} disabled={busy || po.items.length === 0} title={po.items.length === 0 ? "Add at least one line to this order before sending it" : undefined}>
           <Send className="h-3.5 w-3.5" aria-hidden /> Send
         </Button>
       )}
       {canReceive && (
         <Button size="sm" touch onClick={() => onReceive(po)} disabled={busy}>
           <PackageCheck className="h-3.5 w-3.5" aria-hidden /> Receive
+        </Button>
+      )}
+      {po.status === "partially_received" && (
+        <Button size="sm" variant="outline" touch onClick={() => onCloseShort(po)} disabled={busy}>
+          <PackageMinus className="h-3.5 w-3.5" aria-hidden /> Close short
+        </Button>
+      )}
+      {(po.status === "partially_received" || po.status === "received") && (
+        <Button size="sm" variant="outline" touch onClick={() => onReturn(po)} disabled={busy}>
+          <Undo2 className="h-3.5 w-3.5" aria-hidden /> Return goods
         </Button>
       )}
       {canBill && (
@@ -557,11 +576,12 @@ function OrdersList({ orders, busyId, ...h }: { orders: PurchaseOrder[]; busyId:
 }
 
 function PurchaseOrderDialog({ po, suppliers, onClose, onSaved }: { po: PurchaseOrder | null; suppliers: Supplier[]; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const readOnly = Boolean(po && po.status !== "draft" && po.status !== "sent");
   const { rates, inclusive, rounding } = useTaxRates();
   const [supplierId, setSupplierId] = useState(po?.supplier_id ?? suppliers[0]?.id ?? "");
   const supplier = suppliers.find((s) => s.id === supplierId);
-  const [currency, setCurrency] = useState(po?.currency ?? supplier?.currency ?? "USD");
+  const [currency, setCurrency] = useState(po?.currency ?? supplier?.currency ?? workspaceCurrency);
   const [items, setItems] = useState<LineItem[]>(po?.items.length ? po.items : [{ ...BLANK_ITEM }]);
   const [expected, setExpected] = useState(po?.expected_at ? po.expected_at.slice(0, 10) : "");
   const [notes, setNotes] = useState(po?.notes ?? "");
@@ -627,7 +647,7 @@ function PurchaseOrderDialog({ po, suppliers, onClose, onSaved }: { po: Purchase
             <Input type="date" value={expected} onChange={(e) => setExpected(e.target.value)} disabled={readOnly} />
           </Field>
           {!readOnly && (
-            <Field label="Add from pricebook" hint="Linked lines update stock and cost when received." className="sm:col-span-2">
+            <Field label="Add from your products" hint="Linked lines update stock and cost when received." className="sm:col-span-2">
               <Select value={pick} onChange={(e) => addProduct(e.target.value)}>
                 <option value="">Pick a product…</option>
                 {products.map((p) => (
@@ -818,6 +838,7 @@ function SuppliersList({ suppliers, onEdit }: { suppliers: Supplier[]; onEdit: (
 }
 
 function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | null; onClose: () => void; onSaved: (msg: string) => void }) {
+  const workspaceCurrency = useWorkspaceCurrency();
   const [form, setForm] = useState({
     name: supplier?.name ?? "",
     email: supplier?.email ?? "",
@@ -825,7 +846,7 @@ function SupplierDialog({ supplier, onClose, onSaved }: { supplier: Supplier | n
     tax_number: supplier?.tax_number ?? "",
     address: supplier?.address && !supplier.address.startsWith("{") ? supplier.address : supplier?.address ? prettyAddress(supplier.address) : "",
     payment_terms_days: String(supplier?.payment_terms_days ?? 30),
-    currency: supplier?.currency ?? "USD",
+    currency: supplier?.currency ?? workspaceCurrency,
     notes: supplier?.notes ?? "",
     active: supplier?.active ?? true,
   });
@@ -993,7 +1014,7 @@ function BillsList({ bills, onPay }: { bills: Bill[]; onPay: (b: Bill) => void }
 }
 
 function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => void; onSaved: (msg: string) => void }) {
-  const [amount, setAmount] = useState(fromMinor(bill.outstanding_minor));
+  const [amount, setAmount] = useState(fromMinor(bill.outstanding_minor, bill.currency));
   const [method, setMethod] = useState("bank");
   const [ref, setRef] = useState("");
   const [paidAt, setPaidAt] = useState(new Date().toISOString().slice(0, 10));
@@ -1005,7 +1026,7 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
     setSaving(true);
     setErr(null);
     try {
-      const minor = toMinor(amount);
+      const minor = toMinor(amount, bill.currency);
       if (minor <= 0) throw new Error("Enter an amount greater than zero");
       if (minor > bill.outstanding_minor) throw new Error(`Amount exceeds the outstanding balance of ${fmtMoney(bill.outstanding_minor, bill.currency)}`);
       const out = await api<{ bill: Bill }>(`/api/supplier-bills/${bill.id}/payments`, {
@@ -1026,7 +1047,7 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
         {err && <Banner tone="error">{err}</Banner>}
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={`Amount (${bill.currency})`} required>
-            <Input type="number" inputMode="decimal" min={0} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} required />
+            <Input type="number" inputMode="decimal" min={0} step={minorStep(bill.currency)} value={amount} onChange={(e) => setAmount(e.target.value)} required />
           </Field>
           <Field label="Paid on">
             <Input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />
@@ -1059,8 +1080,9 @@ function PayBillDialog({ bill, onClose, onSaved }: { bill: Bill; onClose: () => 
 /* ── AP aging ────────────────────────────────────────────────────────────── */
 
 function AgingTable({ aging }: { aging: Aging }) {
-  if (aging.rows.length === 0) return <Empty icon={<Wallet className="h-5 w-5" />} title="Nothing outstanding" text="No open supplier bills — your payables are clear." />;
-  const cur = aging.currencies[0] ?? "USD";
+  const workspaceCurrency = useWorkspaceCurrency();
+  if (aging.rows.length === 0) return <Empty icon={<Wallet className="h-5 w-5" />} title="Nothing outstanding" text="You have no unpaid supplier bills." />;
+  const cur = aging.currencies[0] ?? workspaceCurrency;
   const mixed = aging.currencies.length > 1;
   return (
     <div className="space-y-4">
@@ -1075,7 +1097,7 @@ function AgingTable({ aging }: { aging: Aging }) {
       {mixed && (
         <Banner tone="warn">Bills are in more than one currency ({aging.currencies.join(", ")}); the totals above add them without conversion.</Banner>
       )}
-      <TableScroller label="Aging by supplier">
+      <TableScroller label="Unpaid bills by supplier and age">
         <table className="w-full min-w-[44rem] text-sm">
           <thead className={THEAD}>
             <tr>
@@ -1121,10 +1143,10 @@ function ReorderPanel({ groups, busy, onCreate }: { groups: ReorderGroup[]; busy
             </div>
             {g.supplier_id ? (
               <Button size="sm" touch onClick={() => onCreate(g.lines.map((l) => l.product_id))} disabled={busy}>
-                {busy ? spinner : <ShoppingCart className="h-3.5 w-3.5" aria-hidden />} Create PO
+                {busy ? spinner : <ShoppingCart className="h-3.5 w-3.5" aria-hidden />} Create purchase order
               </Button>
             ) : (
-              <Pill tone="warning">Set a preferred supplier on these products in Inventory</Pill>
+              <Button asChild size="sm" variant="outline" touch><Link href="/inventory">Set a preferred supplier in Inventory</Link></Button>
             )}
           </header>
           <ul className="divide-y divide-border text-sm">

@@ -1,11 +1,11 @@
 import OpenAI from "openai";
-import { completeWithTools, isRetriableLlmError } from "@/lib/llm/router";
+import { completeWithTools, isRetriableLlmError, modelParams } from "@/lib/llm/router";
 import { availableProviders } from "@/lib/llm/providers";
 
 // Simple facade for plain completions. Failover (Groq → Gemini on network
 // errors, 5xx, timeouts and persistent 429s) lives in src/lib/llm/router.ts.
 // Required env var: GROQ_API_KEY and/or GEMINI_API_KEY
-// Optional: GROQ_MODEL (default: llama-3.3-70b-versatile), GEMINI_MODEL
+// Optional: GROQ_MODEL (default: openai/gpt-oss-120b), GEMINI_MODEL
 
 export { LlmNotConfiguredError, isLlmConfigured } from "@/lib/llm/providers";
 import { LlmNotConfiguredError } from "@/lib/llm/providers";
@@ -32,6 +32,7 @@ export async function streamChat(messages: ChatMessage[]) {
         messages,
         stream: true,
         temperature: 0.4,
+        ...modelParams(p.model),
       });
     } catch (err) {
       lastError = err;

@@ -1,0 +1,28 @@
+import type { VisitsTranslations } from "../source/visits";
+
+export const visitsHi: VisitsTranslations = {
+  "email.bookingReminder.subject": "रिमाइंडर: {label}, {when}",
+  "email.bookingReminder.body": "नमस्ते {name},\n\nआपके {label} की याद दिलाने के लिए: {when}।\n\nअगर आप नहीं आ सकते, तो कृपया हमें बताएँ या अपनी पुष्टि में दिए गए लिंक का उपयोग करें।\n\n{from}",
+  "email.bookingReminder.sms": "{from}: आपके {label} का रिमाइंडर, {when}।",
+  "email.classReminder.subject": "रिमाइंडर: {class}, {when}",
+  "email.classReminder.body": "नमस्ते {name},\n\nयाद दिलाने के लिए: {class} {when} पर शुरू होगी। मिलते हैं।\n",
+  "email.class.yours": "आपकी कक्षा",
+  "email.classCancelled.subject": "रद्द: {class}, {when}",
+  "email.classCancelled.body": "नमस्ते {name},\n\n{class} ({when}) रद्द कर दी गई है।{reasonLine}{creditLine}\n",
+  "email.classCancelled.fallback": "कक्षा",
+  "email.classCancelled.reasonLine": "\n\nकारण: {reason}",
+  "email.classCancelled.creditLine": "\n\nआपका सत्र क्रेडिट वापस कर दिया गया है।",
+  "email.waitlistOffer.subject": "एक सीट खाली हुई: {class}, {when}",
+  "email.waitlistOffer.body": "नमस्ते {name},\n\n{class} ({when}) में एक सीट खाली हुई है। {minutes} मिनट के भीतर इसे लें: {url}\n\nउसके बाद सीट प्रतीक्षा सूची के अगले व्यक्ति को मिलेगी।\n",
+  "email.waitlistOffer.sms": "{class} ({when}) में एक सीट खाली हुई है। {minutes} मिनट के भीतर इसे लें: {url}",
+  "email.jobReminder.subject": "विज़िट रिमाइंडर: {when}",
+  "email.jobReminder.body": "नमस्ते {name},\n\nरिमाइंडर: {title} (जॉब {number}) के लिए आपकी विज़िट {when} पर तय है।\n",
+  "email.jobReminder.sms": "रिमाइंडर: {title} (जॉब {number}) के लिए आपकी विज़िट {when} पर तय है।",
+  "email.jobReminder.fallbackName": "ग्राहक",
+  "email.donationGiftFailed.subject": "हम {org} के लिए आपका दान नहीं ले सके",
+  "email.donationGiftFailed.body": "प्रिय {donor_name},\n\n{amount} का आपका नियमित दान पूरा नहीं हुआ। हम {date} को फिर कोशिश करेंगे।\n\nअगर आपका कार्ड बदल गया है, तो इस ईमेल का जवाब दें, हम मदद करेंगे।\n\n{org}",
+  "email.donationGiftStopped.subject": "{org} के लिए आपका नियमित दान बंद हो गया है",
+  "email.donationGiftStopped.body": "प्रिय {donor_name},\n\nकई कोशिशों के बाद भी हम {amount} का आपका नियमित दान नहीं ले सके, इसलिए यह बंद हो गया है। आप इसे कभी भी फिर से शुरू कर सकते हैं।\n\nआपके सहयोग के लिए धन्यवाद,\n{org}",
+  "email.donationPledgeReminder.subject": "{org} के लिए आपके दान संकल्प का रिमाइंडर",
+  "email.donationPledgeReminder.body": "प्रिय {donor_name},\n\nआपके संकल्प के लिए धन्यवाद। {amount} की आपकी अगली किस्त {date} को देय है।\n\nअगर आप पहले ही दान कर चुके हैं, तो धन्यवाद, कृपया इस संदेश को अनदेखा करें।\n\n{org}",
+};

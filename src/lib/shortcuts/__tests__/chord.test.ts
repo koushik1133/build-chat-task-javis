@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHORD_WINDOW_MS, resolveKey, shouldIgnore } from "../chord";
+import { CHORD_WINDOW_MS, GO_MAP, NEW_MAP, resolveKey, shouldIgnore } from "../chord";
 
 describe("resolveKey", () => {
   it("g then c navigates to CRM", () => {
@@ -40,5 +42,12 @@ describe("shouldIgnore", () => {
     expect(shouldIgnore({ ...e, ctrlKey: true }, { tagName: "DIV" }, false)).toBe(true);
     expect(shouldIgnore(e, { tagName: "DIV" }, true)).toBe(true);
     expect(shouldIgnore(e, { tagName: "BODY" }, false)).toBe(false);
+  });
+});
+
+describe("where the shortcuts lead", () => {
+  const app = path.resolve(__dirname, "../../../app/(app)");
+  it.each(Object.values({ ...GO_MAP, ...Object.fromEntries(Object.entries(NEW_MAP).map(([k, v]) => [`n${k}`, v])) }))("$label has a page", ({ href }) => {
+    expect(existsSync(path.join(app, href.split("?")[0], "page.tsx"))).toBe(true);
   });
 });

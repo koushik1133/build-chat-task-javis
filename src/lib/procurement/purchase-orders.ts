@@ -9,7 +9,9 @@ import { businessName } from "@/lib/money/quotes";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { getSupplier } from "./suppliers";
+import { assertNotGroups } from "@/lib/inventory/variants";
 import { PO_STATUSES, orderedByProduct, receivedByProduct, receiptProgress, type PoStatus, type ReceiptProgress } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Purchase orders: what we asked a supplier to deliver. Line items reuse the
@@ -55,6 +57,8 @@ export interface PurchaseOrderRow {
   notes: string | null;
   sent_at: string | null;
   received_at: string | null;
+  closed_short_at?: string | null;
+  closed_short_note?: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -78,6 +82,9 @@ export interface PurchaseOrderDTO {
   notes: string | null;
   sent_at: string | null;
   received_at: string | null;
+  /** Set when the order was closed with part of it never delivered. */
+  closed_short_at: string | null;
+  closed_short_note: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -102,6 +109,8 @@ function toDTO(r: JoinedRow): PurchaseOrderDTO {
     notes: r.notes,
     sent_at: r.sent_at,
     received_at: r.received_at,
+    closed_short_at: r.closed_short_at ?? null,
+    closed_short_note: r.closed_short_note ?? null,
     created_by: r.created_by,
     created_at: r.created_at,
     updated_at: r.updated_at,
@@ -119,7 +128,7 @@ export const PurchaseOrderInputSchema = z
   .strict();
 export type PurchaseOrderInput = z.infer<typeof PurchaseOrderInputSchema>;
 
-export const PurchaseOrderPatchSchema = PurchaseOrderInputSchema.partial().strict();
+export const PurchaseOrderPatchSchema = partialOf(PurchaseOrderInputSchema).strict();
 export type PurchaseOrderPatch = z.infer<typeof PurchaseOrderPatchSchema>;
 
 export interface ListPurchaseOrdersOpts {
@@ -154,6 +163,7 @@ export async function getPurchaseOrder(dataId: string, id: string): Promise<Purc
 export async function createPurchaseOrder(dataId: string, input: PurchaseOrderInput, actorId?: string | null): Promise<PurchaseOrderDTO> {
   const supplier = await getSupplier(dataId, input.supplier_id);
   if (!supplier) throw new Error("Supplier not found");
+  await assertNotGroups(dataId, input.items.map((i) => i.product_id));
   const id = randomUUID();
   const [totals, number] = await Promise.all([resolveDocumentTotals(dataId, input.items), nextDocNumber(dataId, "purchase_order")]);
   await query(
@@ -188,6 +198,7 @@ export async function updatePurchaseOrder(dataId: string, id: string, patch: Pur
   if (patch.expected_at !== undefined) push("expected_at", patch.expected_at);
   if (patch.notes !== undefined) push("notes", patch.notes);
   if (patch.items) {
+    await assertNotGroups(dataId, patch.items.map((i) => i.product_id));
     const t = await resolveDocumentTotals(dataId, patch.items);
     push("items", JSON.stringify(patch.items));
     push("subtotal_minor", t.subtotal_minor);
@@ -200,28 +211,63 @@ export async function updatePurchaseOrder(dataId: string, id: string, patch: Pur
   return out;
 }
 
-/** Mark sent and email the supplier a summary (no public link: the PDF is available to signed-in users). */
+/** One mailbox and nothing else: no list, no display name, no line breaks that could add a header. */
+function isSingleAddress(v: string): boolean {
+  return v.length <= 200 && !/[\s\x00-\x1f\x7f,;:<>()[\]\\"]/.test(v) && z.string().email().safeParse(v).success;
+}
+
+/** Give a supplier who has no email this one. An address already on record is never replaced from here. */
+async function saveSupplierEmail(dataId: string, supplierId: string, email: string): Promise<void> {
+  if (!isSingleAddress(email)) throw new Error("Enter one email address, for example orders@supplier.com");
+  const saved = await query<{ id: string }>(
+    `UPDATE suppliers SET email = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND (email IS NULL OR TRIM(email) = '') RETURNING id`,
+    [supplierId, dataId, email]
+  );
+  if (!saved[0]) throw new Error("The address could not be saved to this supplier. Reload, then check the supplier's details.");
+}
+
+/**
+ * Mark sent and email the supplier a summary (no public link: the PDF is available to signed-in users).
+ * `allow.newSupplierEmail` is for the signed-in screen only: an address typed for a supplier with none is saved to the
+ * supplier and then used. It is a separate argument so that nothing in a request body can switch it on.
+ */
 export async function sendPurchaseOrder(
   dataId: string,
   id: string,
-  opts: { to?: string | null; message?: string | null } = {}
-): Promise<{ purchaseOrder: PurchaseOrderDTO; to: string }> {
+  opts: { to?: string | null; message?: string | null } = {},
+  allow: { newSupplierEmail?: boolean } = {}
+): Promise<{ purchaseOrder: PurchaseOrderDTO; to: string; savedToSupplier: boolean }> {
   const po = await getPurchaseOrder(dataId, id);
   if (!po) throw new Error("Purchase order not found");
   if (po.status === "cancelled") throw new Error("Purchase order is cancelled");
   if (po.items.length === 0) throw new Error("Add at least one line item before sending");
-  const supplierEmail = (po.supplier_email ?? "").trim();
-  if (!supplierEmail) throw new Error("No recipient email: set an email on the supplier first");
+  let supplierEmail = (po.supplier_email ?? "").trim();
+  let savedToSupplier = false;
   // The PO (lines, prices, totals) is only ever sent to the supplier on record; `to` may confirm it but not redirect it.
   const requested = opts.to?.trim();
+  if (requested && !supplierEmail) {
+    if (!allow.newSupplierEmail) throw new Error("No recipient email: add this address to the supplier first");
+    await saveSupplierEmail(dataId, po.supplier_id, requested);
+    supplierEmail = requested;
+    savedToSupplier = true;
+  }
   if (requested && requested.toLowerCase() !== supplierEmail.toLowerCase()) throw new Error("Purchase orders can only be sent to the supplier's email on record");
+  const markSent = () =>
+    query(
+      `UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = COALESCE(sent_at, NOW()), updated_at = NOW()
+        WHERE id = $1 AND user_id = $2`,
+      [id, dataId]
+    );
+  // No email on record: the order was placed by phone or in person. It is marked as sent (goods can then be received
+  // against it) and nothing is emailed; `to` is returned empty.
+  if (!supplierEmail) {
+    await markSent();
+    void emitEvent(dataId, { type: "purchase_order.sent", entity: "purchase_order", entityId: id, data: { number: po.number, to: "", total_minor: po.total_minor, currency: po.currency, supplier_id: po.supplier_id } });
+    return { purchaseOrder: (await getPurchaseOrder(dataId, id)) ?? po, to: "", savedToSupplier };
+  }
   const to = supplierEmail;
   const from = await businessName(dataId);
-  await query(
-    `UPDATE purchase_orders SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = COALESCE(sent_at, NOW()), updated_at = NOW()
-      WHERE id = $1 AND user_id = $2`,
-    [id, dataId]
-  );
+  await markSent();
   const lines = po.items.map((it) => `  • ${it.description} — ${Number(it.qty)} × ${formatMoney(it.unit_minor, po.currency)}`).join("\n");
   await enqueueNotification(dataId, {
     channel: "email",
@@ -237,7 +283,7 @@ export async function sendPurchaseOrder(
   });
   void emitEvent(dataId, { type: "purchase_order.sent", entity: "purchase_order", entityId: id, data: { number: po.number, to, total_minor: po.total_minor, currency: po.currency, supplier_id: po.supplier_id } });
   const out = await getPurchaseOrder(dataId, id);
-  return { purchaseOrder: out ?? po, to };
+  return { purchaseOrder: out ?? po, to, savedToSupplier };
 }
 
 export async function cancelPurchaseOrder(dataId: string, id: string): Promise<PurchaseOrderDTO> {
@@ -248,6 +294,29 @@ export async function cancelPurchaseOrder(dataId: string, id: string): Promise<P
   await query(`UPDATE purchase_orders SET status = 'cancelled', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status IN ('draft', 'sent')`, [id, dataId]);
   const out = await getPurchaseOrder(dataId, id);
   return out ?? po;
+}
+
+/**
+ * Close a part-received order short: the rest will never arrive. The order becomes `received` (nothing more can be
+ * received against it) and is marked as closed short, with an optional note. Only an order that has received
+ * something can be closed short; one with nothing received is cancelled instead. A bill already entered for the
+ * full amount is not changed here: edit it or ask the supplier for a credit.
+ */
+export async function closePurchaseOrderShort(dataId: string, id: string, opts: { note?: string | null } = {}): Promise<PurchaseOrderDTO> {
+  const po = await getPurchaseOrder(dataId, id);
+  if (!po) throw new Error("Purchase order not found");
+  if (po.status === "received" && po.closed_short_at) return po;
+  if (po.status !== "partially_received") throw new Error(po.status === "received" ? "This purchase order was received in full" : "Only a part-received purchase order can be closed short (cancel one that has received nothing)");
+  const rows = await query<{ id: string }>(
+    `UPDATE purchase_orders SET status = 'received', received_at = COALESCE(received_at, NOW()), closed_short_at = NOW(), closed_short_note = $3, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND status = 'partially_received' RETURNING id`,
+    [id, dataId, opts.note?.trim() ? opts.note.trim().slice(0, 1000) : null]
+  );
+  if (rows.length === 0) throw new Error("The purchase order changed while closing it; reload and try again");
+  const progress = await purchaseOrderProgress(dataId, po);
+  const missing = progress.reduce((s, p) => s + Math.max(p.ordered - p.received, 0), 0);
+  void emitEvent(dataId, { type: "purchase_order.closed_short", entity: "purchase_order", entityId: id, data: { number: po.number, supplier_id: po.supplier_id, units_not_delivered: missing } });
+  return (await getPurchaseOrder(dataId, id)) ?? po;
 }
 
 export async function deletePurchaseOrder(dataId: string, id: string): Promise<boolean> {

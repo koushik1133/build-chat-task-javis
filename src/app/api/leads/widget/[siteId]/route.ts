@@ -3,6 +3,7 @@ import { z } from "zod";
 import { queryOne } from "@/lib/dsql";
 import { enrichLead } from "@/lib/lead-enrichment";
 import { emitEvent } from "@/lib/events/bus";
+import { notifyNewEnquiry } from "@/lib/leads/notify";
 import { clientIp, readCappedText, sanitiseLeadPayload, rateLimitAsync } from "@/lib/request-limits";
 import { corsHeadersFor, corsPreflight, siteAllowedOrigins } from "@/lib/cors";
 import { recordConsent } from "@/lib/privacy/consent";
@@ -13,7 +14,7 @@ type Ctx = { params: Promise<{ siteId: string }> };
 const CORS = { methods: "GET, POST, OPTIONS", headers: "Content-Type" };
 
 async function corsFor(req: Request, siteId: string) {
-  const allowedOrigins = z.string().uuid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
+  const allowedOrigins = z.guid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
   return { allowedOrigins, ...CORS };
 }
 
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   const corsResponse = (res: NextResponse) => withCors(res, cors);
   try {
 
-    if (!z.string().uuid().safeParse(siteId).success) {
+    if (!z.guid().safeParse(siteId).success) {
       return corsResponse(NextResponse.json({ error: "Invalid site ID format" }, { status: 400 }));
     }
     const ip = clientIp(req);
@@ -93,6 +94,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     );
 
     void emitEvent(site.user_id, { type: "lead.captured", entity: "site_lead", entityId: leadId, data: { siteId, source: "widget" } });
+    await notifyNewEnquiry(site.user_id, { id: leadId, data });
 
     if (marketingConsent !== null) {
       const evidence = { ip: ip === "unknown" ? null : ip, ua: req.headers.get("user-agent"), text_version: `site:${siteId}` };

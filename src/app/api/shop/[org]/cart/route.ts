@@ -20,7 +20,7 @@ const PatchBody = z
   .strict();
 const DeleteBody = z.object({ product_id: z.string().min(1).max(100) }).strict();
 
-async function body<T extends z.ZodTypeAny>(req: NextRequest, schema: T): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
+async function body<T extends z.ZodType>(req: NextRequest, schema: T): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
   const text = await readCappedText(req, 8_192);
   if (text === null) return { ok: false, res: NextResponse.json({ error: "payload_too_large" }, { status: 413 }) };
   let json: unknown = {};

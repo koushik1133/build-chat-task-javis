@@ -16,11 +16,11 @@ export function DiagnosticsTab({ diagnostics, queue, errors }: { diagnostics: Di
   return (
     <div className="space-y-8">
       <p className="text-sm text-muted-foreground">
-        {diagnostics?.scope === "platform" ? "Deployment-wide numbers (operator workspace)." : "Numbers for this workspace. Deployment-wide queues are only visible to the operator workspace."}
+        {diagnostics?.scope === "platform" ? "Numbers for the whole system (operator workspace)." : "Numbers for this workspace."}
       </p>
       <section aria-labelledby="diag-cron" className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="rounded-xl border border-border bg-card p-4">
-          <h2 id="diag-cron" className="text-xs font-medium text-muted-foreground">Cron last tick age</h2>
+          <h2 id="diag-cron" className="text-xs font-medium text-muted-foreground">Time since background jobs ran</h2>
           <div className="mt-1 flex items-center gap-2"><span className="text-2xl font-semibold tabular-nums">{age === null ? "Never" : `${age} min`}</span>
             {age !== null && <Pill tone={age <= 5 ? "success" : age <= 10 ? "warning" : "danger"}>{age <= 5 ? "Healthy" : age <= 10 ? "Slow" : "Stale"}</Pill>}</div>
         </div>
@@ -32,7 +32,7 @@ export function DiagnosticsTab({ diagnostics, queue, errors }: { diagnostics: Di
         </div>
       </section>
       <section aria-labelledby="diag-errors">
-        <h2 id="diag-errors" className="text-sm font-semibold">Top error fingerprints</h2>
+        <h2 id="diag-errors" className="text-sm font-semibold">Most common errors</h2>
         {top.length === 0 ? <Empty title="No errors captured" text="Nothing has been captured for this workspace." /> : (
           <ul className="mt-3 divide-y divide-border rounded-xl border border-border bg-card">
             {top.map((e) => (<li key={e.fingerprint} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm"><div className="min-w-0"><div className="break-all font-mono text-xs">{e.route}</div><div className="break-words text-xs text-muted-foreground">{e.message}</div></div><div className="text-xs text-muted-foreground">{e.count}× · {timeAgo(e.last_seen)}</div></li>))}

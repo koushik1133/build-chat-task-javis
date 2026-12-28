@@ -41,6 +41,9 @@ function focusables(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.getClientRects().length > 0);
 }
 
+/** Open modals, oldest first. Only the top one reacts to keys, so a dialog opened over another keeps its focus trap. */
+const modalStack: HTMLElement[] = [];
+
 /**
  * Modal behaviour shared by dialogs and drawers: Escape closes, Tab is trapped
  * inside, focus moves in on open and returns to the opener on close, and the
@@ -69,7 +72,9 @@ export function useModal(
     if (initialFocus === "first" && first) first.focus();
     else root.focus();
 
+    modalStack.push(root);
     function onKey(e: KeyboardEvent) {
+      if (modalStack[modalStack.length - 1] !== root) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onCloseRef.current();
@@ -97,6 +102,8 @@ export function useModal(
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
+      const at = modalStack.lastIndexOf(root);
+      if (at >= 0) modalStack.splice(at, 1);
       document.body.style.overflow = prevOverflow;
       opener?.focus();
     };

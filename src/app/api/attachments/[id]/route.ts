@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireScope, scopeErrorResponse, type Scope } from "@/lib/auth/scope";
 import { errorResponse } from "@/lib/money/http";
 import { deleteAttachment, getAttachment, openAttachment } from "@/lib/attachments/store";
-import { AREA_FOR_ENTITY } from "@/lib/attachments/types";
+import { AREA_FOR_ENTITY, VIEW_NEEDS_EDIT } from "@/lib/attachments/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,7 +21,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const { id } = await ctx.params;
     const a = await getAttachment(scope.dataId, id);
     if (!a) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    if (!scope.can(AREA_FOR_ENTITY[a.entity_kind], false)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    if (!scope.can(AREA_FOR_ENTITY[a.entity_kind], VIEW_NEEDS_EDIT.has(a.entity_kind))) return NextResponse.json({ error: "forbidden" }, { status: 403 });
     const opened = await openAttachment(scope.dataId, id);
     if (!opened) return NextResponse.json({ error: "not_found" }, { status: 404 });
     if (opened.url) return NextResponse.redirect(opened.url, { status: 302, headers: { "Cache-Control": "private, no-store" } });

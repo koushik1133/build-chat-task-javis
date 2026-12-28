@@ -15,7 +15,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { listPaths } from "@/lib/automations/conditions";
-import { AutomationDefinitionSchema } from "@/lib/automations/schema";
+import type { AutomationDefinitionSchema } from "@/lib/automations/schema";
 import { STEP_KINDS, STEP_KIND_LABELS, type AutomationDTO, type AutomationRunDTO, type RunEvent, type Step, type StepKind, type TestPlan } from "@/lib/automations/types";
 import { ConditionBuilder } from "./condition-builder";
 import { RunDrawer } from "./run-drawer";
@@ -98,11 +98,25 @@ export function AutomationEditor({ id }: { id: string }) {
     return q ? list.filter((e) => e.type.includes(q) || e.entity.includes(q)) : list;
   }, [catalog, eventQuery]);
 
+  // The schema (and zod with it) is fetched after the editor is on screen. Until then there are no inline warnings;
+  // the route validates every save whether or not this arrived.
+  const [schema, setSchema] = useState<typeof AutomationDefinitionSchema | null>(null);
+  useEffect(() => {
+    let active = true;
+    import("@/lib/automations/schema")
+      .then((m) => {
+        if (active) setSchema(() => m.AutomationDefinitionSchema);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   const validation = useMemo(() => {
-    if (!auto) return null;
-    const r = AutomationDefinitionSchema.safeParse(definitionOf(auto));
+    if (!auto || !schema) return null;
+    const r = schema.safeParse(definitionOf(auto));
     return r.success ? null : r.error.issues.map((i) => `${i.path.join(".") || "automation"}: ${i.message}`);
-  }, [auto]);
+  }, [auto, schema]);
 
   const save = async () => {
     if (!auto) return;
@@ -217,7 +231,8 @@ export function AutomationEditor({ id }: { id: string }) {
 
       <Tabs id="automation-tabs" label="Automation sections" tabs={tabs} value={tab} onChange={setTab} className="mb-4" />
 
-      <TabPanel id="build" value={tab}>
+      {tab === "build" && (
+      <TabPanel id="automation-tabs" value={tab}>
         <div className="space-y-6">
           <section className="grid gap-3 rounded-xl border border-border bg-card p-4 sm:grid-cols-2" aria-labelledby="sec-basics">
             <h2 id="sec-basics" className="sr-only">Basics</h2>
@@ -413,8 +428,10 @@ export function AutomationEditor({ id }: { id: string }) {
           </section>
         </div>
       </TabPanel>
+      )}
 
-      <TabPanel id="test" value={tab}>
+      {tab === "test" && (
+      <TabPanel id="automation-tabs" value={tab}>
         <div className="space-y-4">
           <Banner tone="info">A test renders every step against the sample event and reports what would happen. Nothing is executed or sent.</Banner>
           {planErr && <Banner tone="error">{planErr}</Banner>}
@@ -455,8 +472,10 @@ export function AutomationEditor({ id }: { id: string }) {
           )}
         </div>
       </TabPanel>
+      )}
 
-      <TabPanel id="runs" value={tab}>
+      {tab === "runs" && (
+      <TabPanel id="automation-tabs" value={tab}>
         {isNew ? (
           <Empty title="Save the automation first" text="Runs appear here once the automation has fired." />
         ) : runsErr ? (
@@ -498,6 +517,7 @@ export function AutomationEditor({ id }: { id: string }) {
           </TableScroller>
         )}
       </TabPanel>
+      )}
 
       {openRun && (
         <RunDrawer

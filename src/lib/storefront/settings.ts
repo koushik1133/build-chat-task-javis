@@ -2,6 +2,8 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { CurrencySchema } from "@/lib/money/items";
+import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
+import { DEFAULT_CURRENCY } from "@/lib/i18n/format";
 import { CART_LIMITS } from "./pure";
 
 /**
@@ -14,7 +16,14 @@ export interface StorefrontExtra {
   cart_ttl_hours: number;
   /** Tax rate (basis points) applied to the shipping charge; 0 = shipping is not taxed. */
   shipping_tax_bp?: number;
+  /**
+   * How long an online order may wait for payment before it is cancelled, its stock released and its invoice voided.
+   * Minutes, 15 to 10080 (7 days). Missing = the default.
+   */
+  order_hold_minutes?: number;
 }
+
+export const ORDER_HOLD = { min: 15, max: 7 * 24 * 60, default: 60 } as const;
 
 export interface StorefrontDTO {
   enabled: boolean;
@@ -52,7 +61,7 @@ interface Row {
 
 const COLS = "user_id, enabled, slug, title, intro_md, currency, collect_shipping, shipping_flat_minor, pickup_enabled, terms_md, settings, fulfil_location_id, updated_at";
 
-export const DEFAULT_EXTRA: StorefrontExtra = { max_qty_per_line: CART_LIMITS.maxQtyPerLine, cart_ttl_hours: 72, shipping_tax_bp: 0 };
+export const DEFAULT_EXTRA: StorefrontExtra = { max_qty_per_line: CART_LIMITS.maxQtyPerLine, cart_ttl_hours: 72, shipping_tax_bp: 0, order_hold_minutes: ORDER_HOLD.default };
 
 export function parseExtra(raw: string | null | undefined): StorefrontExtra {
   if (!raw) return { ...DEFAULT_EXTRA };
@@ -62,10 +71,12 @@ export function parseExtra(raw: string | null | undefined): StorefrontExtra {
     const mq = Number(o.max_qty_per_line);
     const ttl = Number(o.cart_ttl_hours);
     const stb = Number(o.shipping_tax_bp);
+    const hold = Number(o.order_hold_minutes);
     return {
       max_qty_per_line: Number.isInteger(mq) && mq >= 1 && mq <= 1000 ? mq : DEFAULT_EXTRA.max_qty_per_line,
       cart_ttl_hours: Number.isInteger(ttl) && ttl >= 1 && ttl <= 24 * 30 ? ttl : DEFAULT_EXTRA.cart_ttl_hours,
       shipping_tax_bp: Number.isInteger(stb) && stb >= 0 && stb <= 10_000 ? stb : 0,
+      order_hold_minutes: Number.isInteger(hold) && hold >= ORDER_HOLD.min && hold <= ORDER_HOLD.max ? hold : ORDER_HOLD.default,
     };
   } catch {
     return { ...DEFAULT_EXTRA };
@@ -94,13 +105,13 @@ async function orgSlug(dataId: string): Promise<{ slug: string; name: string } |
   return queryOne<{ slug: string; name: string }>(`SELECT slug, name FROM organizations WHERE owner_user_id = $1 ORDER BY created_at ASC LIMIT 1`, [dataId]).catch(() => null);
 }
 
-export function defaultStorefront(slug: string, title: string | null): StorefrontDTO {
+export function defaultStorefront(slug: string, title: string | null, currency: string = DEFAULT_CURRENCY): StorefrontDTO {
   return {
     enabled: false,
     slug,
     title,
     intro_md: null,
-    currency: "USD",
+    currency,
     collect_shipping: false,
     shipping_flat_minor: 0,
     pickup_enabled: true,
@@ -119,7 +130,8 @@ export async function getStorefront(dataId: string): Promise<StorefrontDTO> {
     if (row) return toDTO(row);
   }
   const org = await orgSlug(dataId);
-  return defaultStorefront(org?.slug ?? dataId, org?.name ?? null);
+  // A shop that was never configured sells in the workspace currency.
+  return defaultStorefront(org?.slug ?? dataId, org?.name ?? null, await getWorkspaceCurrency(dataId));
 }
 
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
@@ -137,7 +149,7 @@ export const StorefrontPatchSchema = z
     terms_md: z.string().max(40_000).nullable().optional(),
     fulfil_location_id: z.string().min(1).max(100).nullable().optional(),
     settings: z
-      .object({ max_qty_per_line: z.number().int().min(1).max(1000).optional(), cart_ttl_hours: z.number().int().min(1).max(720).optional(), shipping_tax_bp: z.number().int().min(0).max(10_000).optional() })
+      .object({ max_qty_per_line: z.number().int().min(1).max(1000).optional(), cart_ttl_hours: z.number().int().min(1).max(720).optional(), shipping_tax_bp: z.number().int().min(0).max(10_000).optional(), order_hold_minutes: z.number().int().min(ORDER_HOLD.min).max(ORDER_HOLD.max).optional() })
       .strict()
       .optional(),
   })

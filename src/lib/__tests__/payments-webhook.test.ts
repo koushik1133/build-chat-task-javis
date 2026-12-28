@@ -64,7 +64,9 @@ describe("stripe signature", () => {
 
   it("ignores unrelated event types", () => {
     const r = parseStripeEvent(JSON.stringify({ id: "evt_2", type: "customer.created", data: { object: {} } }));
-    expect(r).toEqual({ ok: true });
+    expect(r).toMatchObject({ ok: true });
+    expect(r.event).toBeUndefined();
+    expect(r.signal).toBeUndefined();
   });
 });
 

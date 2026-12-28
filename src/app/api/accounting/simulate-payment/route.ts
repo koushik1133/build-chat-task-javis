@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   if (!inv) return NextResponse.json({ error: "Invoice not found" }, { status: 404 });
   const link = await getLink(conn.id, "invoice", inv.id);
   if (!link?.remote_id) return NextResponse.json({ error: "Push the invoice first so the ledger knows about it." }, { status: 409 });
-  const amount = body.data.amount_minor ?? Math.max(inv.total_minor - inv.paid_minor, 0);
+  const amount = body.data.amount_minor ?? inv.outstanding_minor;
   if (amount <= 0) return NextResponse.json({ error: "Nothing outstanding on this invoice." }, { status: 409 });
   const remoteId = await createSimulatedRemotePayment(scope.dataId, conn.id, { invoiceRemoteId: link.remote_id, amountMinor: amount, currency: inv.currency });
   const pull = body.data.pull === false ? null : await pullPaymentsFor(conn);

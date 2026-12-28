@@ -3,11 +3,13 @@
  * edit; unknown models fall back to a conservative default so caps still bite.
  */
 export const PRICES_PER_M: Record<string, [number, number]> = {
-  "llama-3.3-70b-versatile": [0.59, 0.79],
-  "llama-3.1-8b-instant": [0.05, 0.08],
-  "gemini-1.5-flash": [0.075, 0.3],
-  "gemini-2.0-flash": [0.1, 0.4],
-  "gemini-1.5-pro": [1.25, 5.0],
+  "openai/gpt-oss-120b": [0.33, 0.71],
+  "openai/gpt-oss-20b": [0.17, 0.36],
+  // The price from 1 January 2027; half that before.
+  "gemini-3.8-flash": [1.5, 7.5],
+  "gemini-3.6-flash": [1.5, 7.5],
+  "gemini-3.5-flash-lite": [0.3, 2.5],
+  "gemini-3.1-flash-lite": [0.25, 1.5],
 };
 
 export const DEFAULT_PRICE_PER_M: [number, number] = [1.0, 3.0];

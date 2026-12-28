@@ -10,7 +10,7 @@ vi.mock("@/lib/auth/scope", () => import("./setup").then((m) => m.scopeMockFacto
 vi.mock("@/lib/supabase/server", () => import("./setup").then((m) => m.supabaseMockFactory()));
 
 // Mocked LLM provider: every completion "costs" the configured token counts.
-const llm = vi.hoisted(() => ({ calls: 0, promptTokens: 1000, completionTokens: 1000, model: "gemini-1.5-pro" }));
+const llm = vi.hoisted(() => ({ calls: 0, promptTokens: 1000, completionTokens: 1000, model: "gemini-3.8-flash" }));
 vi.mock("@/lib/llm/router", async () => {
   const actual = await vi.importActual<typeof import("@/lib/llm/router")>("@/lib/llm/router");
   return {
@@ -69,8 +69,8 @@ describeDb("credits flow", () => {
     const { costMicrosToCredits, creditMarkup } = await import("@/lib/credits/pricing");
     const { chargeForUsage, getBalance } = await import("@/lib/credits/ledger");
     const before = await getBalance(org.dataId);
-    const u = await recordUsageDetailed(org.dataId, { feature: "chat", provider: "groq", model: "llama-3.3-70b-versatile", promptTokens: 100_000, completionTokens: 50_000 });
-    const expectedCost = estimateCostMicros("llama-3.3-70b-versatile", 100_000, 50_000);
+    const u = await recordUsageDetailed(org.dataId, { feature: "chat", provider: "groq", model: "openai/gpt-oss-120b", promptTokens: 100_000, completionTokens: 50_000 });
+    const expectedCost = estimateCostMicros("openai/gpt-oss-120b", 100_000, 50_000);
     expect(u.costMicros).toBe(expectedCost);
     expect(expectedCost).toBeGreaterThan(0);
     const expectedCredits = costMicrosToCredits(expectedCost, creditMarkup());

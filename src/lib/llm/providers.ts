@@ -27,6 +27,25 @@ export interface ProviderInfo {
   supportsTools: boolean;
 }
 
+/**
+ * Models their makers have switched off, and what answers in their place. Settings and saved assistants can still
+ * name one, so every model name goes through `currentModel` before it is sent.
+ */
+const RETIRED_MODELS: Record<string, string> = {
+  "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+  "llama-3.1-70b-versatile": "openai/gpt-oss-120b",
+  "llama-3.1-8b-instant": "openai/gpt-oss-20b",
+  "gemini-1.5-flash": "gemini-3.5-flash-lite",
+  "gemini-1.5-pro": "gemini-3.8-flash",
+  "gemini-2.0-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-flash": "gemini-3.5-flash-lite",
+  "gemini-2.5-pro": "gemini-3.8-flash",
+};
+
+export function currentModel(model: string): string {
+  return RETIRED_MODELS[model] ?? model;
+}
+
 interface CatalogEntry {
   id: ProviderId;
   label: string;
@@ -43,7 +62,7 @@ const CATALOG: CatalogEntry[] = [
     label: "Groq",
     envKey: "GROQ_API_KEY",
     modelEnv: "GROQ_MODEL",
-    defaultModel: "llama-3.3-70b-versatile",
+    defaultModel: "openai/gpt-oss-120b",
     baseURL: "https://api.groq.com/openai/v1",
     supportsTools: true,
   },
@@ -52,7 +71,7 @@ const CATALOG: CatalogEntry[] = [
     label: "Google Gemini",
     envKey: "GEMINI_API_KEY",
     modelEnv: "GEMINI_MODEL",
-    defaultModel: "gemini-1.5-flash",
+    defaultModel: "gemini-3.8-flash",
     baseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
     supportsTools: true,
   },
@@ -77,7 +96,7 @@ function keyFor(entry: CatalogEntry): string {
 }
 
 function modelFor(entry: CatalogEntry): string {
-  return process.env[entry.modelEnv]?.trim() || entry.defaultModel;
+  return currentModel(process.env[entry.modelEnv]?.trim() || entry.defaultModel);
 }
 
 /** True when at least one model provider key is present. */

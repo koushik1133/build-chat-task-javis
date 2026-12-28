@@ -26,8 +26,8 @@ export function SearchButton({ className }: { className?: string }) {
       aria-label={label}
       aria-keyshortcuts="Meta+K Control+K"
       className={cn(
-        "inline-flex h-9 items-center gap-2 rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-        "w-9 justify-center px-0 sm:w-auto sm:justify-start sm:px-3",
+        "inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "w-10 justify-center px-0 sm:h-9 sm:w-auto sm:justify-start sm:px-3",
         className
       )}
     >
@@ -35,7 +35,7 @@ export function SearchButton({ className }: { className?: string }) {
       <span className="hidden text-sm sm:inline">{t("search.placeholder")}</span>
       <kbd
         aria-hidden
-        className="ml-2 hidden rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline"
+        className="ms-2 hidden rounded border border-border bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline"
       >
         ⌘K
       </kbd>

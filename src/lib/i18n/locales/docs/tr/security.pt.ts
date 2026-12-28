@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailPt: SecurityMailTranslations = {
+  "email.security.wrap": "Olá,\n\n{message}\n\nConta: {email}\n\nSe não foi você, altere sua senha e saia de todos os dispositivos: {url}",
+  "email.security.newDevice.subject": "Novo acesso à sua conta",
+  "email.security.newDevice.body": "Alguém entrou na sua conta em um dispositivo que ainda não conhecíamos: {device} (rede {network}).",
+  "email.security.code.subject": "{code} é o seu código de confirmação",
+  "email.security.code.body": "Seu código de confirmação é {code}. Ele funciona uma vez e expira em 10 minutos. Não o compartilhe com ninguém.",
+  "email.security.twoStepOn.subject": "O acesso em duas etapas está ativado",
+  "email.security.twoStepOn.body": "O acesso em duas etapas foi ativado na sua conta.",
+  "email.security.twoStepOff.subject": "O acesso em duas etapas foi removido",
+  "email.security.twoStepOff.body": "Um autenticador foi removido da sua conta.",
+  "email.security.recoveryUsed.subject": "Um código de recuperação foi usado",
+  "email.security.recoveryUsed.body": "Um código de recuperação foi usado na sua conta. Códigos restantes: {left}.",
+  "email.security.codesReplaced.subject": "Seus códigos de recuperação foram substituídos",
+  "email.security.codesReplaced.body": "Novos códigos de recuperação foram criados para a sua conta. Os antigos não funcionam mais.",
+  "email.security.resetRequested.subject": "Você pediu a redefinição do acesso em duas etapas",
+  "email.security.resetRequested.body": "Foi pedida a {workspace} a redefinição do seu acesso em duas etapas. Um administrador já pode remover o seu autenticador. O pedido termina em 24 horas.",
+  "email.security.resetDone.subject": "Seu acesso em duas etapas foi redefinido",
+  "email.security.resetDone.body": "Um administrador de {workspace} redefiniu o seu acesso em duas etapas. Todos os seus dispositivos foram desconectados. Configure-o de novo no próximo acesso.",
+  "email.security.signedOutAll.subject": "Você saiu de todos os dispositivos",
+  "email.security.signedOutAll.body": "Sua conta foi desconectada nos seus outros dispositivos.",
+  "email.security.ownerTransferred.subject": "A propriedade de {workspace} mudou",
+  "email.security.ownerTransferred.body": "A propriedade de {workspace} foi transferida para {member}.",
+};

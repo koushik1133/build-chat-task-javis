@@ -22,10 +22,12 @@ import { OrderShipping } from "@/components/shipping/order-shipping";
 import { api, fromMinor, toMinor } from "@/components/finance/shared";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { cn } from "@/lib/utils";
-import { ORDER_STATUS_LABEL, ORDER_STATUSES, formatAddress, type OrderStatus } from "@/lib/storefront/pure";
+import { ORDER_STATUS_LABEL, ORDER_STATUSES, formatAddress } from "@/lib/storefront/pure.shared";
+import type { OrderStatus } from "@/lib/storefront/pure";
 import type { OrderDTO } from "@/lib/storefront/orders";
 import type { StorefrontDTO } from "@/lib/storefront/settings";
 import type { StorefrontProductDTO } from "@/lib/storefront/catalog";
+import { shownStatus } from "@/lib/money/credits";
 
 type Tab = "orders" | "storefront";
 type Filter = "all" | OrderStatus;
@@ -36,7 +38,7 @@ type Notice = { tone: "success" | "error"; text: string };
 
 interface OrderDetail {
   order: OrderDTO;
-  invoice: { id: string; number: string; status: string; total_minor: number; paid_minor: number } | null;
+  invoice: { id: string; number: string; status: string; total_minor: number; paid_minor: number; credited_minor: number } | null;
   payments: Array<{ id: string; provider: string; provider_ref: string | null; amount_minor: number; refunded_minor: number; status: string; created_at: string }>;
 }
 
@@ -53,6 +55,9 @@ function OrdersInner() {
   const search = useSearchParams();
   const tab: Tab = search.get("tab") === "storefront" ? "storefront" : "orders";
   const selectedId = search.get("order");
+  // Home links here with ?status=pending_payment to start on the orders still waiting for payment.
+  const wanted = search.get("status");
+  const initialFilter: Filter = (ORDER_STATUSES as readonly string[]).includes(wanted ?? "") ? (wanted as OrderStatus) : "all";
   const [notice, setNotice] = useState<Notice | null>(null);
 
   const setTab = (t: Tab) => {
@@ -70,11 +75,11 @@ function OrdersInner() {
   };
 
   return (
-    <PageContainer wide title="Orders & storefront" description="Sell from your pricebook on a public shop page; orders become invoices and reserve stock until they are paid." icon={<ShoppingCart className="h-5 w-5" aria-hidden />}>
+    <PageContainer wide title="Orders & storefront" description="Sell your products on a public shop page. Each order gets an invoice and holds the stock until it is paid." icon={<ShoppingCart className="h-5 w-5" aria-hidden />}>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="mb-4">{notice.text}</Banner>}
       <Tabs id="orders-tabs" label="Orders and storefront" value={tab} onChange={setTab} className="mb-4 w-fit" tabs={[{ id: "orders", label: "Orders" }, { id: "storefront", label: "Storefront" }]} />
       <TabPanel id="orders-tabs" value="orders" className={cn(tab !== "orders" && "hidden")}>
-        {tab === "orders" && <OrdersTab selectedId={selectedId} onSelect={select} notify={setNotice} />}
+        {tab === "orders" && <OrdersTab selectedId={selectedId} initialFilter={initialFilter} onSelect={select} notify={setNotice} />}
       </TabPanel>
       <TabPanel id="orders-tabs" value="storefront" className={cn(tab !== "storefront" && "hidden")}>
         {tab === "storefront" && <StorefrontTab notify={setNotice} />}
@@ -85,8 +90,8 @@ function OrdersInner() {
 
 /* ───────────────────────────── Orders tab ───────────────────────────── */
 
-function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string | null; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
-  const [filter, setFilter] = useState<Filter>("all");
+function OrdersTab({ selectedId, initialFilter = "all", onSelect, notify }: { selectedId: string | null; initialFilter?: Filter; onSelect: (id: string | null) => void; notify: (n: Notice) => void }) {
+  const [filter, setFilter] = useState<Filter>(initialFilter);
   const [q, setQ] = useState("");
   const query = useDebouncedValue(q.trim(), 250);
   const [counts, setCounts] = useState<Record<OrderStatus, number> | null>(null);
@@ -165,7 +170,24 @@ function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string | null
         />
       ) : (
         <>
-          <TableScroller label="Orders">
+          <ul aria-label="Orders" className="space-y-2 sm:hidden">
+            {list.rows.map((o) => (
+              <li key={o.id}>
+                <button type="button" className="w-full rounded-lg border border-border bg-card p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" aria-label={`Open order ${o.number}`} onClick={() => onSelect(o.id)}>
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="font-medium">{o.number}</span>
+                    <StatusPill status={o.status} map={STATUS_TONE} label={ORDER_STATUS_LABEL[o.status]} className="normal-case" />
+                  </span>
+                  <span className="mt-1 flex justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate">{o.customer_name}</span>
+                    <span className="shrink-0 tabular-nums">{fmtMoney(o.total_minor, o.currency)}</span>
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{fmtDate(o.created_at)} · {o.shipping_address ? "Shipping" : "Collection"} · {o.items.length} line{o.items.length === 1 ? "" : "s"}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <TableScroller label="Orders" className="hidden sm:block">
             <table className="w-full min-w-[720px] text-sm">
               <thead className={THEAD}>
                 <tr>
@@ -190,7 +212,7 @@ function OrdersTab({ selectedId, onSelect, notify }: { selectedId: string | null
                       <p className="truncate">{o.customer_name}</p>
                       <p className="truncate text-xs text-muted-foreground" title={o.customer_email}>{o.customer_email}</p>
                     </td>
-                    <td className="px-3 py-2"><StatusPill status={o.status} map={STATUS_TONE} label={ORDER_STATUS_LABEL[o.status]} /></td>
+                    <td className="px-3 py-2"><StatusPill status={o.status} map={STATUS_TONE} label={ORDER_STATUS_LABEL[o.status]} className="normal-case" /></td>
                     <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(o.total_minor, o.currency)}</td>
                     <td className="px-3 py-2 text-xs text-muted-foreground">{o.shipping_address ? "Shipping" : "Collection"}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-xs text-muted-foreground">{fmtDate(o.created_at)}</td>
@@ -216,6 +238,15 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
   const [busy, setBusy] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
+  // The page banner sits behind this drawer, so results are shown here as well.
+  const [drawerNotice, setDrawerNotice] = useState<Notice | null>(null);
+  const report = useCallback(
+    (n: Notice) => {
+      setDrawerNotice(n);
+      notify(n);
+    },
+    [notify]
+  );
 
   const load = useCallback(async () => {
     try {
@@ -235,10 +266,10 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
     try {
       const r = await api<{ order: OrderDTO }>(`/api/orders/${id}/unfulfil`, { method: "POST" });
       onChanged(r.order);
-      notify({ tone: "success", text: `Order ${r.order.number} is back to paid.` });
+      report({ tone: "success", text: `Order ${r.order.number} is back to paid.` });
       await load();
     } catch (err) {
-      notify({ tone: "error", text: err instanceof Error ? err.message : "Could not mark the order unfulfilled." });
+      report({ tone: "error", text: err instanceof Error ? err.message : "Could not mark the order unfulfilled." });
     } finally {
       setBusy(null);
     }
@@ -250,10 +281,10 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
     try {
       const r = await api<{ order: OrderDTO }>(`/api/orders/${id}`, { method: "PATCH", body: JSON.stringify({ status: "fulfilled" }) });
       onChanged(r.order);
-      notify({ tone: "success", text: `Order ${r.order.number} fulfilled; the customer has been emailed.` });
+      report({ tone: "success", text: `Order ${r.order.number} fulfilled; the customer has been emailed.` });
       await load();
     } catch (err) {
-      notify({ tone: "error", text: err instanceof Error ? err.message : "Could not fulfil the order." });
+      report({ tone: "error", text: err instanceof Error ? err.message : "Could not fulfil the order." });
     } finally {
       setBusy(null);
     }
@@ -269,7 +300,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
           <h2 id="order-drawer-title" className="break-words text-base font-semibold">{o ? `Order ${o.number}` : "Order"}</h2>
           {o && <p className="text-xs text-muted-foreground">Placed {fmtDate(o.created_at)}</p>}
         </div>
-        {o && <StatusPill status={o.status} map={STATUS_TONE} label={ORDER_STATUS_LABEL[o.status]} className="ml-auto" />}
+        {o && <StatusPill status={o.status} map={STATUS_TONE} label={ORDER_STATUS_LABEL[o.status]} className="ml-auto normal-case" />}
       </div>
     }
     footer={o && (
@@ -294,6 +325,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
         <Loading label="Loading order…" />
       ) : (
         <div className="space-y-6 text-sm">
+          {drawerNotice && <Banner tone={drawerNotice.tone} onDismiss={() => setDrawerNotice(null)}>{drawerNotice.text}</Banner>}
           <section>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Items</h3>
             <ul className="divide-y divide-border rounded-lg border border-border">
@@ -330,7 +362,7 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payment</h3>
             {detail.invoice ? (
               <p>
-                Invoice <Link href={`/billing?invoice=${encodeURIComponent(detail.invoice.id)}`} className="rounded font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{detail.invoice.number}</Link> · <StatusPill status={detail.invoice.status} /> · paid {fmtMoney(detail.invoice.paid_minor, o.currency)} of {fmtMoney(detail.invoice.total_minor, o.currency)}
+                Invoice <Link href={`/billing?invoice=${encodeURIComponent(detail.invoice.id)}`} className="rounded font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{detail.invoice.number}</Link> · <StatusPill status={shownStatus(detail.invoice)} /> · paid {fmtMoney(detail.invoice.paid_minor, o.currency)} of {fmtMoney(detail.invoice.total_minor, o.currency)}{detail.invoice.credited_minor > 0 ? `, credited ${fmtMoney(detail.invoice.credited_minor, o.currency)}` : ""}
               </p>
             ) : (
               <p className="text-muted-foreground">No invoice linked.</p>
@@ -344,15 +376,15 @@ function OrderDrawer({ id, onClose, onChanged, notify }: { id: string; onClose: 
             )}
             {o.payment_ref && <p className="mt-1 break-all text-xs text-muted-foreground">Payment reference {o.payment_ref}</p>}
           </section>
-          <OrderShipping orderId={o.id} orderStatus={o.status} hasAddress={Boolean(o.shipping_address)} currency={o.currency} onNotice={notify} />
+          <OrderShipping orderId={o.id} orderStatus={o.status} hasAddress={Boolean(o.shipping_address)} currency={o.currency} onNotice={report} />
           <section>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Files</h3>
             <AttachmentPanel entityKind="order" entityId={o.id} compact />
           </section>
         </div>
       )}
-      {cancelOpen && o && <CancelDialog order={o} onClose={() => setCancelOpen(false)} onDone={(x) => { setCancelOpen(false); onChanged(x); void load(); }} notify={notify} />}
-      {refundOpen && o && <RefundDialog order={o} refundable={refundable} onClose={() => setRefundOpen(false)} onDone={(x) => { setRefundOpen(false); onChanged(x); void load(); }} notify={notify} />}
+      {cancelOpen && o && <CancelDialog order={o} onClose={() => setCancelOpen(false)} onDone={(x) => { setCancelOpen(false); onChanged(x); void load(); }} notify={report} />}
+      {refundOpen && o && <RefundDialog order={o} refundable={refundable} onClose={() => setRefundOpen(false)} onDone={(x) => { setRefundOpen(false); onChanged(x); void load(); }} notify={report} />}
     </Drawer>
   );
 }
@@ -370,6 +402,7 @@ function CancelDialog({ order, onClose, onDone, notify }: { order: OrderDTO; onC
   const [reason, setReason] = useState("");
   const [restock, setRestock] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const paid = order.status !== "pending_payment";
   async function go() {
     setBusy(true);
@@ -378,13 +411,14 @@ function CancelDialog({ order, onClose, onDone, notify }: { order: OrderDTO; onC
       notify({ tone: "success", text: paid ? `Order ${order.number} cancelled and ${fmtMoney(r.refunded_minor, order.currency)} refunded.` : `Order ${order.number} cancelled; reserved stock released.` });
       onDone(r.order);
     } catch (err) {
-      notify({ tone: "error", text: err instanceof Error ? err.message : "Could not cancel the order." });
+      setFailed(err instanceof Error ? err.message : "Could not cancel the order.");
       setBusy(false);
     }
   }
   return (
     <Dialog title={paid ? `Cancel and refund ${order.number}?` : `Cancel ${order.number}?`} description={paid ? "Every payment on the linked invoice is refunded through its provider." : "The stock reservation is released and the invoice is voided."} onClose={onClose}>
       <div className="space-y-3">
+        {failed && <Banner tone="error" className="mb-0">{failed}</Banner>}
         <Field label="Reason (optional)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} /></Field>
         {paid && <Checkbox checked={restock} onChange={(e) => setRestock(e.target.checked)} label="Return the goods to stock" />}
       </div>
@@ -397,30 +431,34 @@ function CancelDialog({ order, onClose, onDone, notify }: { order: OrderDTO; onC
 }
 
 function RefundDialog({ order, refundable, onClose, onDone, notify }: { order: OrderDTO; refundable: number; onClose: () => void; onDone: (o: OrderDTO) => void; notify: (n: Notice) => void }) {
-  const [amount, setAmount] = useState(fromMinor(refundable));
+  const [amount, setAmount] = useState(fromMinor(refundable, order.currency));
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  // One key per opened dialog: trying again after a lost answer gets the first result, not a second refund.
+  const [requestKey] = useState(() => crypto.randomUUID());
   async function go() {
     setBusy(true);
     try {
-      const minor = toMinor(amount);
-      const r = await api<{ order: OrderDTO; refunded_minor: number }>(`/api/orders/${order.id}/refund`, { method: "POST", body: JSON.stringify({ amount_minor: minor, reason: reason || null }) });
+      const minor = toMinor(amount, order.currency);
+      const r = await api<{ order: OrderDTO; refunded_minor: number }>(`/api/orders/${order.id}/refund`, { method: "POST", body: JSON.stringify({ amount_minor: minor, reason: reason || null, request_key: requestKey }) });
       notify({ tone: "success", text: `Refunded ${fmtMoney(r.refunded_minor, order.currency)} on ${order.number}.` });
       onDone(r.order);
     } catch (err) {
-      notify({ tone: "error", text: err instanceof Error ? err.message : "Could not refund." });
+      setFailed(err instanceof Error ? err.message : "Could not refund.");
       setBusy(false);
     }
   }
   return (
     <Dialog title={`Refund ${order.number}`} description="The refund goes back through the original payment provider." onClose={onClose}>
       <div className="space-y-3">
-        <Field label={`Amount (${order.currency})`} required hint={`Up to ${fmtMoney(refundable, order.currency)}.`} error={toMinor(amount) > refundable ? "That is more than was paid." : null}><Input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
+        {failed && <Banner tone="error" className="mb-0">{failed}</Banner>}
+        <Field label={`Amount (${order.currency})`} required hint={`Up to ${fmtMoney(refundable, order.currency)}.`} error={toMinor(amount, order.currency) > refundable ? "That is more than was paid." : null}><Input inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} required /></Field>
         <Field label="Reason (optional)"><Textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500} /></Field>
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" touch onClick={onClose} disabled={busy}>Close</Button>
-        <Button type="button" touch onClick={() => void go()} disabled={busy || toMinor(amount) <= 0 || toMinor(amount) > refundable} aria-busy={busy || undefined}>{busy ? spinner : null}Refund</Button>
+        <Button type="button" touch onClick={() => void go()} disabled={busy || toMinor(amount, order.currency) <= 0 || toMinor(amount, order.currency) > refundable} aria-busy={busy || undefined}>{busy ? spinner : null}Refund</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -436,7 +474,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [draft, setDraft] = useState<{ title: string; slug: string; intro_md: string; terms_md: string; currency: string; collect_shipping: boolean; shipping_flat: string; pickup_enabled: boolean; max_qty: string } | null>(null);
+  const [draft, setDraft] = useState<{ title: string; slug: string; intro_md: string; terms_md: string; currency: string; collect_shipping: boolean; shipping_flat: string; pickup_enabled: boolean; max_qty: string; hold_minutes: string } | null>(null);
   const [imageFor, setImageFor] = useState<StorefrontProductDTO | null>(null);
 
   const load = useCallback(async () => {
@@ -447,7 +485,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
       setSf(s.storefront);
       setPublicUrl(s.public_url);
       setProducts(p.products);
-      setDraft({ title: s.storefront.title ?? "", slug: s.storefront.slug, intro_md: s.storefront.intro_md ?? "", terms_md: s.storefront.terms_md ?? "", currency: s.storefront.currency, collect_shipping: s.storefront.collect_shipping, shipping_flat: fromMinor(s.storefront.shipping_flat_minor), pickup_enabled: s.storefront.pickup_enabled, max_qty: String(s.storefront.settings.max_qty_per_line) });
+      setDraft({ title: s.storefront.title ?? "", slug: s.storefront.slug, intro_md: s.storefront.intro_md ?? "", terms_md: s.storefront.terms_md ?? "", currency: s.storefront.currency, collect_shipping: s.storefront.collect_shipping, shipping_flat: fromMinor(s.storefront.shipping_flat_minor, s.storefront.currency), pickup_enabled: s.storefront.pickup_enabled, max_qty: String(s.storefront.settings.max_qty_per_line), hold_minutes: String(s.storefront.settings.order_hold_minutes ?? 60) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the storefront.");
     } finally {
@@ -472,6 +510,12 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
     }
   }
 
+  async function toggleShop() {
+    if (!sf) return;
+    if (sf.enabled && !(await confirmDialog({ title: "Switch off your shop?", body: "Shoppers will no longer be able to open it or place orders until you switch it on again.", confirmLabel: "Switch off", tone: "danger" }))) return;
+    await patch({ enabled: !sf.enabled }, sf.enabled ? "Shop switched off." : "Your shop is live.");
+  }
+
   async function saveSettings(e: React.FormEvent) {
     e.preventDefault();
     if (!draft) return;
@@ -483,21 +527,24 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
         terms_md: draft.terms_md || null,
         currency: draft.currency.toUpperCase(),
         collect_shipping: draft.collect_shipping,
-        shipping_flat_minor: toMinor(draft.shipping_flat),
+        shipping_flat_minor: toMinor(draft.shipping_flat, draft.currency),
         pickup_enabled: draft.pickup_enabled,
-        settings: { max_qty_per_line: Math.max(1, Number(draft.max_qty) || 20) },
+        settings: { max_qty_per_line: Math.max(1, Number(draft.max_qty) || 20), order_hold_minutes: Math.min(10080, Math.max(15, Math.round(Number(draft.hold_minutes)) || 60)) },
       },
       "Storefront settings saved."
     );
   }
 
+  const [imageError, setImageError] = useState<string | null>(null);
   async function setProduct(p: StorefrontProductDTO, body: Record<string, unknown>) {
     try {
       const r = await api<{ product: StorefrontProductDTO }>("/api/storefront/products", { method: "PUT", body: JSON.stringify({ product_id: p.id, ...body }) });
       setProducts((rows) => rows.map((x) => (x.id === p.id ? r.product : x)));
       return r.product;
     } catch (err) {
-      notify({ tone: "error", text: err instanceof Error ? err.message : "Could not update the product." });
+      const text = err instanceof Error ? err.message : "Could not update the product.";
+      setImageError(text);
+      notify({ tone: "error", text });
       return null;
     }
   }
@@ -549,7 +596,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
           <Button type="button" variant="outline" size="sm" touch onClick={() => void copy()}>{copied ? <Check className="mr-1.5 h-4 w-4" aria-hidden /> : <Copy className="mr-1.5 h-4 w-4" aria-hidden />}{copied ? "Copied" : "Copy link"}</Button>
           <span className="sr-only" aria-live="polite">{copied ? "Shop link copied" : ""}</span>
           <Button asChild variant="outline" size="sm" touch><a href={publicUrl} target="_blank" rel="noreferrer"><ExternalLink className="mr-1.5 h-4 w-4" aria-hidden />Open shop</a></Button>
-          <Button type="button" size="sm" touch variant={sf.enabled ? "secondary" : "default"} disabled={saving} aria-busy={saving || undefined} onClick={() => void patch({ enabled: !sf.enabled }, sf.enabled ? "Storefront switched off." : "Storefront is live.")}>{sf.enabled ? "Switch off" : "Enable shop"}</Button>
+          <Button type="button" size="sm" touch variant={sf.enabled ? "secondary" : "default"} disabled={saving} aria-busy={saving || undefined} onClick={() => void toggleShop()}>{sf.enabled ? "Switch off" : "Switch on shop"}</Button>
         </div>
       </section>
 
@@ -567,11 +614,12 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
       <form onSubmit={saveSettings} className="grid gap-4 rounded-xl border border-border bg-card p-4 sm:grid-cols-2">
         <h2 className="text-sm font-semibold sm:col-span-2">Settings</h2>
         <Field label="Shop title" hint="Defaults to your organisation name."><Input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} maxLength={120} /></Field>
-        <Field label="URL slug" hint="/shop/<slug>"><Input value={draft.slug} onChange={(e) => setDraft({ ...draft, slug: e.target.value.toLowerCase() })} pattern="[a-z0-9-]+" maxLength={64} required /></Field>
-        <Field label="Currency" hint="ISO code; product prices are shown as stored."><Input value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} maxLength={3} className="uppercase" required /></Field>
-        <Field label="Max quantity per product" hint="Per order line."><Input inputMode="numeric" min={1} value={draft.max_qty} onChange={(e) => setDraft({ ...draft, max_qty: e.target.value })} /></Field>
-        <Field label="Intro (markdown)" className="sm:col-span-2"><Textarea value={draft.intro_md} onChange={(e) => setDraft({ ...draft, intro_md: e.target.value })} rows={3} /></Field>
-        <Field label="Terms & conditions (markdown)" hint="Shoppers must accept these at checkout when set." className="sm:col-span-2"><Textarea value={draft.terms_md} onChange={(e) => setDraft({ ...draft, terms_md: e.target.value })} rows={4} /></Field>
+        <Field label="Shop web address" hint={`Your shop opens at /shop/${draft.slug || "your-name"}. Lower-case letters, numbers and hyphens.`}><Input value={draft.slug} onChange={(e) => setDraft({ ...draft, slug: e.target.value.toLowerCase() })} pattern="[a-z0-9-]+" maxLength={64} required /></Field>
+        <Field label="Currency" hint="Three-letter code such as USD or GBP. Prices are not converted."><Input value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value.toUpperCase() })} maxLength={3} className="uppercase" required /></Field>
+        <Field label="Most of one product per order"><Input inputMode="numeric" min={1} value={draft.max_qty} onChange={(e) => setDraft({ ...draft, max_qty: e.target.value })} /></Field>
+        <Field label="Hold unpaid orders for (minutes)" hint="If a shopper has not paid by then, the order is cancelled, the stock goes back on sale and the invoice is voided. Between 15 minutes and 7 days (10080)."><Input type="number" inputMode="numeric" min={15} max={10080} step={1} value={draft.hold_minutes} onChange={(e) => setDraft({ ...draft, hold_minutes: e.target.value })} /></Field>
+        <Field label="Introduction" hint="Shown at the top of your shop. Use **bold** for emphasis and a dash at the start of a line for lists." className="sm:col-span-2"><Textarea value={draft.intro_md} onChange={(e) => setDraft({ ...draft, intro_md: e.target.value })} rows={3} /></Field>
+        <Field label="Terms and conditions" hint="Shoppers must accept these at checkout when set." className="sm:col-span-2"><Textarea value={draft.terms_md} onChange={(e) => setDraft({ ...draft, terms_md: e.target.value })} rows={4} /></Field>
         <div className="space-y-2 sm:col-span-2">
           <Checkbox checked={draft.collect_shipping} onChange={(e) => setDraft({ ...draft, collect_shipping: e.target.checked })} label="Collect a shipping address and charge a flat shipping fee" />
           {draft.collect_shipping && (
@@ -592,9 +640,27 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
           </div>
         </div>
         {products.length === 0 ? (
-          <Empty title="No products yet" text="Add products to your pricebook first, then list them here." action={<Button asChild variant="outline" touch><Link href="/inventory">Open inventory</Link></Button>} className="m-4" />
+          <Empty title="No products yet" text="Add products in Inventory first, then list them here." action={<Button asChild variant="outline" touch><Link href="/inventory">Open inventory</Link></Button>} className="m-4" />
         ) : (
-          <TableScroller label="Storefront products">
+          <>
+          <ul aria-label="Storefront products" className="divide-y divide-border sm:hidden">
+            {products.map((p) => (
+              <li key={p.id} className="flex items-start gap-3 p-3">
+                <Checkbox checked={p.visible} onChange={(e) => void setProduct(p, { visible: e.target.checked })} label={<span className="sr-only">List {p.name}</span>} labelClassName="min-w-11 justify-center" />
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium">{p.name}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {p.options ? <>Comes in {p.options.map((o) => o.name.toLowerCase()).join(" and ")}</> : <><span className="tabular-nums">{fmtMoney(p.unit_price_minor, p.currency)}</span> · {p.track_stock ? <span className={cn(p.stock_available <= 0 && "text-destructive")}>{p.stock_available} available</span> : "Stock not tracked"}</>}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <Button data-creates type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button>
+                    <label className="flex items-center gap-2 text-xs text-muted-foreground">Position <Input type="number" aria-label={`Position of ${p.name} in the shop`} defaultValue={p.sort} className="w-20" onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n !== p.sort) void setProduct(p, { sort: n }); }} /></label>
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <TableScroller label="Storefront products" className="hidden sm:block">
             <table className="w-full min-w-[720px] text-sm">
               <thead className={THEAD}>
                 <tr>
@@ -602,7 +668,7 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
                   <th className={TH}>Product</th>
                   <th className={cn(TH, "text-right")}>Price</th>
                   <th className={TH}>Stock</th>
-                  <th className={TH}>Sort</th>
+                  <th className={TH}>Position</th>
                   <th className={TH}>Image</th>
                 </tr>
               </thead>
@@ -614,23 +680,24 @@ function StorefrontTab({ notify }: { notify: (n: Notice) => void }) {
                       <p className="break-words font-medium">{p.name}</p>
                       <p className="text-xs text-muted-foreground">{p.sku ?? "no SKU"} · {p.kind}</p>
                     </td>
-                    <td className="px-3 py-2 text-right tabular-nums">{fmtMoney(p.unit_price_minor, p.currency)}</td>
-                    <td className="px-3 py-2 text-xs">{p.track_stock ? <span className={cn(p.stock_available <= 0 && "text-destructive")}>{p.stock_available} available</span> : <span className="text-muted-foreground">Not tracked</span>}</td>
-                    <td className="px-3 py-2"><Input type="number" aria-label={`Sort order for ${p.name}`} defaultValue={p.sort} className="w-20 sm:h-8" onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n !== p.sort) void setProduct(p, { sort: n }); }} /></td>
-                    <td className="px-3 py-2"><Button type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button></td>
+                    <td className="px-3 py-2 text-right tabular-nums">{p.options ? <span className="text-muted-foreground">By choice</span> : fmtMoney(p.unit_price_minor, p.currency)}</td>
+                    <td className="px-3 py-2 text-xs">{p.options ? <span className="text-muted-foreground">Comes in {p.options.map((o) => o.name.toLowerCase()).join(" and ")}</span> : p.track_stock ? <span className={cn(p.stock_available <= 0 && "text-destructive")}>{p.stock_available} available</span> : <span className="text-muted-foreground">Not tracked</span>}</td>
+                    <td className="px-3 py-2"><Input type="number" aria-label={`Position of ${p.name} in the shop`} defaultValue={p.sort} className="w-20 sm:h-8" onBlur={(e) => { const n = Number(e.target.value); if (Number.isInteger(n) && n !== p.sort) void setProduct(p, { sort: n }); }} /></td>
+                    <td className="px-3 py-2"><Button data-creates type="button" variant="outline" size="sm" touch onClick={() => setImageFor(p)} aria-label={`${p.image_url ? "Change" : "Add"} image for ${p.name}`}>{p.image_url ? "Change image" : "Add image"}</Button></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </TableScroller>
+          </>
         )}
       </section>
-      {imageFor && <ImageDialog product={imageFor} onClose={() => setImageFor(null)} onSave={async (body) => { const r = await setProduct(imageFor, body); if (r) setImageFor(null); }} />}
+      {imageFor && <ImageDialog product={imageFor} error={imageError} onClose={() => { setImageFor(null); setImageError(null); }} onSave={async (body) => { setImageError(null); const r = await setProduct(imageFor, body); if (r) setImageFor(null); }} />}
     </div>
   );
 }
 
-function ImageDialog({ product, onClose, onSave }: { product: StorefrontProductDTO; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
+function ImageDialog({ product, error, onClose, onSave }: { product: StorefrontProductDTO; error: string | null; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
   const [url, setUrl] = useState(product.image_url && !product.image_url.startsWith("attachment:") ? product.image_url : "");
   const [description, setDescription] = useState(product.description_md ?? "");
   const [attachments, setAttachments] = useState<Array<{ id: string; file_name: string; content_type: string; visibility: string }>>([]);
@@ -644,11 +711,12 @@ function ImageDialog({ product, onClose, onSave }: { product: StorefrontProductD
     setBusy(false);
   }
   return (
-    <Dialog title={`Image and description: ${product.name}`} description="Upload an image and mark it visible in the portal, or paste an image URL." onClose={onClose} size="lg">
+    <Dialog title={`Image and description: ${product.name}`} description="Upload a photo and tick “Visible in client portal” so shoppers can see it, or paste a photo address." onClose={onClose} size="lg">
       <div className="space-y-4">
+        {error && <Banner tone="error" className="mb-0">{error}</Banner>}
         <AttachmentPanel entityKind="product" entityId={product.id} allowPortal compact onChange={(files) => setAttachments(files)} />
         {images.length > 0 && (
-          <Field label="Use an uploaded image" hint="Only images marked visible in the client portal can be shown publicly.">
+          <Field label="Use an uploaded image" hint="Only photos marked “Visible in client portal” can appear in the shop.">
             <Select value={picked} onChange={(e) => setPicked(e.target.value)}>
               <option value="">No uploaded image</option>
               {images.map((a) => (
@@ -657,8 +725,8 @@ function ImageDialog({ product, onClose, onSave }: { product: StorefrontProductD
             </Select>
           </Field>
         )}
-        <Field label="Or image URL" hint="https://… (ignored when an uploaded image is chosen)"><Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/photo.jpg" /></Field>
-        <Field label="Shop description (markdown)" hint="Falls back to the pricebook description."><Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={10_000} /></Field>
+        <Field label="Or a photo address (web link)" hint="Starts with https://. Not used when an uploaded photo is chosen."><Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com/photo.jpg" /></Field>
+        <Field label="Shop description" hint="Leave empty to use the description from Inventory."><Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} maxLength={10_000} /></Field>
       </div>
       <DialogFooter>
         <Button type="button" variant="outline" touch onClick={onClose} disabled={busy}>Cancel</Button>

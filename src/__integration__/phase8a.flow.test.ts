@@ -1,5 +1,5 @@
 /**
- * Phase 8 lane A: review-gap closures.
+ * Phase 8: review-gap closures.
  * tasks due_at/assignee/priority + overdue tile → attachments office sniffing +
  * streaming cap + purge sweep → marketplace v2 automation listing export/install →
  * automations PATCH keeps secrets behind the redacted placeholder.
@@ -33,7 +33,7 @@ function bytes(text: string): Uint8Array<ArrayBuffer> {
 }
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
-describeDb("phase 8 lane A flow", () => {
+describeDb("phase 8 flow", () => {
   let org: TestOrg;
   let contactId: string;
   let task: TaskDTO;

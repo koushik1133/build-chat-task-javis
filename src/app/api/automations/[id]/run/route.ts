@@ -3,7 +3,8 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { runQueued } from "@/lib/automations/engine";
-import { getAutomation, getRun, toRunDTO } from "@/lib/automations/store";
+import { definitionOf, getAutomation, getRun, toRunDTO } from "@/lib/automations/store";
+import { BOOKS_FORBIDDEN, booksBlocked } from "@/lib/automations/books-guard";
 import { enqueueManualRun, syntheticEvent } from "@/lib/automations/triggers";
 import { samplePayload } from "@/lib/webhooks/dispatch";
 
@@ -13,7 +14,7 @@ export const dynamic = "force-dynamic";
 const Body = z
   .object({
     sampleEventId: z.string().max(100).optional(),
-    event: z.object({ type: z.string().min(1).max(120), data: z.record(z.unknown()).optional() }).strict().optional(),
+    event: z.object({ type: z.string().min(1).max(120), data: z.record(z.string(), z.unknown()).optional() }).strict().optional(),
   })
   .strict();
 
@@ -32,9 +33,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   if (!body.success) return NextResponse.json({ error: "Invalid body", details: body.error.flatten() }, { status: 400 });
   const row = await getAutomation(scope.dataId, id).catch(() => null);
   if (!row) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if (await booksBlocked(scope.dataId, definitionOf(row).steps, scope.can)) return NextResponse.json(BOOKS_FORBIDDEN, { status: 403 });
   const inline = body.data.event ? syntheticEvent(body.data.event.type, body.data.event.data ?? samplePayload(body.data.event.type).data, samplePayload(body.data.event.type).entity, "sample_id") : null;
   try {
-    const { runId } = await enqueueManualRun(scope.dataId, row, { eventId: body.data.sampleEventId ?? null, event: inline });
+    const { runId } = await enqueueManualRun(scope.dataId, row, { eventId: body.data.sampleEventId ?? null, event: inline, authors: [scope.userId] });
     await runQueued(20);
     const run = await getRun(scope.dataId, runId);
     return NextResponse.json({ run: run ? toRunDTO(run) : null, runId }, { status: 201 });

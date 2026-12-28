@@ -117,7 +117,7 @@ async function applyStartingSnapshot(parent: Pick<Scope, "userId" | "dataId">, c
     const { getSnapshotDoc, applySnapshot } = await import("@/lib/snapshots/store");
     const found = await getSnapshotDoc(parent.dataId, snapshotId);
     if (!found || found.meta.origin !== "own" || found.meta.visibility !== "agency") return fail("Snapshot not found or not shared with client workspaces");
-    const r = await applySnapshot(childDataId, found.doc, { mode: "skip_existing", actorId: parent.userId, snapshotId, snapshotSha: found.meta.sha256 });
+    const r = await applySnapshot(childDataId, found.doc, { mode: "skip_existing", actorId: parent.userId, authors: ["system"], snapshotId, snapshotSha: found.meta.sha256 });
     return { snapshot_id: snapshotId, status: r.status, created: r.created, updated: r.updated, skipped: r.skipped, errors: r.errors };
   } catch (err) {
     return fail(err instanceof Error ? err.message : "Snapshot apply failed");

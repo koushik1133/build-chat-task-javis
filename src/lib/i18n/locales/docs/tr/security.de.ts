@@ -1,0 +1,25 @@
+import type { SecurityMailTranslations } from "../source/security";
+
+export const securityMailDe: SecurityMailTranslations = {
+  "email.security.wrap": "Hallo,\n\n{message}\n\nKonto: {email}\n\nWenn Sie das nicht waren, ändern Sie Ihr Passwort und melden Sie sich überall ab: {url}",
+  "email.security.newDevice.subject": "Neue Anmeldung bei Ihrem Konto",
+  "email.security.newDevice.body": "Jemand hat sich mit einem bisher unbekannten Gerät bei Ihrem Konto angemeldet: {device} (Netz {network}).",
+  "email.security.code.subject": "{code} ist Ihr Bestätigungscode",
+  "email.security.code.body": "Ihr Bestätigungscode lautet {code}. Er gilt einmal und läuft in 10 Minuten ab. Geben Sie ihn an niemanden weiter.",
+  "email.security.twoStepOn.subject": "Anmeldung in zwei Schritten ist aktiv",
+  "email.security.twoStepOn.body": "Für Ihr Konto wurde die Anmeldung in zwei Schritten aktiviert.",
+  "email.security.twoStepOff.subject": "Anmeldung in zwei Schritten wurde entfernt",
+  "email.security.twoStepOff.body": "Eine Authentifizierungs-App wurde aus Ihrem Konto entfernt.",
+  "email.security.recoveryUsed.subject": "Ein Wiederherstellungscode wurde verwendet",
+  "email.security.recoveryUsed.body": "In Ihrem Konto wurde ein Wiederherstellungscode verwendet. Noch übrige Codes: {left}.",
+  "email.security.codesReplaced.subject": "Ihre Wiederherstellungscodes wurden ersetzt",
+  "email.security.codesReplaced.body": "Für Ihr Konto wurden neue Wiederherstellungscodes erstellt. Die alten funktionieren nicht mehr.",
+  "email.security.resetRequested.subject": "Sie haben das Zurücksetzen der Anmeldung in zwei Schritten angefordert",
+  "email.security.resetRequested.body": "Bei {workspace} wurde das Zurücksetzen Ihrer Anmeldung in zwei Schritten angefordert. Ein Administrator dort kann jetzt Ihre Authentifizierungs-App entfernen. Die Anfrage endet nach 24 Stunden.",
+  "email.security.resetDone.subject": "Ihre Anmeldung in zwei Schritten wurde zurückgesetzt",
+  "email.security.resetDone.body": "Ein Administrator von {workspace} hat Ihre Anmeldung in zwei Schritten zurückgesetzt. Alle Ihre Geräte wurden abgemeldet. Richten Sie sie bei der nächsten Anmeldung neu ein.",
+  "email.security.signedOutAll.subject": "Sie wurden überall abgemeldet",
+  "email.security.signedOutAll.body": "Ihr Konto wurde auf Ihren anderen Geräten abgemeldet.",
+  "email.security.ownerTransferred.subject": "{workspace} hat einen neuen Inhaber",
+  "email.security.ownerTransferred.body": "Die Inhaberschaft von {workspace} wurde an {member} übertragen.",
+};

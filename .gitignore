@@ -17,3 +17,6 @@ next-env.d.ts
 
 # local attachment storage (dev fallback)
 .data/
+
+# written by scripts/check-database.mjs
+database-report.txt

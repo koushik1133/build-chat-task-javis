@@ -14,13 +14,16 @@
  * Features: automations_v2, marketplace_publish, sso_scim, white_label,
  * accounting_sync, advanced_reports, webchat_widget, voice_campaigns,
  * custom_domain, priority_support.
- * Connects with the same env as scripts/run-migrations.mjs (.env.local).
+ * Connects with the same env as scripts/run-migrations.mjs (the environment, else .env.local), under the same rule:
+ * the host is printed first, and one that is not localhost or 127.0.0.1 is used only with --remote.
  */
 import { readFileSync, existsSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+// Where the host came from is printed with it, so a forgotten .env.local is not a surprise.
+const hostFrom = process.env.DSQL_ENDPOINT ? "the environment" : ".env.local";
 const envFile = join(ROOT, ".env.local");
 if (existsSync(envFile)) {
   for (const line of readFileSync(envFile, "utf8").split("\n")) {
@@ -45,7 +48,8 @@ function usage(msg) {
   process.exit(1);
 }
 
-const [cmd, dataId, ...rest] = process.argv.slice(2);
+const allowRemote = process.argv.includes("--remote");
+const [cmd, dataId, ...rest] = process.argv.slice(2).filter((a) => a !== "--remote");
 if (!["show", "set", "clear"].includes(cmd ?? "") || !dataId) usage();
 
 const opts = { limits: {}, features: {}, plan: undefined, reason: undefined };
@@ -73,9 +77,16 @@ for (let i = 0; i < rest.length; i++) {
 
 const host = process.env.DSQL_ENDPOINT;
 if (!host) usage("DSQL_ENDPOINT is not set");
+if (cmd === "set" && !opts.reason) usage("--reason is required");
+const isLocal = host === "localhost" || host === "127.0.0.1";
+console.log(`Database host: ${host} (${isLocal ? "local Postgres" : "NOT local"}, from ${hostFrom})`);
+if (!isLocal && !allowRemote) {
+  console.error("✗ That is not a local database, so nothing was read or changed. To use it, run again with --remote");
+  process.exit(1);
+}
 const { default: pg } = await import("pg");
 let client;
-if (host === "localhost" || host === "127.0.0.1") {
+if (isLocal) {
   client = new pg.Client({ host, user: process.env.DB_USER || "postgres", password: process.env.DB_PASSWORD || "", database: process.env.DB_NAME || "postgres", port: 5432 });
 } else {
   const { DsqlSigner } = await import("@aws-sdk/dsql-signer").catch(() => import("@aws/aurora-dsql-node-postgres-connector"));
@@ -91,7 +102,6 @@ try {
     const r = await client.query("DELETE FROM plan_overrides WHERE user_id = $1", [dataId]);
     console.log(`cleared (${r.rowCount})`);
   } else {
-    if (!opts.reason) usage("--reason is required");
     const ent = {};
     if (opts.plan) ent.plan_key = opts.plan;
     if (Object.keys(opts.limits).length) ent.limits = opts.limits;

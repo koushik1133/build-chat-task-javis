@@ -19,6 +19,8 @@ export interface PublicShipment {
   is_return: boolean;
   can_download_label: boolean;
   destination: string | null;
+  /** Structured destination (city level) so the page can lay it out for the destination country. */
+  destination_address: { city: string | null; region: string | null; country: string | null } | null;
   items: Array<{ description: string; qty: number }>;
   events: Array<{ status: ShipmentStatus; description: string | null; location: string | null; occurred_at: string }>;
 }
@@ -30,6 +32,8 @@ export interface PublicTracking {
   recipient: string | null;
   kind: "shipment" | "order";
   shipments: PublicShipment[];
+  /** Server-only (never serialize): who the page is addressed to, for locale resolution. */
+  locale_hint: { data_id: string; contact_id: string | null };
 }
 
 async function toPublic(dataId: string, s: ShipmentDTO): Promise<PublicShipment> {
@@ -46,6 +50,7 @@ async function toPublic(dataId: string, s: ShipmentDTO): Promise<PublicShipment>
     is_return: Boolean(s.return_id),
     can_download_label: Boolean(s.return_id && (s.label_attachment_id || s.label_url) && s.status === "label_purchased"),
     destination: s.return_id ? null : [s.to_address?.city, s.to_address?.country].filter(Boolean).join(", ") || null,
+    destination_address: s.return_id || !s.to_address ? null : { city: s.to_address.city ?? null, region: s.to_address.region ?? null, country: s.to_address.country ?? null },
     items: s.items.map((i) => ({ description: i.description, qty: i.qty })),
     events: events.filter((e) => e.status !== "void").map((e) => ({ status: e.status, description: e.description, location: e.location, occurred_at: e.occurred_at })),
   };
@@ -84,5 +89,6 @@ export async function resolveTracking(token: string): Promise<PublicTracking | n
     recipient,
     kind,
     shipments: await Promise.all(shipments.map((s) => toPublic(dataId, s))),
+    locale_hint: { data_id: dataId, contact_id: order?.contact_id ?? null },
   };
 }

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { runCapacity, runCashflow, runPricing } from "@/lib/optimize";
+import { minorToMajor } from "@/lib/money/minor";
 
 /** Optimisation tools (read-only): cash-flow forecast, capacity plan, quote pricing suggestions. Money is minor units. */
 
@@ -38,7 +39,7 @@ registerTool<z.infer<typeof CashflowInput>>({
       return {
         ok: true,
         data: { currency: f.currency, summary: f.summary, risks: f.risks, assumptions: f.assumptions, weeks: f.weeks },
-        summary: `${f.weeks.length}-week forecast: ending balance ${(f.summary.endingBalance / 100).toFixed(0)} ${f.currency}, lowest ${(low / 100).toFixed(0)} in week ${f.summary.lowestWeek ?? "-"}, ${f.risks.length} risk flag(s)`,
+        summary: `${f.weeks.length}-week forecast: ending balance ${minorToMajor(f.summary.endingBalance, f.currency).toFixed(0)} ${f.currency}, lowest ${minorToMajor(low, f.currency).toFixed(0)} in week ${f.summary.lowestWeek ?? "-"}, ${f.risks.length} risk flag(s)`,
       };
     } catch (err) {
       return fail(`Cash-flow forecast failed: ${errMsg(err)}`);

@@ -16,7 +16,7 @@ const Body = z.object({
   page: z
     .object({
       pathname: z.string().max(300),
-      params: z.record(z.string().max(120)).optional(),
+      params: z.record(z.string(), z.string().max(120)).optional(),
       recordType: z.string().max(60).nullable().optional(),
     })
     .strict()
@@ -50,7 +50,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const result = await runCopilot(scope.dataId, parsed.data, { can: scope.can });
+    const result = await runCopilot(scope.dataId, parsed.data, { can: scope.can, authors: [scope.userId] });
     return NextResponse.json(result);
   } catch (err) {
     const mapped = llmErrorResponse(err);

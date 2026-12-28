@@ -3,11 +3,13 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createInvoice, createPayLink } from "@/lib/money/invoices";
+import { canTakePayments } from "@/lib/payments/resolve";
 import { resolveDocumentTotals } from "@/lib/money/tax-rates";
 import type { LineItem } from "@/lib/money/items";
 import { isInsufficientStock, reserveForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { resolveShareToken } from "@/lib/share-tokens";
+import { captureContactLanguage } from "@/lib/crm/contact-language";
 import { cartToLineItems, claimCartForOrder, releaseCartClaim, setCartEmail, type CartRow } from "./cart";
 import { visibleProductsByIds } from "./catalog";
 import { deleteUnfinishedOrder, getOrder, insertOrder, issueOrderLink, linkOrderInvoice, type OrderDTO } from "./orders";
@@ -43,12 +45,14 @@ export const CheckoutSchema = z
       .optional(),
     /** Referral code captured from `?ref=CODE`. */
     ref: z.string().trim().max(12).optional(),
+    /** Shopper's language (BCP-47, e.g. navigator.language) — stored on the CRM contact when it has none. */
+    language: z.string().max(35).optional(),
   })
   .strict();
 export type CheckoutInput = z.infer<typeof CheckoutSchema>;
 
 export class CheckoutError extends Error {
-  constructor(public readonly code: "empty_cart" | "unavailable" | "insufficient_stock" | "shipping_required" | "pickup_disabled" | "already_ordered" | "no_shipping_option" | "discount_invalid", message: string, public readonly detail: Record<string, unknown> = {}) {
+  constructor(public readonly code: "empty_cart" | "unavailable" | "insufficient_stock" | "shipping_required" | "pickup_disabled" | "already_ordered" | "no_shipping_option" | "discount_invalid" | "payments_unavailable", message: string, public readonly detail: Record<string, unknown> = {}) {
     super(message);
     this.name = "CheckoutError";
   }
@@ -139,7 +143,12 @@ export async function createOrderFromCart(pub: PublicStorefront, cart: CartRow, 
   const totals = shipTax > 0 ? { ...baseTotals, tax_minor: baseTotals.tax_minor + shipTax, total_minor: baseTotals.total_minor + shipTax } : baseTotals;
   if (discount && totals.total_minor <= 0) throw new CheckoutError("discount_invalid", "Discounts cannot reduce an order to zero. Please remove a code or contact the shop.");
 
+  // Nothing is reserved for an order that could never be paid.
+  if (totals.total_minor > 0 && !(await canTakePayments(pub.dataId, sf.currency))) throw new CheckoutError("payments_unavailable", "Online payment is not available right now. Please contact the shop.");
+
   const contact = portalContactId ? { id: portalContactId, created: false } : await matchOrCreateContact(pub.dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
+  // New contact, or an existing one without a language yet: remember how this shopper reads (order emails follow it).
+  if (contact && input.language) await captureContactLanguage(pub.dataId, contact.id, input.language);
   const consent = input.consent?.marketing === true;
 
   const order = await insertOrder(pub.dataId, {

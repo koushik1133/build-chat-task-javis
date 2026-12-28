@@ -37,9 +37,11 @@ Add this script to `package.json`:
   switches the synthetic caller: owner by default, `role: "viewer"` to assert 403s,
   `can: () => ...` to emulate an org-level area override, `setScope(null)` for 401.
   Public/token routes need no scope.
-- Everything else is real: `src/lib/dsql.ts` against `DSQL_ENDPOINT=127.0.0.1`
-  (loaded from `.env.local`; the harness forces localhost so it can never reach a
-  remote cluster), `emitEvent` → `events`, notification outbox, share tokens, stock
+- Everything else is real: `src/lib/dsql.ts` against a local Postgres. The harness
+  never reads `.env.local` (it holds real credentials): set `DB_USER` (default
+  `postgres`), `DB_PASSWORD` and `DB_NAME` in the shell. `DSQL_ENDPOINT` defaults to
+  `127.0.0.1`, and any other host than `localhost`/`127.0.0.1` stops the run
+  (`src/__integration__/db-guard.ts`), `emitEvent` → `events`, notification outbox, share tokens, stock
   ledger, payments (simulated provider), webhooks (`WEBHOOKS_ALLOW_INSECURE=1` so a
   local `http.createServer` receiver is allowed).
 - Each file creates a fresh organization + owner membership (`createTestOrg`) whose

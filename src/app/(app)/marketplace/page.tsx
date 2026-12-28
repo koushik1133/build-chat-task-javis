@@ -15,7 +15,8 @@ import { SearchField } from "@/components/ui/search-field";
 import { Tabs, TabPanel } from "@/components/ui/tabs";
 import { Markdown } from "@/components/markdown";
 import { api } from "@/components/records/shared";
-import { CATEGORIES, KIND_LABELS, KIND_PLURALS, LISTING_KINDS, SORTS, VISIBILITIES, isListingKind, type ListingDTO, type ListingKind, type ReviewDTO, type Sort, type Visibility } from "@/lib/marketplace/types";
+import { CATEGORIES, KIND_LABELS, KIND_PLURALS, LISTING_KINDS, SORTS, VISIBILITIES, isListingKind } from "@/lib/marketplace/types.shared";
+import type { ListingDTO, ListingKind, ReviewDTO, Sort, Visibility } from "@/lib/marketplace/types";
 
 /* Rendering mode: client page; all data via /api/marketplace/* (authenticated). */
 
@@ -139,7 +140,7 @@ function MarketplaceInner() {
       icon={<Store className="h-5 w-5" aria-hidden />}
       actions={
         <>
-          <Button touch onClick={() => setPublishing(true)}>
+          <Button data-creates touch onClick={() => setPublishing(true)}>
             <Upload className="h-4 w-4" aria-hidden />
             <span className="hidden sm:inline">Publish from my workspace</span>
             <span className="sm:hidden">Publish</span>
@@ -204,7 +205,7 @@ function MarketplaceInner() {
               icon={<Upload className="h-5 w-5" />}
               title="You have not published anything yet"
               text="Turn an agent, automation or record type from your workspace into a listing. It stays private until you share it."
-              action={<Button onClick={() => setPublishing(true)}>Publish from my workspace</Button>}
+              action={<Button data-creates onClick={() => setPublishing(true)}>Publish from my workspace</Button>}
             />
           ) : (
             <Empty icon={<Store className="h-5 w-5" />} title="No listings match" text="Try another search term, category or kind." action={<Button variant="outline" onClick={() => { setQ(""); setCategory(""); }}>Clear filters</Button>} />

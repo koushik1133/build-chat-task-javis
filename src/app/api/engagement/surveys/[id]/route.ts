@@ -4,7 +4,8 @@ import { body, engScope, fail, isResponse, writeLimit } from "@/lib/engagement/h
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-import { SurveyInputSchema, getSurvey, updateSurvey } from "@/lib/engagement/surveys";
+import { SurveyInputFields, getSurvey, updateSurvey } from "@/lib/engagement/surveys";
+import { partialOf } from "@/lib/validation/partial";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -20,7 +21,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   if (isResponse(scope)) return scope;
   const limited = await writeLimit(scope, "surveys");
   if (limited) return limited;
-  const b = await body(req, SurveyInputSchema.innerType().partial().strict());
+  const b = await body(req, partialOf(SurveyInputFields).strict());
   if (!b.ok) return b.res;
   try {
     const id = (await ctx.params).id;

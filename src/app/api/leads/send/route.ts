@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/dsql";
 import { sendEmailUnified } from "@/lib/email-sender";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
+import { optedOutOf } from "@/lib/notifications/optouts";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -43,6 +44,10 @@ export async function POST(req: NextRequest) {
     const leadEmail = leadData?.email;
     if (typeof leadEmail !== "string" || !EMAIL_RE.test(leadEmail)) {
       return NextResponse.json({ error: "Lead has no valid email address" }, { status: 400 });
+    }
+
+    if (await optedOutOf(scope.dataId, "email", { email: leadEmail })) {
+      return NextResponse.json({ error: "This person has asked not to be emailed." }, { status: 409 });
     }
 
     const finalSubject = subject || lead.draft_email_subject;

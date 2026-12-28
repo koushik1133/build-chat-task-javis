@@ -69,7 +69,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "id required" }, { status: 400 });
   if (!getPlaybook(parsed.data.id)) return NextResponse.json({ error: "unknown playbook" }, { status: 404 });
   try {
-    const result = await runPlaybook(scope.dataId, parsed.data.id, parsed.data.entityId);
+    const result = await runPlaybook(scope.dataId, parsed.data.id, parsed.data.entityId, [scope.userId]);
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "run failed" }, { status: 500 });

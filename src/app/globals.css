@@ -27,6 +27,8 @@
   }
 
   .dark {
+    /* So the browser's own controls (file buttons, date pickers, scrollbars) are drawn for a dark page. */
+    color-scheme: dark;
     --background: 240 10% 8%;
     --foreground: 36 20% 95%;
     --card: 240 8% 12%;
@@ -109,3 +111,8 @@
 .hljs-title, .hljs-section, .hljs-function .hljs-title { color: #4078f2; }
 .hljs-comment, .hljs-quote { color: #a0a1a7; font-style: italic; }
 .hljs-variable, .hljs-template-variable { color: #e45649; }
+
+/* Controls the signed-in person cannot use: the server refuses them. Set by lib/nav/view-only.ts. */
+[data-writes] {
+  display: none !important;
+}

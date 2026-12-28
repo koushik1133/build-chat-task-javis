@@ -40,8 +40,8 @@ function Inner() {
       <TabPanel id="eng" value={tab}>
         {tab === "feedback" && <FeedbackTab />}
         {tab === "loyalty" && <LoyaltyTab />}
-        {tab === "gift-cards" && <GiftCardsTab />}
-        {tab === "vouchers" && <VouchersTab />}
+        {tab === "gift-cards" && <div data-edit-area="billing"><GiftCardsTab /></div>}
+        {tab === "vouchers" && <div data-edit-area="billing"><VouchersTab /></div>}
         {tab === "referrals" && <ReferralsTab />}
       </TabPanel>
     </PageContainer>

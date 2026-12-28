@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { planGate } from "@/lib/plans/http";
 import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
+import { parseContactLanguage } from "@/lib/crm/contact-language";
+import { likePattern, phoneDigitsOf } from "@/lib/crm/phone-search";
 import { emitEvent } from "@/lib/events/bus";
 import { keysetClause, keysetOrder, normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
@@ -32,6 +34,7 @@ function normaliseTags(value: unknown): string[] {
 /**
  * GET /api/crm/contacts?q=&domain=&lifecycle=&cursor=&limit=
  *
+ * `q` matches name, email and company, and a typed phone number by its digits ("+1 (555) 010-2030" finds 5550102030).
  * Keyset-paginated (created_at DESC, id DESC; see src/lib/public-api/pagination.ts).
  * Without `cursor`/`limit` the first page (50 rows) is returned together with
  * `next_cursor`, so existing callers keep working and can opt into paging.
@@ -59,9 +62,17 @@ export async function GET(req: NextRequest) {
     if (domain) { sql += ` AND domain = $${params.length + 1}`; params.push(domain); }
     if (lifecycle) { sql += ` AND lifecycle = $${params.length + 1}`; params.push(lifecycle); }
     if (search) {
+      const like = likePattern(search);
       const idx = params.length + 1;
-      sql += ` AND (full_name ILIKE $${idx} OR email ILIKE $${idx + 1} OR company ILIKE $${idx + 2})`;
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      params.push(like, like, like);
+      let match = `full_name ILIKE $${idx} OR email ILIKE $${idx + 1} OR company ILIKE $${idx + 2}`;
+      // A number someone typed finds the contact however it was saved ("+1 (555) 010-2030" and "5550102030" are one phone).
+      const digits = phoneDigitsOf(search);
+      if (digits) {
+        params.push(`%${digits}%`);
+        match += ` OR regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') LIKE $${params.length}`;
+      }
+      sql += ` AND (${match})`;
     }
 
     sql += keysetClause(list.cursor, params);
@@ -92,17 +103,23 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       full_name, email = null, phone = null, company = null, role = null,
-      tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general"
+      tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general", language = null, receipt_emails_opt_out = false
     } = body;
+    if (language && !parseContactLanguage(language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
 
     if (!full_name?.trim()) return NextResponse.json({ error: "full_name required" }, { status: 400 });
 
     const rows = await query(
-      `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value, language)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
        RETURNING *`,
-      [scope.dataId, domain, full_name.trim(), email, phone, company, role, JSON.stringify(normaliseTags(tags)), lifecycle, notes, deal_value]
+      [scope.dataId, domain, full_name.trim(), email, phone, company, role, JSON.stringify(normaliseTags(tags)), lifecycle, notes, deal_value, parseContactLanguage(language)]
     );
+    // Only written when switched on, so a database that has not got the column yet still takes every other new contact.
+    if (receipt_emails_opt_out === true && rows[0]) {
+      const withFlag = await query(`UPDATE crm_contacts SET receipt_emails_opt_out = TRUE WHERE id = $1 AND user_id = $2 RETURNING *`, [(rows[0] as { id: string }).id, scope.dataId]);
+      if (withFlag[0]) rows[0] = withFlag[0];
+    }
     if (rows[0]) void emitEvent(scope.dataId, { type: "crm.contact.created", entity: "crm_contact", entityId: String((rows[0] as { id: string }).id), data: { lifecycle } });
     return NextResponse.json({ contact: rows[0] }, { status: 201 });
   } catch (err: unknown) {
@@ -125,14 +142,15 @@ export async function PATCH(req: NextRequest) {
     const { id, ...updates } = body;
     if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
-    const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out"];
+    const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out", "receipt_emails_opt_out", "language"];
+    if (updates.language && !parseContactLanguage(updates.language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
     const fields: string[] = [];
     const values: unknown[] = [];
 
     for (const [k, v] of Object.entries(updates)) {
       if (allowed.includes(k)) {
         fields.push(`${k} = $${values.length + 1}`);
-        values.push(k === "tags" ? JSON.stringify(normaliseTags(v)) : k === "billing_address" && v && typeof v === "object" ? JSON.stringify(v) : v);
+        values.push(k === "language" ? parseContactLanguage(v) : k === "tags" ? JSON.stringify(normaliseTags(v)) : k === "billing_address" && v && typeof v === "object" ? JSON.stringify(v) : v);
       }
     }
 

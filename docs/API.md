@@ -16,7 +16,7 @@ Create keys under **Settings → API keys**. A key carries scopes:
 | `write:<area>` | POST/PATCH/DELETE for that area (implies `read:<area>`) |
 | `mcp` | legacy full access (MCP clients) |
 
-Areas: `crm`, `tasks`, `billing`, `calendar`, `helpdesk`, `knowledge`, `agents`, `messaging`, `reports`, `settings` (others are reserved). Phase 6 scope mapping: expenses/time/equipment/change orders/credits/accounting → `billing`; KB → `knowledge`; marketplace, agents, approvals → `agents`; voice + mail → `messaging`; optimize → `reports`; consents → `crm`; data-subject requests + events → `settings`. A key's data scope is its owner's workspace (`organizations.owner_user_id`).
+Areas: `crm`, `tasks`, `billing`, `calendar`, `helpdesk`, `knowledge`, `agents`, `messaging`, `reports`, `books`, `settings` (others are reserved). `books` covers the ledger, financial statements and bank feeds (`/ledger/*`, `/bank-feeds`) and the `books.*` agent tools: a key with only `read:billing` cannot read profit or the ledger; give it `read:books`. Phase 6 scope mapping: expenses/time/equipment/change orders/credits/accounting → `billing`; KB → `knowledge`; marketplace, agents, approvals → `agents`; voice + mail → `messaging`; optimize → `reports`; consents → `crm`; data-subject requests + events → `settings`. A key's data scope is its owner's workspace (`organizations.owner_user_id`).
 
 Missing/invalid key → `401`; wrong scope → `403`; `600` requests/min per key → `429` with `Retry-After`. Every authenticated response carries `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` (unix seconds).
 

@@ -76,6 +76,7 @@ export default async function ChannelPage({
             Add your {channel.label} handle to track posts and publish from this workspace.
           </p>
           <Link
+            data-creates
             href={`${channel.connectHref}&connect=${channel.id}`}
             className="mt-4 inline-flex items-center rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background"
           >

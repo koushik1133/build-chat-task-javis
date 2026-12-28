@@ -1,5 +1,5 @@
 /**
- * Performance & scale (Phase 6 lane D): seeds 500 contacts + 300 tickets for a
+ * Performance & scale (Phase 6): seeds 500 contacts + 300 tickets for a
  * test org, then walks every cursor-paginated list endpoint and asserts
  *   - each page answers inside a soft latency budget (logged, not failed —
  *     local Postgres timing is noisy),

@@ -19,6 +19,7 @@ import {
   type ShiftDTO,
   type SwapDTO,
 } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Shifts (the rota). Drafts are invisible to staff; `publishShifts` flips
@@ -85,7 +86,7 @@ export const ShiftInputSchema = z
   })
   .strict();
 export type ShiftInput = z.infer<typeof ShiftInputSchema>;
-export const ShiftPatchSchema = ShiftInputSchema.omit({ publish: true }).partial().extend({ status: z.enum(SHIFT_STATUSES).optional() }).strict();
+export const ShiftPatchSchema = partialOf(ShiftInputSchema.omit({ publish: true })).extend({ status: z.enum(SHIFT_STATUSES).optional() }).strict();
 export type ShiftPatch = z.infer<typeof ShiftPatchSchema>;
 
 function validateSpan(startsAt: string, endsAt: string, breakMinutes: number): void {
