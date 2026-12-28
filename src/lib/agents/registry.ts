@@ -155,12 +155,17 @@ export function needsApproval(spec: ToolSpec, input: unknown, ctx: ToolContext):
   return spec.scope === "write";
 }
 
+/** The name a provider sees: OpenAI-compatible names can't contain ".". */
+export function toOpenAiToolName(name: string): string {
+  return name.replace(".", "__");
+}
+
 /** OpenAI-compatible `tools` array for the model. */
 export function toOpenAiTools(specs: ToolSpec[]) {
   return specs.map((t) => ({
     type: "function" as const,
     function: {
-      name: t.name.replace(".", "__"), // OpenAI-compatible names can't contain "."
+      name: toOpenAiToolName(t.name),
       description: t.description,
       parameters: t.parameters,
     },

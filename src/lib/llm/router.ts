@@ -1,6 +1,6 @@
 import OpenAI from "openai";
 import type { LlmTurnResult, RouterMessage, ToolSpec } from "@/lib/agents/types";
-import { toOpenAiTools, fromOpenAiToolName } from "@/lib/agents/registry";
+import { toOpenAiTools, fromOpenAiToolName, toOpenAiToolName } from "@/lib/agents/registry";
 import { availableProviders, currentModel, LlmNotConfiguredError, type ProviderId } from "@/lib/llm/providers";
 
 export { availableProviders, describeProviders } from "@/lib/llm/providers";
@@ -69,6 +69,27 @@ export function messagesFor(provider: ProviderId, messages: RouterMessage[]): Ro
   });
 }
 
+/**
+ * Tools have one spelling here ("kb.search") and another at the provider ("kb__search"). The model copies whichever it
+ * reads, and Groq refuses the whole request when that is not the provider's, so instructions and earlier calls are
+ * sent with the provider's spelling too.
+ */
+export function withProviderToolNames(messages: RouterMessage[], tools: ToolSpec[]): RouterMessage[] {
+  if (tools.length === 0) return messages;
+  const known = new Set(tools.map((t) => t.name));
+  return messages.map((m) => {
+    if ("tool_calls" in m) return { ...m, tool_calls: m.tool_calls.map((c) => ({ ...c, function: { ...c.function, name: toOpenAiToolName(c.function.name) } })) };
+    if (m.role !== "system" || typeof m.content !== "string") return m;
+    return { ...m, content: m.content.replace(/(?<![\w.])[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*(?!\w)/g, (word) => (known.has(word) ? toOpenAiToolName(word) : word)) };
+  });
+}
+
+/** The provider refused the model's own answer because it was a malformed tool call. Asking again usually works. */
+export function isBadToolCall(err: unknown): boolean {
+  const e = err as { status?: number; code?: unknown; message?: unknown } | null;
+  return e?.status === 400 && (e.code === "tool_use_failed" || /tool call validation failed|failed to call a function|failed to parse tool call/i.test(String(e.message ?? "")));
+}
+
 /** Network errors, timeouts, 5xx and 429 are worth retrying on another provider. */
 export function isRetriableLlmError(err: unknown): boolean {
   const status = (err as { status?: number })?.status;
@@ -111,6 +132,7 @@ export async function completeWithTools(
   if (providers.length === 0) throw new LlmNotConfiguredError();
 
   const tools = wantsTools ? toOpenAiTools(opts.tools as ToolSpec[]) : undefined;
+  const sent = withProviderToolNames(messages, wantsTools ? (opts.tools as ToolSpec[]) : []);
   const timeoutMs = opts.timeoutMs ?? 25_000;
   let lastError: unknown;
 
@@ -123,7 +145,7 @@ export async function completeWithTools(
       try {
         const res = await client.chat.completions.create({
           model,
-          messages: messagesFor(p.id, messages) as OpenAI.Chat.ChatCompletionMessageParam[],
+          messages: messagesFor(p.id, sent) as OpenAI.Chat.ChatCompletionMessageParam[],
           ...modelParams(model, opts.maxTokens ?? 1500),
           temperature: opts.temperature ?? 0.3,
           ...(tools ? { tools, tool_choice: "auto" as const } : {}),
@@ -148,6 +170,10 @@ export async function completeWithTools(
         };
       } catch (err) {
         lastError = err;
+        if (isBadToolCall(err)) {
+          if (attempt === 0) continue;
+          break; // twice in a row: let another provider try
+        }
         if (!isRetriableLlmError(err)) throw err;
         // One short backoff on the same provider (rate limits are usually brief).
         if (attempt === 0 && (err as { status?: number })?.status === 429) {
