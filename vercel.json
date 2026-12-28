@@ -2,16 +2,40 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "crons": [
-    { "path": "/api/cron/agents", "schedule": "0 3 * * *" }
+    {
+      "path": "/api/cron/agents",
+      "schedule": "0 3 * * *"
+    }
   ],
   "functions": {
-    "src/app/api/import/preview/route.ts": { "maxDuration": 60 },
-    "src/app/api/invoices/[id]/pdf/route.ts": { "maxDuration": 60 },
-    "src/app/api/quotes/[id]/pdf/route.ts": { "maxDuration": 60 },
-    "src/app/api/p/invoices/[token]/pdf/route.ts": { "maxDuration": 60 },
-    "src/app/api/p/quotes/[token]/pdf/route.ts": { "maxDuration": 60 },
-    "src/app/api/export/[entity]/route.ts": { "maxDuration": 60 },
-    "src/app/api/export/accounting/route.ts": { "maxDuration": 60 },
-    "src/app/api/privacy/requests/[id]/export/route.ts": { "maxDuration": 60 }
+    "src/app/api/import/preview/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/invoices/[id]/pdf/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/quotes/[id]/pdf/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/p/invoices/[token]/pdf/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/p/quotes/[token]/pdf/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/export/[entity]/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/export/accounting/route.ts": {
+      "maxDuration": 60
+    },
+    "src/app/api/privacy/requests/[id]/export/route.ts": {
+      "maxDuration": 60
+    }
+  },
+  "git": {
+    "deploymentEnabled": {
+      "ci/*": false
+    }
   }
 }

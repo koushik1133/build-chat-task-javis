@@ -1,0 +1,35 @@
+name: Build size
+on: push
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: webpack, cmd: "npx next build" }
+          - { name: turbopack, cmd: "npx next build --turbopack" }
+          - { name: vercel-cli, cmd: "mkdir -p .vercel && echo '{\"projectId\":\"prj_x\",\"orgId\":\"team_x\",\"settings\":{\"framework\":\"nextjs\",\"nodeVersion\":\"22.x\"}}' > .vercel/project.json && npx --yes vercel@69.8.0 build --yes --token none" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with 2 processors and 8 GB, like Vercel
+        env:
+          CMD: ${{ matrix.cmd }}
+        run: |
+          docker run -d --name b --cpus=2 --memory=8g --memory-swap=8g -v "$PWD:/app" -w /app \
+            -e VERCEL=1 -e CI=1 -e NOW_BUILDER=1 -e NEXT_TELEMETRY_DISABLED=1 -e DSQL_ENDPOINT=127.0.0.1 \
+            -e NEXT_PUBLIC_SUPABASE_URL=https://example.supabase.co -e NEXT_PUBLIC_SUPABASE_ANON_KEY=placeholder \
+            -e SUPABASE_SERVICE_ROLE_KEY=sb_secret_ci_placeholder -e NEXT_PUBLIC_APP_URL=http://localhost:3001 \
+            -e CRON_SECRET=ci-cron-secret-0123456789abcdef -e CMD="$CMD" \
+            node:22 bash -c 'npm ci --no-audit --no-fund >/dev/null 2>&1; eval "$CMD"' >/dev/null
+          t=0
+          while [ "$(docker inspect -f '{{.State.Running}}' b)" = true ]; do
+            sleep 10; t=$((t+10))
+            echo "${t}s $(docker stats --no-stream --format '{{.MemUsage}} {{.CPUPerc}}' b) | $(docker logs --tail 1 b 2>&1 | cut -c1-90)"
+          done
+          docker logs b 2>&1 | grep -vE '^[├└┌│] ' | tail -60
+          docker inspect -f 'exit {{.State.ExitCode}} oom {{.State.OOMKilled}}' b
+          sudo du -sh .next .vercel/output 2>/dev/null || true
+          test "$(docker inspect -f '{{.State.ExitCode}}' b)" = 0
