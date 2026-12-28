@@ -42,6 +42,17 @@ type SidebarProps = {
   initialChannels?: ChannelNavItem[];
 };
 
+function NavGroupHeading({ title }: { title: string }) {
+  return (
+    <>
+      <div className="mx-3 my-2.5 border-t border-border" />
+      <div className="px-3 mb-1">
+        <span className="text-[10px] uppercase tracking-wider font-medium text-muted-foreground"><NavGroupLabel title={title} /></span>
+      </div>
+    </>
+  );
+}
+
 export function Sidebar({
   userEmail,
   mobileOpen = false,
@@ -156,17 +167,6 @@ export function Sidebar({
     // Full document navigation so Next's router cache can't re-show
     // signed-in pages on Back.
     window.location.replace("/login?signed_out=1");
-  }
-
-  function NavGroupHeading({ title }: { title: string }) {
-    return (
-      <>
-        <div className="mx-3 my-2.5 border-t border-border" />
-        <div className="px-3 mb-1">
-          <span className="text-[10px] uppercase tracking-wider font-medium text-muted-foreground"><NavGroupLabel title={title} /></span>
-        </div>
-      </>
-    );
   }
 
   const activeHref = activeNavHref(pathname, [...APP_NAV.map((i) => i.href), ...channels.map((c) => channelHref(c.id))]);

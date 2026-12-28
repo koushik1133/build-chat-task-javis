@@ -29,7 +29,7 @@ describe("database test harness", () => {
       return {
         ...actual,
         existsSync: (p: string) => isEnv(p) || actual.existsSync(p),
-        readFileSync: ((p: string, o?: BufferEncoding) => (isEnv(p) ? "HARNESS_PROBE=from-env-local\n" : actual.readFileSync(p, o))) as typeof actual.readFileSync,
+        readFileSync: ((...args: Parameters<typeof actual.readFileSync>) => (isEnv(args[0]) ? "HARNESS_PROBE=from-env-local\n" : actual.readFileSync(...args))) as typeof actual.readFileSync,
       };
     });
     return import("@/__integration__/setup");

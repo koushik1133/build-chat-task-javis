@@ -28,7 +28,7 @@ export const CompleteBody = z
         voice_mail: z.boolean().default(false),
       })
       .strict()
-      .default({}),
+      .prefault({}),
     ai: z
       .object({
         autonomy: z.enum(["draft", "approve", "auto"]).default("approve"),
@@ -36,7 +36,7 @@ export const CompleteBody = z
         outcome_pricing: z.boolean().default(false),
       })
       .strict()
-      .default({}),
+      .prefault({}),
   })
   .strict();
 export type CompleteInput = z.infer<typeof CompleteBody>;

@@ -6,10 +6,13 @@ export default [
   ...nextTypescript,
   {
     rules: {
-      // Advice for the React compiler, which this app does not use. Loading data in an effect and keeping the latest
-      // callback in a ref are deliberate here.
+      // Advice for the React compiler, which this app does not use. Loading data in an effect, keeping the latest
+      // callback in a ref, reading the clock while rendering and setting window.location are deliberate here.
       "react-hooks/set-state-in-effect": "off",
       "react-hooks/refs": "off",
+      "react-hooks/purity": "off",
+      "react-hooks/immutability": "off",
+      "react-hooks/preserve-manual-memoization": "off",
     },
   },
 ];

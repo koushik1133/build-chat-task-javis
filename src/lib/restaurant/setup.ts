@@ -35,7 +35,7 @@ const Option = z
   .strict()
   .transform((o): ModifierOption => ({ id: o.id ?? randomUUID(), name: o.name, price_minor: o.price_minor ?? 0, product_id: o.product_id ?? null, sold_out: o.sold_out === true }));
 
-function entity(table: string, label: string, columns: Record<string, Kind>, required: z.ZodRawShape, optional: z.ZodRawShape, rest: Pick<EntityDef, "refs" | "check" | "beforeDelete"> = {}): EntityDef {
+function entity(table: string, label: string, columns: Record<string, Kind>, required: Record<string, z.ZodType>, optional: Record<string, z.ZodType>, rest: Pick<EntityDef, "refs" | "check" | "beforeDelete"> = {}): EntityDef {
   const opt = Object.fromEntries(Object.entries(optional).map(([k, v]) => [k, v.optional()]));
   const all = Object.fromEntries([...Object.entries(required).map(([k, v]) => [k, v.optional()] as const), ...Object.entries(opt)]);
   return { table, label, columns, create: z.object({ ...required, ...opt }).strict(), patch: z.object(all).strict(), ...rest };

@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm run typecheck
@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm test
@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
       # vars.json <-> .env.example must match exactly and every example value
       # must satisfy its format rule. Dependency-free script, no npm ci needed.
       - run: node scripts/check-env.mjs --file .env.example --drift --strict
@@ -88,7 +88,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - name: Apply migrations
@@ -114,7 +114,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - uses: actions/cache@v6
@@ -139,7 +139,7 @@ jobs:
           -e VERCEL=1 -e CI=1 -e NOW_BUILDER=1 -e NEXT_TELEMETRY_DISABLED -e DSQL_ENDPOINT=127.0.0.1
           -e NEXT_PUBLIC_SUPABASE_URL -e NEXT_PUBLIC_SUPABASE_ANON_KEY -e SUPABASE_SERVICE_ROLE_KEY
           -e NEXT_PUBLIC_APP_URL -e CRON_SECRET
-          node:22 sh -c "npm ci --no-audit --no-fund && npm run build"
+          node:24 sh -c "npm ci --no-audit --no-fund && npm run build"
 
   audit:
     name: Dependency audit (non-blocking)
@@ -150,7 +150,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm audit --audit-level=high
