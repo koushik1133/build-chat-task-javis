@@ -143,7 +143,7 @@ export function validateEnv(opts: { strict?: boolean; env?: EnvSource } = {}): E
     invalid,
     warnings,
     providers,
-    database: local ? "postgres" : "aurora-dsql",
+    database: hosted || local ? "postgres" : "aurora-dsql",
     strict,
   };
 }

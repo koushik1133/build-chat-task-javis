@@ -13,6 +13,7 @@ import { billNow, claimCharge, issueChargeInvoice, onInvoicePaid } from "./billi
 import { notifyMember, payUrlFor } from "./notify";
 import { emailDate, emailMoney } from "@/lib/money/email-locale";
 import { emailText } from "@/lib/i18n/email";
+import { WorkLockedError, withWorkLock } from "@/lib/system/work-lock";
 import { MembershipError, getPlanBySlug, getPlanRowById, seatsUsed, type PlanDTO, type PlanRow } from "./plans";
 import { ACCESS_STATUSES, RETRY_DAYS, advancePeriod, isPlanInterval, membershipMetrics, periodContaining, prorate, type MembershipMetrics, type MetricRow, type PlanInterval, type SubStatus } from "./pure";
 import { SUB_COLS, getSubRow, getSubscription, type SubRow, type SubscriptionDTO } from "./store";
@@ -180,7 +181,13 @@ export async function addMember(dataId: string, input: AddMemberInput, now: Date
   } else {
     contactId = (await matchOrCreateContact(dataId, input.contact as NonNullable<AddMemberInput["contact"]>)).id;
   }
-  const res = await startSubscription(dataId, plan, contactId, input.quantity, pay.provider, { kind: "staff", payment: input.payment, reference: input.reference ?? null, startAt }, now);
+  // Held until the payment is recorded: a second person adding the same customer now must not see a half-made
+  // sign-up, which looks like an old unpaid one and would be replaced and billed again.
+  const res = await withWorkLock(`membership:${dataId}:${plan.id}:${contactId}`, () =>
+    startSubscription(dataId, plan, contactId, input.quantity, pay.provider, { kind: "staff", payment: input.payment, reference: input.reference ?? null, startAt }, now)
+  ).catch((err) => {
+    throw err instanceof WorkLockedError ? new MembershipError("already_member", "Someone is adding this customer to this plan right now. Refresh the page in a moment.", 409) : err;
+  });
   return { ...res, contact_id: contactId };
 }
 
@@ -230,18 +237,6 @@ async function startSubscription(dataId: string, plan: PlanDTO, contactId: strin
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$13,$9,$10,FALSE,NULL,$11,0,0,$12)`,
     [id, dataId, plan.id, contactId, trial ? "trialing" : "incomplete", quantity, iso(begin), trialEnd ? iso(trialEnd) : null, iso(periodEnd), trialEnd ? iso(trialEnd) : null, provider, hashToken(token), iso(periodStart)]
   );
-  if (staff) {
-    // Two people adding the same customer at once both pass the check above. Before anything is billed, only
-    // the earlier row goes on; the other takes itself back.
-    const earliest = await queryOne<{ id: string }>(
-      `SELECT id FROM customer_subscriptions WHERE user_id = $1 AND plan_id = $2 AND contact_id = $3 AND status IN ('incomplete', 'trialing', 'active', 'past_due', 'paused') ORDER BY created_at ASC, id ASC LIMIT 1`,
-      [dataId, plan.id, contactId]
-    );
-    if (earliest && earliest.id !== id) {
-      await query(`DELETE FROM customer_subscriptions WHERE user_id = $1 AND id = $2`, [dataId, id]);
-      throw new MembershipError("already_member", "This customer is already a member of this plan", 409);
-    }
-  }
   const sub = await getSubRow(dataId, id);
   if (!sub) throw new Error("Subscription vanished after insert");
 

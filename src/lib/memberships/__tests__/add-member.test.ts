@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
   }),
 }));
 vi.mock("@/lib/dsql", () => db);
+vi.mock("@/lib/system/work-lock", () => ({ WorkLockedError: class extends Error {}, withWorkLock: (_name: string, work: () => Promise<unknown>) => work() }));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
 const inv = vi.hoisted(() => ({
   createPayLink: vi.fn(async () => ({ url: "https://pay.test/x" })),

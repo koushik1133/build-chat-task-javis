@@ -21,6 +21,7 @@ interface AppErrorRow {
 }
 interface Status {
   database: { ok: boolean; latencyMs: number | null; error?: string };
+  storage?: { ok: boolean; error?: string };
   providers: {
     payments: Configurable[]; email: Mode; sms: Mode; push: Mode; mail: Configurable[]; voice: Mode;
     accounting: Configurable[]; llm: Configurable[];
@@ -153,8 +154,9 @@ export default function SystemHealthPage() {
         <ErrorState message={error ?? "Could not load system status."} onRetry={() => void load()} />
       ) : (
         <div className="space-y-8" aria-busy={loading || undefined}>
-          <section aria-label="Health summary" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <section aria-label="Health summary" className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Stat label="Database" value={status.database.ok ? `${status.database.latencyMs ?? 0} ms` : "Down"} tone={status.database.ok ? "success" : "danger"} hint={status.database.ok ? "Time to answer a test request" : status.database.error} />
+            {status.storage && <Stat label="File storage" value={status.storage.ok ? "Working" : "Problem"} tone={status.storage.ok ? "success" : "danger"} hint={status.storage.ok ? "Uploads can be saved" : status.storage.error} />}
             <Stat label="Background jobs last ran" value={status.cron ? ago(status.cron.lastTickAt) : "Never"} tone={status.cron && !cronStale ? "success" : "warning"} hint={status.cron ? fmtTime(status.cron.lastTickAt) : "They have not run yet. Scheduled work waits until they do."} />
             <Stat label="Agent queue" value={queued} tone={queued > 100 ? "warning" : "success"} hint={`${status.queue?.queued ?? 0} queued · ${status.queue?.running ?? 0} running · ${status.queue?.dead ?? 0} dead`} />
             <Stat label="Delivery failures" value={outboxFailed + deadHooks} tone={outboxFailed + deadHooks > 0 ? "warning" : "success"} hint={`${outboxFailed} outbox failed · ${deadHooks} webhook deliveries dead`} />

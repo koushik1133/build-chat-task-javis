@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
 import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
+import { WorkLockedError, withWorkLock } from "@/lib/system/work-lock";
 import { emitEvent } from "@/lib/events/bus";
 import { staffContact } from "./staff-contact";
 import { zonedToUtc } from "@/lib/calendar/slots";
@@ -178,24 +179,25 @@ export async function enrol(dataId: string, input: EnrolInput, actor: string, no
   const toAt = input.to_date ? dayAfter(input.to_date, rec.timezone) : null;
   if (fromAt && toAt && toAt.getTime() <= fromAt.getTime()) throw new EnrolmentError("invalid_dates", "The end date is before the start date", 422);
 
-  let insertedId: string | null = null;
-  let row = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' LIMIT 1`, [dataId, rec.id, who.id]);
-  if (row) {
-    await query(`UPDATE class_enrolments SET from_at = $3, to_at = $4, note = COALESCE($5, note), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, row.id, fromAt?.toISOString() ?? null, toAt?.toISOString() ?? null, input.note ?? null]);
-  } else {
-    insertedId = randomUUID();
-    const id = insertedId;
-    await query(
-      `INSERT INTO class_enrolments (id, user_id, recurrence_id, contact_id, name, email, phone, from_at, to_at, status, note, created_by, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10, $11, NOW(), NOW())`,
-      [id, dataId, rec.id, who.id, who.name.slice(0, 200), who.email, who.phone?.slice(0, 40) ?? null, fromAt?.toISOString() ?? null, toAt?.toISOString() ?? null, input.note ?? null, actor]
-    );
-    void emitEvent(dataId, { type: "class.enrolled", entity: "class_enrolment", entityId: id, data: { recurrenceId: rec.id, contactId: who.id, name: who.name } }).catch(() => undefined);
-  }
-  // The oldest active enrolment of this customer is the one that counts. A second request that raced this one is ended here.
-  row = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' ORDER BY created_at ASC, id ASC LIMIT 1`, [dataId, rec.id, who.id]);
+  // One at a time per customer and series, or two requests at once both find nothing and enrol (and seat) them twice.
+  const { row, insertedId } = await withWorkLock(`enrol:${dataId}:${rec.id}:${who.id}`, async () => {
+    const existing = await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND recurrence_id = $2 AND contact_id = $3 AND status = 'active' ORDER BY created_at ASC, id ASC LIMIT 1`, [dataId, rec.id, who.id]);
+    const id = existing?.id ?? randomUUID();
+    if (existing) {
+      await query(`UPDATE class_enrolments SET from_at = $3, to_at = $4, note = COALESCE($5, note), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, id, fromAt?.toISOString() ?? null, toAt?.toISOString() ?? null, input.note ?? null]);
+    } else {
+      await query(
+        `INSERT INTO class_enrolments (id, user_id, recurrence_id, contact_id, name, email, phone, from_at, to_at, status, note, created_by, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10, $11, NOW(), NOW())`,
+        [id, dataId, rec.id, who.id, who.name.slice(0, 200), who.email, who.phone?.slice(0, 40) ?? null, fromAt?.toISOString() ?? null, toAt?.toISOString() ?? null, input.note ?? null, actor]
+      );
+      void emitEvent(dataId, { type: "class.enrolled", entity: "class_enrolment", entityId: id, data: { recurrenceId: rec.id, contactId: who.id, name: who.name } }).catch(() => undefined);
+    }
+    return { row: await queryOne<EnrolRow>(`SELECT ${COLS} FROM class_enrolments WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, id]), insertedId: existing ? null : id };
+  }, 5_000).catch((err) => {
+    throw err instanceof WorkLockedError ? new EnrolmentError("busy", "This customer is being enrolled right now. Please try again in a moment.", 409) : err;
+  });
   if (!row) throw new EnrolmentError("not_found", "The enrolment could not be saved", 500);
-  if (insertedId && row.id !== insertedId) await query(`UPDATE class_enrolments SET status = 'ended', ended_at = NOW(), updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'active'`, [dataId, insertedId]).catch(() => undefined);
   // New dates on an enrolment that already existed: give back the seats that fall outside them.
   if (!insertedId) await releaseSeats(dataId, row.id, now, (startsAt) => (fromAt !== null && startsAt < fromAt) || (toAt !== null && startsAt >= toAt), "Enrolment dates changed");
   if (!insertedId) await (await import("./tuition")).tuitionDatesChanged(dataId, row.id).catch((err) => console.error("[enrolments] tuition not updated:", err instanceof Error ? err.message : err));
