@@ -93,7 +93,7 @@ export function ScoringTab({ meta, notify }: { meta: SalesMeta; notify: (n: Noti
         {!data.settings.enabled ? (
           <Empty icon={<Gauge className="h-5 w-5" aria-hidden />} title="Scoring is off" text="Turn it on to rank contacts by who they are and what they do." />
         ) : data.leads.length === 0 ? (
-          <Empty icon={<Gauge className="h-5 w-5" aria-hidden />} title="No scores yet" text="Scores appear within a few minutes." />
+          <Empty icon={<Gauge className="h-5 w-5" aria-hidden />} title="No scores yet" text="Scores appear after background work next runs." />
         ) : (
           <ul className="space-y-2">
             {data.leads.map((l) => (

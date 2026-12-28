@@ -3,6 +3,7 @@ import { auditReservation, book, listReservations } from "@/lib/restaurant/reser
 import { getContext } from "@/lib/restaurant/db";
 import { serviceDay } from "@/lib/restaurant/floor";
 import { ok, parseBody, staffRoute } from "@/lib/restaurant/http";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,7 @@ const Body = z
     email: z.string().trim().email().max(200).nullable().optional(),
     phone: z.string().trim().max(40).nullable().optional(),
     party: z.number().int().min(1).max(200),
-    starts_at: z.string().datetime({ offset: true }),
+    starts_at: Timestamp,
     note: z.string().trim().max(600).nullable().optional(),
     staff_note: z.string().trim().max(600).nullable().optional(),
     client_uuid: z.guid(),

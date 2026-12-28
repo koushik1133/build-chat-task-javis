@@ -3,6 +3,8 @@ import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
 import { recordAudit } from "@/lib/audit";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { sendNow } from "@/lib/notifications/immediate";
+import { rateLimitAsync } from "@/lib/request-limits";
 import { likeContains } from "@/lib/like";
 import { revokeShareTokens } from "@/lib/share-tokens";
 import { tableExists } from "@/lib/table-exists";
@@ -50,6 +52,8 @@ const COLS = `id, user_id, subject_kind, subject_id, subject_email, kind, status
 
 export const OTP_TTL_MS = 10 * 60_000;
 export const OTP_MAX_ATTEMPTS = 5;
+/** Codes skip the workspace's daily email limit, so a request has a limit of its own per OTP_TTL_MS. */
+const OTP_SENDS_PER_REQUEST = 5;
 
 export class DsrError extends Error {
   constructor(message: string, public readonly status = 400) {
@@ -160,19 +164,28 @@ export async function sendVerification(dataId: string, requestId: string): Promi
   if (!r) throw new DsrError("Request not found", 404);
   if (!r.subject_email) throw new DsrError("The subject has no email on file; verify manually and mark in progress.");
   if (r.status === "completed" || r.status === "rejected") throw new DsrError("Request is already closed");
+  if (!(await rateLimitAsync(`dsr-otp:${requestId}`, OTP_SENDS_PER_REQUEST, OTP_TTL_MS)).allowed) throw new DsrError("Too many codes were sent for this request. Wait a few minutes and try again.", 429);
   const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
-  await query(`UPDATE dsr_requests SET export_token_hash = $2, otp_expires_at = $3, otp_attempts = 0, status = 'verifying' WHERE id = $1 AND user_id = $4`, [requestId, hashOtp(requestId, otp), expiresAt, dataId]);
   const { locale } = await getRecipientI18n(dataId, { contactId: r.subject_kind === "contact" ? r.subject_id : null, email: r.subject_email });
   const kindKey = `email.dsrVerification.kind.${r.kind}` as const;
   const msg = renderEmail("dsrVerification", locale, { kind: isDsrKind(r.kind) ? emailText(kindKey, locale) : r.kind, code: otp });
-  await enqueueNotification(dataId, {
+  // The code lasts ten minutes, so it cannot wait for the background worker.
+  const sent = await sendNow(dataId, {
     channel: "email",
     recipient: r.subject_email,
     subject: msg.subject,
     body: msg.body,
     data: { kind: "dsr_otp", request_id: requestId, locale },
   });
+  if (!sent) throw new DsrError("The code could not be emailed. Try again in a few minutes.", 503);
+  // Saved only once the email is out: a failed send leaves the request, and a code sent earlier, as they were.
+  // Somebody may have closed the request while the email was going out; it stays closed.
+  const saved = await queryOne(
+    `UPDATE dsr_requests SET export_token_hash = $2, otp_expires_at = $3, otp_attempts = 0, status = 'verifying' WHERE id = $1 AND user_id = $4 AND status NOT IN ('completed', 'rejected') RETURNING id`,
+    [requestId, hashOtp(requestId, otp), expiresAt, dataId]
+  );
+  if (!saved) throw new DsrError("Request is already closed");
   return { expiresAt };
 }
 

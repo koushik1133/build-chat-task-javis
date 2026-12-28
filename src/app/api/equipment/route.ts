@@ -4,6 +4,7 @@ import { requireScope } from "@/lib/auth/scope";
 import { parseBody } from "@/lib/money/http";
 import { financeErrorResponse, idParam } from "@/lib/finance/http";
 import { checkinEquipment, checkoutEquipment, listCheckouts } from "@/lib/inventory/stock";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 
@@ -14,7 +15,7 @@ const CheckoutBody = z
     checked_out_to: z.string().trim().max(200).nullable().optional(),
     ref_kind: z.string().trim().max(40).nullable().optional(),
     ref_id: z.string().trim().max(100).nullable().optional(),
-    due_back_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_back_at: Timestamp.nullable().optional(),
   })
   .strict();
 

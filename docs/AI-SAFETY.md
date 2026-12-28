@@ -20,7 +20,8 @@ We assume the model can be manipulated. Controls therefore live outside the mode
 2. **Taint and action firewall** (`src/lib/agents/registry.ts`). Each tool has a `risk` (`low|medium|high`; defaults come from a name-based classification, overridable per tool). When untrusted content enters a run, `ctx.tainted` becomes true. A tainted run cannot auto-execute a `high` risk write (external sends, payments, deletion, publishing, accounting push, campaigns), whatever the autonomy level. The approval preview reads "Requires approval: run contains customer-supplied content". The receptionist is always tainted and may only call its own allowlisted tools.
 3. **Output guard** (`src/lib/ai/output-guard.ts`). Before an AI-authored reply reaches a customer, it is checked for key-like strings, system-prompt leakage markers, internal ids and routes, unresolved `{{merge}}` fields and excess length. A failure downgrades auto-send to a pending approval with the reasons in the preview. `redactForLog` / `promptPreview` redact emails, phones, cards, JWTs and keys for stored text; agent run steps redact output of untrusted-output tools.
 4. **Grounding** (`src/lib/receptionist/inbound-agent.ts`). KB retrieval runs before the model. Replies built from KB articles carry a `(Source: Title)` suffix and the approval stores `grounding {sources, confidence}`. A factual question (price, hours, policy, warranty, location) with no retrieval above `GROUNDING_THRESHOLD` and no business-profile overlap gets a handoff reply and never reaches the model.
-5. **Budgets** (`src/lib/llm/budgets.ts`). Monthly cap, daily cap, per-feature monthly caps, max tokens per call and a cheaper fallback model for `tier: "fast"` work. A tripped cap returns 402 `llm_budget_exceeded` with `cap` (`monthly|daily|feature`) and `feature`. Configure under Settings, AI, Limits.
+5. **Budgets** (`src/lib/llm/budgets.ts`). Monthly cap, daily cap, per-feature monthly caps, max tokens per call and a cheaper fallback model for `tier: "fast"` work. A tripped cap returns 402 `llm_budget_exceeded` with `cap` (`monthly|daily|feature`) and `feature`. Configure under Settings, AI, Limits. A workspace without a budget has no spending cap; the rate limit below is its only brake.
+   **Rate limits** (`src/lib/llm/limits.ts`). One workspace may start 40 AI calls a minute, 400 an hour and 2,000 a day, whatever its plan. Chat, copilot, drafting, receipts and agent runs share that allowance; each agent in a team counts as one call, and an evaluation run counts as one however many cases it has. Over the limit the reply is 429 with `code: "rate_limited"`, a sentence to show and a `Retry-After` header. Set `RATE_LIMIT_STORE=db` in production: with the default memory store every server instance counts on its own.
 6. **Evals** (`src/lib/evals/golden`). Offline golden suites replay scripted (including manipulated) model turns through the real receptionist and registry. Run `npm run eval:golden`.
 
 ## Operator guidance
@@ -30,6 +31,13 @@ We assume the model can be manipulated. Controls therefore live outside the mode
 - Publish accurate KB articles and fill the business profile. The assistant refuses to guess; thin content means more handoffs.
 - Set a daily cap and a receptionist feature cap for any public channel.
 - Add a case to `injection.json` whenever you see a new attack in the wild.
+
+## Operator tasks without a screen
+
+Both are done in the database by whoever runs the deployment.
+
+- **Feature requests**: other workspaces see a request only once `domain_feature_requests.status` is `planned` or `done`. Read the title and description first: they were written for you, not for other customers.
+- **Publishing profiles**: a workspace posts to social networks through `user_integrations.upload_post_profile`, and only the operator can set it. Check that the profile belongs to that business. The code refuses a profile name held by two workspaces, but cannot tell when a single workspace holds the wrong one. Review saved values before setting `UPLOAD_POST_API_KEY`.
 
 ## Known limits
 

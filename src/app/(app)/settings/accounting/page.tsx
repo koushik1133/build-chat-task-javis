@@ -132,7 +132,7 @@ function AccountingSettings() {
       title="Accounting"
       icon={<Landmark className="h-5 w-5" aria-hidden />}
       description="Keep your books in step: invoices, payments and expenses flow into QuickBooks or Xero, and payments recorded there come back."
-      tooltip="Invoices are pushed when sent or paid, expenses when created, payments right after their invoice. Every few minutes the ledger is polled for payments entered there so an invoice can be marked paid without touching KernelHub."
+      tooltip="Invoices are pushed when sent or paid, expenses when created, payments right after their invoice. Payments entered there are picked up in the background, so an invoice can be marked paid without touching KernelHub."
       actions={
         <Button asChild variant="outline" touch>
           <Link href="/reports">Export CSV instead</Link>

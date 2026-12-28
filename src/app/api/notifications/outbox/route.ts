@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { listOutbox, markInAppRead, parseOutboxData, type OutboxStatus } from "@/lib/notifications/outbox";
 import { loadInAppUnread } from "@/lib/nav/shell-server";
-import { channelStatus, isNotificationChannel } from "@/lib/notifications/status";
+import { channelStatusFor, isNotificationChannel } from "@/lib/notifications/status";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
 export const runtime = "nodejs";
@@ -38,7 +38,7 @@ export async function GET(req: Request) {
     return NextResponse.json({
       rows: pg.data.map((r) => ({ ...r, data: parseOutboxData(r) })),
       next_cursor: pg.next_cursor,
-      channels: channelStatus(),
+      channels: await channelStatusFor(scope.dataId),
     });
   } catch (err) {
     const res = scopeErrorResponse(err);

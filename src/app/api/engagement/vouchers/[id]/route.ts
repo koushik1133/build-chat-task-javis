@@ -6,6 +6,7 @@ import { body, engScope, fail, isResponse, writeLimit } from "@/lib/engagement/h
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 import { getVoucher, updateVoucher } from "@/lib/engagement/vouchers";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -22,8 +23,8 @@ const Patch = z
     min_subtotal_minor: z.number().int().min(0).max(1_000_000_000_000).optional(),
     max_uses: z.number().int().min(1).max(10_000_000).nullable().optional(),
     per_contact_limit: z.number().int().min(1).max(10_000).nullable().optional(),
-    starts_at: z.string().datetime({ offset: true }).nullable().optional(),
-    ends_at: z.string().datetime({ offset: true }).nullable().optional(),
+    starts_at: Timestamp.nullable().optional(),
+    ends_at: Timestamp.nullable().optional(),
     stackable: z.boolean().optional(),
     active: z.boolean().optional(),
   })

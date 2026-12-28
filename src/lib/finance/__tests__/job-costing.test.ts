@@ -5,7 +5,7 @@ vi.mock("@/lib/dsql", () => ({ query: vi.fn(), queryOne: vi.fn(), withRetry: (fn
 import { aggregateJobCosting, jobKey, UNASSIGNED_KEY, type CostRow } from "@/lib/finance/job-costing";
 import { timeValueMinor, minutesBetween } from "@/lib/finance/time";
 import { expenseLineItem, timeLineItem } from "@/lib/finance/billables";
-import { lineTotals } from "@/lib/money/items";
+import { LineItemsSchema, lineTotals } from "@/lib/money/items";
 
 const USD = "USD";
 
@@ -127,7 +127,29 @@ describe("billable line items", () => {
       id: "t1", member_id: null, ref_kind: null, ref_id: null, description: "Site visit", started_at: "2026-02-03T09:00:00Z", ended_at: "2026-02-03T10:30:00Z",
       minutes: 90, running: false, rate_minor: 12_000, currency: "USD", value_minor: 18_000, billable: true, invoice_id: null, created_at: "",
     });
-    expect(li).toEqual({ description: "Time · Site visit (2026-02-03) · 1.5 h @ 12000 USD/h", qty: 1, unit_minor: 18_000, tax_rate_bp: 0 });
+    expect(li).toEqual({ description: "Time · Site visit (2026-02-03) · 1.5 h @ 120.00 USD/h", qty: 1, unit_minor: 18_000, tax_rate_bp: 0 });
+  });
+  it("prints the rate in the currency's own decimals", () => {
+    const at = (rate_minor: number, currency: string) =>
+      timeLineItem({
+        id: "t", member_id: null, ref_kind: null, ref_id: null, description: "Work", started_at: "2026-02-03T09:00:00Z", ended_at: null,
+        minutes: 60, running: false, rate_minor, currency, value_minor: rate_minor, billable: true, invoice_id: null, created_at: "",
+      }).description;
+    expect(at(8_000, "JPY")).toContain("@ 8000 JPY/h");
+    expect(at(12_500, "KWD")).toContain("@ 12.500 KWD/h");
+  });
+  it("shortens a long description to what a line holds, keeping the hours and rate", () => {
+    const time = timeLineItem({
+      id: "t", member_id: null, ref_kind: null, ref_id: null, description: "😀".repeat(1000), started_at: "2026-02-03T09:00:00Z", ended_at: null,
+      minutes: 60, running: false, rate_minor: 5_000, currency: "USD", value_minor: 5_000, billable: true, invoice_id: null, created_at: "",
+    });
+    const expense = expenseLineItem({
+      id: "e", category: "materials", vendor: "V".repeat(300), description: "D".repeat(900), amount_minor: 1, currency: "USD", tax_minor: 0, total_minor: 1,
+      spent_at: "2026-01-01T00:00:00Z", receipt_url: null, ref_kind: null, ref_id: null, billable: true, invoice_id: null, created_by: null, created_at: "",
+    });
+    expect(LineItemsSchema.safeParse([time, expense]).success).toBe(true);
+    expect(time.description).toMatch(/😀… \(2026-02-03\) · 1 h @ 50\.00 USD\/h$/u);
+    expect(expense.description).toHaveLength(500);
   });
   it("invoiced time reconciles with job-costing time cost for awkward durations", () => {
     // 50 min @ 100.00/h: 2-dp hours × rate would bill 8300; costing counts 8333.

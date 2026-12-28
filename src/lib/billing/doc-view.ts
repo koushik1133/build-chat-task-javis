@@ -90,6 +90,7 @@ const KNOWN_DETAILS: Array<[string, MessageKey]> = [
   ["Too many attempts", "public.doc.err.tooManyAttempts"],
   ["Incorrect verification code", "public.doc.err.incorrectCode"],
   ["Too many code requests", "public.doc.err.tooManyCodeRequests"],
+  ["We could not email your code", "public.doc.err.codeNotSent"],
   ["The quote changed since the code was sent", "public.doc.err.quoteChanged"],
   ["This quote has already been accepted", "public.doc.err.quoteAccepted"],
   ["This quote was declined", "public.doc.err.quoteDeclined"],

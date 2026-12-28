@@ -97,6 +97,7 @@ export const give_zh: Partial<PublicMessages> = {
   "public.give.start.sent": "请查收邮件：请在 7 天内打开我们发送至 {email} 的链接以发布您的页面。",
   "public.give.start.invalid": "请检查填写的信息：标题至少 3 个字符，目标金额至少为 1。",
   "public.give.start.failed": "无法创建您的页面。",
+  "public.give.start.emailFailed": "无法发送确认邮件，因此您的页面未创建。请几分钟后重试。",
   "public.give.verify.title": "发布“{title}”",
   "public.give.verify.text": "确认后将公开您的筹款页面。通过该页面收到的捐赠将计入您的目标和募捐活动。",
   "public.give.verify.publish": "发布我的页面",

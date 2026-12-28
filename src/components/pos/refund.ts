@@ -47,17 +47,43 @@ export function refundPreview(sale: RefundableSale, qty: readonly number[]): Ref
   }
 }
 
+type Money = { method: string; amount_minor: number; /** False when the app tried to return it and could not. */ returned?: boolean };
+
+/** Money of a voided sale: a payment that could not be returned keeps its old status (cash and the terminal are the cashier's). */
+export function voidedMoney(payments: SaleDTO["payments"]): Money[] {
+  return payments.map((p) => ({ method: p.method, amount_minor: p.amount_minor - p.refunded_minor, returned: p.status === "voided" || p.method === "cash" || p.method === "external" }));
+}
+
+export interface MoneyOwed {
+  /** The refund it belongs to; null for a void. */
+  refund: SaleDTO["refunds"][number] | null;
+  money: Money[];
+}
+
+/** Money of earlier refunds, or of a void, that did not reach the gift card or card. */
+export function moneyOwed(sale: Pick<SaleDTO, "status" | "payments" | "refunds">): MoneyOwed[] {
+  const all: MoneyOwed[] = [...sale.refunds.map((refund) => ({ refund, money: refund.tenders })), ...(sale.status === "voided" ? [{ refund: null, money: voidedMoney(sale.payments) }] : [])];
+  return all.map((o) => ({ ...o, money: o.money.filter((t) => t.returned === false && t.amount_minor > 0) })).filter((o) => o.money.length > 0);
+}
+
+/** The id of the refund being sent. It stays the same while the same items are sent again, so a lost answer cannot refund twice. */
+export function refundIdFor(last: { key: string; id: string } | null, lines: RefundPreview["lines"], newId: () => string): { key: string; id: string } {
+  const key = JSON.stringify(lines);
+  return last?.key === key ? last : { key, id: newId() };
+}
+
 /**
  * What the cashier has to do with the money: the app only moves gift card balances by itself.
  * Cash is booked against the till that made the sale, so it has to come out of that drawer.
  */
-export function giveBack(tenders: ReadonlyArray<{ method: string; amount_minor: number }>, currency: string, sameTill: boolean): string[] {
+export function giveBack(tenders: readonly Money[], currency: string, sameTill: boolean): string[] {
   return tenders
     .filter((t) => t.amount_minor > 0)
     .map((t) => {
       const amount = formatMoney(t.amount_minor, currency);
       if (t.method === "cash") return sameTill ? `Give back ${amount} in cash from the drawer.` : `This sale was made on another till. Take ${amount} in cash from that till's drawer, not this one.`;
       if (t.method === "external") return `Refund ${amount} on the card terminal too.`;
+      if (t.returned === false) return `${amount} could not be returned to: ${(METHOD_LABEL[t.method] ?? t.method).toLowerCase()}. Try again below before the customer leaves.`;
       return `${amount} goes back to: ${(METHOD_LABEL[t.method] ?? t.method).toLowerCase()}.`;
     });
 }

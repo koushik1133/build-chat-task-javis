@@ -3,11 +3,12 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 import { createTask, deleteTask, listTasks, TASK_PRIORITIES, updateTask, TaskInputError } from "@/lib/tasks/store";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const DueAt = z.string().datetime({ offset: true }).nullable();
+const DueAt = Timestamp.nullable();
 
 /** GET /api/tasks?cursor=&limit=&assignee=&overdue=1 — keyset-paginated, newest first (default 50 + next_cursor). */
 export async function GET(req: Request) {

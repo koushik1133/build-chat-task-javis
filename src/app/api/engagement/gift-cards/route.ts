@@ -6,6 +6,7 @@ import { body, engScope, fail, gate, isResponse, limitParam, writeLimit } from "
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 import { issueGiftCard, listGiftCards } from "@/lib/engagement/giftcards";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export async function GET(req: NextRequest) {
   const scope = await engScope("billing", false);
@@ -24,7 +25,7 @@ const Issue = z
     recipient_email: z.string().trim().email().max(200).nullable().optional(),
     purchaser_contact_id: z.string().max(100).nullable().optional(),
     message: z.string().trim().max(500).nullable().optional(),
-    expires_at: z.string().datetime({ offset: true }).nullable().optional(),
+    expires_at: Timestamp.nullable().optional(),
   })
   .strict();
 

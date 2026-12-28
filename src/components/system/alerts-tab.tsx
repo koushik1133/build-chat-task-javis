@@ -75,7 +75,7 @@ export function AlertsTab() {
 
       <section aria-labelledby="alert-rules-heading">
         <h2 id="alert-rules-heading" className="text-sm font-semibold">Alert rules</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Rules are checked every minute by the background tick. Notifications go to the chosen chat channels or your email, at most once per cooldown.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Rules are checked each time background work runs. The Diagnostics tab shows when that last happened. Notifications go to the chosen chat channels or your email, at most once per cooldown.</p>
         <TableScroller label="Alert rules" className="mt-3">
           <table className="w-full min-w-[640px] text-left text-sm">
             <thead className="text-xs text-muted-foreground">

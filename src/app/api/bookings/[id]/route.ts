@@ -6,6 +6,7 @@ import { getBookingBilling } from "@/lib/calendar/booking-invoice";
 import { query, queryOne } from "@/lib/dsql";
 import { formatAddress } from "@/lib/scheduling/pure";
 import { recordAudit } from "@/lib/audit";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -51,7 +52,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   }
 }
 
-const RescheduleBody = z.object({ startsAt: z.string().datetime({ offset: true }), force: z.boolean().optional(), moveJob: z.boolean().optional() });
+const RescheduleBody = z.object({ startsAt: Timestamp, force: z.boolean().optional(), moveJob: z.boolean().optional() });
 
 /**
  * PATCH /api/bookings/[id] — { action: "cancel" | "complete" | "no_show", reason? } or

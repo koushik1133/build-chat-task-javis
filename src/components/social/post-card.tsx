@@ -14,7 +14,7 @@ export type SocialPost = {
   hashtags: string | null;
   scheduled_at: string | null;
   published_at: string | null;
-  status: "draft" | "pending_approval" | "scheduled" | "published" | "failed";
+  status: "draft" | "pending_approval" | "scheduled" | "publishing" | "published" | "failed";
   notes: string | null;
 };
 
@@ -22,6 +22,7 @@ const STATUS_CONFIG: Record<string, { label: string; icon: React.ReactNode; clas
   draft:            { label: "Draft",    icon: <Edit2 className="h-3 w-3" />,        class: "bg-secondary text-muted-foreground" },
   pending_approval: { label: "Waiting",  icon: <Clock className="h-3 w-3" />,        class: "bg-yellow-50 text-yellow-700 dark:bg-yellow-950 dark:text-yellow-400" },
   scheduled:        { label: "Scheduled",icon: <Clock className="h-3 w-3" />,        class: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-400" },
+  publishing:       { label: "Publishing",icon: <Loader2 className="h-3 w-3 animate-spin motion-reduce:animate-none" />, class: "bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-400" },
   published:        { label: "Published",icon: <CheckCircle2 className="h-3 w-3" />, class: "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400" },
   failed:           { label: "Failed",   icon: <XCircle className="h-3 w-3" />,      class: "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-400" },
 };

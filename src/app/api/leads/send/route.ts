@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { query, queryOne } from "@/lib/dsql";
-import { sendEmailUnified } from "@/lib/email-sender";
+import { sendDirectEmail } from "@/lib/notifications/direct";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { optedOutOf } from "@/lib/notifications/optouts";
 
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
     const finalSubject = subject || lead.draft_email_subject;
     const finalBody = body || lead.draft_email_body;
 
-    const result = await sendEmailUnified({
+    const result = await sendDirectEmail(scope.dataId, "lead.email", {
       to: leadEmail,
       subject: finalSubject,
       html: wrapHtml(finalBody)
@@ -66,7 +66,7 @@ export async function POST(req: NextRequest) {
       );
       return NextResponse.json({ success: true, message: "Email sent" }, { status: 200 });
     } else {
-      return NextResponse.json({ error: result.message, detail: result.detail }, { status: 500 });
+      return NextResponse.json({ error: result.message, detail: result.detail }, { status: result.limited ? 429 : 500 });
     }
   } catch (err) {
     console.error("Send Email Error:", err);

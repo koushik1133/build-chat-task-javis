@@ -97,6 +97,7 @@ export const give_ja: Partial<PublicMessages> = {
   "public.give.start.sent": "受信トレイをご確認ください。{email} に送信したリンクを 7 日以内に開いて、ページを公開してください。",
   "public.give.start.invalid": "入力内容をご確認ください。タイトルは 3 文字以上、目標金額は 1 以上が必要です。",
   "public.give.start.failed": "ページを作成できませんでした。",
+  "public.give.start.emailFailed": "確認メールを送信できなかったため、ページは作成されませんでした。数分待ってから、もう一度お試しください。",
   "public.give.verify.title": "「{title}」を公開",
   "public.give.verify.text": "確認すると、募金ページが公開されます。このページで寄せられた寄付は、目標とキャンペーンの両方に加算されます。",
   "public.give.verify.publish": "ページを公開",

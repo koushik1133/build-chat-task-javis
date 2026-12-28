@@ -21,7 +21,8 @@ vi.mock("@/lib/auth/scope", async () => {
 vi.mock("@/lib/dsql", () => ({ query: m.query, queryOne: m.queryOne }));
 vi.mock("@/lib/audit", () => ({ recordAudit: m.audit }));
 vi.mock("@/lib/request-limits", () => ({ rateLimitAsync: async () => ({ allowed: true }) }));
-vi.mock("@/lib/email-sender", () => ({ sendEmailUnified: m.sendEmail }));
+// The daily limit itself is covered in direct-email.flow.test.ts.
+vi.mock("@/lib/notifications/direct", () => ({ sendDirectEmail: (_dataId: string, _kind: string, mail: unknown) => m.sendEmail(mail) }));
 vi.mock("@/lib/notifications/outbox", () => ({ enqueueNotification: m.enqueue }));
 vi.mock("@/lib/notifications/optouts", () => ({ optedOutOf: m.optedOut }));
 vi.mock("@/lib/crm/convert", async () => {
@@ -179,6 +180,24 @@ describe("POST /api/leads/reply", () => {
     m.sendEmail.mockResolvedValueOnce({ success: false, message: "Mail server down" });
     const res = await reply(post({ leadId: "l1", channel: "email", subject: "x", body: "Hi" }));
     expect(res.status).toBe(502);
+    expect(m.query).not.toHaveBeenCalled();
+  });
+});
+
+describe("the daily email limit", () => {
+  const limited = { success: false, limited: true, message: "This workspace has reached its limit of 300 emails a day. Try again later." };
+
+  it("is explained, and the enquiry stays unanswered", async () => {
+    const { POST: send } = await import("@/app/api/leads/send/route");
+    m.requireScope.mockResolvedValue(scopeWith(["leads"]));
+    m.queryOne.mockResolvedValue(LEAD);
+    m.sendEmail.mockResolvedValue(limited);
+    const replied = await reply(post({ leadId: "l1", channel: "email", body: "Hi" }));
+    expect(replied.status).toBe(429);
+    expect(await replied.json()).toEqual({ error: "daily_limit", detail: limited.message });
+    const sent = await send(post({ leadId: "l1", subject: "Hi", body: "Hello" }) as never);
+    expect(sent.status).toBe(429);
+    expect((await sent.json()).error).toBe(limited.message);
     expect(m.query).not.toHaveBeenCalled();
   });
 });

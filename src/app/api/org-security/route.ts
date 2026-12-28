@@ -9,6 +9,7 @@ import { requireStepUp } from "@/lib/security/step-up";
 import { AccountError } from "@/lib/security/two-step";
 import { graceDaysLeft, validatePolicyChange } from "@/lib/security/two-step-policy";
 import { getSessionSecurity } from "@/lib/supabase/server";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -24,7 +25,7 @@ export async function GET() {
   }
 }
 
-const Body = z.object({ require_two_step: z.boolean(), grace_until: z.string().datetime().nullable(), accept_sso: z.boolean() }).strict();
+const Body = z.object({ require_two_step: z.boolean(), grace_until: Timestamp.nullable(), accept_sso: z.boolean() }).strict();
 
 /** PUT — change the rule. Owner or admin, with their own two step on and freshly confirmed. */
 export async function PUT(req: NextRequest) {

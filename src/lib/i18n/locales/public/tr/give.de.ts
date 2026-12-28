@@ -99,6 +99,7 @@ export const give_de: Partial<PublicMessages> = {
   "public.give.start.sent": "Prüfen Sie Ihren Posteingang: Öffnen Sie innerhalb von 7 Tagen den Link, den wir an {email} gesendet haben, um Ihre Seite zu veröffentlichen.",
   "public.give.start.invalid": "Bitte prüfen Sie die Angaben: Der Titel braucht mindestens 3 Zeichen und das Ziel mindestens 1.",
   "public.give.start.failed": "Ihre Seite konnte nicht gestartet werden.",
+  "public.give.start.emailFailed": "Die Bestätigungs-E-Mail konnte nicht gesendet werden, daher wurde Ihre Seite nicht erstellt. Bitte versuchen Sie es in einigen Minuten erneut.",
   "public.give.verify.title": "„{title}“ veröffentlichen",
   "public.give.verify.text": "Bestätigen Sie, um Ihre Spendenseite öffentlich zu machen. Spenden über diese Seite zählen für Ihr Ziel und für die Kampagne.",
   "public.give.verify.publish": "Meine Seite veröffentlichen",

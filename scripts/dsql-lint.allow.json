@@ -48,5 +48,29 @@
     "rule": "DSQLS08",
     "file": "src/lib/vitals.ts",
     "reason": "percentile_cont is wrapped in try/catch; on failure p75 is computed in JS from bounded raw rows (aggregateVitalsInJs). Needs a live DSQL check."
+  },
+  {
+    "rule": "DSQL018",
+    "file": "aws/migrations.sql",
+    "contains": "IF NOT EXISTS snapshots_user_created_idx",
+    "reason": "Already applied (hash-tracked, cannot be edited in place); the migration runner removes the direction before it runs the statement."
+  },
+  {
+    "rule": "DSQL018",
+    "file": "aws/phase9/d.sql",
+    "contains": "IF NOT EXISTS snapshots_user_created_idx",
+    "reason": "Phase 9 source file; the statement is folded verbatim into aws/migrations.sql (same allow-list entry)."
+  },
+  {
+    "rule": "DSQL018",
+    "file": "aws/migrations.sql",
+    "contains": "IF NOT EXISTS snapshot_applications_user_created_idx",
+    "reason": "Already applied (hash-tracked, cannot be edited in place); the migration runner removes the direction before it runs the statement."
+  },
+  {
+    "rule": "DSQL018",
+    "file": "aws/phase9/d.sql",
+    "contains": "IF NOT EXISTS snapshot_applications_user_created_idx",
+    "reason": "Phase 9 source file; the statement is folded verbatim into aws/migrations.sql (same allow-list entry)."
   }
 ]

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { llmErrorResponse } from "@/lib/llm-response";
+import { assertAiRate } from "@/lib/llm/limits";
 import { runCopilot } from "@/lib/copilot/copilot";
 import { COPILOT_MODULES, COPILOT_PACKS } from "@/lib/copilot/modules";
 import { rateLimitAsync } from "@/lib/request-limits";
@@ -50,6 +51,7 @@ export async function POST(req: Request) {
   }
 
   try {
+    await assertAiRate(scope.dataId);
     const result = await runCopilot(scope.dataId, parsed.data, { can: scope.can, authors: [scope.userId] });
     return NextResponse.json(result);
   } catch (err) {

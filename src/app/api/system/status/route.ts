@@ -6,7 +6,7 @@ import { describeProviders as describeLlm } from "@/lib/llm/providers";
 import { describeProviders as describePayments } from "@/lib/payments";
 import { describeMailProviders } from "@/lib/mail";
 import { describeAccountingProviders } from "@/lib/accounting";
-import { channelStatus, twilioIsLive } from "@/lib/notifications/status";
+import { channelStatus, channelStatusFor, twilioIsLive } from "@/lib/notifications/status";
 import { listRecentErrors } from "@/lib/errors/capture";
 import { CRON_TICK_KEY, getSystemState } from "@/lib/system/state";
 import { summariseVitals } from "@/lib/vitals";
@@ -53,7 +53,7 @@ export async function GET() {
     database = { ok: false, latencyMs: null, error: "unreachable" };
   }
 
-  const channels = channelStatus();
+  const channels = database.ok ? await channelStatusFor(scope.dataId) : channelStatus();
   const providers = {
     payments: describePayments().map((p) => ({ id: p.id, configured: p.configured, active: p.active })),
     email: channels.email,

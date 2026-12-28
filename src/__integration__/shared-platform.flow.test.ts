@@ -101,6 +101,22 @@ describeDb("shared platform flow", () => {
     expect(requests.at(-1)?.id).toBe(mine);
   });
 
+  it("counts a copilot question towards the workspace's AI limit", async () => {
+    const { POST } = await import("@/app/api/copilot/route");
+    const { AI_RATE_LIMITS, assertAiRate } = await import("@/lib/llm/limits");
+    const org = await createTestOrg("copilot-busy");
+    try {
+      setScope(org);
+      llm.create.mockClear();
+      for (let i = 0; i < AI_RATE_LIMITS[0].limit; i++) await assertAiRate(org.dataId);
+      const refused = await api<{ code: string }>(POST, "/api/copilot", { method: "POST", json: { module: "crm", message: "hello" }, expect: 429 });
+      expect(refused.body.code).toBe("rate_limited");
+      expect(llm.create).not.toHaveBeenCalled();
+    } finally {
+      await cleanupDataIds([org.dataId]);
+    }
+  });
+
   it("counts writing a reply to an enquiry towards the workspace's AI limit", async () => {
     const { POST } = await import("@/app/api/leads/enrich/route");
     const { AI_RATE_LIMITS, assertAiRate } = await import("@/lib/llm/limits");

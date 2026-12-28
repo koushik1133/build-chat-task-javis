@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getI18n } from "@/lib/i18n/public";
+import { CODE_NOT_SENT } from "@/lib/money/acceptance";
 import { buildQuoteView, docErrorMessage, docStatusLabel, PublicApiError, type PublicQuoteData } from "@/lib/billing/doc-view";
 import { documents } from "@/lib/i18n/locales/public/source/documents";
 import { documentsFr } from "@/lib/i18n/locales/public/documents/fr";
@@ -101,6 +102,7 @@ describe("doc helpers", () => {
   it("translates known API errors and keeps unknown server details", () => {
     const { t } = getI18n("fr");
     expect(docErrorMessage(new PublicApiError("bad_request", "Incorrect verification code"), t, "public.quote.acceptError")).toBe("Code de vérification incorrect.");
+    expect(docErrorMessage(new PublicApiError("bad_request", CODE_NOT_SENT), t, "public.quote.acceptError")).toMatch(/^Nous n’avons pas pu vous envoyer le code/);
     expect(docErrorMessage(new PublicApiError("rate_limited", null), t, "public.quote.acceptError")).toBe("Trop de tentatives. Patientez un instant puis réessayez.");
     expect(docErrorMessage(new PublicApiError("internal_error", null), t, "public.quote.acceptError")).toBe("Impossible d’accepter le devis.");
     expect(docErrorMessage(new PublicApiError("bad_request", "Something specific"), t, "public.quote.acceptError")).toBe("Something specific");

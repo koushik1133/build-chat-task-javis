@@ -3,6 +3,7 @@ import { z } from "zod";
 import { INCIDENT_SEVERITIES } from "@/lib/privacy/constants";
 import { createIncident, listIncidents } from "@/lib/privacy/incidents";
 import { privacyError, privacyScope } from "../_lib";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 
@@ -11,7 +12,7 @@ const Schema = z
     title: z.string().trim().min(3).max(200),
     description: z.string().trim().max(5000).nullable().optional(),
     severity: z.enum(INCIDENT_SEVERITIES),
-    detected_at: z.string().datetime(),
+    detected_at: Timestamp,
     affected_count: z.number().int().min(0).nullable().optional(),
   })
   .strict();

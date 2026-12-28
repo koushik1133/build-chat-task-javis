@@ -11,15 +11,18 @@ import { Checkbox, Input } from "@/components/ui/input";
 import { StatusPill } from "@/components/ui/pill";
 import { useCanEdit } from "@/components/billing/use-can-edit";
 import { formatMoney } from "@/lib/money/items.shared";
+import { newClientUuid } from "@/lib/pos/offline";
 import type { SaleDTO } from "@/lib/pos/sales";
 import { METHOD_LABEL, posFetch, PosApiError } from "./api";
-import { canRefund, canVoid, giveBack, refundableQty, refundPreview } from "./refund";
+import { canRefund, canVoid, giveBack, moneyOwed, refundableQty, refundIdFor, refundPreview, voidedMoney, type MoneyOwed } from "./refund";
 import { ManagerApproval } from "./staff-pin";
 
 const TONES = { completed: "success", voided: "neutral", refunded: "warning", partially_refunded: "warning" } as const;
 const when = (s: SaleDTO) => new Date(s.completed_at ?? s.created_at).toLocaleString();
 type Approval = { staff_id: string; pin: string };
-type Action = { kind: "refund" | "void"; body: Record<string, unknown> };
+/** `retry` only sends money back that could not be returned earlier. */
+type Action = { kind: "refund" | "void"; refundId?: string; retry?: MoneyOwed["money"]; body: Record<string, unknown> };
+type Refund = SaleDTO["refunds"][number];
 
 /** Recent sales on this register, or any receipt number, with refund and void. */
 export function SalesDialog({ registerId, sessionId, staffToken, onClose, onChanged }: { registerId: string; sessionId: string; staffToken: string | null; onClose: () => void; onChanged: () => void }) {
@@ -85,6 +88,7 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
   const [approval, setApproval] = useState<Action | null>(null);
   // Set before anything is asked or sent, so a second tap can never send the same refund twice.
   const working = useRef(false);
+  const lastRefund = useRef<{ key: string; id: string } | null>(null);
 
   // The buttons are at the bottom of a list that scrolls; what happened is shown at the top.
   const noticeRef = useRef<HTMLDivElement>(null);
@@ -98,9 +102,12 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
     setQty([]);
     setLoadError(null);
     try {
-      setSale((await posFetch<{ sale: SaleDTO }>(`/api/pos/sales/${encodeURIComponent(id)}`)).sale);
+      const fresh = (await posFetch<{ sale: SaleDTO }>(`/api/pos/sales/${encodeURIComponent(id)}`)).sale;
+      setSale(fresh);
+      return fresh;
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Could not load the sale");
+      return null;
     }
   }, [id]);
   useEffect(() => { void load(); }, [load]);
@@ -110,20 +117,32 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
   const voidable = Boolean(sale && canEdit && canVoid(sale, sessionId));
   const refundable = Boolean(sale && canEdit && canRefund(sale));
 
+  const owed = sale ? moneyOwed(sale) : [];
+
+  /** Say what happened and what the cashier has to do with the money. */
+  const finish = (action: Action, done: SaleDTO, refund: Refund | undefined, duplicate = false) => {
+    setApproval(null);
+    setSale(done);
+    setQty([]);
+    setReason("");
+    lastRefund.current = null;
+    const all = refund ? refund.tenders : voidedMoney(done.payments);
+    // The rest of the money was dealt with the first time: only say what became of this part.
+    const money = action.retry ? all.filter((t) => action.retry?.some((r) => r.method === t.method)) : all;
+    const amount = formatMoney(refund?.amount_minor ?? 0, done.currency);
+    const what = action.retry ? [] : [action.kind === "void" ? "Sale voided." : duplicate ? `This refund of ${amount} had already gone through. Give the money back only once.` : `Refunded ${amount}.`];
+    setNotice({ tone: money.some((t) => t.returned === false) ? "warn" : "success", text: [...what, ...giveBack(money, done.currency, done.register_id === registerId)].join(" ") });
+    onChanged();
+  };
+
   const send = async (action: Action, approve?: Approval) => {
     setBusy(true);
     setNotice(null);
     try {
-      const r = await posFetch<{ sale: SaleDTO; refund?: { amount_minor: number; items: Array<{ qty: number; restocked: number }>; tenders: Array<{ method: string; amount_minor: number }> } }>(`/api/pos/sales/${encodeURIComponent(id)}/${action.kind}`, {
-        json: { ...action.body, ...(reason.trim() ? { reason: reason.trim() } : {}), ...(staffToken ? { staff_token: staffToken } : {}), ...(approve ? { approval: approve } : {}) },
+      const r = await posFetch<{ sale: SaleDTO; refund?: Refund; duplicate?: boolean }>(`/api/pos/sales/${encodeURIComponent(id)}/${action.kind}`, {
+        json: { ...action.body, ...(action.refundId ? { refund_id: action.refundId } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}), ...(staffToken ? { staff_token: staffToken } : {}), ...(approve ? { approval: approve } : {}) },
       });
-      setApproval(null);
-      setSale(r.sale);
-      setQty([]);
-      setReason("");
-      const money = r.refund?.tenders ?? r.sale.payments;
-      setNotice({ tone: "success", text: [action.kind === "void" ? "Sale voided." : `Refunded ${formatMoney(r.refund?.amount_minor ?? 0, r.sale.currency)}.`, ...giveBack(money, r.sale.currency, r.sale.register_id === registerId)].join(" ") });
-      onChanged();
+      finish(action, r.sale, r.refund, r.duplicate);
     } catch (e) {
       if (e instanceof PosApiError && e.code === "approval_required") {
         setApproval(action);
@@ -132,10 +151,12 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
         if (!(e instanceof PosApiError) || e.status >= 500) {
           // It may have gone through: show the sale as it is now rather than inviting a second try.
           setNotice({ tone: "warn", text: "No clear answer came back. Check the sale below before you try again." });
-          await load();
+          const fresh = await load();
+          const recorded = fresh?.refunds.find((x) => x.id === action.refundId);
+          if (fresh && (action.kind === "void" ? fresh.status === "voided" : recorded)) finish(action, fresh, recorded);
         } else {
           setNotice({ tone: "error", text: e.message });
-          if (["conflict", "not_refundable", "not_voidable"].includes(e.code)) await load();
+          if (["conflict", "not_refundable", "not_voidable", "refund_id_used"].includes(e.code)) await load();
         }
       }
     } finally {
@@ -157,8 +178,11 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
     once(async () => {
       if (!preview) return;
       if (!(await confirmDialog({ title: `Refund ${m(preview.amount_minor)}?`, body: `${giveBack(preview.tenders, sale?.currency ?? "USD", sale?.register_id === registerId).join(" ")} This cannot be undone.`, confirmLabel: "Refund", tone: "danger" }))) return;
-      await send({ kind: "refund", body: { lines: preview.lines, restock } });
+      lastRefund.current = refundIdFor(lastRefund.current, preview.lines, newClientUuid);
+      await send({ kind: "refund", refundId: lastRefund.current.id, body: { lines: preview.lines, restock } });
     });
+  const returnMoney = (o: MoneyOwed) =>
+    once(() => send(o.refund ? { kind: "refund", refundId: o.refund.id, retry: o.money, body: { lines: o.refund.items.map(({ line, qty: n }) => ({ line, qty: n })) } } : { kind: "void", retry: o.money, body: {} }));
   const voidIt = () =>
     once(async () => {
       if (!(await confirmDialog({ title: `Void ${sale?.number ?? "this sale"}?`, body: "The whole sale is cancelled, its items go back into stock and all the money is given back. This cannot be undone.", confirmLabel: "Void sale", tone: "danger" }))) return;
@@ -185,6 +209,12 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
               <StatusPill status={sale.status} map={TONES} />
               <Button asChild variant="outline" className="min-h-12"><a href={`/api/pos/sales/${encodeURIComponent(sale.id)}/receipt`} target="_blank" rel="noopener noreferrer">Receipt PDF</a></Button>
             </div>
+            {owed.map((o) => (
+              <div key={o.refund?.id ?? "void"} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm">
+                <span className="min-w-0 flex-1 basis-40">{o.money.map((t) => `${m(t.amount_minor)} has not gone back to: ${(METHOD_LABEL[t.method] ?? t.method).toLowerCase()}.`).join(" ")}</span>
+                {canEdit && <Button type="button" variant="outline" className="h-12" disabled={busy} onClick={() => void returnMoney(o)}>{busy ? "Working…" : "Try again"}</Button>}
+              </div>
+            ))}
             <ul className="divide-y divide-border rounded-lg border border-border" aria-label="Items on this sale">
               {sale.items.map((l, i) => {
                 const max = refundableQty(l);

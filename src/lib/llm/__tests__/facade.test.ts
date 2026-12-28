@@ -77,6 +77,25 @@ describe("moving to the next provider", () => {
     expect(usageRows()).toEqual([["ws1", null, "chat", "gemini", "gemini-model", 11, 7, expect.any(Number)]]);
   });
 
+  it("does so when the first takes the request and then says nothing", async () => {
+    let asked = () => {};
+    const waiting = new Promise<void>((r) => { asked = r; });
+    const silent = await serve((_req, res) => { res.writeHead(200, sse); res.write(": waiting\n\n", () => asked()); });
+    catalogue.list = [provider("groq", silent), provider("gemini", await serve(answers(piece("hi"), usage)))];
+    const pause = setTimeout;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const answer = streamChat("ws1", ask);
+      await waiting;
+      await new Promise((r) => pause(r, 100));
+      await vi.advanceTimersByTimeAsync(25_000);
+      vi.useRealTimers();
+      expect(await read(await answer)).toEqual(["hi"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not once text has been shown, and still records what was used", async () => {
     const second = vi.fn(answers(piece("other"), usage));
     catalogue.list = [provider("groq", await serve(dropsAfter(piece("half an ans")))), provider("gemini", await serve(second))];

@@ -57,6 +57,7 @@ export const documents_es: Partial<PublicMessages> = {
   "public.doc.err.tooManyAttempts": "Demasiados intentos. Solicite un código nuevo.",
   "public.doc.err.incorrectCode": "Código de verificación incorrecto.",
   "public.doc.err.tooManyCodeRequests": "Demasiadas solicitudes de código. Espere unos minutos e inténtelo de nuevo.",
+  "public.doc.err.codeNotSent": "No hemos podido enviarle el código por correo electrónico. Inténtelo de nuevo en unos minutos o póngase en contacto con la empresa que le envió este enlace.",
   "public.doc.err.quoteChanged": "El presupuesto ha cambiado desde que se envió el código. Solicite un código nuevo.",
   "public.doc.err.quoteAccepted": "Este presupuesto ya ha sido aceptado.",
   "public.doc.err.quoteDeclined": "Este presupuesto fue rechazado.",
@@ -213,4 +214,5 @@ export const documents_es: Partial<PublicMessages> = {
   "public.lookup.emailLabel": "Correo electrónico",
   "public.lookup.submit": "Enviarme un enlace por correo",
   "public.lookup.rateLimited": "Demasiadas solicitudes. Inténtelo de nuevo en unos minutos.",
+  "public.lookup.unavailable": "Ahora mismo no podemos enviar correos electrónicos. Póngase en contacto con la empresa para obtener su enlace.",
 };

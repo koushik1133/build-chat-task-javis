@@ -1,9 +1,9 @@
 import { NextRequest } from "next/server";
-import { queryOne } from "@/lib/dsql";
+import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { principalFromScope } from "@/lib/agents/principal";
 import { agentAuthors, authorsOf, mergeAuthors } from "@/lib/agents/authority";
-import { assertAiRate } from "@/lib/llm/limits";
+import { assertAiRate, LlmRateLimitedError } from "@/lib/llm/limits";
 import { llmErrorResponse } from "@/lib/llm-response";
 import { runAgentJob } from "@/lib/agent-runner";
 
@@ -52,11 +52,11 @@ export async function POST(
     const encoder = new TextEncoder();
     const stream = new ReadableStream({
       async start(controller) {
+        const runId = crypto.randomUUID();
         try {
           let currentContext = input || "";
 
           // Create swarm run record
-          const runId = crypto.randomUUID();
           await queryOne(
             `INSERT INTO agent_swarm_runs (id, swarm_id, user_id, status, started_at) VALUES ($1, $2, $3, 'running', NOW()) RETURNING id`,
             [runId, id, scope.dataId]
@@ -74,6 +74,9 @@ export async function POST(
             if (!agent) {
               throw new Error(`Agent not found for node ${i}`);
             }
+
+            // Every agent in the team is an AI call of its own; the first was counted before the stream opened.
+            if (i > 0) await assertAiRate(scope.dataId);
 
             const startTime = Date.now();
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'step_start', agentName: agent.name, order: node.order })}\n\n`));
@@ -114,7 +117,9 @@ export async function POST(
         } catch (err: unknown) {
           const e = err as Error;
           console.error("Swarm node execution error:", e);
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: 'The team could not finish.' })}\n\n`));
+          await query(`UPDATE agent_swarm_runs SET status = 'failed', completed_at = NOW() WHERE id = $1 AND user_id = $2`, [runId, scope.dataId])
+            .catch((dbErr) => console.error("Swarm run could not be marked failed:", dbErr));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: e instanceof LlmRateLimitedError ? e.message : 'The team could not finish.' })}\n\n`));
           controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         } finally {
           controller.close();

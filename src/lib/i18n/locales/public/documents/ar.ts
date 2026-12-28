@@ -66,6 +66,7 @@ export const documentsAr: Partial<Record<Key | PluralForms<Key>, string>> = {
   "public.doc.err.tooManyAttempts": "محاولات كثيرة جدًا. اطلب رمزًا جديدًا.",
   "public.doc.err.incorrectCode": "رمز التحقق غير صحيح.",
   "public.doc.err.tooManyCodeRequests": "طلبات رموز كثيرة جدًا. انتظر بضع دقائق ثم حاول مرة أخرى.",
+  "public.doc.err.codeNotSent": "تعذّر علينا إرسال الرمز بالبريد الإلكتروني الآن. يُرجى المحاولة مرة أخرى بعد بضع دقائق أو التواصل مع الجهة التي أرسلت إليك هذا الرابط.",
   "public.doc.err.quoteChanged": "تغيّر عرض السعر منذ إرسال الرمز. اطلب رمزًا جديدًا.",
   "public.doc.err.quoteAccepted": "تم قبول عرض السعر هذا بالفعل.",
   "public.doc.err.quoteDeclined": "تم رفض عرض السعر هذا.",
@@ -237,4 +238,5 @@ export const documentsAr: Partial<Record<Key | PluralForms<Key>, string>> = {
   "public.lookup.emailLabel": "البريد الإلكتروني",
   "public.lookup.submit": "أرسل لي رابطًا",
   "public.lookup.rateLimited": "طلبات كثيرة جدًا. يُرجى المحاولة مرة أخرى بعد بضع دقائق.",
+  "public.lookup.unavailable": "لا يمكننا إرسال رسائل البريد الإلكتروني حاليًا. يُرجى التواصل مع النشاط التجاري للحصول على الرابط.",
 };

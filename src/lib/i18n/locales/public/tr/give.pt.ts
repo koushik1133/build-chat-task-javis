@@ -99,6 +99,7 @@ export const give_pt: Partial<PublicMessages> = {
   "public.give.start.sent": "Verifique sua caixa de entrada: abra o link enviado para {email} em até 7 dias para publicar sua página.",
   "public.give.start.invalid": "Confira os dados: o título precisa ter 3 ou mais caracteres e a meta, no mínimo 1.",
   "public.give.start.failed": "Não foi possível criar sua página.",
+  "public.give.start.emailFailed": "Não foi possível enviar o e-mail de confirmação, por isso sua página não foi criada. Tente novamente em alguns minutos.",
   "public.give.verify.title": "Publicar “{title}”",
   "public.give.verify.text": "Confirme para tornar sua página de arrecadação pública. As doações feitas nela contam para a sua meta e para a campanha.",
   "public.give.verify.publish": "Publicar minha página",

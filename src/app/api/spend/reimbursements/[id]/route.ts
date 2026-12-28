@@ -4,6 +4,7 @@ import { recordAudit } from "@/lib/audit";
 import { parseBody } from "@/lib/money/http";
 import { idParam, spendContext, spendError } from "@/lib/spend/http";
 import { batchCsv, getBatch, markBatchPaid } from "@/lib/spend/reimburse";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   }
 }
 
-const Body = z.object({ action: z.literal("mark_paid"), reference: z.string().trim().max(120).nullable().optional(), paid_at: z.string().datetime({ offset: true }).nullable().optional() }).strict();
+const Body = z.object({ action: z.literal("mark_paid"), reference: z.string().trim().max(120).nullable().optional(), paid_at: Timestamp.nullable().optional() }).strict();
 
 /** POST /api/spend/reimbursements/[id] — {action: "mark_paid", reference?} → claims paid (claim.paid). */
 export async function POST(req: NextRequest, ctx: Ctx) {

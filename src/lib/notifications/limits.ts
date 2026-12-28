@@ -56,6 +56,24 @@ export async function dailyLimit(dataId: string, group: MeteredGroup): Promise<n
   return DAILY_LIMITS[ent.trial.active && !ent.overridden ? "free" : ent.plan][group];
 }
 
+/** The daily limit when this workspace has used it up, else null. For mail sent at once instead of through the outbox. */
+export async function reachedDailyLimit(dataId: string, group: MeteredGroup): Promise<number | null> {
+  try {
+    const [row] = await query<{ n: string | number }>(
+      `SELECT COUNT(*) AS n FROM notification_outbox
+        WHERE user_id = $1 AND status = 'sent' AND channel = ANY($2::text[]) AND sent_at > NOW() - INTERVAL '24 hours'`,
+      [dataId, group === "email" ? ["email"] : ["sms", "whatsapp"]]
+    );
+    const sent = Number(row?.n ?? 0);
+    if (sent < LOWEST_LIMIT[group]) return null;
+    const limit = await dailyLimit(dataId, group).catch(() => LOWEST_LIMIT[group]);
+    return sent >= limit ? limit : null;
+  } catch (err) {
+    console.error("[notifications] could not count sent messages:", err);
+    return null;
+  }
+}
+
 /** Sent counts of the last 24 hours for every workspace with messages waiting, with the limit checked on demand. */
 export class SendAllowance {
   private readonly limits = new Map<string, number>();

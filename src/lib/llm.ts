@@ -21,9 +21,28 @@ export type ChatMessage = {
 /** For a provider that does not report what a stream used: about four characters to a token. */
 const roughTokens = (chars: number) => Math.ceil(chars / 4);
 
+/** A provider that has taken the request but sends nothing at all for this long is given up on, like one that is down. */
+const SILENT_MS = 25_000;
+
+/** `chunk`, or an error once SILENT_MS pass without it. `abort` closes the connection nobody waits for any more. */
+async function orSilent<T>(chunk: Promise<T>, abort: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const silent = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error("The AI provider accepted the request and then went silent"));
+      abort();
+    }, SILENT_MS);
+  });
+  try {
+    return await Promise.race([chunk, silent]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Streaming chat, as pieces of text. It resolves once the first piece is in hand, so a provider that cannot be reached
- * or drops the line before then is replaced by the next one. After that a failure is thrown to the reader: starting
+ * Streaming chat, as pieces of text. It resolves once the first piece is in hand, so a provider that cannot be reached,
+ * drops the line or goes silent before then is replaced by the next one. After that a failure is thrown to the reader: starting
  * again would repeat or contradict what was already shown.
  *
  * Pass `budget` when `assertAiAllowed` has already been called for this message.
@@ -53,15 +72,19 @@ export async function streamChat(
       opened = true;
 
       const chunks = stream[Symbol.asyncIterator]();
+      let started = false;
       let used: OpenAI.CompletionUsage | null | undefined;
       /** The next piece of text, or null at the end. */
       const next = async (): Promise<string | null> => {
         for (;;) {
-          const { value, done } = await chunks.next();
+          const { value, done } = started ? await chunks.next() : await orSilent(chunks.next(), () => stream.controller.abort());
           if (done) return null;
           if (value.usage) used = value.usage;
           const text = value.choices?.[0]?.delta?.content;
-          if (text) return text;
+          if (text) {
+            started = true;
+            return text;
+          }
         }
       };
 

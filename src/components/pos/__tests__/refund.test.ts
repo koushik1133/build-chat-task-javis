@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { canRefund, canVoid, giveBack, refundPreview, type RefundableSale } from "../refund";
+import type { SaleDTO } from "@/lib/pos/sales";
+import { canRefund, canVoid, giveBack, moneyOwed, refundIdFor, refundPreview, type RefundableSale } from "../refund";
 
 const line = (over: Record<string, unknown> = {}) => ({ qty: 3, refunded_qty: 0, total_minor: 1000, tax_minor: 0, ...over });
 const sale = (over: Record<string, unknown> = {}) =>
@@ -50,6 +51,33 @@ describe("what the cashier does with the money", () => {
   });
 });
 
+describe("money that did not go back", () => {
+  it("is never announced as returned", () => {
+    expect(giveBack([{ method: "gift_card", amount_minor: 300, returned: false }], "USD", true)).toEqual(["$3.00 could not be returned to: gift card. Try again below before the customer leaves."]);
+    expect(giveBack([{ method: "gift_card", amount_minor: 300, returned: true }], "USD", true)).toEqual(["$3.00 goes back to: gift card."]);
+  });
+
+  it("is listed per refund, and for a void by payments that are not voided", () => {
+    const refund = { id: "r1", tenders: [{ method: "gift_card", amount_minor: 300, returned: false }, { method: "cash", amount_minor: 100, returned: true }] };
+    const payments = [{ method: "gift_card", amount_minor: 300, refunded_minor: 0, status: "succeeded" }, { method: "external", amount_minor: 50, refunded_minor: 0, status: "succeeded" }, { method: "card", amount_minor: 70, refunded_minor: 0, status: "voided" }];
+    const of = (status: string, refunds: unknown[]) => moneyOwed({ status, payments, refunds } as unknown as SaleDTO).map((o) => [o.refund?.id ?? null, o.money.map((t) => [t.method, t.amount_minor])]);
+    expect(of("refunded", [refund])).toEqual([["r1", [["gift_card", 300]]]]);
+    expect(of("voided", [])).toEqual([[null, [["gift_card", 300]]]]);
+    expect(of("completed", [])).toEqual([]);
+  });
+});
+
+describe("refund id", () => {
+  it("stays the same while the same items are sent again", () => {
+    let n = 0;
+    const next = () => `id${++n}`;
+    const first = refundIdFor(null, [{ line: 0, qty: 1 }], next);
+    expect(refundIdFor(first, [{ line: 0, qty: 1 }], next).id).toBe("id1");
+    expect(refundIdFor(first, [{ line: 0, qty: 2 }], next).id).toBe("id2");
+    expect(refundIdFor(null, [{ line: 0, qty: 1 }], next).id).toBe("id3");
+  });
+});
+
 /** Screens cannot be rendered in a unit test here, so these read the source for behaviour that was once wrong. */
 describe("till screen", () => {
   const read = (p: string) => readFileSync(join(process.cwd(), "src/components/pos", p), "utf8");
@@ -65,6 +93,6 @@ describe("till screen", () => {
     expect(read("pos-terminal.tsx")).toContain("<SalesDialog");
     const src = read("sales-dialog.tsx");
     expect(src).toContain("if (working.current) return;");
-    expect(src.match(/once\(/g)?.length).toBe(3);
+    expect(src.match(/once\(/g)?.length).toBe(4);
   });
 });
