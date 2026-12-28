@@ -2,12 +2,11 @@ import type { NextConfig } from "next";
 import path from "path";
 import { buildSecurityHeaders, EMBEDDABLE_ROUTE_SOURCES } from "./src/lib/security-headers";
 
-// Vercel's 8 GB build machine runs out of memory linting and type checking after it has compiled. GitHub runs both on
-// every push (.github/workflows/ci.yml), so the Vercel build leaves them to it.
+// Vercel's 8 GB build machine runs out of memory type checking after it has compiled. GitHub type checks and lints every
+// push (.github/workflows/ci.yml), so the Vercel build leaves it to that.
 const onVercel = process.env.VERCEL === "1";
 
 const nextConfig: NextConfig = {
-  eslint: { ignoreDuringBuilds: onVercel },
   typescript: { ignoreBuildErrors: onVercel },
   // Standalone output bundles the Node server for Docker / Cloud Run
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
@@ -21,8 +20,6 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pdf-parse", "pptxgenjs", "pg", "@aws/aurora-dsql-node-postgres-connector"],
   experimental: {
     serverActions: { bodySizeLimit: "20mb" },
-    // Trades a little build time for a much lower memory peak.
-    webpackMemoryOptimizations: true,
   },
   async headers() {
     const env = {
@@ -43,27 +40,6 @@ const nextConfig: NextConfig = {
         headers: buildSecurityHeaders({ ...env, embeddable: false }),
       },
     ];
-  },
-  webpack: (config, { isServer, dev }) => {
-    if (dev) {
-      config.cache = false;
-      config.watchOptions = {
-        poll: 1000,
-        aggregateTimeout: 300,
-        ignored: ["**/node_modules/**", "**/.git/**"],
-      };
-    }
-    if (!isServer) {
-      config.resolve.fallback = {
-        ...config.resolve.fallback,
-        fs: false,
-        path: false,
-        stream: false,
-        os: false,
-        crypto: false,
-      };
-    }
-    return config;
   },
 };
 

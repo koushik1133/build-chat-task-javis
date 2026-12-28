@@ -4,7 +4,7 @@
 
 ```
                  ┌──────────────────────────── Next.js 15 (App Router) ────────────────────────────┐
-Browser ───────► │ src/middleware.ts  (Supabase session refresh; skips /api/health, static assets)  │
+Browser ───────► │ src/proxy.ts       (Supabase session refresh; skips /api/health, static assets)  │
                  │ src/app/(app)/*    Server Components  → requireUser() + resolveDataId()          │
                  │ src/app/api/*      Route Handlers     → requireScope({ area, edit })             │
                  │ src/app/api/v1/*   Public REST API    → API keys (Bearer kh_…), OpenAPI registry │

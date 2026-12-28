@@ -20,7 +20,7 @@ extending the platform in Phase 3+.
 
 ## Authentication
 
-* Supabase Auth via `@supabase/ssr`. Session cookies are refreshed in `src/middleware.ts`.
+* Supabase Auth via `@supabase/ssr`. Session cookies are refreshed in `src/proxy.ts`.
 * API routes call `requireUser()` (validates with `auth.getUser()`, never trusts the cookie alone).
 * Sign-up: `POST /api/auth/signup` → `supabase.auth.signUp` with `emailRedirectTo` → user confirms by email → `/auth/callback` exchanges the code. No admin `createUser` / auto-confirm.
 * Password policy (`src/lib/auth/password-policy.ts`): minimum 10 characters, max 128, must not equal the email or its local part. Enforced server-side and mirrored in the UI.

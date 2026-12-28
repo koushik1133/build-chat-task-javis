@@ -7,7 +7,7 @@ vi.mock("@supabase/ssr", () => ({
 }));
 
 import { updateSession } from "@/lib/supabase/middleware";
-import { config } from "@/middleware";
+import { config } from "@/proxy";
 
 const jwt = (p: object) => `e30.${Buffer.from(JSON.stringify(p)).toString("base64url")}.s`;
 const go = (path: string, cookie?: string) => updateSession(new NextRequest(`http://localhost:3001${path}`, { headers: cookie ? { cookie } : {} }));
