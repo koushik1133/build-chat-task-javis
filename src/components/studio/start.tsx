@@ -66,7 +66,8 @@ export function StudioStart({ data, aiReady, canEdit }: { data: BusinessData; ai
   const shown = showAll ? [...suggested, ...ART_DIRECTION_IDS.filter((id) => !suggested.includes(id))] : suggested;
   // A chosen style stays visible after the list is folded again.
   const cards = shown.includes(direction) ? shown : [...shown, direction];
-  const samples = useMemo(() => (origin ? Object.fromEntries(cards.map((id) => [id, sample(data, id, origin)])) : {}), [data, origin, cards.join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cardKey = cards.join();
+  const samples = useMemo(() => (origin ? Object.fromEntries(cards.map((id) => [id, sample(data, id, origin)])) : {}), [data, origin, cardKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function create() {
     setCreating(true);

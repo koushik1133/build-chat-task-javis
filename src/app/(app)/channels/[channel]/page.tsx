@@ -44,6 +44,7 @@ export default async function ChannelPage({
     >
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <span className={cn("flex h-10 w-10 items-center justify-center rounded-xl", channel.accent.bg)}>
+          {/* eslint-disable-next-line react-hooks/static-components -- looked up from a fixed list, not created here */}
           <Icon className={cn("h-5 w-5", channel.accent.text)} aria-hidden />
         </span>
         <ul className="flex flex-wrap gap-1.5" aria-label={`${channel.label} capabilities`}>
@@ -70,6 +71,7 @@ export default async function ChannelPage({
 
       {!connected ? (
         <div className="rounded-xl border border-dashed border-border p-10 text-center">
+          {/* eslint-disable-next-line react-hooks/static-components -- looked up from a fixed list, not created here */}
           <Icon className={cn("mx-auto mb-3 h-8 w-8", channel.accent.text)} aria-hidden />
           <h2 className="font-semibold">No {channel.label} account connected</h2>
           <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">

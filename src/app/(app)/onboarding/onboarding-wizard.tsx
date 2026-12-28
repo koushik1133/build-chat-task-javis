@@ -154,7 +154,7 @@ export function OnboardingWizard() {
     mounted.current = true;
   }, [step]);
 
-  const tzList = useMemo(timezones, []);
+  const tzList = useMemo(() => timezones(), []);
   const stepIndex = STEPS.findIndex((x) => x.id === step);
   const current = STEPS[stepIndex];
   const progress = Math.round((stepIndex / (STEPS.length - 1)) * 100);

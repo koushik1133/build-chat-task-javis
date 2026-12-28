@@ -103,7 +103,7 @@ docker run -d --name kernelhub -p 3001:3001 --env-file .env.production kernelhub
 curl -fsS localhost:3001/api/health
 ```
 
-- Multi-stage `node:22-alpine`; the build stage sets `NEXT_OUTPUT=standalone` (this is the only place `output: "standalone"` is meant to be on — `next.config.ts` reads the flag). Runtime runs as the non-root `nextjs` user with a `HEALTHCHECK` on `/api/health`, `PORT=3001`.
+- Multi-stage `node:24-alpine`; the build stage sets `NEXT_OUTPUT=standalone` (this is the only place `output: "standalone"` is meant to be on — `next.config.ts` reads the flag). Runtime runs as the non-root `nextjs` user with a `HEALTHCHECK` on `/api/health`, `PORT=3001`.
 - `NEXT_PUBLIC_*` values are inlined at build time → pass them as build args. Everything else is runtime env.
 - The image also carries `scripts/`, `aws/` and `src/lib/env/vars.json`, so the same image runs migrations, the cron sidecar and `check-env`:
   `docker run --rm --env-file .env.production kernelhub node scripts/run-migrations.mjs --remote`

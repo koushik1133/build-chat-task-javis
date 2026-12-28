@@ -606,7 +606,7 @@ function CampaignWizard({ mode, onClose, onCreated }: { mode: Mode; onClose: () 
   const [scheduleAt, setScheduleAt] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const tzList = useMemo(timezones, []);
+  const tzList = useMemo(() => timezones(), []);
 
   const stepError = (): string | null => {
     if (step === 0 && !name.trim()) return "Give the campaign a name.";
