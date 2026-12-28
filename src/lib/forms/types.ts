@@ -107,7 +107,7 @@ export const SettingsSchema = z
         deal: z.object({ pipeline_id: Id.nullable().default(null), stage_id: Id.nullable().default(null) }).strict().nullable().default(null),
       })
       .strict()
-      .default({}),
+      .prefault({}),
   })
   .strict();
 export type FormSettings = z.infer<typeof SettingsSchema>;
@@ -117,7 +117,7 @@ export const FormInputSchema = z
     name: z.string().trim().min(1).max(120),
     slug: z.string().trim().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/, "Use letters, numbers and dashes").optional(),
     definition: DefinitionSchema,
-    settings: SettingsSchema.default({}),
+    settings: SettingsSchema.prefault({}),
     status: z.enum(FORM_STATUSES).default("draft"),
   })
   .strict();

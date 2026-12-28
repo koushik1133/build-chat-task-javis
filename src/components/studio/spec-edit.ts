@@ -313,9 +313,9 @@ export function specProblems(spec: SiteSpec): Problem[] {
     }
     const last = [...path].reverse().find((p) => typeof p === "string" && p in FIELD_LABELS) as string | undefined;
     const reason =
-      issue.code === "too_small" ? "cannot be empty" : issue.code === "too_big" ? "is too long" : issue.code === "invalid_string" || issue.code === "custom" ? issue.message : "is not valid";
-    const custom = issue.code === "custom" || (issue.code === "invalid_string" && issue.message !== "Invalid");
-    return { where, message: custom ? issue.message : `${last ? FIELD_LABELS[last] : "A field"} ${issue.code === "invalid_string" ? "is not in the right format" : reason}` };
+      issue.code === "too_small" ? "cannot be empty" : issue.code === "too_big" ? "is too long" : issue.code === "invalid_format" || issue.code === "custom" ? issue.message : "is not valid";
+    const custom = issue.code === "custom" || (issue.code === "invalid_format" && !issue.message.startsWith("Invalid"));
+    return { where, message: custom ? issue.message : `${last ? FIELD_LABELS[last] : "A field"} ${issue.code === "invalid_format" ? "is not in the right format" : reason}` };
   });
 }
 

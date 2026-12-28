@@ -60,13 +60,13 @@ export function op<Q extends ZodTypeAny, P extends ZodTypeAny, B extends ZodType
       }
 
       const rawParams = (await context?.params) ?? {};
-      const params = def.params ? parseOrThrow(def.params, rawParams, "params") : ({} as Infer<P>);
+      const params = def.params ? (parseOrThrow(def.params, rawParams, "params") as Infer<P>) : ({} as Infer<P>);
 
       const rawQuery: Record<string, string> = {};
       url.searchParams.forEach((v, k) => {
         if (!(k in rawQuery)) rawQuery[k] = v;
       });
-      const query = def.query ? parseOrThrow(def.query, rawQuery, "query") : ({} as Infer<Q>);
+      const query = def.query ? (parseOrThrow(def.query, rawQuery, "query") as Infer<Q>) : ({} as Infer<Q>);
 
       const list = parseListParams(url);
       if (list.badCursor) throw ApiError.badRequest("Invalid cursor");
@@ -83,7 +83,7 @@ export function op<Q extends ZodTypeAny, P extends ZodTypeAny, B extends ZodType
             throw ApiError.badRequest("Body must be valid JSON");
           }
         }
-        body = parseOrThrow(def.body, json, "body");
+        body = parseOrThrow(def.body, json, "body") as Infer<B>;
       }
 
       const ctx: OpContext<Infer<Q>, Infer<P>, Infer<B>> = { req, url, principal, query, params, body, list };
