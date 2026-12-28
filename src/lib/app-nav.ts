@@ -3,7 +3,6 @@ import {
   Boxes,
   MessageSquare,
   FileText,
-  Github,
   ListTodo,
   Wand2,
   BarChart2,
@@ -78,6 +77,7 @@ import {
   Clock,
   CreditCard,
 } from "lucide-react";
+import { Github } from "@/components/brand-icons";
 
 import type { Area } from "@/lib/auth/roles";
 

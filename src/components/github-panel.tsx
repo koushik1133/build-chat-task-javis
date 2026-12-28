@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Github, ScanSearch, FileText } from "lucide-react";
+import { Loader2, ScanSearch, FileText } from "lucide-react";
+import { Github } from "@/components/brand-icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Markdown } from "@/components/markdown";
