@@ -111,6 +111,8 @@ export interface FormField {
   full?: boolean;
   initial?: Value;
   placeholder?: string;
+  /** Left off the screen until the other answers make it matter; what it holds is still sent. */
+  when?: (values: Readonly<Record<string, Value>>) => boolean;
 }
 
 /** Text a money field shows for a stored amount. */
@@ -165,7 +167,7 @@ export function FormDialog({ title, fields, currency: currencyProp, saveLabel = 
       <form onSubmit={(e) => void save(e)}>
         {intro && <div className="mb-3 text-sm text-muted-foreground">{intro}</div>}
         <div className="grid gap-3 sm:grid-cols-2">
-          {fields.map((f) => {
+          {fields.filter((f) => !f.when || f.when(values)).map((f) => {
             const v = values[f.key];
             const text = typeof v === "string" ? v : "";
             const wide = f.full || f.type === "textarea" || f.type === "contact" ? "sm:col-span-2" : "";

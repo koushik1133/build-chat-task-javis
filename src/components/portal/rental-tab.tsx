@@ -94,8 +94,8 @@ export function RentalTab({ token }: { token: string }) {
               <ul className="divide-y divide-border/60 text-sm">
                 {l.charges.slice(0, 12).map((c) => (
                   <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-                    <span className="min-w-0"><bdi className="block">{c.description}</bdi><span className="text-xs text-muted-foreground">{t("public.portal.rental.due", { date: f.dateOnly(c.due_date) })}</span></span>
-                    <span className="flex items-center gap-2 tabular-nums">{f.money(c.outstanding_minor || c.amount_minor, l.currency)}{c.pay_path ? <Button asChild size="sm" touch><a href={c.pay_path}>{t("public.portal.rental.pay")}</a></Button> : <Pill tone="success">{t("public.portal.rental.paid")}</Pill>}</span>
+                    <span className="min-w-0 flex-1 basis-48"><bdi className="block">{c.description}</bdi><span className="text-xs text-muted-foreground">{t("public.portal.rental.due", { date: f.dateOnly(c.due_date) })}</span></span>
+                    <span className="ms-auto flex items-center gap-2 tabular-nums">{f.money(c.outstanding_minor || c.amount_minor, l.currency)}{c.pay_path ? <Button asChild size="sm" touch><a href={c.pay_path}>{t("public.portal.rental.pay")}</a></Button> : <Pill tone="success">{t("public.portal.rental.paid")}</Pill>}</span>
                   </li>
                 ))}
               </ul>

@@ -43,9 +43,9 @@ function leaseFields(units: UnitDTO[], app?: ApplicationDTO): FormField[] {
     { key: "rent_minor", label: "Rent", type: "money", initial: unit ? moneyText(unit.rent_minor, unit.currency) : "", hint: "Empty = the unit's rent" },
     { key: "deposit_minor", label: "Deposit", type: "money", initial: unit ? moneyText(unit.deposit_minor, unit.currency) : "" },
     { key: "late_fee_kind", label: "Late fee", type: "select", options: opts(LATE_FEE_KINDS), initial: "none" },
-    { key: "late_fee_minor", label: "Fixed late fee", type: "money", initial: "0" },
-    { key: "late_fee_bp", label: "Late fee (% of what is owed)", type: "percent", initial: "0" },
-    { key: "late_grace_days", label: "Days before a late fee", type: "number", initial: "5" },
+    { key: "late_fee_minor", label: "Fixed late fee", type: "money", initial: "0", when: (v) => v.late_fee_kind === "fixed" },
+    { key: "late_fee_bp", label: "Late fee (% of what is owed)", type: "percent", initial: "0", when: (v) => v.late_fee_kind === "percent" },
+    { key: "late_grace_days", label: "Days before a late fee", type: "number", initial: "5", when: (v) => v.late_fee_kind !== "none" },
     { key: "notice_days", label: "Notice period (days)", type: "number", initial: "30" },
     { key: "auto_bill", label: "Raise rent invoices automatically each period", type: "checkbox", initial: true },
     { key: "auto_send", label: "Email invoices to the tenant", type: "checkbox", initial: true },
@@ -183,7 +183,7 @@ function LeaseDrawer({ id, notify, onClose, reload, onOpen }: { id: string; noti
         </section>
         <section aria-labelledby="ch-h">
           <h3 id="ch-h" className="mb-2 text-sm font-semibold">Charges</h3>
-          {charges.length === 0 ? <p className="text-sm text-muted-foreground">Nothing charged yet.</p> : <ul className="divide-y divide-border text-sm">{charges.slice(0, 12).map((c) => <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span className="min-w-0"><span className="block truncate">{c.description}</span><span className="text-xs text-muted-foreground">Due {day(c.due_date)}</span></span><span className="flex items-center gap-2 tabular-nums">{money(c.amount_minor, c.currency)} <StatusPill status={c.invoice_status ?? c.status} map={STATUS} /></span></li>)}</ul>}
+          {charges.length === 0 ? <p className="text-sm text-muted-foreground">Nothing charged yet.</p> : <ul className="divide-y divide-border text-sm">{charges.slice(0, 12).map((c) => <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-2"><span className="min-w-0 flex-1 basis-48"><span className="block break-words">{c.description}</span><span className="text-xs text-muted-foreground">Due {day(c.due_date)}</span></span><span className="flex items-center gap-2 tabular-nums">{money(c.amount_minor, c.currency)} <StatusPill status={c.invoice_status ?? c.status} map={STATUS} /></span></li>)}</ul>}
           {running && l.auto_bill && schedule.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Next: {schedule.filter((p) => p.due > today()).slice(0, 3).map((p) => `${day(p.due)} ${money(p.amount_minor, l.currency)}${p.prorated ? " (part)" : ""}`).join(" · ") || "nothing planned"}</p>}
         </section>
         <section aria-labelledby="in-h">

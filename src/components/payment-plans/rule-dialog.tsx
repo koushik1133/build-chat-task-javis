@@ -101,7 +101,7 @@ export function PaymentRuleDialog({ kind, targetId, title, currency: targetCurre
               <Checkbox label={forClass ? "Give the money back when the customer cancels in time" : "Give the deposit back when the customer cancels in time"} checked={f.refundable} onChange={(e) => set({ refundable: e.target.checked })} />
               {kind === "booking_type" && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {f.refundable && <Field label="Cancel at least (hours before)" hint="Later than this, or a no show, and you keep the deposit."><Input type="number" min={0} value={f.cutoff} onChange={(e) => set({ cutoff: e.target.value })} /></Field>}
+                  {f.refundable && <Field label="Cancel at least (hours before)" hint={forClass ? "Later than this, or a no show, and you keep the money." : "Later than this, or a no show, and you keep the deposit."}><Input type="number" min={0} value={f.cutoff} onChange={(e) => set({ cutoff: e.target.value })} /></Field>}
                   <Field label="Keep an unpaid booking for (minutes)" hint={forClass ? "Then the place opens up again." : "Then the time opens up again."}><Input type="number" min={10} value={f.hold} onChange={(e) => set({ hold: e.target.value })} /></Field>
                 </div>
               )}

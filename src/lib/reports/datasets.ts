@@ -65,7 +65,7 @@ export const STATIC_DATASETS: Record<string, Dataset> = {
   },
   leads: {
     key: "leads", label: "Leads", description: "Captured site leads and their follow-up status.", from: "site_leads", table: "site_leads", scopeColumn: "user_id", area: "leads", defaultDate: "created_at",
-    fields: [dim("id", "Lead"), dim("site_id", "Site"), dim("status", "Status"), date("created_at", "Captured"), date("sent_at", "Replied"), date("enriched_at", "Enriched"), date("follow_up_at", "Follow-up")],
+    fields: [dim("id", "Lead"), dim("site_id", "Site"), dim("status", "Status", "COALESCE(status, 'new')"), date("created_at", "Captured"), date("sent_at", "Replied"), date("enriched_at", "Enriched"), date("follow_up_at", "Follow-up")],
   },
   quotes: {
     key: "quotes", label: "Quotes", description: "Quotes by status, contact and value.", from: "quotes", table: "quotes", scopeColumn: "user_id", area: "billing", defaultDate: "created_at", currencyColumn: "currency",

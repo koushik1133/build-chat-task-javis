@@ -127,7 +127,8 @@ export function CartView() {
       {hasItems && c && (
         <StickyBar>
           <div className="min-w-0">
-            <p className="text-xs text-muted-foreground">{t(shop.collect_shipping ? "public.shop.cart.totalBeforeShipping" : "public.common.total")}</p>
+            {/* The same figure as the summary above, which already counts the delivery charge. */}
+            <p className="text-xs text-muted-foreground">{t("public.common.total")}</p>
             <p className="text-base font-semibold tabular-nums">{money(c.total_minor, c.currency)}</p>
           </div>
           <CtaLink href={`${base}/checkout`} disabled={blocked} className="shrink-0">

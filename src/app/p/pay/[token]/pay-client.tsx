@@ -8,7 +8,7 @@ import { publicRequest, useDocI18n } from "@/components/billing/public-doc";
 import { docErrorMessage, docMoney, PublicApiError } from "@/lib/billing/doc-view";
 
 interface PayInfo {
-  invoice: { number: string; status: string; business: string; currency: string; total_minor: number; paid_minor: number };
+  invoice: { number: string; status: string; business: string; currency: string; total_minor: number; paid_minor: number; items?: Array<{ description: string; qty: number }> };
   provider: string | null;
   simulated: boolean;
   can_pay: boolean;
@@ -74,6 +74,14 @@ export function PayClient({ token, returned }: { token: string; returned: string
     <PublicShell business={info.invoice.business} title={t("public.pay.titleNumbered", { number: info.invoice.number })}>
       {info.invoice.status !== "sent" && info.invoice.status !== "viewed" && <div className="mb-4 flex items-center gap-3 text-sm text-muted-foreground"><StatusPill status={info.invoice.status} /></div>}
       <div className="rounded-lg border border-border p-5" aria-live="polite" aria-busy={busy || undefined}>
+        {/* What the money is for: the invoice number alone says nothing to someone who just booked a class. */}
+        {info.invoice.items && info.invoice.items.length > 0 && (
+          <ul className="mb-4 space-y-1 border-b border-border pb-4 text-sm font-medium">
+            {info.invoice.items.map((item, i) => (
+              <li key={i} className="break-words"><bdi>{item.description}</bdi>{item.qty !== 1 && <span className="font-normal text-muted-foreground"> × {item.qty}</span>}</li>
+            ))}
+          </ul>
+        )}
         <p className="text-sm text-muted-foreground">{t("public.doc.amountDue")}</p>
         <p className="text-3xl font-semibold tabular-nums">{docMoney(info.outstanding_minor, info.invoice.currency, tag)}</p>
 

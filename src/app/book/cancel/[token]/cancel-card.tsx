@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/components/i18n/provider";
 import { fmtMinorMoney } from "@/lib/money/minor";
 
-export function CancelBookingCard({ token, money = null }: { token: string; money?: { amountMinor: number; currency: string; refunded: boolean } | null }) {
+export function CancelBookingCard({ token, what = null, money = null }: { token: string; what?: { name: string; when: string } | null; money?: { amountMinor: number; currency: string; refunded: boolean } | null }) {
   const t = useT();
   const amount = money ? fmtMinorMoney(money.amountMinor, money.currency) : "";
   const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
@@ -50,6 +50,12 @@ export function CancelBookingCard({ token, money = null }: { token: string; mone
               <XCircle className="h-6 w-6" aria-hidden />
             </div>
             <h1 className="text-xl font-semibold">{t("public.booking.cancel.title")}</h1>
+            {what && (
+              <p className="mt-3 text-sm">
+                <bdi className="block font-medium">{what.name}</bdi>
+                <span className="block text-muted-foreground">{what.when}</span>
+              </p>
+            )}
             <p className="mt-2 text-sm text-muted-foreground">{t("public.booking.cancel.text")}</p>
             {money && <p className="mt-2 text-sm font-medium">{t(money.refunded ? "public.booking.cancel.moneyBack" : "public.booking.cancel.moneyKept", { amount })}</p>}
             {message && (

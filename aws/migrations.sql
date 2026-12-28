@@ -8889,6 +8889,10 @@ ALTER TABLE user_integrations ADD COLUMN IF NOT EXISTS messaging_auto_reply BOOL
 ALTER TABLE ai_budgets ADD COLUMN IF NOT EXISTS credits_enforced BOOLEAN;
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS kind TEXT;
 
+-- The older tool could not add the enquiry status column on the hosted service, yet recorded its index as made.
+-- Naming the schema gives this statement its own record, so the index is built where it is missing.
+CREATE INDEX ASYNC IF NOT EXISTS idx_site_leads_status ON public.site_leads (status);
+
 -- Website enquiries saved before the status column existed are new ones.
 UPDATE site_leads SET status = 'new' WHERE id IN (SELECT id FROM site_leads WHERE status IS NULL LIMIT 3000);
 

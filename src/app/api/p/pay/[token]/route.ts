@@ -101,7 +101,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ token: str
     const out = await processWebhook("simulated", raw, headers, { dataId: share.user_id });
     if (out.status !== 200) return NextResponse.json(out.body, { status: out.status });
     const fresh = await getInvoiceById(inv.id);
-    return NextResponse.json({ ok: true, status: fresh?.status ?? inv.status, invoice: fresh ? await toPublicInvoice(fresh, share.user_id) : null });
+    return NextResponse.json({ ok: true, status: fresh?.status ?? inv.status, invoice: fresh ? { ...(await toPublicInvoice(fresh, share.user_id)), contact_name: null } : null });
   } catch (err) {
     if (err instanceof PaymentBeingCheckedError || err instanceof PaymentsNotSetUpError) return NextResponse.json({ error: err.code }, { status: 409 });
     if (err instanceof PaymentProviderError) {

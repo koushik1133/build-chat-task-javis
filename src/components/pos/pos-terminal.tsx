@@ -553,7 +553,8 @@ export function PosTerminal() {
                   <li key={key}>
                     <button type="button" aria-haspopup={choices ? "dialog" : undefined} onClick={() => (choices ? void openChoices(p, choices) : addProduct(p))} className={`flex min-h-24 w-full flex-col justify-between rounded-xl border p-3 text-left active:scale-[0.98] motion-reduce:transform-none ${p.quick_key ? "border-primary/40 bg-primary/5" : "border-border"} ${out ? "opacity-60" : ""}`}>
                       <span className="line-clamp-2 text-sm font-medium">{choices ? (p.parent_name ?? p.name) : p.name}</span>
-                      <span className="mt-2 flex items-end justify-between gap-2 text-xs text-muted-foreground">
+                      {/* Wraps: "from $22.00" and "Choose" do not fit side by side on a narrow tile. */}
+                      <span className="mt-2 flex flex-wrap items-end justify-between gap-x-2 text-xs text-muted-foreground">
                         <span className="text-base font-semibold text-foreground tabular-nums">
                           {varies && <span className="me-1 text-xs font-normal text-muted-foreground">from</span>}
                           {formatMoney(price, p.currency)}

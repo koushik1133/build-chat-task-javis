@@ -118,13 +118,14 @@ export function ProductOptionsFields({ state, currency, price, cost, track }: { 
       <Checkbox checked={enabled} onChange={(e) => setEnabled(e.target.checked)} label="This comes in options, such as size or colour" />
       {enabled && (
         <div className="mt-3 space-y-3">
-          <p className="text-sm text-muted-foreground">Each combination has its own price, barcode and stock.</p>
+          <p className="text-sm text-muted-foreground">Each combination has its own price, barcode and stock.{track ? "" : " To count stock, tick Track stock below."}</p>
           {drafts.map((d, i) => (
-            <div key={i} className="grid gap-2 sm:grid-cols-[10rem_1fr_auto] sm:items-end">
+            <div key={i} className="grid grid-cols-[1fr_auto] items-end gap-2 sm:grid-cols-[10rem_1fr_auto]">
               <Field label="Option">
                 <Input maxLength={30} value={d.name} onChange={(e) => change(i, { name: e.target.value })} onKeyDown={holdEnter} placeholder="Size" autoComplete="off" />
               </Field>
-              <Field label="Choices, separated by commas">
+              {/* On a phone the choices go underneath, so the bin stays beside the option it removes. */}
+              <Field label="Choices, separated by commas" className="order-last col-span-2 sm:order-none sm:col-span-1">
                 <Input value={d.values} onChange={(e) => change(i, { values: e.target.value })} onKeyDown={holdEnter} placeholder={i === 0 ? "S, M, L" : "Red, Blue"} autoComplete="off" />
               </Field>
               {drafts.length > 1 && (
@@ -141,9 +142,9 @@ export function ProductOptionsFields({ state, currency, price, cost, track }: { 
           )}
           {error && <p role="status" className="text-sm text-muted-foreground">{error}</p>}
           {rows.length > 0 && (
-            <ul className="max-h-[24rem] space-y-2 overflow-y-auto" aria-label="Combinations">
+            <ul className="space-y-2 sm:max-h-[24rem] sm:overflow-y-auto sm:rounded-md sm:border sm:border-border sm:bg-secondary/30 sm:p-2" aria-label="Combinations">
               {rows.map((r) => (
-                <li key={r.key} className="rounded-md border border-border p-2">
+                <li key={r.key} className="rounded-md border border-border bg-card p-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Checkbox checked={r.on} onChange={(e) => edit(r.key, { on: e.target.checked })} label={<span className="font-medium">{r.label}</span>} />
                     {r.existing && track && <span className="text-xs text-muted-foreground">{r.existing.stock_on_hand} on hand</span>}

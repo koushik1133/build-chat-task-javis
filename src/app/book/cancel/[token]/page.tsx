@@ -5,6 +5,7 @@ import { hashCancelToken } from "@/lib/calendar/booking";
 import { queryOne } from "@/lib/dsql";
 import { getPublicT } from "@/lib/i18n/public-server";
 import { classCancelPreview } from "@/lib/scheduling/class-payments";
+import { classSeatByToken } from "@/lib/scheduling/classes";
 import { CancelBookingCard } from "./cancel-card";
 
 type Props = {
@@ -36,10 +37,12 @@ export default async function CancelBookingPage({ params, searchParams }: Props)
   const [{ token }, sp] = await Promise.all([params, searchParams]);
   const i18n = await cancelI18n(token, firstParam(sp.lang));
   // A class place paid online: say what happens to the money before they press the button.
-  const money = firstParam(sp.kind) === "class" ? await classCancelPreview(token).catch(() => null) : null;
+  const isClass = firstParam(sp.kind) === "class";
+  const money = isClass ? await classCancelPreview(token).catch(() => null) : null;
+  const what = isClass ? await classSeatByToken(token, i18n).catch(() => null) : null;
   return (
     <PublicI18n i18n={i18n}>
-      <CancelBookingCard token={token} money={money ? { amountMinor: money.paid_minor, currency: money.currency, refunded: money.refunded } : null} />
+      <CancelBookingCard token={token} what={what} money={money ? { amountMinor: money.paid_minor, currency: money.currency, refunded: money.refunded } : null} />
     </PublicI18n>
   );
 }

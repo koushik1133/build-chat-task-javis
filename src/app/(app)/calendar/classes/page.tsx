@@ -413,29 +413,35 @@ function RosterDrawer({ sessionId, onClose, onChanged }: { sessionId: string; on
               <ul className="space-y-2">
                 {data.seats.map((seat) => (
                   <li key={seat.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
-                    <div className="min-w-0 flex-1">
-                      <p className="font-medium">{seat.name}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {seat.email ?? seat.phone ?? ""}
-                        {seat.pack_id ? " · pack credit" : ""}
-                        {seat.payment?.status === "awaiting" ? " · waiting for payment" : ""}
-                        {seat.payment && seat.payment.paid_minor > 0 ? ` · paid ${fmtMinorMoney(seat.payment.paid_minor, seat.payment.currency)} online` : ""}
-                        {notes[seat.id]?.membership ? ` · member (${notes[seat.id].membership})` : ""}
-                        {notes[seat.id]?.discount_percent ? ` · member rate, ${notes[seat.id].discount_percent}% off` : ""}
-                        {notes[seat.id]?.enrolled ? " · enrolled for the term" : ""}
-                        {seat.fee_invoice_id ? " · no-show fee invoiced" : ""}
-                      </p>
+                    <div className="min-w-0 flex-1 basis-48">
+                      <p className="break-words font-medium">{seat.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">{seat.email ?? seat.phone ?? ""}</p>
+                      {(() => {
+                        // On its own wrapping line: a long address must not push "waiting for payment" out of sight.
+                        const about = [
+                          seat.pack_id && "pack credit",
+                          seat.payment?.status === "awaiting" && "waiting for payment",
+                          seat.payment && seat.payment.paid_minor > 0 && `paid ${fmtMinorMoney(seat.payment.paid_minor, seat.payment.currency)} online`,
+                          notes[seat.id]?.membership && `member (${notes[seat.id].membership})`,
+                          notes[seat.id]?.discount_percent && `member rate, ${notes[seat.id].discount_percent}% off`,
+                          notes[seat.id]?.enrolled && "enrolled for the term",
+                          seat.fee_invoice_id && "no-show fee invoiced",
+                        ].filter(Boolean).join(" · ");
+                        return about ? <p className="text-xs text-muted-foreground first-letter:uppercase">{about}</p> : null;
+                      })()}
                     </div>
-                    <StatusPill status={seat.status} map={SEAT_TONE} label={seat.status.replace("_", " ")} />
-                    <Button size="icon-sm" variant="outline" touch aria-label={`Check in ${seat.name}`} disabled={busy !== null || seat.status === "attended"} onClick={() => void act(seat.id, () => api(`/api/scheduling/seats/${seat.id}`, { method: "PATCH", body: JSON.stringify({ action: "attended" }) }))}>
-                      <Check className="h-4 w-4" aria-hidden />
-                    </Button>
-                    <Button size="icon-sm" variant="outline" touch aria-label={`Mark ${seat.name} as no-show`} disabled={busy !== null || seat.status === "no_show"} onClick={() => void act(seat.id, () => api(`/api/scheduling/seats/${seat.id}`, { method: "PATCH", body: JSON.stringify({ action: "no_show" }) }))}>
-                      <UserX className="h-4 w-4" aria-hidden />
-                    </Button>
-                    <Button size="icon-sm" variant="ghost" touch aria-label={`Cancel ${seat.name}'s seat`} disabled={busy !== null || seat.status !== "booked"} onClick={() => setCancelling(seat)}>
-                      <X className="h-4 w-4" aria-hidden />
-                    </Button>
+                    <div className="flex items-center gap-2">
+                      <StatusPill status={seat.status} map={SEAT_TONE} label={seat.status.replace("_", " ")} />
+                      <Button size="icon-sm" variant="outline" touch aria-label={`Check in ${seat.name}`} disabled={busy !== null || seat.status === "attended"} onClick={() => void act(seat.id, () => api(`/api/scheduling/seats/${seat.id}`, { method: "PATCH", body: JSON.stringify({ action: "attended" }) }))}>
+                        <Check className="h-4 w-4" aria-hidden />
+                      </Button>
+                      <Button size="icon-sm" variant="outline" touch aria-label={`Mark ${seat.name} as no-show`} disabled={busy !== null || seat.status === "no_show"} onClick={() => void act(seat.id, () => api(`/api/scheduling/seats/${seat.id}`, { method: "PATCH", body: JSON.stringify({ action: "no_show" }) }))}>
+                        <UserX className="h-4 w-4" aria-hidden />
+                      </Button>
+                      <Button size="icon-sm" variant="ghost" touch aria-label={`Cancel ${seat.name}'s seat`} disabled={busy !== null || seat.status !== "booked"} onClick={() => setCancelling(seat)}>
+                        <X className="h-4 w-4" aria-hidden />
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>

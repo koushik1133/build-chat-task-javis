@@ -58,6 +58,29 @@ describe("upgrading a hosted database", () => {
     expect(sent.filter((s) => /^CREATE\s+(UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS/i.test(s))).toEqual([]);
   });
 
+  it("builds again the indexes the older tool recorded without building", async () => {
+    const { loadStatements } = await import("@/lib/db/migrate");
+    const list = loadStatements().map((s) => s.replace(/\s+/g, " "));
+    // A column with a default was refused, and an index on it then failed with "does not exist", which the older
+    // tool counted as done. Such an index needs a later statement worded differently, so that it runs.
+    const stale: string[] = [];
+    let indexes = 0;
+    for (const sql of list) {
+      const refused = /^ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+) .*\b(DEFAULT|NOT NULL)\b/i.exec(sql);
+      if (!refused) continue;
+      const [, table, column] = refused;
+      const plain = list.reduce((found, s, at) => (s.startsWith(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} `) ? at : found), -1);
+      const before = list.slice(0, plain);
+      const onColumn = new RegExp(`^CREATE (?:UNIQUE )?INDEX ASYNC IF NOT EXISTS (\\w+) ON (?:public\\.)?${table} ?\\([^)]*\\b${column}\\b`, "i");
+      for (const name of new Set(before.flatMap((s) => onColumn.exec(s)?.[1] ?? []))) {
+        indexes++;
+        if (!list.slice(plain + 1).some((s) => onColumn.exec(s)?.[1] === name && !before.includes(s))) stale.push(name);
+      }
+    }
+    expect(indexes).toBeGreaterThan(0);
+    expect(stale).toEqual([]);
+  });
+
   it("carries on after failures, and does not record a change that did not happen", async () => {
     const { runPendingMigrations, hashStatement, loadStatements } = await import("@/lib/db/migrate");
     const broken = loadStatements().filter((s) => /^ALTER TABLE/i.test(s)).slice(0, 8);

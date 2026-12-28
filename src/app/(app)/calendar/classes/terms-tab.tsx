@@ -154,10 +154,11 @@ function SeriesDrawer({ series, onClose, onNotice }: { series: SeriesView; onClo
           <ul className="space-y-2" aria-label="Enrolled">
             {people.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2">
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">{p.name}</p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {p.email ?? ""}{p.email ? " · " : ""}{p.upcoming_seats} seat{p.upcoming_seats === 1 ? "" : "s"} to come
+                <div className="min-w-0 flex-1 basis-48">
+                  <p className="break-words font-medium">{p.name}</p>
+                  {p.email && <p className="truncate text-xs text-muted-foreground">{p.email}</p>}
+                  <p className="text-xs text-muted-foreground">
+                    {p.upcoming_seats} seat{p.upcoming_seats === 1 ? "" : "s"} to come
                     {p.from_at ? ` · from ${day(p.from_at)}` : ""}{p.to_at ? ` · until ${day(new Date(new Date(p.to_at).getTime() - 1).toISOString())}` : ""}
                   </p>
                 </div>

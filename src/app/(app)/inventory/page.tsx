@@ -523,7 +523,7 @@ const ProductRow = memo(function ProductRow({ p, busy, onEdit, onAdjust, onDelet
           <td className="px-3 py-2">
             <KindPill kind={p.kind} />
           </td>
-          <td className="px-3 py-2 text-right tabular-nums">{priceRange(p)}</td>
+          <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{priceRange(p)}</td>
           <td className="px-3 py-2 text-right text-muted-foreground">—</td>
           <td className="px-3 py-2 text-right">
             <GroupStock p={p} />

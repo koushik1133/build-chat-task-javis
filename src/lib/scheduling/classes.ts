@@ -586,6 +586,20 @@ export async function cancelSeatByToken(token: string): Promise<SeatRow | null> 
   return row ? cancelSeat(row.user_id, row.id, "Cancelled by the customer", { actor: "customer" }) : null;
 }
 
+/** Which class and when, for the page behind a cancel link: the person should see what they are about to give up. */
+export async function classSeatByToken(token: string, i18n?: Pick<I18nBundle, "locale" | "tag">): Promise<{ name: string; when: string } | null> {
+  if (!token || token.length > 128) return null;
+  const row = await queryOne<{ user_id: string; booking_type_id: string | null; starts_at: string | Date }>(
+    `SELECT b.user_id, s.booking_type_id, s.starts_at FROM class_bookings b JOIN class_sessions s ON s.id = b.session_id AND s.user_id = b.user_id WHERE b.cancel_token_hash = $1 AND b.status = 'booked'`,
+    [sha(token)]
+  );
+  if (!row) return null;
+  const type = await queryOne<{ name: string; calendar_id: string }>(`SELECT name, calendar_id FROM booking_types WHERE id = $1 AND user_id = $2`, [row.booking_type_id, row.user_id]);
+  if (!type) return null;
+  const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1 AND user_id = $2`, [type.calendar_id, row.user_id]);
+  return { name: type.name, when: fmtWhen(row.starts_at, cal?.timezone ?? "UTC", i18n) };
+}
+
 /** Cancel a whole session: every seat is cancelled (credits refunded) and attendees are told. */
 export async function cancelSession(dataId: string, sessionId: string, reason?: string | null): Promise<SessionRow | null> {
   const rows = await query<SessionRow>(`UPDATE class_sessions SET status = 'cancelled', updated_at = NOW() WHERE user_id = $1 AND id = $2 AND status = 'scheduled' RETURNING ${SESSION_COLS}`, [dataId, sessionId]);

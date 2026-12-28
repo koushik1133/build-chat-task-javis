@@ -47,18 +47,18 @@ export function TuitionDialog({ enrolmentId, onClose, onSaved }: { enrolmentId: 
     { key: "amount_minor", label: "Fee each time", type: "money", required: true, initial: settings ? moneyText(settings.amount_minor, currency) : "" },
     { key: "frequency", label: "Bill every", type: "select", options: [{ value: "monthly", label: "Month" }, { value: "weekly", label: "Week" }], initial: settings?.frequency ?? "monthly" },
     { key: "start_date", label: "Start billing from", type: "date", required: true, initial: tuitionFormStart(settings, new Date().toISOString().slice(0, 10)) },
-    { key: "bill_day", label: "Day of the month it is due", type: "number", hint: "1 to 28. Used for monthly fees.", initial: String(settings?.bill_day ?? 1) },
+    { key: "bill_day", label: "Day of the month it is due", type: "number", hint: "1 to 28.", initial: String(settings?.bill_day ?? 1), when: (v) => v.frequency === "monthly" },
     { key: "late_fee_kind", label: "Late fee", type: "select", options: [{ value: "none", label: "None" }, { value: "fixed", label: "Fixed amount" }, { value: "percent", label: "Percent of what is owed" }], initial: settings?.late_fee_kind ?? "none" },
-    { key: "late_grace_days", label: "Days before a late fee", type: "number", initial: String(settings?.late_grace_days ?? 5) },
-    { key: "late_fee_minor", label: "Fixed late fee", type: "money", initial: moneyText(settings?.late_fee_minor ?? 0, currency) },
-    { key: "late_fee_bp", label: "Late fee (% of what is owed)", type: "percent", initial: String((settings?.late_fee_bp ?? 0) / 100) },
+    { key: "late_grace_days", label: "Days before a late fee", type: "number", initial: String(settings?.late_grace_days ?? 5), when: (v) => v.late_fee_kind !== "none" },
+    { key: "late_fee_minor", label: "Fixed late fee", type: "money", initial: moneyText(settings?.late_fee_minor ?? 0, currency), when: (v) => v.late_fee_kind === "fixed" },
+    { key: "late_fee_bp", label: "Late fee (% of what is owed)", type: "percent", initial: String((settings?.late_fee_bp ?? 0) / 100), when: (v) => v.late_fee_kind === "percent" },
     { key: "auto_send", label: "Email each invoice to the customer", type: "checkbox", initial: settings?.auto_send ?? true },
   ];
 
   const intro = (
     <div className="space-y-2">
       <p>
-        {on ? "Automatic billing is on." : "Automatic billing is off."} Each invoice is raised a week before it is due, only for weeks or months that have a class. It stops when the enrolment ends.
+        {on ? "Automatic billing is on." : "Automatic billing is off."} Each invoice is raised a week before it is due, only for weeks or months that have a class. A part week or month is charged by the day. It stops when the enrolment ends.
       </p>
       {on && next && <p className="text-foreground">Next invoice: {money(next.amount_minor, currency)}, due {day(next.due_date)}.</p>}
       {charges.length > 0 && (

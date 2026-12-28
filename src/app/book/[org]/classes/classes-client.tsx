@@ -49,10 +49,13 @@ interface Offer {
   expiresAt: string | null;
 }
 
+const PAY_LINK = "mt-3 flex min-h-11 w-fit items-center rounded-md bg-primary px-4 font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
 type Result = { tone: "ok" | "error"; text: string; payUrl?: string };
 
 function fmtWhen(iso: string, tz?: string): string {
-  return new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso));
+  // The zone is named: the list shows the visitor's own time, an email or confirm link the business's.
+  return new Intl.DateTimeFormat(undefined, { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(iso));
 }
 
 function fmtPrice(minor: number | null, currency: string | null): string | null {
@@ -100,7 +103,7 @@ export function ClassesClient({ org, claimToken, confirmToken }: { org: string; 
         <div role="status" className={`mb-4 rounded-lg border p-3 text-sm ${result.tone === "ok" ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200" : "border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/30 dark:text-red-200"}`}>
           {result.text}
           {result.payUrl && (
-            <a className="ms-2 underline" href={result.payUrl}>
+            <a className="ms-2 whitespace-nowrap font-medium underline" href={result.payUrl}>
               {t("public.classes.payButton")}
             </a>
           )}
@@ -337,7 +340,7 @@ function ClaimCard({ org, token, onClaimed }: { org: string; token: string; onCl
         <p role="status" className="mt-1 text-sm">
           {payUrl ? t("public.classes.heldPay") : t("public.classes.claimed")}
           {payUrl && (
-            <a className="ms-2 underline" href={payUrl}>
+            <a className={PAY_LINK} href={payUrl}>
               {t("public.classes.payButton")}
             </a>
           )}
@@ -444,7 +447,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
         <p role="status" className="mt-1 text-sm">
           {message[state]}
           {state === "pay" && payUrl && (
-            <a className="ms-2 underline" href={payUrl}>
+            <a className={PAY_LINK} href={payUrl}>
               {t("public.classes.payButton")}
             </a>
           )}
@@ -454,7 +457,7 @@ function ConfirmCard({ org, token, onConfirmed }: { org: string; token: string; 
             </a>
           )}
           {cancelPath && (
-            <a className="ms-2 underline" href={cancelPath}>
+            <a className="mt-2 block underline" href={cancelPath}>
               {t("public.classes.manageLink")}
             </a>
           )}
