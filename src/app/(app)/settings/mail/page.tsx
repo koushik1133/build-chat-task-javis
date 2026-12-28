@@ -20,11 +20,19 @@ import { OperatorDetails } from "@/components/settings/operator-details";
 const STATUS_TONE: Record<string, Tone> = { connected: "success", error: "danger", disabled: "neutral" };
 
 const PROVIDER_BLURB: Record<MailProviderId, string> = {
-  gmail: "Sign in with Google. New inbox mail is pulled every 2 minutes and replies go out from this address.",
+  gmail: "Sign in with Google. New inbox mail is fetched in the background and replies go out from this address.",
   outlook: "Sign in with Microsoft. Works with Outlook.com and Microsoft 365 mailboxes.",
   imap: "Generic IMAP/SMTP mailboxes.",
   simulated: "A fake mailbox for demos and development — push test emails into it below.",
 };
+
+/** Background sync is meant to come round every few minutes; past this it is running late. */
+const SYNC_LATE_MS = 15 * 60_000;
+
+/** Mailboxes the background sync should have visited by now. */
+function lateMailboxes(accounts: MailAccountView[], now: number): string[] {
+  return accounts.filter((a) => a.status === "connected" && a.provider !== "simulated" && now - Date.parse(a.last_sync_at ?? a.created_at) > SYNC_LATE_MS).map((a) => a.email);
+}
 
 type Notice = { tone: "success" | "error" | "info"; text: string };
 
@@ -53,6 +61,7 @@ function MailSettingsInner() {
   const nextSignal = useAbortable();
 
   const [accounts, setAccounts] = useState<MailAccountView[]>([]);
+  const [late, setLate] = useState<string[]>([]);
   const [providers, setProviders] = useState<MailProviderInfo[]>([]);
   const [migrated, setMigrated] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -70,7 +79,9 @@ function MailSettingsInner() {
       const res = await fetch("/api/mail/accounts", { cache: "no-store", signal });
       if (!res.ok) throw new Error(await readError(res, "Could not load mailboxes."));
       const data = await res.json();
-      setAccounts(Array.isArray(data.accounts) ? data.accounts : []);
+      const list: MailAccountView[] = Array.isArray(data.accounts) ? data.accounts : [];
+      setAccounts(list);
+      setLate(lateMailboxes(list, Date.now()));
       setProviders(Array.isArray(data.providers) ? data.providers : []);
       setMigrated(data.migrated !== false);
     } catch (err) {
@@ -135,7 +146,7 @@ function MailSettingsInner() {
       title="Email inbox"
       icon={<Mail className="h-5 w-5" aria-hidden />}
       description="Connect mailboxes so customer email lands in Messages next to SMS and WhatsApp, with the AI receptionist drafting replies."
-      tooltip="Each connected mailbox is synced every 2 minutes. Threads become conversations in Messages; replies you type there go back out through the same mailbox."
+      tooltip="Connected mailboxes are synced in the background; Last sync shows when that last happened, and Sync now fetches mail at once. Threads become conversations in Messages; replies you type there go back out through the same mailbox."
       actions={
         <Button asChild variant="outline" touch>
           <Link href="/messaging">Open messages</Link>
@@ -145,6 +156,11 @@ function MailSettingsInner() {
       {notice && (
         <Banner tone={notice.tone} onDismiss={() => setNotice(null)}>
           {notice.text}
+        </Banner>
+      )}
+      {late.length > 0 && !loading && (
+        <Banner tone="warn">
+          Automatic sync is running late for {late.join(", ")}, so new email may not show up in Messages yet. Press Sync now to fetch it. If this keeps happening, ask whoever runs this system to check the background worker.
         </Banner>
       )}
       {!migrated && !loading && (

@@ -43,7 +43,7 @@ export async function POST(req: Request) {
         Tone: ${tone || 'Professional'}
         Provide the main description and 3 variations. Return ONLY a JSON object with keys: description (string), variations (array of 3 strings).`;
 
-        const response = await complete([{ role: 'user', content: prompt }]);
+        const response = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         const parsed = parseModelJson(response);
         if (!parsed) return NextResponse.json({ description: response, variations: [] });
         return NextResponse.json(parsed);
@@ -57,7 +57,7 @@ export async function POST(req: Request) {
         
         Return ONLY a JSON object with keys: sentiment (string), rating_out_of_5 (number), top_praise (string), top_complaints (string), improvements (string).`;
 
-        const response = await complete([{ role: 'user', content: prompt }]);
+        const response = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         const parsed = parseModelJson(response);
         if (!parsed) return NextResponse.json({ sentiment: "N/A", rating_out_of_5: 0, top_praise: "N/A", top_complaints: "N/A", improvements: response });
         return NextResponse.json(parsed);
@@ -72,7 +72,7 @@ export async function POST(req: Request) {
         
         Return ONLY a JSON object with keys: ad_copy (string), headline (string), cta (string).`;
 
-        const response = await complete([{ role: 'user', content: prompt }]);
+        const response = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         const parsed = parseModelJson(response);
         if (!parsed) return NextResponse.json({ ad_copy: response, headline: "N/A", cta: "N/A" });
         return NextResponse.json(parsed);

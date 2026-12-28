@@ -39,6 +39,14 @@ export const FEATURE_KEYS = [
 ] as const;
 export type FeatureKey = (typeof FEATURE_KEYS)[number];
 
+/**
+ * Not built yet, so no plan includes them and the plan tables do not list them. The key stays because saved
+ * workspace overrides and API checks still name it: remove it from this list once the feature works.
+ */
+export const UNAVAILABLE_FEATURES: readonly FeatureKey[] = ["custom_domain"];
+/** What the plan tables show. */
+export const OFFERED_FEATURES: readonly FeatureKey[] = FEATURE_KEYS.filter((k) => !UNAVAILABLE_FEATURES.includes(k));
+
 /** Measured quantities. Metrics that map to a limit are enforceable. */
 export const METRICS = ["contacts", "seats", "child_workspaces", "storage_mb", "api_keys", "ai_credits_used", "api_calls", "locations"] as const;
 export type Metric = (typeof METRICS)[number];
@@ -169,7 +177,7 @@ export const PLANS: Readonly<Record<PlanKey, PlanDef>> = {
     },
     entitlements: {
       limits: { seats: 15, child_workspaces: 3, contacts: 25_000, ai_credits_included_per_month: 25_000, storage_mb: 20_480, api_rate_limit_per_min: 300, api_keys: 20, locations: 10 },
-      features: feats(["memberships", "tax_compliance", "automations_v2", "marketplace_publish", "accounting_sync", "advanced_reports", "webchat_widget", "voice_campaigns", "custom_domain", "surveys", "gift_cards", "loyalty", "shipping"]),
+      features: feats(["memberships", "tax_compliance", "automations_v2", "marketplace_publish", "accounting_sync", "advanced_reports", "webchat_widget", "voice_campaigns", "surveys", "gift_cards", "loyalty", "shipping"]),
       trial_days: 14,
     },
   },
@@ -187,7 +195,7 @@ export const PLANS: Readonly<Record<PlanKey, PlanDef>> = {
     },
     entitlements: {
       limits: { seats: 50, child_workspaces: 25, contacts: 250_000, ai_credits_included_per_month: 100_000, storage_mb: 204_800, api_rate_limit_per_min: 1_200, api_keys: 100, locations: null },
-      features: feats([...FEATURE_KEYS]),
+      features: feats([...OFFERED_FEATURES]),
       trial_days: 0,
     },
   },
@@ -201,7 +209,7 @@ export const PLANS: Readonly<Record<PlanKey, PlanDef>> = {
     currencyPrices: {},
     entitlements: {
       limits: { seats: null, child_workspaces: null, contacts: null, ai_credits_included_per_month: null, storage_mb: null, api_rate_limit_per_min: 6_000, api_keys: null, locations: null },
-      features: feats([...FEATURE_KEYS]),
+      features: feats([...OFFERED_FEATURES]),
       trial_days: 0,
     },
   },

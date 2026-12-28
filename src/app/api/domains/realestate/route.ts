@@ -46,7 +46,7 @@ export async function POST(req: Request) {
         Features: ${features}
         Make it engaging, persuasive, and highlight the key selling points.`;
 
-        const listing_text = await complete([{ role: 'user', content: prompt }]);
+        const listing_text = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         return NextResponse.json({ listing_text });
       }
 
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
         Price Range: ${price_range}
         Include trends, supply/demand factors, and future outlook.`;
 
-        const analysis = await complete([{ role: 'user', content: prompt }]);
+        const analysis = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         return NextResponse.json({ analysis });
       }
 
@@ -71,10 +71,10 @@ export async function POST(req: Request) {
         Financing Rate: ${financing_rate}%
         Calculate the approximate ROI, Cap Rate, and Monthly Cash Flow. Provide a recommendation to BUY, HOLD, or SELL with a brief explanation. Return the result in a structured JSON format with exactly keys: roi, cap_rate, monthly_cashflow, recommendation`;
 
-        const response = await complete([{ role: 'user', content: prompt }]);
+        const response = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         
         const parsePrompt = `Extract the following JSON from this text, returning ONLY the JSON object with keys: roi, cap_rate, monthly_cashflow, recommendation. Text: ${response}`;
-        const jsonText = await complete([{ role: 'user', content: parsePrompt }]);
+        const jsonText = await complete(scope.dataId, [{ role: 'user', content: parsePrompt }]);
         
         const parsed = parseModelJson(jsonText);
         if (!parsed) return NextResponse.json({ roi: "N/A", cap_rate: "N/A", monthly_cashflow: "N/A", recommendation: response });

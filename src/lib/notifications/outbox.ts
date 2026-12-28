@@ -4,10 +4,12 @@ import { dispatch } from "./channels";
 import { isNotificationChannel, type NotificationChannel } from "./status";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { notificationAllowed } from "./preferences";
+import { isLimitExempt, MAX_WAITING, meteredGroup, noteLimitReached, OutboundLimitError, SendAllowance, SENT_FIRST_SQL } from "./limits";
 
 /**
  * Notification outbox: every outbound message is a row first, then the cron
- * tick drains it through the channel senders. Simulated sends keep the body so
+ * tick drains it through the channel senders, a turn per workspace at a time
+ * and within each workspace's daily limit (limits.ts). Simulated sends keep the body so
  * OTPs and invite links are readable in Settings → Outbox during development.
  */
 
@@ -40,6 +42,8 @@ export interface EnqueueInput {
 }
 
 const MAX_ATTEMPTS = 3;
+/** A claimed row is not due again for this long, so no other worker sends it too. A failed one is retried after it. */
+const CLAIM_MINUTES = 5;
 
 /** Returned instead of an outbox id when the member's preferences turned the channel off (no row is written). */
 export const SKIPPED_PREFIX = "skipped:";
@@ -60,6 +64,8 @@ export async function enqueueNotification(dataId: string, input: EnqueueInput, r
     if (!decision.allowed) return `${SKIPPED_PREFIX}${id}`;
     if (decision.deferUntil && decision.deferUntil.getTime() > scheduled.getTime()) scheduled = decision.deferUntil;
   }
+  // A message written inside someone's transaction belongs to a booking, sale or invoice: never fail that over a queue.
+  if (run === query) await assertRoomToWait(dataId, input);
   await run(
     `INSERT INTO notification_outbox (id, user_id, channel, recipient, subject, body, data, status, attempts, scheduled_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, 'queued', 0, $8)`,
@@ -75,6 +81,24 @@ export async function enqueueNotification(dataId: string, input: EnqueueInput, r
     ]
   );
   return id;
+}
+
+/** Refuse more email or texts once thousands are already waiting. A failed count never blocks a message. */
+async function assertRoomToWait(dataId: string, input: EnqueueInput): Promise<void> {
+  const group = meteredGroup(input.channel);
+  if (!group || isLimitExempt(input.data)) return;
+  // The worker hands campaigns over in small batches and gives up on a contact whose message is refused, so those wait too.
+  if (input.data?.campaign_id || input.data?.sequence_id) return;
+  let waiting: { n: string | number } | null = null;
+  try {
+    waiting = await queryOne<{ n: string | number }>(
+      `SELECT COUNT(*) AS n FROM notification_outbox WHERE user_id = $1 AND channel = $2 AND status = 'queued'`,
+      [dataId, input.channel]
+    );
+  } catch (err) {
+    console.error("[outbox] could not count waiting messages:", err instanceof Error ? err.message : err);
+  }
+  if (Number(waiting?.n ?? 0) >= MAX_WAITING) throw new OutboundLimitError(group);
 }
 
 /**
@@ -105,35 +129,52 @@ export interface DrainResult {
   sent: number;
   simulated: number;
   failed: number;
+  /** Set when a full batch was due and some of it was handled: call again for the rest. */
+  more?: true;
 }
 
 /**
- * Deliver up to `limit` due rows. Each row is claimed with a conditional
- * UPDATE so concurrent ticks never double-send. Never throws.
+ * Deliver up to `limit` due rows, starting none after `until` (epoch ms). Codes, sign-in links and invites go first,
+ * then one message per workspace in turn, so nobody's backlog holds up the others. Each row is claimed with a
+ * conditional UPDATE that also moves it out of the due window, so concurrent workers never double-send. Never throws.
  */
-export async function drainOutbox(limit = 50): Promise<DrainResult> {
+export async function drainOutbox(limit = 50, until = Number.POSITIVE_INFINITY): Promise<DrainResult> {
   const result: DrainResult = { claimed: 0, sent: 0, simulated: 0, failed: 0 };
-  let due: Array<{ id: string }> = [];
+  const allowance = await SendAllowance.load();
+  const blocked = await allowance.blocked();
+  for (const b of blocked) await noteLimitReached(b.dataId, b.group, b.limit);
+
+  let due: Array<{ id: string; user_id: string; channel: NotificationChannel; first: boolean; invite: boolean }> = [];
   try {
-    due = await query<{ id: string }>(
-      `SELECT id FROM notification_outbox
-        WHERE status = 'queued' AND scheduled_at <= NOW()
-        ORDER BY scheduled_at ASC LIMIT $1`,
-      [Math.max(1, Math.min(500, limit))]
+    due = await query<{ id: string; user_id: string; channel: NotificationChannel; first: boolean; invite: boolean }>(
+      `SELECT id, user_id, channel, first, invite FROM (
+         SELECT id, user_id, channel, scheduled_at, first, invite,
+                ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY first DESC, scheduled_at, id) AS turn
+           FROM (SELECT id, user_id, channel, scheduled_at, ${SENT_FIRST_SQL} AS first, COALESCE(data, '') LIKE '%"kind":"team_invite"%' AS invite
+                   FROM notification_outbox
+                  WHERE status = 'queued' AND scheduled_at <= NOW()) d
+          WHERE (first AND NOT invite)
+             OR NOT ((user_id || ':' || CASE channel WHEN 'email' THEN 'email' WHEN 'sms' THEN 'sms' WHEN 'whatsapp' THEN 'sms' ELSE '-' END) = ANY($2::text[]))
+       ) q
+        ORDER BY first DESC, turn, scheduled_at LIMIT $1`,
+      [Math.max(1, Math.min(500, limit)), blocked.map((b) => b.key)]
     );
   } catch (err) {
     console.error("[outbox] could not list due rows:", err);
     return result;
   }
 
-  for (const { id } of due) {
+  for (const { id, user_id, channel, first, invite } of due) {
+    if (Date.now() >= until) break;
+    const group = meteredGroup(channel);
+    if (group && !(first && !invite) && (await allowance.usedUp(user_id, group))) continue; // waits for tomorrow's allowance
     let row: OutboxRow | null = null;
     try {
       row = await withRetry(() =>
         queryOne<OutboxRow>(
           `UPDATE notification_outbox
-              SET attempts = COALESCE(attempts, 0) + 1
-            WHERE id = $1 AND status = 'queued'
+              SET attempts = COALESCE(attempts, 0) + 1, scheduled_at = NOW() + INTERVAL '${CLAIM_MINUTES} minutes'
+            WHERE id = $1 AND status = 'queued' AND scheduled_at <= NOW()
             RETURNING *`,
           [id]
         )
@@ -144,6 +185,7 @@ export async function drainOutbox(limit = 50): Promise<DrainResult> {
     }
     if (!row) continue; // another worker took it
     result.claimed++;
+    if (due.length >= limit) result.more = true;
 
     try {
       const outcome = await dispatch({
@@ -154,12 +196,17 @@ export async function drainOutbox(limit = 50): Promise<DrainResult> {
         data: parseOutboxData(row),
         ownerId: row.user_id,
       });
-      await query(
-        `UPDATE notification_outbox SET status = $2, sent_at = NOW(), error = NULL WHERE id = $1`,
-        [id, outcome.status]
-      );
-      if (outcome.status === "sent") result.sent++;
-      else result.simulated++;
+      // The message is out. Not being able to note that is no failed send, so it must not end up in the retry below.
+      await withRetry(() =>
+        query(
+          `UPDATE notification_outbox SET status = $2, sent_at = NOW(), error = NULL WHERE id = $1`,
+          [id, outcome.status]
+        )
+      ).catch((e) => console.error(`[outbox] ${id} was sent but could not be marked:`, e));
+      if (outcome.status === "sent") {
+        result.sent++;
+        if (group) allowance.sent(row.user_id, group);
+      } else result.simulated++;
     } catch (err) {
       const message = (err instanceof Error ? err.message : String(err)).slice(0, 1000);
       const attempts = Number(row.attempts ?? 1);

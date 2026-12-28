@@ -7,18 +7,22 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 export const runtime = "nodejs";
 
 /**
- * The roadmap is shared across the workspace, so rows are deliberately not
- * filtered by owner — but `user_id` is never returned, since who asked for what
- * is not something other users need to see.
+ * A workspace always sees its own requests. Other workspaces see one only once the operator has approved it by moving
+ * it to `planned` or `done` in the database (new requests are `open`, and no route changes a status). `user_id` is
+ * never returned, since who asked for what is not something other users need to see. $1 is the workspace.
  */
+const VISIBLE = `(r.user_id = $1 OR r.status IN ('planned', 'done'))`;
+
 export async function GET() {
   let scope;
   try { scope = await requireScope({ area: "tasks", edit: false }); }
   catch (err) { return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 }); }
 
   try {
+    // A workspace's own requests are picked first, so a long list of popular ones cannot push them out.
     const rows = await query(
-      `SELECT r.id, r.domain, r.title, r.description, r.category, r.status,
+      `SELECT * FROM (
+       SELECT r.id, r.domain, r.title, r.description, r.category, r.status,
               r.upvotes, r.created_at,
               (r.user_id = $1) AS is_mine,
               EXISTS (
@@ -26,8 +30,10 @@ export async function GET() {
                 WHERE v.request_id = r.id AND v.user_id = $1
               ) AS has_voted
        FROM domain_feature_requests r
-       ORDER BY r.upvotes DESC, r.created_at DESC
-       LIMIT 100`,
+       WHERE ${VISIBLE}
+       ORDER BY (r.user_id = $1) DESC, r.upvotes DESC, r.created_at DESC
+       LIMIT 100
+       ) q ORDER BY q.upvotes DESC, q.created_at DESC`,
       [scope.dataId]
     );
     return NextResponse.json({ requests: rows });
@@ -97,8 +103,8 @@ export async function PATCH(req: Request) {
 
   try {
     const exists = await queryOne<{ id: string }>(
-      `SELECT id FROM domain_feature_requests WHERE id = $1`,
-      [id]
+      `SELECT r.id FROM domain_feature_requests r WHERE r.id = $2 AND ${VISIBLE}`,
+      [scope.dataId, id]
     );
     if (!exists) return NextResponse.json({ error: "Request not found" }, { status: 404 });
 

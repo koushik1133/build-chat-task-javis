@@ -160,6 +160,10 @@ export default function RequestDomainPage() {
               placeholder="Describe the workflow you'd like automated." className={cn(inputClass, "resize-y")} />
           </div>
 
+          <p className="text-xs text-muted-foreground">
+            Only your workspace can see this request until the KernelHub team approves it. Other customers can read approved requests, so leave out names and private details.
+          </p>
+
           <Button type="submit" disabled={submitting || !title.trim() || !description.trim()} className="w-full">
             {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <Send className="mr-2 h-4 w-4" aria-hidden />}
             {submitting ? "Submitting…" : "Submit request"}
@@ -172,7 +176,7 @@ export default function RequestDomainPage() {
           {loading ? (
             <p className="px-5 py-10 text-center text-sm text-muted-foreground">Loading requests…</p>
           ) : requests.length === 0 ? (
-            <p className="px-5 py-10 text-center text-sm text-muted-foreground">No requests yet — be the first.</p>
+            <p className="px-5 py-10 text-center text-sm text-muted-foreground">No requests to show yet.</p>
           ) : (
             <ul className="divide-y divide-border">
               {requests.map((r) => {

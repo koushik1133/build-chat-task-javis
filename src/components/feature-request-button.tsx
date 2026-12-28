@@ -233,6 +233,9 @@ function FeatureRequestDialog({ domain, onClose }: { domain: string; onClose: ()
                       </div>
                     )}
 
+                    <p className="text-xs text-muted-foreground">
+                      Only your workspace can see this request until the KernelHub team approves it. Other customers can read approved requests, so leave out names and private details.
+                    </p>
                     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
                     <button
                       onClick={handleSubmit}
@@ -253,7 +256,7 @@ function FeatureRequestDialog({ domain, onClose }: { domain: string; onClose: ()
                   ) : requests.length === 0 ? (
                     <div className="py-8 text-center">
                       <Lightbulb className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-                      <p className="text-sm text-muted-foreground">No feature requests yet. Be the first!</p>
+                      <p className="text-sm text-muted-foreground">No feature requests to show yet.</p>
                     </div>
                   ) : (
                     requests.map(req => (

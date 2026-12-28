@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import type { PoolClient } from "pg";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { netMinutes } from "@/lib/timeclock/pure";
@@ -53,7 +54,7 @@ export function toAttendanceDTO(r: AttendanceRow, names?: Map<string, string>): 
   };
 }
 
-const Iso = z.string().datetime({ offset: true });
+const Iso = Timestamp;
 
 export const AttendanceInputSchema = z
   .object({

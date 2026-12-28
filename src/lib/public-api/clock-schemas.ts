@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { Id, ListQuery } from "./schemas";
 
 /** API v1 schemas for the time clock, pay runs and bank feeds (Phase 14). Money is minor units of the stated currency. */
 
 const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
-export const AttendanceListQuery = ListQuery.extend({ staff_id: Id.optional(), from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional() });
+export const AttendanceListQuery = ListQuery.extend({ staff_id: Id.optional(), from: Timestamp.optional(), to: Timestamp.optional() });
 export const Attendance = z.object({
   id: Id,
   staff_id: z.string(),

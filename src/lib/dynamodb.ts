@@ -5,8 +5,10 @@ import {
   QueryCommand,
   DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
+import { query } from "@/lib/dsql";
 
-// DynamoDB is used for two high-throughput workloads:
+// With DATABASE_URL set (Supabase or another Postgres), everything here lives in the main database, in chat_messages
+// and site_page_views, and no AWS account is needed. Without it, DynamoDB is used for two high-throughput workloads:
 //   1. Chat messages  — append-only, read by chat, ideal NoSQL pattern
 //   2. Site analytics — time-series page-view events
 //
@@ -40,6 +42,9 @@ function makeDdbClient() {
   });
 }
 
+/** Read per call, like the database connection itself. */
+const inMainDatabase = () => Boolean(process.env.DATABASE_URL?.trim());
+
 let _client: DynamoDBDocumentClient | null = null;
 function ddb() {
   if (!_client) _client = makeDdbClient();
@@ -65,6 +70,13 @@ export type DdbMessage = {
  * SK format: ISO8601ms#msgId  (lexicographic = chronological order)
  */
 export async function putMessage(msg: DdbMessage) {
+  if (inMainDatabase()) {
+    await query(
+      "INSERT INTO chat_messages (id, chat_id, user_id, role, content, created_at) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING",
+      [msg.msgId, msg.chatId, msg.userId, msg.role, msg.content.replaceAll("\u0000", ""), msg.createdAt]
+    );
+    return;
+  }
   const sk = `${msg.createdAt}#${msg.msgId}`;
   await ddb().send(
     new PutCommand({
@@ -81,6 +93,15 @@ export async function getMessages(
   chatId: string,
   limit = 50
 ): Promise<DdbMessage[]> {
+  if (inMainDatabase()) {
+    const rows = await query<{ id: string; chat_id: string; user_id: string; role: DdbMessage["role"]; content: string; created_at: Date }>(
+      "SELECT id, chat_id, user_id, role, content, created_at FROM chat_messages WHERE chat_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+      [chatId, limit]
+    );
+    return rows
+      .map((m) => ({ msgId: m.id, chatId: m.chat_id, userId: m.user_id, role: m.role, content: m.content, createdAt: m.created_at.toISOString() }))
+      .reverse();
+  }
   const res = await ddb().send(
     new QueryCommand({
       TableName: MESSAGES_TABLE,
@@ -105,6 +126,10 @@ export async function getMessages(
  * Delete all messages for a chat (called when a chat is deleted).
  */
 export async function deleteMessages(chatId: string) {
+  if (inMainDatabase()) {
+    await query("DELETE FROM chat_messages WHERE chat_id = $1", [chatId]);
+    return;
+  }
   const res = await ddb().send(
     new QueryCommand({
       TableName: MESSAGES_TABLE,
@@ -140,6 +165,14 @@ export type DdbPageView = {
  * Record a page view event for a published site.
  */
 export async function putPageView(ev: DdbPageView) {
+  if (inMainDatabase()) {
+    // Both texts come from the visitor's browser: Postgres refuses the zero character, and neither needs to be long.
+    const text = (v: string) => v.replaceAll("\u0000", "").slice(0, 2000);
+    await query("INSERT INTO site_page_views (id, site_id, path, user_agent, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING", [
+      ev.evtId, ev.siteId, text(ev.path), text(ev.userAgent), ev.createdAt,
+    ]);
+    return;
+  }
   const sk = `${ev.createdAt}#${ev.evtId}`;
   await ddb().send(
     new PutCommand({
@@ -156,6 +189,13 @@ export async function getPageViews(
   siteId: string,
   limit = 200
 ): Promise<DdbPageView[]> {
+  if (inMainDatabase()) {
+    const rows = await query<{ id: string; site_id: string; path: string; user_agent: string; created_at: Date }>(
+      "SELECT id, site_id, path, user_agent, created_at FROM site_page_views WHERE site_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+      [siteId, limit]
+    );
+    return rows.map((v) => ({ evtId: v.id, siteId: v.site_id, path: v.path, userAgent: v.user_agent, createdAt: v.created_at.toISOString() }));
+  }
   const res = await ddb().send(
     new QueryCommand({
       TableName: ANALYTICS_TABLE,

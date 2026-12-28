@@ -58,13 +58,13 @@ docker run --rm -p 3001:3001 --env-file .env.production kernelhub
 
 ## Vercel
 
-Import the repo; `vercel.json` declares the every-minute cron for `/api/cron/agents` (Pro plan — Hobby crons run once a day) and `maxDuration` for import/PDF/export routes. Set the env vars from `.env.example` in the project settings; Vercel sends `Authorization: Bearer $CRON_SECRET` to cron routes automatically.
+Import the repo; `vercel.json` declares a **daily** cron for `/api/cron/agents` (all the Hobby plan allows) and `maxDuration` for import/PDF/export routes. Daily is not enough to run a business on: also set the repository secrets `APP_URL` and `CRON_SECRET` for `.github/workflows/cron.yml`, or better, have an external pinger call `/api/cron/agents` every minute, or change the schedule to `* * * * *` on Pro. Set the env vars from `.env.example` in the project settings; Vercel sends `Authorization: Bearer $CRON_SECRET` to cron routes automatically.
 
 ## Environment
 
 Every variable is catalogued in `src/lib/env/vars.json` with its group, format and companion rules; `src/lib/env` (zod) and `scripts/check-env.mjs` (dependency-free) enforce the same rules, and a unit test fails when `vars.json` and `.env.example` drift.
 
-Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (JWT role must be `service_role`, or an `sb_secret_…` key), `DSQL_ENDPOINT`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`. Everything else degrades to a simulated provider (email → Settings → Outbox, payments → simulated, SMS → logged).
+Required: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (JWT role must be `service_role`, or an `sb_secret_…` key), `DSQL_ENDPOINT`, `CRON_SECRET`, `NEXT_PUBLIC_APP_URL`. Before real customers use it, also set `CREDENTIAL_ENCRYPTION_KEY` (payment and connection keys cannot be stored without it), `MARKETING_TRACKING_SECRET` (tracked marketing links fail in production without it) and `RESEND_API_KEY` with `RESEND_FROM` (sign-in, quote and signing codes cannot be sent without email). Everything else degrades to a simulated provider (payments → simulated, SMS → Settings → Outbox).
 
 ## Testing
 

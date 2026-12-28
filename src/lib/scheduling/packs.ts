@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
 import { PaymentTooLargeError, createInvoice, getInvoice, recordPayment, type InvoiceDTO } from "@/lib/money/invoices";
 import { listTaxRates } from "@/lib/money/tax-rates";
@@ -38,7 +39,7 @@ export const PackInputSchema = z
     booking_type_id: z.string().min(1).max(100).nullable().optional(),
     name: z.string().trim().min(1).max(120).optional(),
     sessions: z.number().int().min(1).max(1000),
-    expires_at: z.string().datetime({ offset: true }).nullable().optional(),
+    expires_at: Timestamp.nullable().optional(),
     /** When set (> 0) an invoice for the pack is created and linked. */
     price_minor: z.number().int().min(0).max(1_000_000_000).optional(),
     currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/).optional(),

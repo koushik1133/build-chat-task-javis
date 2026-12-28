@@ -9003,3 +9003,36 @@ CREATE TABLE IF NOT EXISTS class_tuition_charges (
 );
 CREATE INDEX ASYNC IF NOT EXISTS idx_class_tuition_charges_person ON class_tuition_charges (user_id, recurrence_id, contact_id);
 CREATE INDEX ASYNC IF NOT EXISTS idx_class_tuition_charges_open ON class_tuition_charges (status, due_date);
+
+-- Phase 17: website enquiries saved before they carried an owner belong to the owner of their site. Without one they
+-- are missing from the enquiries screen, search, reports and exports. The upgrade repeats this statement until fewer
+-- than 1,000 rows are left to change, and runs it again on every upgrade (scripts/upgrade-rules.mjs).
+UPDATE site_leads SET user_id = (SELECT s.user_id FROM sites s WHERE s.id = site_leads.site_id)
+ WHERE id IN (SELECT l.id FROM site_leads l JOIN sites s ON s.id = l.site_id WHERE l.user_id IS NULL LIMIT 1000);
+
+-- Phase 17: how much each workspace sent in the last 24 hours (daily limit for outgoing email and texts).
+CREATE INDEX ASYNC IF NOT EXISTS idx_notification_outbox_user_sent ON notification_outbox (user_id, sent_at);
+
+-- ── Chat messages and website visits in the main database (used when DATABASE_URL is set; DynamoDB otherwise) ──
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id TEXT PRIMARY KEY,
+  chat_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_chat_messages_chat ON chat_messages (chat_id, created_at, id);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_chat_messages_user ON chat_messages (user_id);
+
+CREATE TABLE IF NOT EXISTS site_page_views (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  user_agent TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_site_page_views_site ON site_page_views (site_id, created_at, id);

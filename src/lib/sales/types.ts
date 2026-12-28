@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { STAGE_KINDS, LOST_REASONS, ACTIVITY_KINDS, MAX_VALUE_MINOR, FIT_FIELDS, FIT_OPS, ACTIVITY_SIGNALS } from "./types.shared";
 export * from "./types.shared";
 
@@ -96,7 +97,7 @@ export const DealInputSchema = z
     expected_close: Ymd.nullable().optional(),
     owner_user_id: Id.nullable().optional(),
     next_step: z.string().trim().max(300).nullable().optional(),
-    next_step_at: z.string().datetime({ offset: true }).nullable().optional(),
+    next_step_at: Timestamp.nullable().optional(),
   })
   .strict();
 export type DealInput = z.infer<typeof DealInputSchema>;
@@ -111,7 +112,7 @@ export const DealPatchSchema = z
     owner_user_id: Id.nullable().optional(),
     probability_override: z.number().int().min(0).max(100).nullable().optional(),
     next_step: z.string().trim().max(300).nullable().optional(),
-    next_step_at: z.string().datetime({ offset: true }).nullable().optional(),
+    next_step_at: Timestamp.nullable().optional(),
     /** The version the editor had on screen; a newer row answers 409. */
     version: z.number().int().min(1).optional(),
   })
@@ -133,7 +134,7 @@ export const ActivityInputSchema = z
     kind: z.enum(ACTIVITY_KINDS).default("note"),
     title: z.string().trim().min(1).max(200),
     body: z.string().trim().max(5000).nullable().optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
   })
   .strict();
 export type ActivityInput = z.infer<typeof ActivityInputSchema>;

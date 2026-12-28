@@ -32,7 +32,7 @@
   {
     "rule": "DSQL016",
     "file": "aws/migrations.sql",
-    "reason": "One-off NULL backfills applied at launch on tiny tables; never re-run once hash-tracked. New migrations must stay schema-only."
+    "reason": "NULL backfills: the launch ones ran once on tiny tables; later ones carry a LIMIT and are repeated in batches by the runner (scripts/upgrade-rules.mjs)."
   },
   {
     "rule": "DSQL016",

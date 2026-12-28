@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { enrichLead } from "@/lib/lead-enrichment";
+import { assertAiRate } from "@/lib/llm/limits";
 import { llmErrorResponse } from "@/lib/llm-response";
 
 export const runtime = "nodejs";
@@ -33,6 +34,7 @@ export async function POST(req: Request) {
   }
 
   try {
+    await assertAiRate(scope.dataId);
     const result = await enrichLead(leadId, scope.dataId);
     if (!result) {
       return NextResponse.json({ error: "Lead not found" }, { status: 404 });

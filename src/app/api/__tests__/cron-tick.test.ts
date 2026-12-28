@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   runSlaSweep: vi.fn(),
   claimJobs: vi.fn(),
   promoteDueTriggers: vi.fn(),
+  runAutomationTick: vi.fn(),
+  publishDuePosts: vi.fn(),
+  runBusinessSweeps: vi.fn(),
 }));
 
 vi.mock("@/lib/agents/queue", () => ({
@@ -18,6 +21,8 @@ vi.mock("@/lib/agents/triggers", () => ({ promoteDueTriggers: mocks.promoteDueTr
 vi.mock("@/lib/agents/tools", () => ({ ensureToolsLoaded: vi.fn() }));
 vi.mock("@/lib/agents/playbooks", () => ({ runPlaybookDetectors: vi.fn(async () => ({ queued: 0 })) }));
 vi.mock("@/lib/notifications/outbox", () => ({ drainOutbox: mocks.drainOutbox }));
+vi.mock("@/lib/automations/tick", () => ({ runAutomationTick: mocks.runAutomationTick }));
+vi.mock("@/lib/social/publish-due", () => ({ publishDuePosts: mocks.publishDuePosts }));
 vi.mock("@/lib/helpdesk/tickets", () => ({ runSlaSweep: mocks.runSlaSweep }));
 vi.mock("@/lib/webhooks/dispatch", () => ({ fanOutNewEvents: vi.fn(async () => ({ scanned: 0, created: 0 })), deliverPending: vi.fn(async () => ({ claimed: 0, delivered: 0, failed: 0, dead: 0 })) }));
 vi.mock("@/lib/money/quotes", () => ({ expireQuotes: vi.fn(async () => ({ scanned: 0, expired: 0, released: 0 })) }));
@@ -53,7 +58,7 @@ vi.mock("@/lib/storefront/cart", () => ({ abandonedCartSweep: vi.fn(async () => 
 vi.mock("@/lib/marketing/campaigns", () => ({ sendBatch: vi.fn(async () => ({ sent: 0 })), syncDeliveryStatuses: vi.fn(async () => ({ delivered: 0 })) }));
 vi.mock("@/lib/marketing/sequences", () => ({ runDueEnrollments: vi.fn(async () => ({ sent: 0 })), enrollAudienceJoins: vi.fn(async () => ({ enrolled: 0 })) }));
 
-vi.mock("@/lib/cron/business-sweeps", () => ({ businessSteps: vi.fn(() => []), runBusinessSweeps: vi.fn(async () => ({ ran: 0, failed: 0, skipped: 0 })), systemStateStore: null }));
+vi.mock("@/lib/cron/business-sweeps", () => ({ businessSteps: vi.fn(() => []), runBusinessSweeps: mocks.runBusinessSweeps, systemStateStore: null }));
 
 import { GET } from "@/app/api/cron/agents/route";
 
@@ -63,7 +68,10 @@ beforeEach(() => {
   process.env.CRON_SECRET = "s3cret";
   mocks.claimJobs.mockResolvedValue([]);
   mocks.promoteDueTriggers.mockResolvedValue({ promoted: 0 });
-  mocks.drainOutbox.mockReset();
+  mocks.drainOutbox.mockReset().mockResolvedValue({ claimed: 0, sent: 0, simulated: 0, failed: 0 });
+  mocks.runAutomationTick.mockReset().mockResolvedValue({ v2: { fanout: 1, schedules: 2, done: 3, waiting: 0, failed: 1, resumed: 0, reaped: 0 }, checked: 0, due: 0, ran: [] });
+  mocks.publishDuePosts.mockReset().mockResolvedValue({ published: ["p1"], failed: [] });
+  mocks.runBusinessSweeps.mockReset().mockResolvedValue({ ran: 0, failed: 0, skipped: 0 });
   mocks.runSlaSweep.mockReset();
   state.getSystemState.mockReset().mockResolvedValue(null);
   state.setSystemState.mockClear();
@@ -101,6 +109,53 @@ describe("cron tick resilience", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { ok: boolean; sla: number; outbox: number };
     expect(body).toMatchObject({ ok: true, outbox: 3, sla: 0 });
+    spy.mockRestore();
+  });
+});
+
+describe("cron tick covers everything", () => {
+  it("runs automations and social posts, and empties the outbox again after the reminders were written", async () => {
+    const order: string[] = [];
+    mocks.drainOutbox.mockImplementation(async () => { order.push("outbox"); return { claimed: 2, sent: 2, simulated: 0, failed: 0 }; });
+    mocks.runBusinessSweeps.mockImplementation(async () => { order.push("reminders"); return { ran: 1, failed: 0, skipped: 0 }; });
+    const body = await (await tick()).json();
+    expect(order).toEqual(["outbox", "reminders", "outbox"]);
+    expect(body).toMatchObject({ outbox: 2, outbox_last: 2, automations_queued: 3, automations_ran: 3, automations_failed: 1, social_published: 1 });
+  });
+
+  it("keeps draining while batches come back full", async () => {
+    const claimed = [0, 50, 50, 7];
+    mocks.drainOutbox.mockImplementation(async () => {
+      const n = claimed.shift() ?? 0;
+      return { claimed: n, sent: 0, simulated: 0, failed: 0, ...(n === 50 ? { more: true } : {}) };
+    });
+    expect(await (await tick()).json()).toMatchObject({ outbox: 0, outbox_last: 107 });
+  });
+
+  it("empties the outbox and answers in time even when a step hangs", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      mocks.runSlaSweep.mockReturnValue(new Promise(() => {}));
+      mocks.drainOutbox.mockResolvedValueOnce({ claimed: 0 }).mockResolvedValue({ claimed: 3 });
+      const res = tick();
+      await vi.advanceTimersByTimeAsync(57_000);
+      expect(await (await res).json()).toMatchObject({ ok: true, outbox_last: 3, unfinished: 1, ms: 57_000 });
+    } finally {
+      vi.useRealTimers();
+      warn.mockRestore();
+    }
+  });
+
+  it("one failing step does not stop the others", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.runAutomationTick.mockRejectedValue(new Error("automations down"));
+    mocks.publishDuePosts.mockRejectedValue(new Error("social down"));
+    mocks.runBusinessSweeps.mockRejectedValue(new Error("sweeps down"));
+    mocks.drainOutbox.mockResolvedValueOnce({ claimed: 0, sent: 0, simulated: 0, failed: 0 }).mockResolvedValue({ claimed: 4, sent: 4, simulated: 0, failed: 0 });
+    const res = await tick();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, outbox_last: 4, social_published: 0 });
     spy.mockRestore();
   });
 });

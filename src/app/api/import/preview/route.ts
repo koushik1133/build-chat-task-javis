@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
   }
 
   const sample = csv.rows.slice(0, 25);
-  const suggestion = await suggestMapping(csv.headers, sample, target, { useAi: parsed.data.ai !== false });
+  const suggestion = await suggestMapping(csv.headers, sample, target, { useAi: parsed.data.ai !== false, dataId: scope.dataId });
 
   return NextResponse.json({
     target: { key: target.key, label: target.label, fields: target.fields, dedupeKey: target.dedupeKey },

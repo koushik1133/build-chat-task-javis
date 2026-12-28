@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { recordAudit } from "@/lib/audit";
@@ -284,7 +285,7 @@ export async function confirmReservation(dataId: string, id: string): Promise<Re
 }
 
 export const MoveSchema = z
-  .object({ starts_at: z.string().datetime({ offset: true }).optional(), party: z.number().int().min(1).max(200).optional(), table_ids: z.array(z.string().min(1).max(100)).min(1).max(8).optional(), staff_note: z.string().trim().max(600).nullable().optional(), force: z.boolean().optional() })
+  .object({ starts_at: Timestamp.optional(), party: z.number().int().min(1).max(200).optional(), table_ids: z.array(z.string().min(1).max(100)).min(1).max(8).optional(), staff_note: z.string().trim().max(600).nullable().optional(), force: z.boolean().optional() })
   .strict();
 
 /** Staff change of time, party or tables: the new place is claimed before the old one is given up, in one transaction. */

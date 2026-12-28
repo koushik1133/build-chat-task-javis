@@ -3,6 +3,8 @@ import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
 import { completeJson } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
+import { assertBudget } from "@/lib/llm/budgets";
+import { rateLimitAsync } from "@/lib/request-limits";
 import { createPostImage } from "@/lib/social/post-image";
 import { randomUUID } from "crypto";
 import { z } from "zod";
@@ -65,6 +67,11 @@ export async function POST(req: Request) {
   }
   const { brand_id, platforms, content_types, count, topics, auto_schedule } = parsed.data;
 
+  // One request can draw 30 pictures, so it has a tighter limit than other AI calls.
+  if (!(await rateLimitAsync(`social:generate:${userId}`, 10, 60 * 60 * 1000)).allowed) {
+    return NextResponse.json({ error: "Many posts were generated in the last hour. Try again later." }, { status: 429 });
+  }
+
   // Fetch brand info
   const brand = brand_id
     ? await queryOne<BrandRow>("SELECT * FROM social_brands WHERE id = $1 AND user_id = $2", [brand_id, userId])
@@ -102,6 +109,7 @@ ${topicsPrompt}`;
   let posts: GeneratedPost[] | null = null;
   try {
     posts = await completeJson<GeneratedPost[]>(
+      scope.dataId,
       [
         { role: "system", content: systemPrompt },
         { role: "user", content: `Generate ${count} varied, high-engagement social media posts for:\n${brandContext}` },
@@ -125,10 +133,12 @@ ${topicsPrompt}`;
   const wanted = posts.slice(0, count);
   const images: Array<string | null> = [];
   for (let i = 0; i < wanted.length; i += 5) {
+    // Pictures stop once the workspace's AI budget is used up; the posts are kept without them.
+    if (!(await assertBudget(userId, "generate").then(() => true, () => false))) break;
     images.push(...(await Promise.all(wanted.slice(i, i + 5).map((p) => (p.image_prompt ? createPostImage(userId, String(p.image_prompt)) : null)))));
   }
   for (const [i, post] of wanted.entries()) {
-    const imageUrl = images[i];
+    const imageUrl = images[i] ?? null;
 
     const scheduledAt = auto_schedule ? scheduledAtFor(post.scheduled_date) : null;
 

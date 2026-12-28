@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { createTicket } from "@/lib/helpdesk/tickets";
@@ -159,7 +160,7 @@ export async function alertIfLow(dataId: string, id: string): Promise<void> {
 }
 
 export const ManualReviewSchema = z
-  .object({ source_id: z.string().min(1).max(100).optional(), author: z.string().trim().min(1).max(120), rating: z.number().int().min(1).max(5), body: z.string().trim().max(5000).nullable().optional(), reviewed_at: z.string().datetime({ offset: true }).optional() })
+  .object({ source_id: z.string().min(1).max(100).optional(), author: z.string().trim().min(1).max(120), rating: z.number().int().min(1).max(5), body: z.string().trim().max(5000).nullable().optional(), reviewed_at: Timestamp.optional() })
   .strict();
 
 export async function addManualReview(dataId: string, input: z.infer<typeof ManualReviewSchema>): Promise<ReviewDTO> {

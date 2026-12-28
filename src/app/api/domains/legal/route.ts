@@ -63,7 +63,7 @@ export async function POST(req: Request) {
       const contract_text = text(body.contract_text);
       const prompt = `Analyze this contract text: "${contract_text}". Focus areas: ${focus_areas || 'General'}. Return JSON with { "key_clauses": [""], "risks": [""], "red_flags": [""], "recommendations": [""] }`;
       
-      const response = await complete([{ role: "user", content: prompt }]);
+      const response = await complete(scope.dataId, [{ role: "user", content: prompt }]);
       const analysis = parseModelJson(response);
       if (!analysis) {
         return NextResponse.json({ error: "The model returned an unreadable response. Please try again." }, { status: 502 });
@@ -76,7 +76,7 @@ export async function POST(req: Request) {
       const searchQuery = text(body.query);
       const prompt = `Provide a legal research summary for: "${searchQuery}" in jurisdiction: "${jurisdiction || 'General'}". Include key points and caveats. Format as markdown.`;
       
-      const research = await complete([{ role: "user", content: prompt }]);
+      const research = await complete(scope.dataId, [{ role: "user", content: prompt }]);
       return NextResponse.json({ research });
     }
 
@@ -85,7 +85,7 @@ export async function POST(req: Request) {
       const events = JSON.stringify(body.events ?? []).slice(0, 8000);
       const prompt = `Organize and annotate this legal timeline for case "${case_name}": ${events}. Return markdown formatted timeline with professional analysis of the sequence of events.`;
       
-      const timeline = await complete([{ role: "user", content: prompt }]);
+      const timeline = await complete(scope.dataId, [{ role: "user", content: prompt }]);
       return NextResponse.json({ timeline });
     }
 

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { Id, ListQuery } from "./schemas";
 import { JOB_PRIORITIES, JOB_STATUSES, RESOURCE_KINDS, SESSION_STATUSES } from "@/lib/scheduling/pure";
 
@@ -35,8 +36,8 @@ export const ClassSession = z.object({
   recurrence_id: z.string().nullable(),
 });
 export const ClassSessionListQuery = ListQuery.extend({
-  from: z.string().datetime({ offset: true }).optional().describe("Sessions starting at/after (default: yesterday)"),
-  to: z.string().datetime({ offset: true }).optional().describe("Sessions starting before (default: from + 30 days)"),
+  from: Timestamp.optional().describe("Sessions starting at/after (default: yesterday)"),
+  to: Timestamp.optional().describe("Sessions starting before (default: from + 30 days)"),
   booking_type_id: Id.optional(),
   status: z.enum(SESSION_STATUSES).optional(),
 });

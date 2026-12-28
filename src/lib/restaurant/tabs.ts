@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne } from "@/lib/dsql";
 import { recordAudit } from "@/lib/audit";
 import { nextDocNumber } from "@/lib/docs/numbering";
@@ -184,7 +185,7 @@ export const OpenTabSchema = z
     customer_name: z.string().trim().max(200).nullable().optional(),
     customer_phone: z.string().trim().max(40).nullable().optional(),
     customer_address: z.string().trim().max(500).nullable().optional(),
-    promised_at: z.string().datetime({ offset: true }).nullable().optional(),
+    promised_at: Timestamp.nullable().optional(),
     delivery_fee_minor: z.number().int().min(0).max(10_000_000).optional(),
     note: z.string().trim().max(600).nullable().optional(),
     client_uuid: z.guid(),
@@ -382,7 +383,7 @@ export async function voidItem(dataId: string, actor: PosActor, tabId: string, i
 }
 
 export const UpdateTabSchema = z
-  .object({ covers: z.number().int().min(1).max(200).optional(), contact_id: z.string().max(100).nullable().optional(), note: z.string().trim().max(600).nullable().optional(), promised_at: z.string().datetime({ offset: true }).nullable().optional(), fulfil_status: z.enum(FULFIL_STATUSES).optional() })
+  .object({ covers: z.number().int().min(1).max(200).optional(), contact_id: z.string().max(100).nullable().optional(), note: z.string().trim().max(600).nullable().optional(), promised_at: Timestamp.nullable().optional(), fulfil_status: z.enum(FULFIL_STATUSES).optional() })
   .strict();
 
 export async function updateTab(dataId: string, tabId: string, patch: z.infer<typeof UpdateTabSchema>): Promise<TabDTO> {

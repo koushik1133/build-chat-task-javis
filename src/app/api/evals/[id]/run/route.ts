@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { executeEvalRun, startEvalRun, toEvalRunDTO } from "@/lib/evals/run";
+import { assertAiRate } from "@/lib/llm/limits";
 import { llmErrorResponse } from "@/lib/llm-response";
 
 export const runtime = "nodejs";
@@ -31,8 +32,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   let run;
   try {
+    await assertAiRate(scope.dataId);
     run = await startEvalRun(scope.dataId, id, { enqueue: !inline, authors: [scope.userId] });
   } catch (err) {
+    const refused = llmErrorResponse(err);
+    if (refused) return refused;
     const msg = err instanceof Error ? err.message : "Could not start eval run.";
     if (/not found/i.test(msg)) return NextResponse.json({ error: msg }, { status: 404 });
     if (/at least one case/i.test(msg)) return NextResponse.json({ error: msg }, { status: 400 });

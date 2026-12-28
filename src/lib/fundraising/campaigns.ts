@@ -9,6 +9,7 @@ import { FundError } from "./http";
 import { CAMPAIGN_STATUSES, RECURRING_INTERVALS, RESERVED_CAMPAIGN_SLUGS, progressOf, slugify, type CampaignStatus, type Progress, type RecurringInterval } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /** Campaigns, designations (funds) and matching sponsors. */
 
@@ -195,7 +196,7 @@ const SafeUrl = z
   .max(1000)
   .refine((u) => u.startsWith("/") ? !u.startsWith("//") : /^https:\/\//i.test(u), "Use an https:// URL or a site-relative path");
 const Currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/);
-const IsoDate = z.string().datetime({ offset: true });
+const IsoDate = Timestamp;
 
 const CampaignFields = {
   title: z.string().trim().min(1).max(160),

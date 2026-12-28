@@ -30,6 +30,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ id: string }>
   let content = "";
   try {
     content = await complete(
+      scope.dataId,
       [{ role: "user", content: getStrategyPrompt(existing.type, ctx2) }],
       { maxTokens: 2000, retries: 2 }
     );

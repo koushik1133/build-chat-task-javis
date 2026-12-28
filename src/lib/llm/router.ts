@@ -76,7 +76,11 @@ export function isRetriableLlmError(err: unknown): boolean {
   const msg = String((err as Error)?.message ?? err).toLowerCase();
   // The provider has switched this model off, or never had it: another provider can still answer.
   if (/decommissioned|model_not_found|model .*(?:not found|does not exist|no longer)/.test(msg)) return true;
-  return /timeout|timed out|econnreset|econnrefused|fetch failed|network|aborted/.test(msg);
+  if (/timeout|timed out|connection error|econnreset|econnrefused|fetch failed|network|aborted|terminated|socket/.test(msg)) return true;
+  // The client library wraps a failed connection in its own words and keeps the system's error as the cause.
+  if (/^(?:E(?:CONN|HOST|NET|PIPE|TIMEDOUT|NOTFOUND|AI_)|UND_ERR_)/.test(String((err as { code?: unknown })?.code ?? ""))) return true;
+  const cause = (err as { cause?: unknown })?.cause;
+  return cause != null && cause !== err && isRetriableLlmError(cause);
 }
 
 function sleep(ms: number) {

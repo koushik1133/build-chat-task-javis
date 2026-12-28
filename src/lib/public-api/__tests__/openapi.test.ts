@@ -4,6 +4,8 @@ import { z } from "zod";
 vi.mock("@/lib/dsql", () => ({ query: vi.fn(), queryOne: vi.fn(), withRetry: (fn: () => unknown) => fn(), transaction: vi.fn() }));
 
 import { buildOpenApiDocument, zodToJsonSchema } from "@/lib/public-api/openapi";
+import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { ROUTES, ROUTE_LIST } from "@/lib/public-api/registry";
 
 describe("zodToJsonSchema", () => {
@@ -36,6 +38,18 @@ describe("zodToJsonSchema", () => {
         when: { type: "number" },
       },
     });
+  });
+  it("prints partial edits without form defaults, and timestamps by their format", () => {
+    const Form = z.object({ active: z.boolean().default(true).describe("On or off"), lines: z.array(z.object({ qty: z.number().default(1) })), due_at: Timestamp.nullable() });
+    const js = zodToJsonSchema(partialOf(Form)) as { required?: string[]; properties: Record<string, unknown> };
+    expect(js.required).toBeUndefined();
+    expect(js.properties).toEqual({
+      active: { type: "boolean", description: "On or off" },
+      lines: { type: "array", items: { type: "object", properties: { qty: { type: "number", default: 1 } } } },
+      due_at: { type: ["string", "null"], format: "date-time" },
+    });
+    // The form itself keeps its default.
+    expect((zodToJsonSchema(Form).properties as Record<string, unknown>).active).toMatchObject({ default: true });
   });
   it("never throws on unknown schema kinds", () => {
     expect(zodToJsonSchema(z.any())).toEqual({});

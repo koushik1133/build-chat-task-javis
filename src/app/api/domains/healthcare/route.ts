@@ -60,7 +60,7 @@ export async function POST(req: NextRequest) {
       // Generate AI summary of patient intake
       let ai_summary: string | null = null;
       try {
-        ai_summary = await complete([
+        ai_summary = await complete(scope.dataId, [
           { role: "user", content: `You are a clinical intake assistant. Based on the following patient information, generate a concise clinical intake summary (3–5 sentences) suitable for a physician. Be factual, professional, and neutral.
 
 Patient: ${full_name}
@@ -86,7 +86,7 @@ Generate ONLY the summary, no additional formatting.` }
       const note_text = text(body.note_text);
       if (!note_text.trim()) return NextResponse.json({ error: "note_text required" }, { status: 400 });
 
-      const summary = await complete([
+      const summary = await complete(scope.dataId, [
         { role: "user", content: `You are a medical documentation assistant. Summarize the following clinical note into a structured SOAP format (Subjective, Objective, Assessment, Plan). Be concise and precise.
 
 Clinical Note:
@@ -102,7 +102,7 @@ Output ONLY the SOAP summary.` }
       const text_to_check = text(body.text_to_check);
       if (!text_to_check.trim()) return NextResponse.json({ error: "text_to_check required" }, { status: 400 });
 
-      const result = await complete([
+      const result = await complete(scope.dataId, [
         { role: "user", content: `You are a HIPAA compliance expert. Analyze the following text and identify any potential HIPAA violations or Protected Health Information (PHI) that should be de-identified. List specific issues found and recommendations.
 
 Text to analyze:
@@ -128,7 +128,7 @@ Output a JSON object with: { "violations": [string], "phi_found": [string], "rec
       }
 
       const complaints = patients.map((p: Record<string, unknown>) => p.chief_complaint as string).filter(Boolean).join(", ");
-      const insights = await complete([
+      const insights = await complete(scope.dataId, [
         { role: "user", content: `As a healthcare analytics AI, analyze the following chief complaints from a clinical practice and provide: 
 1. Top 3 most common conditions seen
 2. Patient volume trends

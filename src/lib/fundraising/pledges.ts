@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { assertScaleReady } from "@/lib/money/legacy-scale";
 import { isLegacyScale, minorDigitsFor, storedMinor } from "@/lib/money/minor";
 import { query, queryOne } from "@/lib/dsql";
@@ -92,7 +93,7 @@ export const PledgeInputSchema = z
     currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
     schedule: z.enum(PLEDGE_SCHEDULES).default("one_time"),
     installments: z.number().int().min(1).max(120).default(1),
-    start_date: z.string().datetime({ offset: true }),
+    start_date: Timestamp,
     notes: z.string().trim().max(2000).nullable().optional(),
   })
   .strict();

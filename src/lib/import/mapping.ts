@@ -194,10 +194,12 @@ export async function suggestMapping(
   headers: string[],
   sampleRows: string[][],
   target: ImportTarget,
-  opts: { useAi?: boolean } = {}
+  opts: { useAi?: boolean; dataId?: string } = {}
 ): Promise<MappingSuggestion> {
   const base = heuristicMapping(headers, sampleRows, target);
-  if (opts.useAi === false) return base;
+  // The model call is paid for by a workspace, so there is none without one.
+  const { dataId } = opts;
+  if (opts.useAi === false || !dataId) return base;
 
   let configured = false;
   try {
@@ -225,7 +227,7 @@ export async function suggestMapping(
       `Current best guess: ${JSON.stringify(base.mapping)}`,
       `Reply with ONLY JSON: {"mapping": {"<fieldKey>": "<exact header>" | null, ...}}. Use each header at most once. Omit fields you are unsure about.`,
     ].join("\n");
-    const raw = await complete([{ role: "user", content: prompt }], { retries: 0, maxTokens: 600 });
+    const raw = await complete(dataId, [{ role: "user", content: prompt }], { retries: 0, maxTokens: 600 });
     const reply = parseModelJson<AiReply>(raw);
     if (!reply || typeof reply.mapping !== "object" || reply.mapping === null) return base;
 

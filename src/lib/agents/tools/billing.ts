@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { LineItemsSchema, CurrencySchema } from "@/lib/money/items";
@@ -221,7 +222,7 @@ const CreateRecurringInput = z.object({
   interval: z.enum(SCHEDULE_INTERVALS as [string, ...string[]]).optional(),
   interval_count: z.number().int().min(1).max(52).optional(),
   day_of_month: z.number().int().min(1).max(31).optional(),
-  first_run_at: z.string().datetime({ offset: true }).optional(),
+  first_run_at: Timestamp.optional(),
   auto_send: z.boolean().optional(),
   terms_days: z.number().int().min(0).max(365).optional(),
 });
@@ -308,8 +309,8 @@ registerTool<z.infer<typeof IssueCreditNoteInput>>({
 /* ---------- billing.statement ---------- */
 const StatementInput = z.object({
   contact_id: z.string().min(1).max(100),
-  from: z.string().datetime({ offset: true }).optional(),
-  to: z.string().datetime({ offset: true }).optional(),
+  from: Timestamp.optional(),
+  to: Timestamp.optional(),
 });
 registerTool<z.infer<typeof StatementInput>>({
   name: "billing.statement",

@@ -30,6 +30,9 @@ export function isPublishablePlatform(v: string): boolean {
 /** Said to the business owner; the setup steps are under Connections for whoever runs the system. */
 export const PUBLISHING_OFF = "Publishing to social networks is not switched on yet. Ask whoever runs this system.";
 
+/** Said when nobody can tell whether the network took the post. */
+export const PUBLISHING_UNFINISHED = "Publishing was interrupted, so this post may already be online. Check the account before you publish it again.";
+
 function apiKey(): string | undefined {
   return process.env.UPLOAD_POST_API_KEY?.trim() || undefined;
 }
@@ -120,7 +123,8 @@ export async function publishPost(opts: PublishOptions): Promise<PublishResult> 
 
     return { ok: true, postId: extractPostId(json) };
   } catch (err) {
-    // A timeout or network fault — surfaced verbatim so the UI can explain it.
+    if (err instanceof Error && err.name === "TimeoutError") return { ok: false, error: PUBLISHING_UNFINISHED };
+    // A network fault — surfaced verbatim so the UI can explain it.
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
 }

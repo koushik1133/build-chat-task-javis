@@ -18,12 +18,8 @@ export function zodToJsonSchema(s: z.ZodType): JsonSchema {
     unrepresentable: "any",
     override: ({ zodSchema, jsonSchema }) => {
       const def = zodSchema._zod.def;
-      // `partialOf` puts "left out" in front of every field; the docs only show what may be sent.
-      if (def.type === "union" && def.options[0]?._zod.def.type === "undefined") {
-        const sent = jsonSchema.anyOf?.[1];
-        delete jsonSchema.anyOf;
-        Object.assign(jsonSchema, sent);
-      }
+      // In a partial edit a field that is left out stays as saved, so its form default must not be printed.
+      if (def.type === "optional" && def.innerType._zod.optin !== "defaulted") delete jsonSchema.default;
       // "A string or nothing" reads better as one type than as two alternatives.
       const [some, none] = jsonSchema.anyOf ?? [];
       if (def.type === "nullable" && none && typeof some === "object" && typeof some.type === "string") {

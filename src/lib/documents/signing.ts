@@ -3,10 +3,11 @@ import { query, queryOne } from "@/lib/dsql";
 import { recordAudit } from "@/lib/audit";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { sendNow } from "@/lib/notifications/immediate";
 import { appOrigin, issueShareToken, resolveShareTokenDetailed, revokeShareTokens, type ShareTokenRow } from "@/lib/share-tokens";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { businessName } from "@/lib/money/quotes";
-import { assertRecipientMatches, OTP_MAX_ATTEMPTS, OTP_TTL_MS } from "@/lib/money/acceptance";
+import { assertRecipientMatches, CODE_NOT_SENT, OTP_MAX_ATTEMPTS, OTP_TTL_MS } from "@/lib/money/acceptance";
 import { emailDate, recipientI18n } from "@/lib/money/email-locale";
 import { emailText, renderEmail } from "@/lib/i18n/email";
 import { CONSENT_TEXT } from "@/lib/pdf/quote-document";
@@ -243,13 +244,15 @@ export async function requestSignOtp(token: string, email: string, purpose: Sign
   const { locale } = await recipientI18n(share.user_id, { email });
   const action = emailText(purpose === "decline" ? "email.documentOtp.actionDecline" : "email.documentOtp.actionSign", locale);
   const mail = renderEmail("documentOtp", locale, { action, title: doc.title, from, code: otp });
-  await enqueueNotification(share.user_id, {
+  // The code lasts ten minutes, so it cannot wait for the background worker.
+  const sent = await sendNow(share.user_id, {
     channel: "email",
     recipient: email,
     subject: mail.subject,
     body: mail.body,
     data: { kind: "document_otp", document_id: doc.id, signer_id: signer.id, purpose, locale },
   });
+  if (!sent) throw new DocumentError(CODE_NOT_SENT, 503);
   return { ok: true, expiresAt };
 }
 

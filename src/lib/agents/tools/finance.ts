@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { CurrencySchema } from "@/lib/money/items";
@@ -81,7 +82,7 @@ const LogExpenseInput = z.object({
   vendor: z.string().trim().max(200).optional(),
   description: z.string().trim().max(2000).optional(),
   tax_minor: z.number().int().min(0).max(1_000_000_000_000).optional(),
-  spent_at: z.string().datetime({ offset: true }).optional(),
+  spent_at: Timestamp.optional(),
   ref_kind: REF_KIND.optional(),
   ref_id: z.string().trim().max(100).optional(),
   billable: z.boolean().optional(),
@@ -135,7 +136,7 @@ registerTool<z.infer<typeof LogExpenseInput>>({
 const LogTimeInput = z.object({
   minutes: z.number().int().min(1).max(100_000),
   description: z.string().trim().max(2000).optional(),
-  started_at: z.string().datetime({ offset: true }).optional(),
+  started_at: Timestamp.optional(),
   rate_minor: z.number().int().min(0).max(1_000_000_000).optional(),
   currency: CurrencySchema.optional(),
   ref_kind: REF_KIND.optional(),
@@ -187,8 +188,8 @@ registerTool<z.infer<typeof LogTimeInput>>({
 
 /* ---------- reports.job_costing ---------- */
 const JobCostingInput = z.object({
-  from: z.string().datetime({ offset: true }).optional(),
-  to: z.string().datetime({ offset: true }).optional(),
+  from: Timestamp.optional(),
+  to: Timestamp.optional(),
   ref_kind: REF_KIND.optional(),
   ref_id: z.string().trim().max(100).optional(),
 });

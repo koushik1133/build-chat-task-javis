@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { likeContains } from "@/lib/like";
@@ -80,21 +81,21 @@ export const AssetPatchSchema = z
 export type AssetPatch = z.infer<typeof AssetPatchSchema>;
 
 export const DisposeSchema = z
-  .object({ disposed_at: z.string().datetime({ offset: true }).optional(), proceeds_minor: z.number().int().min(0).max(1_000_000_000_000).default(0), notes: z.string().trim().max(2000).nullable().optional() })
+  .object({ disposed_at: Timestamp.optional(), proceeds_minor: z.number().int().min(0).max(1_000_000_000_000).default(0), notes: z.string().trim().max(2000).nullable().optional() })
   .strict();
 
 export const MaintenanceInputSchema = z
   .object({
     kind: z.enum(MAINTENANCE_KINDS).default("preventive"),
     title: z.string().trim().max(200).nullable().optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
     interval_days: z.number().int().min(1).max(3650).nullable().optional(),
     notes: z.string().trim().max(4000).nullable().optional(),
   })
   .strict();
 export const MaintenanceDoneSchema = z
   .object({
-    done_at: z.string().datetime({ offset: true }).optional(),
+    done_at: Timestamp.optional(),
     cost_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
     meter_reading: z.number().min(0).max(1_000_000_000).nullable().optional(),
     notes: z.string().trim().max(4000).nullable().optional(),

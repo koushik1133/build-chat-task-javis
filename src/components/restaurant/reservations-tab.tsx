@@ -266,7 +266,7 @@ function RulesDialog({ payload, onClose, onSaved }: { payload: SettingsPayload; 
           {s.turn_times.map((t, i) => (
             <div key={i} className="mb-2 grid grid-cols-[1fr_1fr_auto] items-end gap-3">
               <Field label="Up to guests"><Input type="number" min={1} value={String(t.max_party)} onChange={(e) => turn(i, { max_party: Math.max(1, Number(e.target.value) || 1) })} /></Field>
-              <Field label="Minutes"><Input type="number" min={15} step={15} value={String(t.minutes)} onChange={(e) => turn(i, { minutes: Math.max(15, Number(e.target.value) || 15) })} /></Field>
+              <Field label="Minutes"><Input type="number" min={15} step={1} value={String(t.minutes)} onChange={(e) => turn(i, { minutes: Math.max(15, Number(e.target.value) || 15) })} /></Field>
               <Button type="button" variant="ghost" touch disabled={s.turn_times.length === 1} onClick={() => set("turn_times", s.turn_times.filter((_, j) => j !== i))}>Remove</Button>
             </div>
           ))}

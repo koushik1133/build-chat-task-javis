@@ -3,6 +3,8 @@ import { queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { principalFromScope } from "@/lib/agents/principal";
 import { agentAuthors, authorsOf, mergeAuthors } from "@/lib/agents/authority";
+import { assertAiRate } from "@/lib/llm/limits";
+import { llmErrorResponse } from "@/lib/llm-response";
 import { runAgentJob } from "@/lib/agent-runner";
 
 export async function POST(
@@ -30,6 +32,8 @@ export async function POST(
     if (!swarm) {
       return new Response(JSON.stringify({ error: "That agent team could not be found." }), { status: 404 });
     }
+
+    await assertAiRate(scope.dataId);
 
     let nodes = [];
     try {
@@ -126,6 +130,8 @@ export async function POST(
       },
     });
   } catch (err) {
+    const refused = llmErrorResponse(err);
+    if (refused) return refused;
     console.error("Swarm Run Error:", err);
     return new Response(JSON.stringify({ error: "Internal Server Error" }), { status: 500 });
   }

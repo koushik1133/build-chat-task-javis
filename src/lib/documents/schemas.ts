@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { DOCUMENT_KINDS, DOCUMENT_STATUSES, MERGE_SOURCES, SIGNING_ORDERS } from "./types";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /** Zod schemas shared by the app routes and the API v1 registry. */
 
@@ -52,7 +53,7 @@ export const DocumentPatchSchema = z
     body_md: z.string().max(200_000).optional(),
     merge_data: z.record(z.string().max(60), z.string().max(20_000)).optional(),
     signing_order: z.enum(SIGNING_ORDERS).optional(),
-    expires_at: z.string().datetime({ offset: true }).nullable().optional(),
+    expires_at: Timestamp.nullable().optional(),
     contact_id: z.string().max(100).nullable().optional(),
     signers: z.array(SignerInputSchema).max(10).optional(),
   })

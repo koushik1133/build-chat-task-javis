@@ -19,7 +19,7 @@ const quotes = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/money/quotes", () => quotes);
 
-import { assertRecipientMatches, hashOtp, requestAcceptanceOtp, verifyOtp } from "@/lib/money/acceptance";
+import { assertRecipientMatches, hashOtp, OTP_REQUESTS_PER_QUOTE, requestAcceptanceOtp, verifyOtp } from "@/lib/money/acceptance";
 
 describe("OTP recipient binding", () => {
   it("null recipient keeps the legacy behaviour (any email)", () => {
@@ -45,6 +45,28 @@ describe("OTP recipient binding", () => {
     const out = await requestAcceptanceOtp("q1", "ADA@example.test", "accept", "ada@example.test");
     expect(out.ok).toBe(true);
     expect(outbox.enqueueNotification).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the code could not be emailed, instead of pretending it is on its way", async () => {
+    outbox.enqueueNotification.mockClear();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("EMAIL_PROVIDER", "");
+    db.queryOne.mockResolvedValueOnce({ user_id: "owner" });
+    await expect(requestAcceptanceOtp("q1", "ada@example.test")).rejects.toThrow(/could not email your code/);
+    expect(outbox.enqueueNotification).not.toHaveBeenCalled();
+    vi.unstubAllEnvs();
+  });
+
+  it("limits how many codes one quote link can send, whatever addresses are typed in", async () => {
+    outbox.enqueueNotification.mockClear();
+    quotes.getQuoteById.mockResolvedValue({ id: "q-flood", status: "sent", current_version: 1, number: "Q-2" });
+    db.queryOne.mockResolvedValue({ user_id: "owner" });
+    for (let i = 0; i < OTP_REQUESTS_PER_QUOTE; i++) await requestAcceptanceOtp("q-flood", `a${i}@example.test`);
+    await expect(requestAcceptanceOtp("q-flood", "one-more@example.test")).rejects.toThrow(/Too many code requests/);
+    expect(outbox.enqueueNotification).toHaveBeenCalledTimes(OTP_REQUESTS_PER_QUOTE);
+    quotes.getQuoteById.mockResolvedValue({ id: "q1", status: "sent", current_version: 1, number: "Q-1" });
+    db.queryOne.mockReset().mockResolvedValue(null);
   });
 
   it("verifyOtp enforces the recipient even with a valid code", async () => {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { EVENT_KINDS, formatTicketCode } from "./pure.shared";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 export * from "./pure.shared";
 
 /**
@@ -35,7 +36,7 @@ export const PAYMENT_HOLD_MINUTES = 30;
 
 /* ── schemas ─────────────────────────────────────────────────────────────── */
 
-const iso = z.string().datetime({ offset: true });
+const iso = Timestamp;
 const httpsUrl = z
   .string()
   .trim()

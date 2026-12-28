@@ -39,7 +39,13 @@ describe("requireScope", () => {
 
   it("auto-creates the personal org on first use", async () => {
     mocks.requireUser.mockResolvedValue({ user: USER });
-    mocks.queryOne.mockResolvedValueOnce(null); // no org yet
+    // No org yet; once it is inserted, it can be read back.
+    let made: Record<string, unknown> | null = null;
+    mocks.query.mockImplementation(async (sql: string, [id, name, slug, owner_user_id]: unknown[] = []) => {
+      if (sql.includes("INSERT INTO organizations")) made = { id, name, slug, owner_user_id, settings: null };
+      return [];
+    });
+    mocks.queryOne.mockImplementation(async (sql: string) => (sql.includes("FROM organizations") ? made : null));
     const scope = await requireScope();
     const inserts = mocks.query.mock.calls.filter(([sql]) => String(sql).includes("INSERT INTO"));
     expect(inserts.some(([sql]) => String(sql).includes("organizations"))).toBe(true);

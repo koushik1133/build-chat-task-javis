@@ -17,6 +17,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { advanceNextRun, SCHEDULE_INTERVALS, type ScheduleInterval } from "./cadence";
 import { resolveCurrency } from "./workspace-currency";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export { SCHEDULE_INTERVALS, type ScheduleInterval };
 export type ScheduleStatus = "active" | "paused" | "ended";
@@ -127,8 +128,8 @@ export const ScheduleInputSchema = z
     interval: z.enum(SCHEDULE_INTERVALS as [string, ...string[]]).default("monthly"),
     interval_count: z.number().int().min(1).max(52).default(1),
     day_of_month: z.number().int().min(1).max(31).nullable().optional(),
-    next_run_at: z.string().datetime({ offset: true }),
-    end_at: z.string().datetime({ offset: true }).nullable().optional(),
+    next_run_at: Timestamp,
+    end_at: Timestamp.nullable().optional(),
     auto_send: z.boolean().default(false),
     terms_days: z.number().int().min(0).max(365).nullable().optional(),
     notes: z.string().max(4000).nullable().optional(),

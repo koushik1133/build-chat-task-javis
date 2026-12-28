@@ -1,6 +1,8 @@
 import { createHash, randomInt, randomUUID, timingSafeEqual } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { sendNow } from "@/lib/notifications/immediate";
+import { rateLimitAsync } from "@/lib/request-limits";
 import { businessName, declineQuote, getQuote, getQuoteById, quoteIsExpired, type QuoteDTO } from "./quotes";
 import { createInvoiceFromQuote } from "./invoices";
 import { reserveForQuote } from "@/lib/inventory/stock";
@@ -16,6 +18,9 @@ import { recipientI18n } from "./email-locale";
 
 export const OTP_TTL_MS = 10 * 60_000;
 export const OTP_MAX_ATTEMPTS = 5;
+/** Codes one quote may ask for in ten minutes, over all addresses. */
+export const OTP_REQUESTS_PER_QUOTE = 10;
+export const CODE_NOT_SENT = "We could not email your code just now. Please try again in a few minutes, or contact the business that sent you this link.";
 
 export type OtpPurpose = "accept" | "decline";
 export const OTP_PURPOSES: readonly OtpPurpose[] = ["accept", "decline"];
@@ -49,6 +54,8 @@ export async function requestAcceptanceOtp(quoteId: string, email: string, purpo
   const q = await getQuoteById(quoteId);
   if (!q) throw new Error("Quote not found");
   assertAcceptable(q);
+  // Codes skip the workspace's daily email limit, so a quote link has a limit of its own, whatever address is typed in.
+  if (!(await rateLimitAsync(`quote-otp:${quoteId}`, OTP_REQUESTS_PER_QUOTE, OTP_TTL_MS)).allowed) throw new Error("Too many code requests; please wait a few minutes and try again");
   const otp = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
   // One live challenge per quote+version+email: replace prior pending rows.
@@ -67,13 +74,15 @@ export async function requestAcceptanceOtp(quoteId: string, email: string, purpo
   const { locale } = await recipientI18n(owner, { email });
   const action = emailText(purpose === "decline" ? "email.quoteOtp.actionDecline" : "email.quoteOtp.actionAccept", locale);
   const mail = renderEmail("quoteOtp", locale, { action, number: q.number, from, code: otp });
-  await enqueueNotification(owner, {
+  // The code lasts ten minutes, so it cannot wait for the background worker.
+  const sent = await sendNow(owner, {
     channel: "email",
     recipient: email,
     subject: mail.subject,
     body: mail.body,
     data: { kind: "quote_otp", quote_id: quoteId, number: q.number, purpose, locale },
   });
+  if (!sent) throw new Error(CODE_NOT_SENT);
   return { ok: true, expiresAt };
 }
 

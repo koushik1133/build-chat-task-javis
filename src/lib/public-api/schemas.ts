@@ -25,7 +25,7 @@ import { MilestoneInputSchema, ProjectInputSchema, ProjectPatchSchema, ProjectTa
  */
 
 export const Id = z.string().min(1).max(100).describe("Resource id");
-const Iso = z.string().datetime({ offset: true }).describe("ISO-8601 timestamp");
+const Iso = Timestamp.describe("ISO-8601 timestamp");
 const IsoOrNull = Iso.nullable();
 const MaybeIso = z.string().min(1).max(40).describe("ISO-8601 timestamp");
 
@@ -92,7 +92,7 @@ export const Task = z.object({
   created_at: Iso,
 });
 const TaskFields = {
-  due_at: z.string().datetime({ offset: true }).nullable().optional(),
+  due_at: Timestamp.nullable().optional(),
   assignee_id: z.string().trim().min(1).max(100).nullable().optional(),
   priority: TaskPriority.optional(),
 };
@@ -661,7 +661,7 @@ export const TimerStart = z
     billable: z.boolean().optional(),
   })
   .strict();
-export const TimerStop = z.object({ ended_at: z.string().datetime({ offset: true }).optional().describe("Defaults to now") }).strict();
+export const TimerStop = z.object({ ended_at: Timestamp.optional().describe("Defaults to now") }).strict();
 export const TimeEntryListQuery = ListQuery.extend({
   from: z.string().max(40).optional(),
   to: z.string().max(40).optional(),
@@ -694,7 +694,7 @@ export const EquipmentCheckoutCreate = z
     checked_out_to: z.string().trim().max(200).nullable().optional(),
     ref_kind: RefKind.nullable().optional(),
     ref_id: z.string().trim().max(100).nullable().optional(),
-    due_back_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_back_at: Timestamp.nullable().optional(),
   })
   .strict();
 export const EquipmentListQuery = ListQuery.extend({ open: z.enum(["true", "false"]).optional().describe("Only items still out") });
@@ -967,7 +967,7 @@ export const VoiceCampaignCreate = z
     name: z.string().trim().min(1).max(120),
     script: z.string().trim().min(1).max(4000).describe("Supports {{first_name}}, {{full_name}}, {{company}}"),
     voice: z.enum(VOICES).optional(),
-    schedule_at: z.string().datetime({ offset: true }).nullable().optional(),
+    schedule_at: Timestamp.nullable().optional(),
     window_start: HHMM.optional(),
     window_end: HHMM.optional(),
     timezone: z.string().max(64).optional(),
@@ -1659,6 +1659,7 @@ export const ReturnCreate = ReturnRequestSchema.extend({ order_id: Id });
 /* ─── Phase 11: memberships ─────────────────────────────────────── */
 import { PLAN_INTERVALS, SUB_STATUSES } from "@/lib/memberships/pure";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const MembershipPlan = z.object({
   id: Id,
@@ -1739,7 +1740,7 @@ export const EngagementGiftCard = z.object({
 });
 export const EngagementGiftCardIssue = z.object({
   amount_minor: z.number().int().min(1).max(100_000_000), currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
-  recipient_email: z.string().trim().email().max(200).nullable().optional(), message: z.string().trim().max(500).nullable().optional(), expires_at: z.string().datetime({ offset: true }).nullable().optional(),
+  recipient_email: z.string().trim().email().max(200).nullable().optional(), message: z.string().trim().max(500).nullable().optional(), expires_at: Timestamp.nullable().optional(),
 }).strict();
 export const EngagementGiftCardIssued = z.object({ gift_card: EngagementGiftCard, code: z.string().describe("The full code. Returned once and never retrievable again.") });
 export const EngagementLoyaltyAccount = z.object({ id: Id, contact_id: Id, balance: z.number().int(), lifetime_points: z.number().int(), tier: z.string().nullable(), full_name: z.string().nullable(), email: z.string().nullable(), updated_at: MaybeIso });

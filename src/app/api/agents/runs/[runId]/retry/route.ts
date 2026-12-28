@@ -2,6 +2,8 @@ import { principalFromScope } from "@/lib/agents/principal";
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { AgentNotFoundError, getRun, loadAgent, retryTriggerKind, startRun } from "@/lib/agents/runner";
+import { assertAiRate } from "@/lib/llm/limits";
+import { llmErrorResponse } from "@/lib/llm-response";
 import { authorsForRun, mergeAuthors } from "@/lib/agents/authority";
 
 export const runtime = "nodejs";
@@ -17,6 +19,7 @@ export async function POST(_req: Request, ctx: { params: Promise<{ runId: string
   if (!run) return NextResponse.json({ error: "not found" }, { status: 404 });
 
   try {
+    await assertAiRate(scope.dataId);
     // Who the original run answered to still counts: its prompt came from them.
     const agent = await loadAgent(scope.dataId, run.agent_id);
     if (!agent) throw new AgentNotFoundError(run.agent_id);
@@ -33,6 +36,8 @@ export async function POST(_req: Request, ctx: { params: Promise<{ runId: string
     });
     return NextResponse.json({ runId: newRunId, retryOf: run.id }, { status: 202 });
   } catch (err) {
+    const refused = llmErrorResponse(err);
+    if (refused) return refused;
     if (err instanceof AgentNotFoundError) return NextResponse.json({ error: "agent no longer exists" }, { status: 404 });
     console.error("[agents/runs/retry] failed:", err);
     return NextResponse.json({ error: "failed to queue retry" }, { status: 500 });

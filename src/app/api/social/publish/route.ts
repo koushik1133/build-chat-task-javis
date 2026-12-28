@@ -1,37 +1,28 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { query, queryOne } from "@/lib/dsql";
-import { publishPost, isPublishingConfigured, PUBLISHING_OFF } from "@/lib/social/upload-post";
-import { emitEvent } from "@/lib/events/bus";
+import { query } from "@/lib/dsql";
+import { isPublishingConfigured, PUBLISHING_OFF } from "@/lib/social/upload-post";
+import { publishingProfile } from "@/lib/user-integrations";
+import { MAX_PER_RUN, publishDueForWorkspace } from "@/lib/social/publish-due";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
-
-/** Guard rail so one run can't sit in the publish loop indefinitely. */
-const MAX_PER_RUN = 25;
-
-interface DuePost {
-  id: string;
-  platform: string;
-  caption: string;
-  image_url: string | null;
-  notes: string | null;
-}
 
 /**
  * POST /api/social/publish
  *
  * Publishes every approved post that is due. Each post is attempted
  * independently: one platform rejection marks that post `failed` with the
- * reason and the rest of the queue still goes out.
+ * reason and the rest of the queue still goes out. The background worker does
+ * the same on its own; each post is claimed first, so neither sends it twice.
  */
 export async function POST() {
   let scope;
   try { scope = await requireScope({ area: "social", edit: true }); }
   catch (err) { return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 }); }
 
-  const due = await query<DuePost>(
-    `SELECT id, platform, caption, image_url, notes
+  const due = await query<{ id: string }>(
+    `SELECT id
      FROM social_posts
      WHERE user_id = $1 AND status = 'scheduled' AND scheduled_at <= NOW()
      ORDER BY scheduled_at ASC
@@ -54,55 +45,27 @@ export async function POST() {
   }
 
   // Each user publishes through their own upload-post profile.
-  const integration = await queryOne<{ upload_post_profile: string | null }>(
-    `SELECT upload_post_profile FROM user_integrations WHERE user_id = $1`,
-    [scope.dataId]
-  ).catch(() => null);
-
-  const profile = integration?.upload_post_profile?.trim();
+  const { profile, disputed } = await publishingProfile(scope.dataId).catch(() => ({ profile: null, disputed: false }));
+  if (disputed) {
+    return NextResponse.json(
+      {
+        error: "Your publishing profile is also connected to another workspace, so nothing was posted. Ask the team that runs KernelHub to sort it out.",
+        due: due.length,
+      },
+      { status: 409 }
+    );
+  }
   if (!profile) {
     return NextResponse.json(
       {
-        error: "No publishing profile is connected yet. Add one under Connections, then publish.",
+        error: "No publishing profile is connected yet. Ask the team that runs KernelHub to connect yours.",
         due: due.length,
       },
       { status: 409 }
     );
   }
 
-  const published: string[] = [];
-  const failed: { id: string; error: string }[] = [];
-
-  for (const post of due) {
-    const result = await publishPost({
-      profile,
-      platforms: [post.platform],
-      caption: post.caption,
-      imageUrl: post.image_url,
-    });
-
-    if (result.ok) {
-      await query(
-        `UPDATE social_posts
-         SET status = 'published', published_at = NOW(), platform_post_id = $2,
-             publish_error = NULL, updated_at = NOW()
-         WHERE id = $1 AND user_id = $3`,
-        [post.id, result.postId ?? null, scope.dataId]
-      );
-      published.push(post.id);
-      void emitEvent(scope.dataId, { type: "social.post.published", entity: "social_post", entityId: post.id, data: { platform: post.platform, platformPostId: result.postId ?? null } });
-    } else {
-      const message = result.error ?? "Unknown publishing error";
-      await query(
-        `UPDATE social_posts
-         SET status = 'failed', publish_error = $2, updated_at = NOW()
-         WHERE id = $1 AND user_id = $3`,
-        [post.id, message.slice(0, 500), scope.dataId]
-      );
-      failed.push({ id: post.id, error: message });
-      void emitEvent(scope.dataId, { type: "social.post.failed", entity: "social_post", entityId: post.id, data: { platform: post.platform, error: message.slice(0, 500) } });
-    }
-  }
+  const { published, failed } = await publishDueForWorkspace(scope.dataId, profile, due.map((p) => p.id));
 
   return NextResponse.json({
     published: published.length,

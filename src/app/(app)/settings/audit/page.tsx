@@ -201,13 +201,13 @@ export default function AuditSettingsPage() {
                     by {e.actor_email ?? (e.actor_id ? `someone (${e.actor_id.slice(0, 8)})` : "the system")}{e.ip ? ` · ${e.ip}` : ""}
                   </p>
                   {diffKeys.length > 0 && (
-                    <table className="mt-3 w-full text-xs">
+                    <table className="mt-3 w-full table-fixed text-xs">
                       <tbody>
                         {diffKeys.map((k) => (
                           <tr key={k} className="border-t border-border/60">
-                            <td className="py-1 pr-3 align-top text-muted-foreground">{words(k)}</td>
-                            <td className="py-1 pr-3 align-top text-red-700 line-through dark:text-red-400">{fmt(e.diff?.[k]?.[0])}</td>
-                            <td className="py-1 align-top text-emerald-700 dark:text-emerald-400">{fmt(e.diff?.[k]?.[1])}</td>
+                            <td className="w-1/4 py-1 pr-3 align-top text-muted-foreground [overflow-wrap:anywhere]">{words(k)}</td>
+                            <td className="py-1 pr-3 align-top text-red-700 line-through [overflow-wrap:anywhere] dark:text-red-400">{fmt(e.diff?.[k]?.[0])}</td>
+                            <td className="py-1 align-top text-emerald-700 [overflow-wrap:anywhere] dark:text-emerald-400">{fmt(e.diff?.[k]?.[1])}</td>
                           </tr>
                         ))}
                       </tbody>

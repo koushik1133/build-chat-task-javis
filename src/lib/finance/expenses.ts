@@ -6,6 +6,7 @@ import { emitEvent } from "@/lib/events/bus";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /** Expenses: cash out, optionally tied to a job (ref_kind/ref_id) and billable to a client. */
 
@@ -84,7 +85,7 @@ export const ExpenseInputSchema = z
     amount_minor: z.number().int().min(0).max(1_000_000_000_000),
     currency: CurrencySchema.optional(),
     tax_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
-    spent_at: z.string().datetime({ offset: true }).optional(),
+    spent_at: Timestamp.optional(),
     receipt_url: z.string().url().max(2000).nullable().optional(),
     ref_kind: RefKind.nullable().optional(),
     ref_id: z.string().trim().max(100).nullable().optional(),

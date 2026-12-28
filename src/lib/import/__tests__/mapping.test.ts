@@ -93,7 +93,7 @@ describe("heuristicMapping", () => {
 
 describe("suggestMapping", () => {
   it("falls back to the heuristic when no LLM is configured", async () => {
-    const s = await suggestMapping(["Name", "Email"], [["Ada", "ada@x.io"]], IMPORT_TARGETS.crm_contacts);
+    const s = await suggestMapping(["Name", "Email"], [["Ada", "ada@x.io"]], IMPORT_TARGETS.crm_contacts, { dataId: "ws1" });
     expect(s.source).toBe("heuristic");
     expect(s.mapping.email).toBe("Email");
   });

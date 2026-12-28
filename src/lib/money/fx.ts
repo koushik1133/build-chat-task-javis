@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { CurrencySchema } from "./items";
@@ -32,7 +33,7 @@ export const FxRateInputSchema = z
     rate: z
       .union([z.number().positive().finite().max(1e12), z.string().trim().max(32).regex(/^\d{1,15}(\.\d{1,10})?$/)])
       .refine((v) => Number(v) > 0, { message: "rate must be greater than zero" }),
-    as_of: z.string().datetime({ offset: true }).optional(),
+    as_of: Timestamp.optional(),
   })
   .strict();
 export type FxRateInput = z.infer<typeof FxRateInputSchema>;

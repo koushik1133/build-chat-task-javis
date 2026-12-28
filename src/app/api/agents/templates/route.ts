@@ -42,6 +42,7 @@ export async function POST(req: Request) {
   let result: { suggestions: string[] } | null = null;
   try {
     result = await completeJson<{ suggestions: string[] }>(
+    scope.dataId,
     [
       {
         role: "system",

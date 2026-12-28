@@ -12,7 +12,8 @@ documentation or a live cluster before go-live (see the checklist at the end).
 | No foreign keys | verified-by-docs | No `REFERENCES`; integrity enforced in code. Lint `DSQL001`. |
 | No triggers, PL/pgSQL, sequences/SERIAL, extensions | verified-by-docs (sequences/functions: **verify**, support is evolving) | ids are TEXT (`randomUUID`), human numbers via counter rows (`src/lib/docs/numbering.ts`). Lint `DSQL002-005`. |
 | No TRUNCATE, no temp tables | verified-by-docs | Batched deletes. Lint `DSQL006/007`, `DSQLS01/05`. |
-| Indexes must be `CREATE INDEX ASYNC`, one per statement | verified-by-docs | All migrations use `ASYNC`; the runner strips it locally and polls `sys.jobs` on DSQL. Lint `DSQL008`. |
+| Indexes must be `CREATE INDEX ASYNC`, one per statement | verified-by-docs | All migrations use `ASYNC`; the runner strips it locally and checks the finished builds on DSQL. Lint `DSQL008`. |
+| No `ASC`/`DESC` in an index | documented syntax has neither; **verify** the exact error | Two old statements have `DESC`; the runners leave it out when sending (`plainIndex`). An index can be read backwards. |
 | Partial indexes (`... WHERE`) | **verify** (treated as unsupported) | `uq_invoice_payments_provider_ref` replaced by a total unique index on `ref_key` (see below). Lint `DSQL009`. |
 | Expression indexes | **verify** | Lint warning `DSQL010`; none in use. |
 | `ADD COLUMN` takes only name + type | **verify** (older clusters reject DEFAULT/NOT NULL) | Every new `ADD COLUMN IF NOT EXISTS x TYPE`; defaults set in code. Five legacy statements (pre-Phase 3) carry a DEFAULT and are allow-listed. Lint `DSQL011`. |
@@ -67,11 +68,12 @@ migration files and fails on any error or stale/reasonless allow entry.
 ## Migration runner (`scripts/run-migrations.mjs`) review
 
 - Executes one statement per `client.query` (autocommit), so the one-DDL-per-transaction rule holds.
-- Strips `ASYNC` only for local Postgres. **Fixed:** on DSQL it now polls `sys.jobs` for the returned `job_id` (up to 5 min) so a failed
-  index build is not recorded as applied. Polling problems only warn. Needs a live check.
-- Reads only `aws/migrations.sql`; `aws/phase*/*.sql` are folded into it by the release process, not run directly.
-- Known looseness (not changed): any error containing "already exists" or "does not exist" is treated as already-applied, which can hide a
-  `DROP`/`ALTER` against a missing table. Review the runner output.
+- Strips `ASYNC` only for local Postgres. On DSQL all index builds are requested first and checked together at the end, against
+  `pg_index.indisvalid` and `sys.jobs`, so one that failed or is still going is not recorded as applied. Needs a live check.
+- Both runners share `applyStatements` in `scripts/upgrade-rules.mjs`: order of work, retries after a conflict or a closed connection,
+  updates with a `LIMIT` repeated until done, and the enquiry backfills (`UPDATE site_leads`), which run on every upgrade.
+- Reads only `aws/schema.sql` and `aws/migrations.sql`; `aws/phase*/*.sql` are folded into it by the release process, not run directly.
+- "Already exists" counts as applied (an index is still checked). "Does not exist" does only for a `DROP`.
 
 ## Go-live checklist
 
@@ -96,4 +98,4 @@ migration files and fails on any error or stale/reasonless allow entry.
 - [ ] `UPDATE ... WHERE id IN (SELECT id ... ORDER BY id::text LIMIT n)` and `DELETE ... WHERE id IN (SELECT ... LIMIT n)` (batch helpers) with 1000 rows.
 - [ ] OCC: run two concurrent `recordPayment` / booking requests and confirm one retries via `withRetry` instead of surfacing 500.
 - [ ] Transaction limits: demo clear on a seeded org and a 2,500-row retention run complete without a limit error.
-- [ ] `sys.jobs` polling in the migration runner (column names `job_id`, `status`, `details`).
+- [ ] `sys.jobs` polling in the migration runner (column names `job_id`, `status`, `details`, `object_name`) and `pg_index` joined to `pg_indexes`.

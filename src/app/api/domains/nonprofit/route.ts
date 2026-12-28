@@ -46,7 +46,7 @@ export async function POST(req: Request) {
         
         Include an Executive Summary, Need Statement, Project Description, and Evaluation Plan.`;
 
-        const proposal = await complete([{ role: 'user', content: prompt }]);
+        const proposal = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         return NextResponse.json({ proposal });
       }
 
@@ -58,7 +58,7 @@ export async function POST(req: Request) {
         Programs data: ${programs}
         Make it emotional and data-driven.`;
 
-        const report = await complete([{ role: 'user', content: prompt }]);
+        const report = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         return NextResponse.json({ report });
       }
 
@@ -75,7 +75,7 @@ export async function POST(req: Request) {
 
         const prompt = `We have ${at_risk_count} donors who haven't donated in over 6 months. Provide personalized re-engagement strategies and donor retention tips to win them back. Return it as a plain list of actionable tips.`;
         
-        const tips = await complete([{ role: 'user', content: prompt }]);
+        const tips = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         return NextResponse.json({ tips, at_risk_count });
       }
 

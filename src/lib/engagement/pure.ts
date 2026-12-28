@@ -5,6 +5,7 @@
  * staff UI can import them.
  */
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import type { LineItem } from "@/lib/money/items";
 export * from "./pure.shared";
 
@@ -234,8 +235,8 @@ export const VoucherInputSchema = z
     min_subtotal_minor: z.number().int().min(0).max(1_000_000_000_000).optional(),
     max_uses: z.number().int().min(1).max(10_000_000).nullable().optional(),
     per_contact_limit: z.number().int().min(1).max(10_000).nullable().optional(),
-    starts_at: z.string().datetime({ offset: true }).nullable().optional(),
-    ends_at: z.string().datetime({ offset: true }).nullable().optional(),
+    starts_at: Timestamp.nullable().optional(),
+    ends_at: Timestamp.nullable().optional(),
     applies_to: z.enum(VOUCHER_APPLIES).optional(),
     applies_config: z.object({ product_ids: z.array(z.string().max(100)).max(200).optional(), kinds: z.array(z.string().max(40)).max(20).optional() }).strict().nullable().optional(),
     stackable: z.boolean().optional(),

@@ -40,6 +40,7 @@ Return ONLY valid JSON with keys:
 
   try {
   const aiResult = await completeJson<GeneratedProposal>(
+    scope.dataId,
     [
       { role: "system", content: systemPrompt },
       {

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { insertInBatches } from "@/lib/db/batch";
 import { emitEvent } from "@/lib/events/bus";
@@ -54,7 +55,7 @@ export const ProductionOrderInputSchema = z
     qty_planned: z.number().int().min(1).max(1_000_000),
     bom_id: z.string().min(1).max(100).optional(),
     location_id: z.string().min(1).max(100).nullable().optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
     source_kind: z.enum(PRODUCTION_SOURCES).default("manual"),
     source_id: z.string().max(100).nullable().optional(),
     assigned_staff_ids: z.array(z.string().min(1).max(100)).max(50).default([]),
@@ -66,7 +67,7 @@ export type ProductionOrderInput = z.infer<typeof ProductionOrderInputSchema>;
 export const ProductionOrderPatchSchema = z
   .object({
     qty_planned: z.number().int().min(1).max(1_000_000).optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
     assigned_staff_ids: z.array(z.string().min(1).max(100)).max(50).optional(),
     notes: z.string().trim().max(4000).nullable().optional(),
   })
@@ -84,8 +85,8 @@ export const OperationLogSchema = z
   .object({
     seq: z.number().int().min(1).max(10_000),
     staff_id: z.string().max(100).nullable().optional(),
-    started_at: z.string().datetime({ offset: true }).optional(),
-    ended_at: z.string().datetime({ offset: true }).nullable().optional(),
+    started_at: Timestamp.optional(),
+    ended_at: Timestamp.nullable().optional(),
     minutes: z.number().int().min(1).max(100_000).optional(),
     qty_good: z.number().int().min(0).max(1_000_000).default(0),
     qty_scrap: z.number().int().min(0).max(1_000_000).default(0),
@@ -94,7 +95,7 @@ export const OperationLogSchema = z
 export const OperationStopSchema = z
   .object({
     log_id: z.string().min(1).max(100),
-    ended_at: z.string().datetime({ offset: true }).optional(),
+    ended_at: Timestamp.optional(),
     qty_good: z.number().int().min(0).max(1_000_000).default(0),
     qty_scrap: z.number().int().min(0).max(1_000_000).default(0),
   })
@@ -108,7 +109,7 @@ export const CompleteSchema = z
     /** Issue outstanding components for this batch automatically (defaults to the org setting). */
     backflush: z.boolean().optional(),
     lot_code: z.string().trim().min(1).max(80).optional(),
-    expires_at: z.string().datetime({ offset: true }).optional(),
+    expires_at: Timestamp.optional(),
   })
   .strict()
   .refine((v) => v.qty_good + v.qty_scrap > 0 || v.close, { message: "Record at least one good or scrapped unit (or close the order)" });

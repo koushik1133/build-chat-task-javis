@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
@@ -293,7 +294,7 @@ export const CompleteSaleSchema = z
     staff_token: z.string().max(300).optional(),
     approval: ApprovalSchema.optional(),
     /** When the sale was rung up on the device (offline queue); ignored when implausible. */
-    offline_at: z.string().datetime({ offset: true }).optional(),
+    offline_at: Timestamp.optional(),
     /** Where to email the code of a gift card sold on this sale (default: the attached customer's email). */
     gift_card_email: z.string().trim().toLowerCase().email().max(320).optional(),
   })

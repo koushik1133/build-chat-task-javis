@@ -2,8 +2,9 @@
 /**
  * Javis — Aurora DSQL migration runner
  *
- * Reads aws/migrations.sql and runs each DDL/DML statement individually
- * (DSQL requires one DDL per transaction).
+ * Reads aws/schema.sql and aws/migrations.sql and runs each DDL/DML statement individually
+ * (DSQL requires one DDL per transaction). The run itself, shared with the in-app endpoint, is applyStatements in
+ * upgrade-rules.mjs. It can be stopped and started again at any point.
  *
  * Usage:
  *   node scripts/run-migrations.mjs             (local Postgres: DSQL_ENDPOINT=localhost or 127.0.0.1)
@@ -18,7 +19,7 @@ import { readFileSync, existsSync } from "fs";
 import { createHash } from "crypto";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
-import { countsAsApplied, plainAddColumn, supersededStatements } from "./upgrade-rules.mjs";
+import { applyStatements, statementFor } from "./upgrade-rules.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, "..");
@@ -88,141 +89,79 @@ if (!isLocal && !allowRemote) {
 // Dynamically import pg and DSQL auth connector
 const { default: pg } = await import("pg");
 
-let client;
-if (isLocal) {
-  client = new pg.Client({
-    host:     DSQL_ENDPOINT,
-    user:     process.env.DB_USER || "postgres",
-    password: process.env.DB_PASSWORD || "",
-    database: process.env.DB_NAME || "postgres",
-    port:     5432,
-  });
-} else {
-  const { DsqlSigner } = await import("@aws-sdk/dsql-signer").catch(() => {
-    return import("@aws/aurora-dsql-node-postgres-connector");
-  });
-
-  const signer = new DsqlSigner({
-    hostname: DSQL_ENDPOINT,
-    region:   AWS_REGION,
-  });
-
-  const token = await signer.getDbConnectAdminAuthToken();
-
-  client = new pg.Client({
-    host:     DSQL_ENDPOINT,
-    user:     "admin",
-    password: token,
-    database: "postgres",
-    port:     5432,
-    ssl:      { rejectUnauthorized: false },
-  });
+let client = null;
+async function connect() {
+  let config;
+  if (isLocal) {
+    config = {
+      host:     DSQL_ENDPOINT,
+      user:     process.env.DB_USER || "postgres",
+      password: process.env.DB_PASSWORD || "",
+      database: process.env.DB_NAME || "postgres",
+      port:     5432,
+    };
+  } else {
+    const { DsqlSigner } = await import("@aws-sdk/dsql-signer").catch(() => {
+      return import("@aws/aurora-dsql-node-postgres-connector");
+    });
+    // A sign-in token is short-lived, so every connection asks for its own.
+    const token = await new DsqlSigner({ hostname: DSQL_ENDPOINT, region: AWS_REGION }).getDbConnectAdminAuthToken();
+    config = {
+      host:     DSQL_ENDPOINT,
+      user:     "admin",
+      password: token,
+      database: "postgres",
+      port:     5432,
+      ssl:      { rejectUnauthorized: false },
+      keepAlive: true,
+      connectionTimeoutMillis: 20_000,
+    };
+  }
+  const c = new pg.Client(config);
+  // The server closing the connection must not end the program: the next statement opens a new one.
+  const gone = () => {
+    if (client === c) client = null;
+  };
+  c.on("error", gone);
+  c.on("end", gone);
+  await c.connect();
+  return c;
 }
 
-await client.connect();
+async function query(sql, params = []) {
+  client ??= await connect();
+  return (await client.query(sql, params)).rows;
+}
 
+await query(
+  "CREATE TABLE IF NOT EXISTS schema_migrations (hash TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT NOW())"
+);
 console.log(`Connected to DSQL: ${DSQL_ENDPOINT}\n`);
 console.log(`Found ${statements.length} migration statements\n`);
 
-await client.query(
-  "CREATE TABLE IF NOT EXISTS schema_migrations (hash TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT NOW())"
-);
-const applied = new Set(
-  (await client.query("SELECT hash FROM schema_migrations")).rows.map((r) => r.hash)
-);
-
-
-/** Poll sys.jobs until an async index build finishes (best effort: polling problems only warn). */
-async function awaitIndexJob(jobId, timeoutMs = 5 * 60_000) {
-  if (!jobId) return;
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    let row;
-    try {
-      row = (await client.query("SELECT status, details FROM sys.jobs WHERE job_id = $1", [jobId])).rows[0];
-    } catch (e) {
-      console.warn(`     (could not poll sys.jobs: ${e?.message ?? e}; continuing)`);
-      return;
-    }
-    const status = String(row?.status ?? "").toLowerCase();
-    if (status === "completed") return;
-    if (status === "failed") throw new Error(`index job ${jobId} failed: ${row?.details ?? "no details"}`);
-    await new Promise((r) => setTimeout(r, 2000));
-  }
-  throw new Error(`index job ${jobId} did not finish within ${timeoutMs / 1000}s`);
+const mark = { applied: "✓", skipped: "⟳", failed: "✗" };
+let run;
+try {
+  run = await applyStatements({
+    entries,
+    hashOf,
+    query,
+    local: isLocal,
+    tableExists: async (t) => Boolean((await query("SELECT to_regclass($1) IS NOT NULL AS ok", [t]))[0]?.ok),
+    log: (kind, sql, error) => {
+      const line = `  ${mark[kind]}  ${normalise(statementFor(sql, isLocal)).slice(0, 80)}`;
+      if (kind !== "failed") return console.log(line);
+      console.error(line);
+      console.error(`     ${error}`);
+    },
+  });
+} catch (err) {
+  console.error(`\n✗ Stopped: ${err?.message ?? err}`);
+  console.error("  What was done so far is recorded. Run the same command again to carry on.");
+  process.exit(1);
 }
+await client?.end();
 
-// Base-schema indexes are unnamed: skip them for tables that already existed before this run
-// (an upgraded deployment) so they are not duplicated.
-const baseIndexTable = (sql) => {
-  const m = /^CREATE\s+(?:UNIQUE\s+)?INDEX\b(?:\s+ASYNC)?(?!\s+IF\s+NOT\s+EXISTS)[\s\S]*?\bON\s+(?:public\.)?"?([a-z_][a-z0-9_]*)"?/i.exec(sql);
-  return m ? m[1].toLowerCase() : null;
-};
-const baseExisting = new Set();
-for (const e of entries) {
-  const m = e.base && /^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:public\.)?"?([a-z_][a-z0-9_]*)"?/i.exec(e.sql);
-  if (!m) continue;
-  const t = m[1].toLowerCase();
-  const hit = (await client.query("SELECT to_regclass($1) IS NOT NULL AS ok", [t])).rows[0]?.ok;
-  if (hit) baseExisting.add(t);
-}
-
-let ok = 0, skip = 0, fail = 0;
-const replaced = isLocal ? new Set() : supersededStatements(statements);
-
-for (const [idx, rawStmt] of statements.entries()) {
-  if (entries[idx].base) {
-    const t = baseIndexTable(rawStmt);
-    if (t && baseExisting.has(t) && !applied.has(hashOf(rawStmt))) {
-      await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hashOf(rawStmt)]);
-      console.log(`  ⟳  (existing table) ${normalise(rawStmt).slice(0, 70)}`);
-      skip++;
-      continue;
-    }
-  }
-  // Local Postgres has no CREATE [UNIQUE] INDEX ASYNC — strip the DSQL-only keyword. A hosted database gets
-  // added columns without defaults (see upgrade-rules.mjs).
-  const stmt = isLocal ? rawStmt.replace(/CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/gi, "CREATE $1INDEX") : plainAddColumn(rawStmt);
-  const hash = hashOf(rawStmt);
-  const preview = stmt.replace(/\s+/g, " ").slice(0, 80);
-  if (applied.has(hash)) {
-    console.log(`  ⟳  ${preview}`);
-    skip++;
-    continue;
-  }
-  if (replaced.has(idx)) {
-    await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]);
-    console.log(`  ⟳  (replaced later) ${preview}`);
-    skip++;
-    continue;
-  }
-  try {
-    const res = await client.query(stmt);
-    // DSQL runs CREATE INDEX ASYNC as a background job and returns its job_id immediately. Wait for it so
-    // a failed build (e.g. duplicate data under a UNIQUE index) is not recorded as applied.
-    if (!isLocal && /CREATE\s+(UNIQUE\s+)?INDEX\s+ASYNC/i.test(rawStmt)) {
-      await awaitIndexJob(res?.rows?.[0]?.job_id);
-    }
-    await client.query("INSERT INTO schema_migrations (hash) VALUES ($1)", [hash]);
-    console.log(`  ✓  ${preview}`);
-    ok++;
-  } catch (err) {
-    const msg = err?.message ?? String(err);
-    // DSQL returns "column already exists" for ADD COLUMN IF NOT EXISTS — safe to skip. "Does not exist" is only
-    // harmless when dropping: anywhere else the change did not happen, so it must not be recorded as applied.
-    if (countsAsApplied(stmt, msg)) {
-      await client.query("INSERT INTO schema_migrations (hash) VALUES ($1) ON CONFLICT DO NOTHING", [hash]).catch(() => {});
-      console.log(`  ⟳  ${preview}`);
-      skip++;
-    } else {
-      console.error(`  ✗  ${preview}`);
-      console.error(`     ${msg}`);
-      fail++;
-    }
-  }
-}
-
-await client.end();
-
-console.log(`\nDone — ${ok} applied, ${skip} already up-to-date, ${fail} failed`);
-if (fail > 0) process.exit(1);
+console.log(`\nDone — ${run.applied} applied, ${run.total - run.remaining - run.applied} already up-to-date, ${run.failed.length} failed`);
+if (run.building) console.log(`The database is still building ${run.building} indexes. Run the same command again later to check them.`);
+if (run.failed.length > 0 || run.remaining > 0) process.exit(1);

@@ -5,6 +5,7 @@ import { CurrencySchema } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /**
  * Time tracking. An entry with `ended_at = NULL` is a running timer; stopping
@@ -98,8 +99,8 @@ export const TimeEntryInputSchema = z
     ref_id: z.string().trim().max(100).nullable().optional(),
     description: z.string().trim().max(2000).nullable().optional(),
     /** Defaults to now. With no ended_at/minutes this starts a running timer. */
-    started_at: z.string().datetime({ offset: true }).optional(),
-    ended_at: z.string().datetime({ offset: true }).nullable().optional(),
+    started_at: Timestamp.optional(),
+    ended_at: Timestamp.nullable().optional(),
     /** Alternative to ended_at: a fixed duration. */
     minutes: z.number().int().min(1).max(100_000).optional(),
     rate_minor: z.number().int().min(0).max(1_000_000_000).default(0),

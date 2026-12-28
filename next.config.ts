@@ -20,6 +20,10 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["pdf-parse", "pptxgenjs", "pg", "@aws/aurora-dsql-node-postgres-connector"],
   experimental: {
     serverActions: { bodySizeLimit: "20mb" },
+    // src/proxy.ts runs before the API routes, and Next cuts what it passes on at 10 MB unless told otherwise. The largest
+    // upload a screen allows is a home application: four files of 8 MB. The rest is room for the form around them. Each
+    // route still applies its own, usually smaller, limit.
+    proxyClientMaxBodySize: "33mb",
   },
   async headers() {
     const env = {

@@ -7,8 +7,8 @@ import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/ui/pill";
 import { fmtMoney } from "@/lib/money/format";
 import {
-  FEATURE_KEYS,
   FEATURE_LABEL,
+  OFFERED_FEATURES,
   PLANS,
   annualSavingsPercent,
   listPlans,
@@ -104,7 +104,7 @@ export function PlanGrid({ currency, current, initialInterval = "month", busy, o
                 ))}
               </ul>
               <ul className="mt-3 flex-1 space-y-1 text-sm">
-                {FEATURE_KEYS.map((f) => {
+                {OFFERED_FEATURES.map((f) => {
                   const on = p.entitlements.features[f];
                   return (
                     <li key={f} className={cn("flex items-start gap-2", !on && "text-muted-foreground")}>

@@ -47,7 +47,7 @@ export async function POST(req: Request) {
           "recommendations": ["string", "string"]
         }`;
 
-        const aiResponse = await complete([{ role: "user", content: prompt }]);
+        const aiResponse = await complete(scope.dataId, [{ role: "user", content: prompt }]);
         const parsed = parseModelJson(aiResponse);
         if (!parsed) return unreadable();
         return NextResponse.json(parsed);
@@ -62,7 +62,7 @@ export async function POST(req: Request) {
         Notes: ${notes || 'None'}
         Provide the report as a narrative text.`;
         
-        const report = await complete([{ role: 'user', content: prompt }]);
+        const report = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         return NextResponse.json({ report });
       }
       case 'risk_assessment': {
@@ -79,7 +79,7 @@ export async function POST(req: Request) {
           "mitigations": ["string", "string"]
         }`;
         
-        const aiResponse = await complete([{ role: 'user', content: prompt }]);
+        const aiResponse = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         const parsed = parseModelJson(aiResponse);
         if (!parsed) return unreadable();
         return NextResponse.json(parsed);
@@ -100,7 +100,7 @@ export async function POST(req: Request) {
           ]
         }`;
 
-        const aiResponse = await complete([{ role: 'user', content: prompt }]);
+        const aiResponse = await complete(scope.dataId, [{ role: 'user', content: prompt }]);
         const parsed = parseModelJson(aiResponse);
         if (!parsed) return unreadable();
         return NextResponse.json(parsed);

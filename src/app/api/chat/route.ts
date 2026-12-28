@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { searchChunks } from "@/lib/pinecone";
 import { streamChat, completeJson, type ChatMessage } from "@/lib/llm";
+import { assertAiAllowed } from "@/lib/llm/limits";
+import { llmErrorResponse } from "@/lib/llm-response";
 import { SYSTEM_BASE, buildBusinessDnaBlock, buildContextBlock, TASK_EXTRACTOR_SYS } from "@/lib/prompts";
 import type { BusinessContext } from "@/lib/strategy";
 import { putMessage, getMessages } from "@/lib/dynamodb";
@@ -24,12 +26,23 @@ export async function POST(req: Request) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json({ error: "bad request" }, { status: 400 });
   }
   const { message } = parsed.data;
   let chatId = parsed.data.chatId ?? null;
+
+  // Checked before anything is saved, so a refused message leaves nothing behind.
+  let budget: Awaited<ReturnType<typeof assertAiAllowed>>;
+  try {
+    budget = await assertAiAllowed(scope.dataId, "chat");
+  } catch (e) {
+    const refused = llmErrorResponse(e);
+    if (refused) return refused;
+    console.error("[chat] AI limit check error:", e);
+    return NextResponse.json({ error: "Could not start the answer. Please try again." }, { status: 500 });
+  }
 
   // 1. Ensure a chat metadata row in Aurora DSQL.
   if (chatId) {
@@ -90,8 +103,10 @@ export async function POST(req: Request) {
   // 4. Call Groq — return a clean JSON error instead of a raw 500 if it fails.
   let stream: Awaited<ReturnType<typeof streamChat>>;
   try {
-    stream = await streamChat(messages);
+    stream = await streamChat(scope.dataId, messages, { budget });
   } catch (e) {
+    const mapped = llmErrorResponse(e);
+    if (mapped) return mapped;
     const msg = (e as Error).message ?? "LLM call failed";
     console.error("[chat] streamChat error:", msg);
     return NextResponse.json({ error: msg }, { status: 502 });
@@ -104,12 +119,9 @@ export async function POST(req: Request) {
     async start(controller) {
       let full = "";
       try {
-        for await (const chunk of stream) {
-          const delta = chunk.choices?.[0]?.delta?.content ?? "";
-          if (delta) {
-            full += delta;
-            controller.enqueue(encoder.encode(delta));
-          }
+        for await (const delta of stream) {
+          full += delta;
+          controller.enqueue(encoder.encode(delta));
         }
       } catch (e) {
         controller.enqueue(encoder.encode(`\n\n[stream error: ${(e as Error).message}]`));
@@ -133,11 +145,13 @@ export async function POST(req: Request) {
 
         // Fire-and-forget task extraction from the user's message.
         completeJson<{ tasks: string[] }>(
+          scope.dataId,
           [
             { role: "system", content: TASK_EXTRACTOR_SYS },
             { role: "user", content: message },
           ],
-          `{"tasks": string[] }`
+          `{"tasks": string[] }`,
+          { feature: "chat" }
         )
           .then(async (parsed) => {
             const tasks = (parsed?.tasks ?? []).filter((t) => t && t.length < 120);

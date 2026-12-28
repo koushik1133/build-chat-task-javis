@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CurrencySchema } from "@/lib/money/items";
 import { PROJECT_STATUSES, PROJECT_MEMBER_ROLES, TASK_PRIORITIES, addDays, daysBetween } from "./pure.shared";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 export * from "./pure.shared";
 
 /**
@@ -203,7 +204,7 @@ export const ProjectTaskInputSchema = z
     title: z.string().trim().min(1).max(200),
     milestone_id: z.string().trim().max(100).nullable().optional(),
     assignee_id: z.string().trim().max(100).nullable().optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
     priority: z.enum(TASK_PRIORITIES).nullable().optional(),
     estimate_minutes: z.number().int().min(0).max(100_000).nullable().optional(),
     sort: z.number().int().min(0).max(1_000_000).nullable().optional(),

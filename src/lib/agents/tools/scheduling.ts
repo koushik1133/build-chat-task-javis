@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { availableSlots, describeInstant, getBookingType, getBookingTypeBySlug } from "@/lib/calendar/booking";
@@ -20,7 +21,7 @@ const errMsg = (err: unknown): string => (err instanceof Error ? err.message : S
 /* ---------- scheduling.find_slot ---------- */
 const FindInput = z.object({
   booking_type: z.string().min(1).max(100).describe("Booking type id or slug"),
-  from: z.string().datetime({ offset: true }).optional(),
+  from: Timestamp.optional(),
   days: z.number().int().min(1).max(31).optional(),
   staff_id: z.string().max(100).optional(),
   limit: z.number().int().min(1).max(50).optional(),
@@ -166,7 +167,7 @@ registerTool<z.infer<typeof CreateInput>>({
 /* ---------- jobs.assign ---------- */
 const AssignInput = z.object({
   job_id: z.string().min(1).max(100),
-  starts_at: z.string().datetime({ offset: true }),
+  starts_at: Timestamp,
   duration_minutes: z.number().int().min(5).max(1440).optional(),
   staff_ids: z.array(z.string().min(1).max(100)).min(1).max(10),
   resource_id: z.string().max(100).optional(),

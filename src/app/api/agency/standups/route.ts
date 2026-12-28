@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query } from "@/lib/dsql";
-import { completeJson } from "@/lib/llm";
+import { completeJson, LlmNotConfiguredError } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { randomUUID } from "crypto";
 
@@ -39,6 +39,7 @@ export async function POST(req: Request) {
 
   try {
     const aiAnalysis = await completeJson<{ risk_level: string; summary: string }>(
+      scope.dataId,
       [
         {
           role: "system",
@@ -62,9 +63,10 @@ Blockers reported: ${blockers || "None"}`,
     if (aiAnalysis?.risk_level) riskLevel = aiAnalysis.risk_level.toLowerCase();
     if (aiAnalysis?.summary) aiSummary = aiAnalysis.summary;
   } catch (err) {
-    const notConfigured = llmNotConfiguredResponse(err);
+    // The person's update is still saved when the AI limit or budget is reached; only the AI reading of it is missing.
+    const notConfigured = err instanceof LlmNotConfiguredError ? llmNotConfiguredResponse(err) : null;
     if (notConfigured) return notConfigured;
-    if (blockers && blockers.trim().length > 5) {
+    if (typeof blockers === "string" && blockers.trim().length > 5) {
       riskLevel = "medium";
       aiSummary = `Blocker reported: ${blockers.slice(0, 80)}...`;
     }

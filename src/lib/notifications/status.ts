@@ -1,4 +1,6 @@
 import { isPushConfigured } from "@/lib/push/vapid";
+import type { TwilioCreds } from "@/lib/messaging/twilio";
+
 /**
  * Which outbound channels are wired to a real provider vs. simulated.
  *
@@ -41,4 +43,18 @@ export function channelStatus(): Record<NotificationChannel, ChannelMode> {
     webhook: "live",
     push: isPushConfigured() ? "live" : "simulated",
   };
+}
+
+/** The phone account a workspace connected itself, when it is complete. */
+export async function workspaceTwilio(dataId: string | null | undefined): Promise<TwilioCreds | null> {
+  if (!dataId) return null;
+  const { loadTwilioCreds, twilioConfigured } = await import("@/lib/messaging/twilio");
+  const creds = await loadTwilioCreds(dataId);
+  return twilioConfigured(creds) ? creds : null;
+}
+
+/** channelStatus() as one workspace sees it: texts are live too when it connected its own phone account. */
+export async function channelStatusFor(dataId: string): Promise<Record<NotificationChannel, ChannelMode>> {
+  const status = channelStatus();
+  return status.sms === "live" || !(await workspaceTwilio(dataId)) ? status : { ...status, sms: "live", whatsapp: "live" };
 }

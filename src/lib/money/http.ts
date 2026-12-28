@@ -1,6 +1,7 @@
 import { clientIp as sharedClientIp } from "@/lib/request-limits";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { scopeErrorResponse } from "@/lib/auth/scope";
 import { rateLimitAsync, readCappedText } from "@/lib/request-limits";
 import { CurrencySchema, LineItemsSchema } from "./items";
@@ -11,7 +12,7 @@ export const QuoteBodySchema = z.object({
   contact_id: z.string().max(100).nullable().optional(),
   currency: CurrencySchema.optional(),
   items: LineItemsSchema.optional(),
-  valid_until: z.string().datetime({ offset: true }).nullable().optional(),
+  valid_until: Timestamp.nullable().optional(),
   terms_text: z.string().max(20_000).nullable().optional(),
   notes: z.string().max(4000).nullable().optional(),
 });
@@ -21,7 +22,7 @@ export const InvoiceBodySchema = z.object({
   quote_id: z.string().max(100).nullable().optional(),
   currency: CurrencySchema.optional(),
   items: LineItemsSchema.optional(),
-  due_at: z.string().datetime({ offset: true }).nullable().optional(),
+  due_at: Timestamp.nullable().optional(),
   terms_days: z.number().int().min(0).max(365).nullable().optional(),
   notes: z.string().max(4000).nullable().optional(),
   /** Delivery address; drives place of supply / nexus when the org has a tax profile. */
