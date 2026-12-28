@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import type { LlmTurnResult, RouterMessage, ToolSpec } from "@/lib/agents/types";
 import { toOpenAiTools, fromOpenAiToolName } from "@/lib/agents/registry";
-import { availableProviders, LlmNotConfiguredError } from "@/lib/llm/providers";
+import { availableProviders, currentModel, LlmNotConfiguredError, type ProviderId } from "@/lib/llm/providers";
 
 export { availableProviders, describeProviders } from "@/lib/llm/providers";
 export type { ProviderDef, ProviderId, ProviderInfo } from "@/lib/llm/providers";
@@ -30,13 +30,52 @@ export interface CompleteWithToolsOptions {
 }
 
 /** Cheaper per-provider models for `tier: "fast"`. */
-const FAST_MODELS: Partial<Record<string, string>> = { groq: "llama-3.1-8b-instant" };
+const FAST_MODELS: Partial<Record<string, string>> = { groq: "openai/gpt-oss-20b", gemini: "gemini-3.5-flash-lite" };
+
+/** Room for the thinking these models do before answering: it counts against the output limit, and an answer cut off there comes back empty. */
+const THINKING_TOKENS = 2048;
+
+/** True for a model that thinks before it answers. */
+function thinks(model: string): boolean {
+  return /gpt-oss|^gemini-(?:[3-9]|helium)/.test(model);
+}
+
+/** The settings that differ by model: the output limit, and how much to think. */
+export function modelParams(model: string, maxTokens?: number) {
+  if (!thinks(model)) return maxTokens ? { max_tokens: maxTokens } : {};
+  return {
+    ...(maxTokens ? { max_completion_tokens: maxTokens + THINKING_TOKENS } : {}),
+    reasoning_effort: "low" as const,
+    ...(model.includes("gpt-oss") ? { include_reasoning: false } : {}),
+  };
+}
+
+/**
+ * Gemini refuses an earlier tool call that comes back without its signature; one made by another provider has none, so
+ * it gets the value Google accepts instead. Other providers never see the field.
+ */
+export function messagesFor(provider: ProviderId, messages: RouterMessage[]): RouterMessage[] {
+  return messages.map((m) => {
+    if (!("tool_calls" in m)) return m;
+    return {
+      ...m,
+      tool_calls: m.tool_calls.map(({ extra_content, ...call }, i) => {
+        if (provider !== "gemini") return call;
+        // Of several calls made at once only the first is signed.
+        const extra = extra_content ?? (i === 0 ? { google: { thought_signature: "skip_thought_signature_validator" } } : undefined);
+        return extra ? { ...call, extra_content: extra } : call;
+      }),
+    };
+  });
+}
 
 /** Network errors, timeouts, 5xx and 429 are worth retrying on another provider. */
 export function isRetriableLlmError(err: unknown): boolean {
   const status = (err as { status?: number })?.status;
   if (status === 429 || (typeof status === "number" && status >= 500)) return true;
   const msg = String((err as Error)?.message ?? err).toLowerCase();
+  // The provider has switched this model off, or never had it: another provider can still answer.
+  if (/decommissioned|model_not_found|model .*(?:not found|does not exist|no longer)/.test(msg)) return true;
   return /timeout|timed out|econnreset|econnrefused|fetch failed|network|aborted/.test(msg);
 }
 
@@ -48,7 +87,7 @@ function sleep(ms: number) {
 export function selectProviders(allowlist?: string[] | null) {
   let providers = availableProviders();
   if (allowlist && allowlist.length > 0) {
-    const allow = new Set(allowlist);
+    const allow = new Set(allowlist.map(currentModel));
     providers = providers.filter((p) => allow.has(p.id) || allow.has(p.model));
   }
   return providers;
@@ -74,14 +113,14 @@ export async function completeWithTools(
   for (const [idx, p] of providers.entries()) {
     const client = new OpenAI({ apiKey: p.apiKey, baseURL: p.baseURL, timeout: timeoutMs, maxRetries: 0 });
     // An explicit model name belongs to the preferred (first) provider; failover providers use their own default.
-    const model = idx === 0 && opts.model && opts.model.trim() ? opts.model : opts.tier === "fast" ? FAST_MODELS[p.id] ?? p.model : p.model;
+    const model = idx === 0 && opts.model && opts.model.trim() ? currentModel(opts.model.trim()) : opts.tier === "fast" ? FAST_MODELS[p.id] ?? p.model : p.model;
 
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const res = await client.chat.completions.create({
           model,
-          messages: messages as OpenAI.Chat.ChatCompletionMessageParam[],
-          max_tokens: opts.maxTokens ?? 1500,
+          messages: messagesFor(p.id, messages) as OpenAI.Chat.ChatCompletionMessageParam[],
+          ...modelParams(model, opts.maxTokens ?? 1500),
           temperature: opts.temperature ?? 0.3,
           ...(tools ? { tools, tool_choice: "auto" as const } : {}),
         });
@@ -95,6 +134,7 @@ export async function completeWithTools(
               id: c.id,
               name: fromOpenAiToolName(c.function.name),
               arguments: c.function.arguments ?? "{}",
+              ...("extra_content" in c && c.extra_content ? { extra: c.extra_content } : {}),
             })),
           provider: p.id,
           model,

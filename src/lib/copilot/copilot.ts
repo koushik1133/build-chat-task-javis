@@ -222,6 +222,7 @@ export async function runCopilot(userId: string, req: CopilotRequest, opts: { ca
         id: c.id,
         type: "function" as const,
         function: { name: c.name.replace(".", "__"), arguments: c.arguments },
+        ...(c.extra ? { extra_content: c.extra } : {}),
       })),
     });
 

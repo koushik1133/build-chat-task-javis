@@ -320,6 +320,7 @@ export async function handleInboundMessage(userId: string, msg: InboundMessage, 
           id: c.id,
           type: "function" as const,
           function: { name: c.name.replace(".", "__"), arguments: c.arguments },
+          ...(c.extra ? { extra_content: c.extra } : {}),
         })),
       });
       for (const call of turn.toolCalls) {

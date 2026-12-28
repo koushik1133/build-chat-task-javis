@@ -1,6 +1,5 @@
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
-import { enqueueJob } from "@/lib/agents/queue";
 import { tableExists } from "@/lib/table-exists";
 import type { PlaybookDef } from "./types";
 import { stalledDeal } from "./stalled-deal";
@@ -82,31 +81,6 @@ async function ensurePlaybookAgent(userId: string, pb: PlaybookDef): Promise<str
   return created.id;
 }
 
-type StartRunFn = (userId: string, agentId: string, opts: { prompt: string; triggerKind: string; triggerRef: string; authors?: readonly string[] }) => Promise<string | { runId: string }>;
-
-/** `@/lib/agents/runner` is loaded separately; resolve it at call time and fall back to a raw enqueue. */
-async function startRunCompat(args: { userId: string; agentId: string; prompt: string; triggerRef: string; authors?: readonly string[] }): Promise<string> {
-  const modulePath = "@/lib/agents/" + "runner";
-  const mod = (await import(modulePath).catch(() => null)) as { startRun?: StartRunFn } | null;
-  if (mod && typeof mod.startRun === "function") {
-    const out = await mod.startRun(args.userId, args.agentId, {
-      prompt: args.prompt,
-      triggerKind: "playbook",
-      triggerRef: args.triggerRef,
-      authors: args.authors,
-    });
-    return typeof out === "string" ? out : out.runId;
-  }
-  const runId = randomUUID();
-  await query(
-    `INSERT INTO agent_runs (id, user_id, agent_id, status, trigger_kind, trigger_ref, prompt, output)
-     VALUES ($1, $2, $3, 'queued', 'playbook', $4, $5, '')`,
-    [runId, args.userId, args.agentId, args.triggerRef, args.prompt]
-  );
-  await enqueueJob(args.userId, { kind: "run", runId });
-  return runId;
-}
-
 export async function runPlaybook(
   userId: string,
   playbookId: string,
@@ -128,7 +102,8 @@ export async function runPlaybook(
 
   const agentId = await ensurePlaybookAgent(userId, pb);
   const prompt = await pb.buildPrompt(userId, target);
-  const runId = await startRunCompat({ userId, agentId, prompt, triggerRef: pb.id, authors });
+  const { startRun } = await import("@/lib/agents/runner");
+  const runId = await startRun(userId, agentId, { prompt, triggerKind: "playbook", triggerRef: pb.id, authors });
 
   await query(
     `INSERT INTO playbook_runs (id, user_id, playbook_id, entity_id, run_id, status) VALUES ($1, $2, $3, $4, $5, 'queued')`,

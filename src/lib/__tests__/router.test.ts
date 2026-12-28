@@ -57,7 +57,7 @@ describe("completeWithTools", () => {
     const res = await completeWithTools([{ role: "user", content: "hi" }]);
     expect(res.content).toBe("from gemini");
     expect(res.provider).toBe("gemini");
-    expect(res.model).toBe("gemini-1.5-flash");
+    expect(res.model).toBe("gemini-3.8-flash");
     expect(res.promptTokens).toBe(10);
     expect(create).toHaveBeenCalledTimes(2);
   });
@@ -89,8 +89,42 @@ describe("completeWithTools", () => {
 
   it("uses a forced model name", async () => {
     create.mockResolvedValueOnce(ok("ok"));
-    const res = await completeWithTools([{ role: "user", content: "hi" }], { model: "llama-3.1-8b-instant" });
-    expect(res.model).toBe("llama-3.1-8b-instant");
-    expect(create.mock.calls[0][0]).toMatchObject({ model: "llama-3.1-8b-instant" });
+    const res = await completeWithTools([{ role: "user", content: "hi" }], { model: "qwen/qwen3.8-27b" });
+    expect(res.model).toBe("qwen/qwen3.8-27b");
+    expect(create.mock.calls[0][0]).toMatchObject({ model: "qwen/qwen3.8-27b", max_tokens: 1500 });
+  });
+
+  it("swaps a switched-off model for its replacement, wherever it is named", async () => {
+    create.mockResolvedValue(ok("ok"));
+    process.env.GROQ_MODEL = "llama-3.3-70b-versatile";
+    expect((await completeWithTools([{ role: "user", content: "hi" }])).model).toBe("openai/gpt-oss-120b");
+    expect((await completeWithTools([{ role: "user", content: "hi" }], { model: "llama-3.1-8b-instant" })).model).toBe("openai/gpt-oss-20b");
+    expect((await completeWithTools([{ role: "user", content: "hi" }], { allowlist: ["llama-3.3-70b-versatile"] })).provider).toBe("groq");
+  });
+
+  it("tries the next provider when a model has been switched off", async () => {
+    create.mockRejectedValueOnce(httpError(400, "The model `x` has been decommissioned and is no longer supported")).mockResolvedValueOnce(ok("ok"));
+    expect((await completeWithTools([{ role: "user", content: "hi" }])).provider).toBe("gemini");
+  });
+
+  it("leaves room to think on top of the answer", async () => {
+    create.mockResolvedValueOnce(ok("ok"));
+    await completeWithTools([{ role: "user", content: "hi" }], { maxTokens: 200 });
+    const sent = create.mock.calls[0][0];
+    expect(sent).toMatchObject({ max_completion_tokens: 2248, reasoning_effort: "low", include_reasoning: false });
+    expect(sent).not.toHaveProperty("max_tokens");
+  });
+
+  it("returns Gemini's signature with the call it came on, and shows it to nobody else", async () => {
+    const call = { id: "c1", type: "function" as const, function: { name: "a", arguments: "{}" } };
+    const signed = { google: { thought_signature: "sig" } };
+    const history = [{ role: "user" as const, content: "hi" }, { role: "assistant" as const, content: null, tool_calls: [{ ...call, extra_content: signed }, call] }, { role: "assistant" as const, content: null, tool_calls: [call] }];
+    create.mockRejectedValueOnce(httpError(503)).mockResolvedValueOnce({ choices: [{ message: { content: null, tool_calls: [{ ...call, extra_content: signed }] } }] });
+    const res = await completeWithTools(history);
+    expect(JSON.stringify(create.mock.calls[0][0].messages)).not.toContain("extra_content");
+    const sent = create.mock.calls[1][0].messages;
+    expect(sent[1].tool_calls).toEqual([{ ...call, extra_content: signed }, call]);
+    expect(sent[2].tool_calls[0].extra_content.google.thought_signature).toBe("skip_thought_signature_validator");
+    expect(res.toolCalls[0].extra).toEqual(signed);
   });
 });
