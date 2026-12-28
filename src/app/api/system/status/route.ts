@@ -12,6 +12,7 @@ import { CRON_TICK_KEY, getSystemState } from "@/lib/system/state";
 import { summariseVitals } from "@/lib/vitals";
 import { listEvents } from "@/lib/alerts/store";
 import { cronAgeMinutes } from "@/lib/metrics/collect";
+import { checkFileStorage } from "@/lib/files/storage-check";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -73,7 +74,7 @@ export async function GET() {
   const operatorId = process.env.OPERATOR_ORG_ID?.trim();
   const platform = Boolean(operatorId) && (operatorId === scope.dataId || operatorId === scope.orgId);
   const countScope = platform ? null : scope.dataId;
-  const [cron, queue, outbox, webhooks, errorsAvailable, vitals, recentAlerts, cronAgeMin] = await Promise.all([
+  const [cron, queue, outbox, webhooks, errorsAvailable, vitals, recentAlerts, cronAgeMin, storage] = await Promise.all([
     getSystemState<{ at: string; counts: Record<string, number> }>(CRON_TICK_KEY).catch(() => null),
     countsBy("agent_jobs", ["queued", "running", "failed", "dead"], countScope),
     countsBy("notification_outbox", ["queued", "failed"], countScope),
@@ -83,11 +84,13 @@ export async function GET() {
     summariseVitals(24).catch(() => null),
     tableExists("alert_events").then((ok) => (ok ? listEvents(scope.dataId, 10) : [])).catch(() => []),
     cronAgeMinutes().catch(() => null),
+    checkFileStorage(),
   ]);
   const errors = errorsAvailable ? await listRecentErrors(50, scope.dataId).catch(() => []) : [];
 
   return NextResponse.json({
     database,
+    storage,
     providers,
     cron: cron ? { lastTickAt: cron.value?.at ?? cron.updatedAt, counts: cron.value?.counts ?? {} } : null,
     queue,

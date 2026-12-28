@@ -73,6 +73,8 @@ export async function POST(req: Request) {
       [scope.dataId, company_name, industry, stage, team_size, area,
        product_desc ?? null, target_market ?? null, challenge ?? null, revenue_range ?? null, JSON.stringify(modules)]
     );
+    // Quotes, receipts, emails and public pages show the workspace name, which starts as "<email name>'s workspace".
+    await query(`UPDATE organizations SET name = $2, updated_at = NOW() WHERE owner_user_id = $1`, [scope.dataId, company_name]);
   } catch (err) {
     console.warn("[onboarding] business_profile upsert non-fatal error:", err);
   }

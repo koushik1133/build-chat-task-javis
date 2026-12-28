@@ -3,6 +3,7 @@ import { query } from "@/lib/dsql";
 import { isLlmConfigured } from "@/lib/llm";
 import { validateEnv } from "@/lib/env";
 import { requireScope } from "@/lib/auth/scope";
+import { checkFileStorage } from "@/lib/files/storage-check";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,11 +61,13 @@ export async function GET(req: Request) {
   if (!verbose || !(await canSeeVerbose(req))) return NextResponse.json(base);
 
   const env = validateEnv({ strict: false });
+  const storage = await checkFileStorage();
   return NextResponse.json({
     ...base,
     latencyMs: Date.now() - started,
     version: process.env.npm_package_version ?? null,
     node: process.version,
+    storage,
     env: {
       ok: env.ok,
       database: env.database,

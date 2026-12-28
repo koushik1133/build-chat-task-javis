@@ -100,16 +100,25 @@ export async function POST(req: Request) {
   if (!row) return NextResponse.json({ error: "insert failed" }, { status: 500 });
 
   // 4. Upsert vectors into Pinecone.
-  await upsertChunks(
-    scope.dataId,
-    chunks.map((chunk_text, i) => ({
-      id: `${row.id}:${i}`,
-      chunk_text,
-      file_id: row.id,
-      file_name: file.name,
-      user_id: scope.dataId,
-    }))
-  );
+  try {
+    await upsertChunks(
+      scope.dataId,
+      chunks.map((chunk_text, i) => ({
+        id: `${row.id}:${i}`,
+        chunk_text,
+        file_id: row.id,
+        file_name: file.name,
+        user_id: scope.dataId,
+      }))
+    );
+  } catch (err) {
+    // A file the assistant cannot read must not stay in the list, or trying again adds it twice.
+    console.error("[files] indexing failed:", err);
+    await query("DELETE FROM files WHERE id = $1 AND user_id = $2", [row.id, scope.dataId]).catch(() => {});
+    await deleteFromVector(scope.dataId, row.id).catch(() => {});
+    await supabase.storage.from("files").remove([storagePath]).catch(() => {});
+    return NextResponse.json({ error: "Could not prepare the file for the assistant. Please try again." }, { status: 502 });
+  }
 
   return NextResponse.json({ id: row.id, name: file.name, chunks: chunks.length });
 }

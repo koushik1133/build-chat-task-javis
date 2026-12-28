@@ -111,7 +111,7 @@ export function TenderDialog({
         {quote && (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-1 rounded-lg border border-border p-3 text-sm sm:grid-cols-4">
             <div><dt className="text-muted-foreground">Subtotal</dt><dd className="tabular-nums">{m(quote.subtotal_minor)}</dd></div>
-            <div><dt className="text-muted-foreground">Discounts</dt><dd className="tabular-nums">-{m(quote.discount_minor)}</dd></div>
+            <div><dt className="text-muted-foreground">Discounts</dt><dd className="tabular-nums">{quote.discount_minor > 0 && "-"}{m(quote.discount_minor)}</dd></div>
             <div><dt className="text-muted-foreground">Tax</dt><dd className="tabular-nums">{m(quote.tax_minor)}</dd></div>
             <div><dt className="text-muted-foreground">Total</dt><dd className="text-lg font-semibold tabular-nums">{m(total)}</dd></div>
           </dl>
