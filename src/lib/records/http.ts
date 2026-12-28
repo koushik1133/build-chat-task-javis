@@ -4,6 +4,7 @@ import { scopeErrorResponse } from "@/lib/auth/scope";
 import { RecordValidationError } from "./schema";
 import { getType } from "./store";
 import { LINK_KINDS, type RecordType } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 export { parseBody } from "@/lib/money/http";
 
@@ -13,14 +14,14 @@ export const RecordBodySchema = z
   .object({
     title: z.string().min(1).max(300),
     stage: z.string().max(60).nullable().optional(),
-    data: z.record(z.unknown()).optional(),
+    data: z.record(z.string(), z.unknown()).optional(),
     summary: z.string().max(4000).nullable().optional(),
     currency: z.string().length(3).nullable().optional(),
     assigned_to: z.string().max(100).nullable().optional(),
   })
   .strict();
 
-export const RecordPatchSchema = RecordBodySchema.partial().strict();
+export const RecordPatchSchema = partialOf(RecordBodySchema).strict();
 
 export const MoveBodySchema = z.object({ stage: z.string().min(1).max(60) }).strict();
 

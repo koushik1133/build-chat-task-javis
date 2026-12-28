@@ -22,7 +22,7 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/svg+xml", "image/x-icon", "image/vnd.microsoft.icon"]);
 const BUCKET = "branding";
 
-const nullable = <T extends z.ZodTypeAny>(s: T) => s.nullable().optional();
+const nullable = <T extends z.ZodType>(s: T) => s.nullable().optional();
 const Hex = z.string().trim().refine(isHexColor, "expected #rrggbb");
 // `.url()` alone accepts javascript: and data: schemes; these land in <img src> / <link rel=icon>.
 const AssetUrl = z.string().trim().max(2000).refine(isSafeAssetUrl, "expected an absolute http(s) URL");

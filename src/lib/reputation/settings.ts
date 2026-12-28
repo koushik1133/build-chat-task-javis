@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { safeHttpsUrl } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 export interface ReputationSettings {
   low_rating_threshold: number;
@@ -13,7 +14,7 @@ export interface ReputationSettings {
 }
 const DEFAULTS: ReputationSettings = { low_rating_threshold: 2, alerts_enabled: true, public_review_url: null, wall_enabled: true, reply_tone: "warm", reply_signature: null };
 
-export const SettingsSchema = z
+export const SettingsSchema = partialOf(z
   .object({
     low_rating_threshold: z.number().int().min(1).max(4),
     alerts_enabled: z.boolean(),
@@ -21,8 +22,7 @@ export const SettingsSchema = z
     wall_enabled: z.boolean(),
     reply_tone: z.enum(["warm", "neutral", "formal"]),
     reply_signature: z.string().trim().max(200).nullable(),
-  })
-  .partial()
+  }))
   .strict()
   .refine((v) => !v.public_review_url || safeHttpsUrl(v.public_review_url) !== null, { path: ["public_review_url"], message: "Use a full https link" });
 

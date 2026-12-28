@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { DOCUMENT_KINDS, DOCUMENT_STATUSES, MERGE_SOURCES, SIGNING_ORDERS } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Zod schemas shared by the app routes and the API v1 registry. */
 
@@ -23,7 +24,7 @@ export const TemplateCreateSchema = z
   })
   .strict();
 
-export const TemplatePatchSchema = TemplateCreateSchema.partial().strict();
+export const TemplatePatchSchema = partialOf(TemplateCreateSchema).strict();
 
 export const SignerInputSchema = z
   .object({ name: z.string().trim().min(1).max(200), email: z.string().trim().email().max(320), role: z.string().trim().max(60).nullable().optional() })

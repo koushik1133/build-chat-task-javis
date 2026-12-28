@@ -5,6 +5,7 @@ import { CurrencySchema } from "@/lib/money/items";
 import { getTaxRate } from "@/lib/money/tax-rates";
 import { PLAN_INTERVALS, SEAT_STATUSES, parseBenefits, slugify, type PlanBenefit, type PlanInterval } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Membership plans: what a business sells on a recurring basis to its own customers. */
 
@@ -111,8 +112,7 @@ export const PlanInputSchema = z
   .strict();
 export type PlanInput = z.infer<typeof PlanInputSchema>;
 /** Currency, interval and count are fixed once created so existing subscribers keep their terms. */
-export const PlanPatchSchema = PlanInputSchema.omit({ currency: true, interval: true, interval_count: true, slug: true })
-  .partial()
+export const PlanPatchSchema = partialOf(PlanInputSchema.omit({ currency: true, interval: true, interval_count: true, slug: true }))
   .extend({ active: z.boolean().optional() })
   .strict();
 export type PlanPatch = z.infer<typeof PlanPatchSchema>;

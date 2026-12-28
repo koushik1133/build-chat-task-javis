@@ -381,7 +381,7 @@ export function parseSettings(raw: string | null | undefined): RestaurantSetting
   const out: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const [k, schema] of Object.entries(SettingsPatchSchema.shape)) {
     if (v[k] === undefined) continue;
-    const r = (schema as z.ZodTypeAny).safeParse(v[k]);
+    const r = (schema as z.ZodType).safeParse(v[k]);
     if (r.success) out[k] = r.data;
   }
   return out as unknown as RestaurantSettings;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { RESOURCE_KINDS, type ResourceKind } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Bookable resources: rooms, equipment, vehicles. A vehicle's `location_id` is the van stock that job parts come out of. */
 
@@ -27,7 +28,7 @@ export const ResourceInputSchema = z
     capacity: z.number().int().min(1).max(10_000).optional(),
   })
   .strict();
-export const ResourcePatchSchema = ResourceInputSchema.partial().extend({ active: z.boolean().optional() }).strict();
+export const ResourcePatchSchema = partialOf(ResourceInputSchema).extend({ active: z.boolean().optional() }).strict();
 
 export class ResourceError extends Error {
   constructor(message: string, public readonly status = 400) {

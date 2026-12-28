@@ -187,7 +187,7 @@ export const OpenTabSchema = z
     promised_at: z.string().datetime({ offset: true }).nullable().optional(),
     delivery_fee_minor: z.number().int().min(0).max(10_000_000).optional(),
     note: z.string().trim().max(600).nullable().optional(),
-    client_uuid: z.string().uuid(),
+    client_uuid: z.guid(),
     /** Seat the table even though a reservation needs it before the usual turn is over. */
     force: z.boolean().optional(),
   })
@@ -263,7 +263,7 @@ export const LineSchema = z
   })
   .strict();
 
-export const AddItemsSchema = z.object({ lines: z.array(LineSchema).min(1).max(60), client_uuid: z.string().uuid(), fire: z.enum(["first", "all", "none"]).optional() }).strict();
+export const AddItemsSchema = z.object({ lines: z.array(LineSchema).min(1).max(60), client_uuid: z.guid(), fire: z.enum(["first", "all", "none"]).optional() }).strict();
 
 /** Add priced lines (idempotent on the client uuid) and send what should go to the kitchen now. */
 export async function addResolved(dataId: string, actorId: string | null, tabId: string, lines: readonly ResolvedLine[], opts: { client_uuid: string; fire: "first" | "all" | "none"; source: "staff" | "qr" }): Promise<TabDTO> {

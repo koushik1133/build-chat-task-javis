@@ -7,6 +7,7 @@ import { tableExists } from "@/lib/table-exists";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { parseRegisterSettings, type RegisterSettings } from "./cart";
 import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** POS registers: one till / tablet, tied to a stock location. */
 
@@ -97,7 +98,7 @@ export const RegisterInputSchema = z
   })
   .strict();
 export type RegisterInput = z.infer<typeof RegisterInputSchema>;
-export const RegisterPatchSchema = RegisterInputSchema.partial().extend({ active: z.boolean().optional() }).strict();
+export const RegisterPatchSchema = partialOf(RegisterInputSchema).extend({ active: z.boolean().optional() }).strict();
 export type RegisterPatch = z.infer<typeof RegisterPatchSchema>;
 
 async function assertLocation(dataId: string, locationId: string | null | undefined): Promise<void> {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { majorToMinor } from "@/lib/money/minor";
 import { FIELD_TYPES, type FieldDef, type RecordData, type RecordTypeViews, type StageDef } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 const keyRe = /^[a-z][a-z0-9_]{0,39}$/;
 
@@ -57,7 +58,7 @@ export const RecordTypeInputSchema = z.object({
 });
 export type RecordTypeInput = z.infer<typeof RecordTypeInputSchema>;
 
-export const RecordTypePatchSchema = RecordTypeInputSchema.partial();
+export const RecordTypePatchSchema = partialOf(RecordTypeInputSchema);
 
 export function slugifyRecordType(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 40);

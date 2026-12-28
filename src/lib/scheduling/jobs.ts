@@ -48,6 +48,7 @@ import {
 } from "./pure";
 import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 import { fmtMinorMoney } from "@/lib/money/minor";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Field service jobs: create (manually or from a booking / quote / ticket), schedule and assign
@@ -182,8 +183,7 @@ export const JobInputSchema = z
   .strict();
 export type JobInput = z.infer<typeof JobInputSchema>;
 
-export const JobPatchSchema = JobInputSchema.omit({ checklist_template_id: true, scheduled_start: true, scheduled_end: true, assigned_staff_ids: true, resource_id: true, parts: true })
-  .partial()
+export const JobPatchSchema = partialOf(JobInputSchema.omit({ checklist_template_id: true, scheduled_start: true, scheduled_end: true, assigned_staff_ids: true, resource_id: true, parts: true }))
   .extend({ labour_minutes: z.number().int().min(0).max(100_000).optional() })
   .strict();
 export type JobPatch = z.infer<typeof JobPatchSchema>;

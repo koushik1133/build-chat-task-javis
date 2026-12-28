@@ -200,7 +200,7 @@ export const ApplyFieldsSchema = z
     links: z.array(z.string().trim().max(500)).max(5).default([]),
     cover_letter: z.string().trim().max(10_000).nullable().optional(),
     answers: z.record(z.string().max(40), z.union([z.string().max(5000), z.number(), z.boolean(), z.null()])).default({}),
-    consent: z.literal(true, { errorMap: () => ({ message: "Consent to processing your application is required" }) }),
+    consent: z.literal(true, { error: "Consent to processing your application is required" }),
   })
   .strict();
 export type ApplyFields = z.infer<typeof ApplyFieldsSchema>;

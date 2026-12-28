@@ -15,6 +15,7 @@ import { tableExists } from "@/lib/table-exists";
 import { ReputationError } from "./errors";
 import { CAMPAIGN_CHANNELS, CAMPAIGN_TRIGGERS, DAY_MS, safeHttpsUrl, type CampaignChannel, type CampaignTrigger } from "./pure";
 import { getSettings } from "./settings";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Review requests after finished work.
@@ -37,9 +38,8 @@ export const CampaignSchema = z
   })
   .strict()
   .refine((v) => !v.public_url || safeHttpsUrl(v.public_url) !== null, { path: ["public_url"], message: "Use a full https link" });
-export const CampaignPatchSchema = z
-  .object({ name: z.string().trim().min(1).max(120), channel: z.enum(CAMPAIGN_CHANNELS), delay_hours: z.number().int().min(0).max(24 * 30), frequency_cap_days: z.number().int().min(7).max(365), public_url: z.string().trim().max(500).nullable(), active: z.boolean() })
-  .partial()
+export const CampaignPatchSchema = partialOf(z
+  .object({ name: z.string().trim().min(1).max(120), channel: z.enum(CAMPAIGN_CHANNELS), delay_hours: z.number().int().min(0).max(24 * 30), frequency_cap_days: z.number().int().min(7).max(365), public_url: z.string().trim().max(500).nullable(), active: z.boolean() }))
   .strict();
 
 export interface CampaignDTO { id: string; name: string; trigger_event: CampaignTrigger; channel: CampaignChannel; delay_hours: number; frequency_cap_days: number; public_url: string | null; active: boolean; activated_at: string | null; created_at: string; sent?: number; clicked?: number; feedback?: number; skipped?: number }

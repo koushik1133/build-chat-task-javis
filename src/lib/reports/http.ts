@@ -5,7 +5,7 @@ import { ReportSpecError, DatasetUnavailableError } from "./query";
 
 /** Shared helpers for /api/reports/* and /api/dashboards/* route handlers. */
 
-export async function parseJson<T extends z.ZodTypeAny>(req: Request, schema: T): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
+export async function parseJson<T extends z.ZodType>(req: Request, schema: T): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
   const raw = await req.json().catch(() => null);
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {

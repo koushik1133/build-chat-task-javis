@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
 
 const PatchSchema = z
   .object({
-    sessionId: z.string().uuid().optional(),
+    sessionId: z.guid().optional(),
     conversationId: z.string().min(1).max(100).optional(),
     action: z.enum(["take_over", "close", "reopen"]),
   })

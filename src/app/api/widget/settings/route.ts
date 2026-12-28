@@ -59,7 +59,7 @@ async function getHandler() {
 
 const PutSchema = z
   .object({
-    siteId: z.string().uuid(),
+    siteId: z.guid(),
     config: z
       .object({
         enabled: z.boolean(),
@@ -111,7 +111,7 @@ async function putHandler(req: NextRequest) {
   }
 }
 
-const InstallSchema = z.object({ siteId: z.string().uuid(), action: z.enum(["install", "uninstall"]).default("install") }).strict();
+const InstallSchema = z.object({ siteId: z.guid(), action: z.enum(["install", "uninstall"]).default("install") }).strict();
 
 /** POST — install/uninstall the script tag in the site builder's HTML (before </body>). */
 async function postHandler(req: NextRequest) {

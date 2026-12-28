@@ -9,6 +9,7 @@ import { keyify } from "@/lib/recruiting/types";
 import { parseJsonArray, parseJsonObject } from "@/lib/recruiting/postings";
 import { isActiveMember, isAdmin, memberNameMap, staffUserMap, type Viewer } from "./access";
 import { CYCLE_STATUSES, DEFAULT_REVIEW_QUESTIONS, RATING_SCALES, REVIEW_KINDS, reviewAccess, type CycleDTO, type CycleStatus, type ReviewDTO, type ReviewKind, type ReviewQuestion } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Performance reviews: cycles (draft → active → closed) with self, manager
@@ -67,7 +68,7 @@ export const CycleInputSchema = z
   })
   .strict();
 export type CycleInput = z.infer<typeof CycleInputSchema>;
-export const CyclePatchSchema = CycleInputSchema.partial().strict();
+export const CyclePatchSchema = partialOf(CycleInputSchema).strict();
 
 function normalizeQuestions(qs: CycleInput["questions"]): ReviewQuestion[] {
   const src = qs?.length ? qs : DEFAULT_REVIEW_QUESTIONS;

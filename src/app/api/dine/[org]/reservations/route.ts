@@ -14,7 +14,7 @@ const Body = z
     party: z.number().int().min(1).max(50),
     starts_at: z.string().datetime({ offset: true }),
     note: z.string().trim().max(400).optional(),
-    client_uuid: z.string().uuid(),
+    client_uuid: z.guid(),
   })
   .strict();
 

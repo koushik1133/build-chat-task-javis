@@ -71,7 +71,7 @@ export const ContactCreate = z
     language: z.enum(LOCALES).nullable().optional().describe("Language of emails, texts, PDFs and public pages sent to this contact; null = workspace default"),
   })
   .strict();
-export const ContactPatch = ContactCreate.partial().strict();
+export const ContactPatch = partialOf(ContactCreate).strict();
 export const ContactListQuery = SearchListQuery.extend({
   lifecycle: z.string().max(40).optional(),
   domain: z.string().max(40).optional(),
@@ -404,7 +404,7 @@ export const RecordItem = z.object({
   type_id: Id,
   title: z.string(),
   stage: z.string(),
-  data: z.record(z.unknown()).describe("Field values keyed by field key"),
+  data: z.record(z.string(), z.unknown()).describe("Field values keyed by field key"),
   summary: z.string().nullable(),
   contact_id: Id.nullable(),
   amount_minor: Money.nullable(),
@@ -418,13 +418,13 @@ export const RecordCreate = z
   .object({
     title: z.string().trim().min(1).max(300),
     stage: z.string().max(100).nullable().optional(),
-    data: z.record(z.unknown()).optional(),
+    data: z.record(z.string(), z.unknown()).optional(),
     summary: z.string().max(4000).nullable().optional(),
     currency: z.string().length(3).nullable().optional(),
     assigned_to: z.string().max(100).nullable().optional(),
   })
   .strict();
-export const RecordPatch = RecordCreate.omit({ stage: true }).partial().strict();
+export const RecordPatch = partialOf(RecordCreate.omit({ stage: true })).strict();
 export const RecordMove = z.object({ stage: z.string().min(1).max(100) }).strict();
 export const RecordListQuery = SearchListQuery.extend({ stage: z.string().max(100).optional() });
 
@@ -475,7 +475,7 @@ export const Location = z.object({
   name: z.string(),
   code: z.string().nullable(),
   kind: z.enum(LOCATION_KINDS),
-  address: z.record(z.unknown()).nullable(),
+  address: z.record(z.string(), z.unknown()).nullable(),
   active: z.boolean(),
   is_default: z.boolean(),
   created_at: Iso,
@@ -520,7 +520,7 @@ export const Event = z.object({
   type: z.string().describe("e.g. crm.contact.created"),
   entity: z.string(),
   entity_id: z.string(),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
   created_at: Iso,
 });
 export const EventListQuery = ListQuery.extend({
@@ -562,7 +562,7 @@ export const WebhookSample = z.object({
   created_at: Iso,
   entity: z.string(),
   entity_id: z.string(),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
 });
 
 export const WebhookEventType = z.object({
@@ -581,7 +581,7 @@ export const Me = z.object({
 });
 
 export const Deleted = z.object({ id: Id, deleted: z.literal(true) });
-export const OpenApiDoc = z.record(z.unknown()).describe("OpenAPI 3.1 document");
+export const OpenApiDoc = z.record(z.string(), z.unknown()).describe("OpenAPI 3.1 document");
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Phase 6 — API breadth. Response schemas mirror the lib DTOs; request
@@ -732,7 +732,7 @@ export const SlaPolicy = z.object({
   first_response_minutes: z.number().int(),
   resolution_minutes: z.number().int(),
   business_hours_only: z.boolean(),
-  priority_overrides: z.record(z.unknown()).nullable(),
+  priority_overrides: z.record(z.string(), z.unknown()).nullable(),
   is_default: z.boolean(),
   created_at: MaybeIso,
 });
@@ -742,11 +742,11 @@ export const SlaPolicyCreate = z
     first_response_minutes: z.number().int().min(1).max(60 * 24 * 30).optional(),
     resolution_minutes: z.number().int().min(1).max(60 * 24 * 90).optional(),
     business_hours_only: z.boolean().optional(),
-    priority_overrides: z.record(z.unknown()).nullable().optional(),
+    priority_overrides: z.record(z.string(), z.unknown()).nullable().optional(),
     is_default: z.boolean().optional(),
   })
   .strict();
-export const SlaPolicyPatch = SlaPolicyCreate.partial().strict();
+export const SlaPolicyPatch = partialOf(SlaPolicyCreate).strict();
 
 /* ─── Knowledge base ───────────────────────────────────────────────────── */
 export const KbArticle = z.object({
@@ -874,7 +874,7 @@ export const ConsentListQuery = z.object({
 export const ConsentState = z.object({
   subject_kind: z.enum(["contact", "lead", "member"]),
   subject_id: z.string(),
-  current: z.record(z.object({ status: z.enum(["granted", "withdrawn"]), at: MaybeIso, source: z.string() })).describe("Latest state per purpose"),
+  current: z.record(z.string(), z.object({ status: z.enum(["granted", "withdrawn"]), at: MaybeIso, source: z.string() })).describe("Latest state per purpose"),
   history: z.array(ConsentRecord),
 });
 export const ConsentWrite = z
@@ -929,7 +929,7 @@ export const MarketingCampaignWithStats = MarketingCampaign.extend({ stats: Mark
 export const MarketingCampaignListQuery = ListQuery.extend({ status: z.enum(["draft", "scheduled", "sending", "sent", "paused", "cancelled"]).optional() });
 export const MarketingLaunchBody = z.object({ force: z.boolean().optional().describe("Launch even when every contact lacks consent (everything is skipped)") }).strict();
 export const MarketingLaunchResult = MarketingCampaign.extend({ queued: z.number().int(), skipped_no_consent: z.number().int(), skipped_no_address: z.number().int() });
-export const MarketingAudience = z.object({ id: Id, name: z.string(), definition: z.record(z.unknown()), is_dynamic: z.boolean(), size_cache: z.number().int().nullable(), created_at: z.string(), updated_at: z.string() });
+export const MarketingAudience = z.object({ id: Id, name: z.string(), definition: z.record(z.string(), z.unknown()), is_dynamic: z.boolean(), size_cache: z.number().int().nullable(), created_at: z.string(), updated_at: z.string() });
 export const MarketingTemplate = z.object({ id: Id, name: z.string(), subject: z.string(), preheader: z.string().nullable(), body_md: z.string(), category: z.string(), created_at: z.string(), updated_at: z.string() });
 
 /* ─── Voice campaigns ──────────────────────────────────────────────────── */
@@ -1026,7 +1026,7 @@ export const AccountingConnection = z.object({
   status: z.enum(["connected", "error", "disabled"]),
   last_sync_at: MaybeIso.nullable(),
   last_error: z.string().nullable(),
-  settings: z.record(z.unknown()),
+  settings: z.record(z.string(), z.unknown()),
   created_at: MaybeIso,
 });
 export const AccountingPush = z
@@ -1081,7 +1081,7 @@ export const PricingBody = z
       .max(100),
   })
   .strict();
-export const OptimizeResult = z.record(z.unknown()).describe("Model output; see the Optimize page for field semantics");
+export const OptimizeResult = z.record(z.string(), z.unknown()).describe("Model output; see the Optimize page for field semantics");
 
 /* ─── Agents & approvals ───────────────────────────────────────────────── */
 export const Agent = z.object({
@@ -1122,7 +1122,7 @@ export const Approval = z.object({
   agent_id: z.string().nullable(),
   agent_name: z.string().nullable(),
   tool_name: z.string(),
-  input: z.record(z.unknown()),
+  input: z.record(z.string(), z.unknown()),
   preview: z.string().nullable(),
   status: z.enum(["pending", "approved", "rejected", "expired"]),
   decided_by: z.string().nullable(),
@@ -1134,7 +1134,7 @@ export const ApprovalListQuery = ListQuery.extend({ status: z.enum(["pending", "
 export const ApprovalDecide = z
   .object({
     decision: z.enum(["approved", "rejected"]),
-    edited_input: z.record(z.unknown()).optional().describe("Replace the proposed payload before approving (validated against the tool schema)"),
+    edited_input: z.record(z.string(), z.unknown()).optional().describe("Replace the proposed payload before approving (validated against the tool schema)"),
   })
   .strict();
 export const ApprovalDecided = Approval.extend({ outcome: z.string().nullable().describe("Result of executing a copilot/MCP approval inline") });
@@ -1194,7 +1194,7 @@ export const PurchaseOrderReceive = ReceiveLinesSchema;
 export const PurchaseOrderReceiveResult = z.object({
   purchase_order: PurchaseOrder,
   receipt: z.object({ id: Id, purchase_order_id: Id, received_at: MaybeIso, lines: z.array(z.object({ product_id: Id, qty: z.number().int() })), note: z.string().nullable() }),
-  recosted: z.record(Minor).describe("product id → new weighted-average unit cost"),
+  recosted: z.record(z.string(), Minor).describe("product id → new weighted-average unit cost"),
 });
 
 export const SupplierBill = z.object({
@@ -1333,8 +1333,8 @@ const ReportCell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 export const ReportResult = z.object({
   dataset: z.string(),
   columns: z.array(ReportColumn),
-  rows: z.array(z.record(ReportCell)),
-  totals: z.record(ReportCell).nullable(),
+  rows: z.array(z.record(z.string(), ReportCell)),
+  totals: z.record(z.string(), ReportCell).nullable(),
   row_count: z.number().int(),
   truncated: z.boolean(),
   mode: z.enum(["aggregate", "raw"]),
@@ -1372,7 +1372,7 @@ export const Document = z.object({
   title: z.string(),
   kind: z.enum(["contract", "proposal", "nda", "letter", "form", "other"]),
   body_md: z.string().describe("Rendered markdown (merge fields applied)"),
-  merge_data: z.record(z.string()),
+  merge_data: z.record(z.string(), z.string()),
   status: z.enum(["draft", "sent", "viewed", "signed", "declined", "expired", "void"]),
   signing_order: z.enum(["parallel", "sequential"]),
   contact_id: Id.nullable(),
@@ -1434,9 +1434,9 @@ export const Automation = z.object({
   name: z.string(),
   description: z.string().nullable().optional(),
   trigger_type: z.enum(["event", "schedule", "webhook", "manual"]),
-  trigger_config: z.record(z.unknown()),
+  trigger_config: z.record(z.string(), z.unknown()),
   conditions: z.unknown().nullable(),
-  steps: z.array(z.record(z.unknown())),
+  steps: z.array(z.record(z.string(), z.unknown())),
   autonomy: z.enum(["auto", "approve"]),
   enabled: z.boolean(),
   version: z.number().int(),
@@ -1458,7 +1458,7 @@ export const AutomationRun = z.object({
   automation_id: Id,
   trigger_event_id: z.string().nullable(),
   status: z.enum(["queued", "running", "waiting", "done", "failed", "skipped"]),
-  step_results: z.array(z.record(z.unknown())),
+  step_results: z.array(z.record(z.string(), z.unknown())),
   step_index: z.number().int(),
   approval_id: z.string().nullable(),
   error: z.string().nullable(),
@@ -1658,6 +1658,7 @@ export const ReturnCreate = ReturnRequestSchema.extend({ order_id: Id });
 
 /* ─── Phase 11: memberships ─────────────────────────────────────── */
 import { PLAN_INTERVALS, SUB_STATUSES } from "@/lib/memberships/pure";
+import { partialOf } from "@/lib/validation/partial";
 
 export const MembershipPlan = z.object({
   id: Id,
@@ -2010,7 +2011,7 @@ export const TicketType = z.object({
 }).passthrough();
 export const EventAttendee = z.object({
   id: Id, event_id: Id, ticket_type_id: Id, ticket_type_name: z.string().nullable(), order_id: Id, seat_no: z.number().int(), code: z.string(),
-  holder_name: z.string(), holder_email: z.string(), answers: z.record(z.union([z.string(), z.boolean()])), contact_id: Id.nullable(), status: z.enum(EVENT_TICKET_STATUSES),
+  holder_name: z.string(), holder_email: z.string(), answers: z.record(z.string(), z.union([z.string(), z.boolean()])), contact_id: Id.nullable(), status: z.enum(EVENT_TICKET_STATUSES),
   price_minor: Money, currency: Currency, refunded_minor: Money, checked_in_at: IsoOrNull, checked_in_gate: z.string().nullable(), transfer_count: z.number().int(), created_at: MaybeIso,
 });
 export const EventAttendeeListQuery = SearchListQuery.extend({ status: z.enum(EVENT_TICKET_STATUSES).optional(), ticket_type_id: Id.optional() });

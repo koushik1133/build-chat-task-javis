@@ -12,7 +12,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const Body = z.object({
-  chatId: z.string().uuid().nullable().optional(),
+  chatId: z.guid().nullable().optional(),
   message: z.string().min(1).max(8000),
 });
 

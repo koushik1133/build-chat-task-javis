@@ -16,7 +16,7 @@ const Body = z.object({
   page: z
     .object({
       pathname: z.string().max(300),
-      params: z.record(z.string().max(120)).optional(),
+      params: z.record(z.string(), z.string().max(120)).optional(),
       recordType: z.string().max(60).nullable().optional(),
     })
     .strict()

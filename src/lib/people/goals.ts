@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { RecruitingError } from "@/lib/recruiting/errors";
 import { staffIdForUser } from "./access";
 import { GOAL_KINDS, GOAL_STATUSES, goalProgress, rollupProgress, type GoalDTO, type GoalKind, type GoalStatus } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Goals and OKRs. Readable by every member of the org (alignment is the
@@ -77,7 +78,7 @@ export const GoalInputSchema = z
   })
   .strict();
 export type GoalInput = z.infer<typeof GoalInputSchema>;
-export const GoalPatchSchema = GoalInputSchema.omit({ staff_id: true, parent_id: true, kind: true }).partial().strict();
+export const GoalPatchSchema = partialOf(GoalInputSchema.omit({ staff_id: true, parent_id: true, kind: true })).strict();
 export type GoalPatch = z.infer<typeof GoalPatchSchema>;
 
 export interface GoalActor {

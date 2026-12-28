@@ -14,7 +14,7 @@ export const maxDuration = 90;
 
 const Body = z.object({
   /** Given when an older site is being rebuilt: the new design becomes its next version. */
-  siteId: z.string().uuid().optional(),
+  siteId: z.guid().optional(),
   artDirection: z.enum(ART_DIRECTION_IDS).optional(),
   notes: z.string().max(4000).optional(),
   includeTeam: z.boolean().optional(),

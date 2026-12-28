@@ -10,11 +10,12 @@ import {
 } from "./products";
 import { optionsProblem } from "./options.shared";
 import { applyOptionPlan, OptionsError, OptionsSchema, planProductOptions, saveProductOptions, VariantsSchema, type VariantInput } from "./variants";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Saving a product together with its options, as the product editor does. */
 
 export const ProductSaveSchema = ProductInputSchema.extend({ options: OptionsSchema.optional(), variants: VariantsSchema.optional() }).strict();
-export const ProductUpdateSchema = ProductInputSchema.partial().extend({ options: OptionsSchema.optional(), variants: VariantsSchema.optional() }).strict();
+export const ProductUpdateSchema = partialOf(ProductInputSchema).extend({ options: OptionsSchema.optional(), variants: VariantsSchema.optional() }).strict();
 
 type WithOptions<T> = T & { options?: Array<{ name: string; values: string[] }>; variants?: VariantInput[] };
 

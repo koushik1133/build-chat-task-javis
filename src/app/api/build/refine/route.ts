@@ -18,7 +18,7 @@ export const maxDuration = 90;
 const LEGACY_MAX_CHARS = 24_000;
 
 const Body = z.object({
-  siteId: z.string().uuid(),
+  siteId: z.guid(),
   instruction: z.string().trim().min(1).max(800),
   source: z.enum(["refine", "feature", "manual"]).default("refine"),
 });

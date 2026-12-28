@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CurrencySchema } from "@/lib/money/items";
 import { PROJECT_STATUSES, PROJECT_MEMBER_ROLES, TASK_PRIORITIES, addDays, daysBetween } from "./pure.shared";
+import { partialOf } from "@/lib/validation/partial";
 export * from "./pure.shared";
 
 /**
@@ -173,7 +174,7 @@ export const ProjectInputSchema = z
   })
   .strict();
 export type ProjectInput = z.infer<typeof ProjectInputSchema>;
-export const ProjectPatchSchema = ProjectInputSchema.partial().strict();
+export const ProjectPatchSchema = partialOf(ProjectInputSchema).strict();
 export type ProjectPatch = z.infer<typeof ProjectPatchSchema>;
 
 export const MilestoneInputSchema = z
@@ -184,7 +185,7 @@ export const MilestoneInputSchema = z
   })
   .strict();
 export type MilestoneInput = z.infer<typeof MilestoneInputSchema>;
-export const MilestonePatchSchema = MilestoneInputSchema.partial().extend({ status: z.enum(MILESTONE_STATUSES).optional() }).strict();
+export const MilestonePatchSchema = partialOf(MilestoneInputSchema).extend({ status: z.enum(MILESTONE_STATUSES).optional() }).strict();
 export type MilestonePatch = z.infer<typeof MilestonePatchSchema>;
 
 export const ProjectMemberInputSchema = z
@@ -210,7 +211,7 @@ export const ProjectTaskInputSchema = z
   })
   .strict();
 export type ProjectTaskInput = z.infer<typeof ProjectTaskInputSchema>;
-export const ProjectTaskPatchSchema = ProjectTaskInputSchema.partial().extend({ done: z.boolean().optional(), project_id: z.string().trim().max(100).nullable().optional() }).strict();
+export const ProjectTaskPatchSchema = partialOf(ProjectTaskInputSchema).extend({ done: z.boolean().optional(), project_id: z.string().trim().max(100).nullable().optional() }).strict();
 export type ProjectTaskPatch = z.infer<typeof ProjectTaskPatchSchema>;
 
 export const FromQuoteSchema = z

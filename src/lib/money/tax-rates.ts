@@ -5,6 +5,7 @@ import { tableExists } from "@/lib/table-exists";
 import { TAX_KINDS, computeTotals as computeTaxTotals, type TaxRateLike, type TaxTotals } from "./tax";
 import { getBillingSettings } from "./settings";
 import type { LineItem } from "./items";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Org tax-rate catalogue + the server-side "resolve totals for a document" glue. */
 
@@ -60,7 +61,7 @@ export const TaxRateInputSchema = z
   })
   .strict();
 export type TaxRateInput = z.infer<typeof TaxRateInputSchema>;
-export const TaxRatePatchSchema = TaxRateInputSchema.partial().strict();
+export const TaxRatePatchSchema = partialOf(TaxRateInputSchema).strict();
 
 export async function listTaxRates(dataId: string, opts: { includeInactive?: boolean } = {}): Promise<TaxRateDTO[]> {
   if (!(await tableExists("tax_rates"))) return [];

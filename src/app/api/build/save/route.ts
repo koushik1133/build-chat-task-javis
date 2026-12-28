@@ -8,7 +8,7 @@ import { keepWidget, ownSite, renderStored, saveVersion } from "@/lib/studio/sto
 export const runtime = "nodejs";
 
 const Body = z.object({
-  siteId: z.string().uuid(),
+  siteId: z.guid(),
   spec: z.unknown().optional(),
   /** Older free-form sites only. */
   html: z.string().min(20).max(500_000).optional(),

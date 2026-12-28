@@ -15,7 +15,7 @@ export function useReducedMotion(): boolean {
 }
 
 /** Is the element near the viewport? Used to stop WebGL work off screen. */
-export function useInView(ref: RefObject<Element>, rootMargin = "0px"): boolean {
+export function useInView(ref: RefObject<Element | null>, rootMargin = "0px"): boolean {
   const [inView, setInView] = useState(false);
   useEffect(() => {
     const el = ref.current;

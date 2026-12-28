@@ -28,7 +28,7 @@ export async function gate(scope: Scope, feature: FeatureKey): Promise<NextRespo
   return planGate(scope, { feature });
 }
 
-export async function body<T extends z.ZodTypeAny>(req: NextRequest, schema: T, maxBytes = 64_000): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
+export async function body<T extends z.ZodType>(req: NextRequest, schema: T, maxBytes = 64_000): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
   const text = await readCappedText(req, maxBytes);
   if (text === null) return { ok: false, res: NextResponse.json({ error: "payload_too_large" }, { status: 413 }) };
   let json: unknown = null;

@@ -36,7 +36,7 @@ export const PlaybookDefinitionSchema = z.object({
   /** Id of a built-in playbook (src/lib/agents/playbooks). */
   playbook_id: z.string().trim().min(1).max(80),
   enabled: z.boolean().default(true),
-  settings: z.record(z.unknown()).optional(),
+  settings: z.record(z.string(), z.unknown()).optional(),
 });
 export type PlaybookDefinition = z.infer<typeof PlaybookDefinitionSchema>;
 
@@ -47,7 +47,7 @@ export const LegacyAutomationDefinitionSchema = z.object({
   action_type: z.string().trim().min(1).max(120),
   kanban_label: z.string().max(200).nullable(),
   /** Scrubbed: only non-secret, non-id keys survive (see scrubAutomationConfig). */
-  action_config: z.record(z.unknown()),
+  action_config: z.record(z.string(), z.unknown()),
   schedule_time: z.string().max(20).nullable(),
   schedule_timezone: z.string().max(64).nullable(),
   schedule_days: z.string().max(40).nullable(),
@@ -58,7 +58,7 @@ export type LegacyAutomationDefinition = z.infer<typeof LegacyAutomationDefiniti
 export const PortableTriggerConfigSchema = z
   .object({
     event_type: z.string().trim().min(1).max(120).optional(),
-    filter: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    filter: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
     schedule: ScheduleConfigSchema.optional(),
   })
   .strict();
@@ -95,7 +95,7 @@ export const PackDefinitionSchema = z.object({
 });
 export type PackDefinition = z.infer<typeof PackDefinitionSchema>;
 
-export const DEFINITION_SCHEMAS: Record<ListingKind, z.ZodTypeAny> = {
+export const DEFINITION_SCHEMAS: Record<ListingKind, z.ZodType> = {
   agent: AgentDefinitionSchema,
   playbook: PlaybookDefinitionSchema,
   automation: AutomationDefinitionSchema,

@@ -5,6 +5,7 @@ import { isMissingTable } from "@/lib/security/session-state";
 import { CurrencySchema } from "@/lib/money/items";
 import { EMPLOYMENT_TYPES, parseSkills, type StaffDTO } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Staff profiles: people on the rota. A profile may have no login (field crew) — `membership_id` links it to a seat when it does. */
 
@@ -84,7 +85,7 @@ export const StaffInputSchema = z
   })
   .strict();
 export type StaffInput = z.infer<typeof StaffInputSchema>;
-export const StaffPatchSchema = StaffInputSchema.partial().strict();
+export const StaffPatchSchema = partialOf(StaffInputSchema).strict();
 export type StaffPatch = z.infer<typeof StaffPatchSchema>;
 
 export async function listStaff(dataId: string, opts: { includeInactive?: boolean; limit?: number } = {}): Promise<StaffDTO[]> {

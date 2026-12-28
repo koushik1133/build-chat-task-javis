@@ -22,6 +22,7 @@ import {
   type SalaryPeriod,
   type Stage,
 } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Job postings: CRUD, status lifecycle (draft → open → closed) and the public careers view. */
 
@@ -177,7 +178,7 @@ export const PostingInputSchema = z
   })
   .strict();
 export type PostingInput = z.infer<typeof PostingInputSchema>;
-export const PostingPatchSchema = PostingInputSchema.partial().strict();
+export const PostingPatchSchema = partialOf(PostingInputSchema).strict();
 export type PostingPatch = z.infer<typeof PostingPatchSchema>;
 
 function assertSalary(p: { salary_min_minor?: number | null; salary_max_minor?: number | null; salary_currency?: string | null }): void {

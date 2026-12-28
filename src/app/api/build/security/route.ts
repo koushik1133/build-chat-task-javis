@@ -16,7 +16,7 @@ export const maxDuration = 30;
 /** An older page can be very large; this much of it is enough for a check and bounds what one click costs. */
 const REVIEW_MAX_CHARS = 24_000;
 
-const Body = z.object({ siteId: z.string().uuid() });
+const Body = z.object({ siteId: z.guid() });
 
 type Issue = {
   severity: "low" | "medium" | "high";

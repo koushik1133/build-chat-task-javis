@@ -11,6 +11,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { getSupplier } from "./suppliers";
 import { assertNotGroups } from "@/lib/inventory/variants";
 import { PO_STATUSES, orderedByProduct, receivedByProduct, receiptProgress, type PoStatus, type ReceiptProgress } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Purchase orders: what we asked a supplier to deliver. Line items reuse the
@@ -127,7 +128,7 @@ export const PurchaseOrderInputSchema = z
   .strict();
 export type PurchaseOrderInput = z.infer<typeof PurchaseOrderInputSchema>;
 
-export const PurchaseOrderPatchSchema = PurchaseOrderInputSchema.partial().strict();
+export const PurchaseOrderPatchSchema = partialOf(PurchaseOrderInputSchema).strict();
 export type PurchaseOrderPatch = z.infer<typeof PurchaseOrderPatchSchema>;
 
 export interface ListPurchaseOrdersOpts {

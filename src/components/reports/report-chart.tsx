@@ -22,7 +22,7 @@ const EXTRA_STYLE = `
 const SERIES_VARS = ["var(--viz-1)", "var(--viz-2)", "var(--viz-3)", "var(--viz-4)", "var(--viz-5)", "var(--viz-6)", "var(--viz-1)", "var(--viz-2)"];
 const FONT = 11;
 
-function useContainerWidth(fallback = 640): [React.RefObject<HTMLDivElement>, number] {
+function useContainerWidth(fallback = 640): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
   useEffect(() => {

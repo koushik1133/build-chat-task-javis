@@ -15,8 +15,8 @@ interface EntityDef {
   table: string;
   label: string;
   columns: Record<string, Kind>;
-  create: z.ZodTypeAny;
-  patch: z.ZodTypeAny;
+  create: z.ZodType;
+  patch: z.ZodType;
   refs?: Record<string, RefTable>;
   /** Extra checks on the merged record. */
   check?: (dataId: string, rec: Record<string, unknown>, id: string | null) => Promise<void>;

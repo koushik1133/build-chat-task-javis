@@ -5,6 +5,7 @@ import { likeContains } from "@/lib/like";
 import { CurrencySchema } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Suppliers (vendors): who we buy from. Soft-deleted; `address` is JSON TEXT or free text. */
 
@@ -87,7 +88,7 @@ export const SupplierInputSchema = z
   })
   .strict();
 export type SupplierInput = z.infer<typeof SupplierInputSchema>;
-export const SupplierPatchSchema = SupplierInputSchema.partial().strict();
+export const SupplierPatchSchema = partialOf(SupplierInputSchema).strict();
 export type SupplierPatch = z.infer<typeof SupplierPatchSchema>;
 
 function addressText(v: SupplierInput["address"]): string | null {

@@ -16,6 +16,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 
 import { advanceNextRun, SCHEDULE_INTERVALS, type ScheduleInterval } from "./cadence";
 import { resolveCurrency } from "./workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 export { SCHEDULE_INTERVALS, type ScheduleInterval };
 export type ScheduleStatus = "active" | "paused" | "ended";
@@ -134,7 +135,7 @@ export const ScheduleInputSchema = z
   })
   .strict();
 export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;
-export const SchedulePatchSchema = ScheduleInputSchema.partial().extend({ status: z.enum(["active", "paused"]).optional() }).strict();
+export const SchedulePatchSchema = partialOf(ScheduleInputSchema).extend({ status: z.enum(["active", "paused"]).optional() }).strict();
 export type SchedulePatch = z.infer<typeof SchedulePatchSchema>;
 
 export async function listSchedules(dataId: string, opts: { status?: string; limit?: number; cursor?: Cursor | null } = {}): Promise<ScheduleDTO[]> {

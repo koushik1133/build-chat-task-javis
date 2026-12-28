@@ -15,7 +15,7 @@ describe("zodToJsonSchema", () => {
         qty: z.number().int().min(0).max(5),
         kind: z.enum(["a", "b"]).default("a"),
         tags: z.array(z.string()).max(3),
-        meta: z.record(z.unknown()),
+        meta: z.record(z.string(), z.unknown()),
         flag: z.boolean(),
         when: z.coerce.number().optional(),
       })
@@ -39,7 +39,8 @@ describe("zodToJsonSchema", () => {
   });
   it("never throws on unknown schema kinds", () => {
     expect(zodToJsonSchema(z.any())).toEqual({});
-    expect(zodToJsonSchema(z.promise(z.string()))).toEqual({});
+    expect(zodToJsonSchema(z.date())).toEqual({});
+    expect(() => zodToJsonSchema(z.promise(z.string()))).not.toThrow();
   });
 });
 

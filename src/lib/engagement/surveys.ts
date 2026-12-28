@@ -19,7 +19,8 @@ import {
 
 export const SURVEY_TRIGGERS = ["order.fulfilled", "shipment.delivered", "invoice.paid", "ticket.resolved", "booking.completed"] as const;
 
-export const SurveyInputSchema = z
+/** The fields alone, for a change to some of them. */
+export const SurveyInputFields = z
   .object({
     name: z.string().trim().min(1).max(120),
     kind: z.enum(SURVEY_KINDS),
@@ -32,7 +33,8 @@ export const SurveyInputSchema = z
     public_review_prompt: z.boolean().optional(),
     review_url: z.string().trim().max(500).nullable().optional(),
   })
-  .strict()
+  .strict();
+export const SurveyInputSchema = SurveyInputFields
   .refine((v) => !v.review_url || safeReviewUrl(v.review_url) !== null, { path: ["review_url"], message: "Review link must be an https URL" });
 export type SurveyInput = z.infer<typeof SurveyInputSchema>;
 

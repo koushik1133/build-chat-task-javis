@@ -13,7 +13,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ org: string; campaign: string }> };
-const Body = z.object({ setup: z.string().uuid() }).strict();
+const Body = z.object({ setup: z.guid() }).strict();
 
 /** POST { setup }: the donor is back from saving a card for a regular gift. Answers completed, pending or failed, nothing else. */
 async function postHandler(req: NextRequest, ctx: Ctx) {

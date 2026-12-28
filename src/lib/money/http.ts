@@ -35,7 +35,7 @@ export const SendBodySchema = z.object({
 });
 
 /** Parse a JSON body with a byte cap and a zod schema. Returns a NextResponse on failure. */
-export async function parseBody<T extends z.ZodTypeAny>(
+export async function parseBody<T extends z.ZodType>(
   req: NextRequest,
   schema: T,
   maxBytes = 64_000

@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 const Body = z
   .object({
     sampleEventId: z.string().max(100).optional(),
-    event: z.object({ type: z.string().min(1).max(120), data: z.record(z.unknown()).optional() }).strict().optional(),
+    event: z.object({ type: z.string().min(1).max(120), data: z.record(z.string(), z.unknown()).optional() }).strict().optional(),
   })
   .strict();
 

@@ -16,7 +16,7 @@ const Body = z
     /** Use a real stored event as the sample. */
     sampleEventId: z.string().max(100).optional(),
     /** Or an inline sample (type + data). */
-    event: z.object({ type: z.string().min(1).max(120), entity: z.string().max(60).optional(), entity_id: z.string().max(100).optional(), data: z.record(z.unknown()).optional() }).strict().optional(),
+    event: z.object({ type: z.string().min(1).max(120), entity: z.string().max(60).optional(), entity_id: z.string().max(100).optional(), data: z.record(z.string(), z.unknown()).optional() }).strict().optional(),
     /** Unsaved editor state to test instead of the stored definition. */
     definition: z.unknown().optional(),
   })

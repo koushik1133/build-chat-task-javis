@@ -32,7 +32,7 @@ export const RuleInputSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     kind: z.enum(RULE_KINDS),
-    config: z.record(z.unknown()),
+    config: z.record(z.string(), z.unknown()),
     countries: z.array(z.string().trim().min(2).max(64)).max(300).default([]),
     active: z.boolean().default(true),
     sort: z.number().int().min(0).max(10_000).default(0),

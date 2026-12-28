@@ -17,7 +17,7 @@ type Ctx = { params: Promise<{ siteId: string }> };
 const HOUR = 60 * 60 * 1000;
 
 async function corsFor(siteId: string) {
-  const allowedOrigins = z.string().uuid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
+  const allowedOrigins = z.guid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
   return { allowedOrigins };
 }
 
@@ -48,7 +48,7 @@ export async function POST(req: Request, { params }: Ctx) {
     isForm ? resultPage(req, status, "Your message was not sent", shown) : NextResponse.json({ error }, { status, headers: corsHeaders });
 
   try {
-    if (!z.string().uuid().safeParse(siteId).success) {
+    if (!z.guid().safeParse(siteId).success) {
       return fail(400, "Invalid site ID format", "This form is not set up correctly.");
     }
 

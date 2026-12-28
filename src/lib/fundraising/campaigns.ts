@@ -8,6 +8,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { FundError } from "./http";
 import { CAMPAIGN_STATUSES, RECURRING_INTERVALS, RESERVED_CAMPAIGN_SLUGS, progressOf, slugify, type CampaignStatus, type Progress, type RecurringInterval } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Campaigns, designations (funds) and matching sponsors. */
 
@@ -223,7 +224,7 @@ export const CampaignInputSchema = z
   .object({ ...CampaignFields, slug: z.string().trim().toLowerCase().regex(/^[a-z0-9][a-z0-9-]{0,59}$/).optional(), currency: Currency.optional() })
   .strict();
 export type CampaignInput = z.infer<typeof CampaignInputSchema>;
-export const CampaignPatchSchema = z.object(CampaignFields).partial().strict();
+export const CampaignPatchSchema = partialOf(z.object(CampaignFields)).strict();
 export type CampaignPatch = z.infer<typeof CampaignPatchSchema>;
 
 async function assertFunds(dataId: string, ids: readonly string[]): Promise<void> {

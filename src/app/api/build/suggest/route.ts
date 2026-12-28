@@ -15,7 +15,7 @@ import { parseStoredSpec } from "@/lib/studio/spec";
 export const runtime = "nodejs";
 export const maxDuration = 30;
 
-const Body = z.object({ siteId: z.string().uuid() });
+const Body = z.object({ siteId: z.guid() });
 
 type Plan = {
   category?: string;

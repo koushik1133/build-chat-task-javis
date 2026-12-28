@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { REIMBURSEMENT_METHODS, VEHICLE_TYPES, DISTANCE_UNITS, MILEAGE_CATEGORY, PER_DIEM_CATEGORY } from "./types.shared";
+import { partialOf } from "@/lib/validation/partial";
 export * from "./types.shared";
 
 /**
@@ -66,7 +67,7 @@ export const PolicyConfigSchema = z
       .object({
         unit: z.enum(DISTANCE_UNITS).default("km"),
         /** Minor units per km/mi by vehicle; decimals allowed (58.5 = 0.585 per unit). */
-        rates: z.record(z.enum(VEHICLE_TYPES), z.number().min(0).max(100_000)).default({ car: 30 }),
+        rates: z.partialRecord(z.enum(VEHICLE_TYPES), z.number().min(0).max(100_000)).default({ car: 30 }),
       })
       .strict()
       .default({ unit: "km", rates: { car: 30 } }),
@@ -191,7 +192,7 @@ export const ClaimInputSchema = z
   .strict();
 export type ClaimInput = z.infer<typeof ClaimInputSchema>;
 
-export const ClaimPatchSchema = ClaimInputSchema.omit({ staff_id: true }).partial().strict();
+export const ClaimPatchSchema = partialOf(ClaimInputSchema.omit({ staff_id: true })).strict();
 export type ClaimPatch = z.infer<typeof ClaimPatchSchema>;
 
 export const DecisionInputSchema = z

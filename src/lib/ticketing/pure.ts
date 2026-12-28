@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EVENT_KINDS, formatTicketCode } from "./pure.shared";
+import { partialOf } from "@/lib/validation/partial";
 export * from "./pure.shared";
 
 /**
@@ -96,9 +97,8 @@ const eventFields = {
 
 export const EventInputSchema = z.object(eventFields).strict();
 export type EventInput = z.infer<typeof EventInputSchema>;
-export const EventPatchSchema = z
-  .object({ ...eventFields, starts_at: iso.optional(), ends_at: iso.optional() })
-  .partial()
+export const EventPatchSchema = partialOf(z
+  .object({ ...eventFields, starts_at: iso.optional(), ends_at: iso.optional() }))
   .strict();
 export type EventPatch = z.infer<typeof EventPatchSchema>;
 
@@ -124,7 +124,7 @@ const ticketTypeFields = {
 };
 export const TicketTypeInputSchema = z.object(ticketTypeFields).strict();
 export type TicketTypeInput = z.infer<typeof TicketTypeInputSchema>;
-export const TicketTypePatchSchema = z.object(ticketTypeFields).partial().strict();
+export const TicketTypePatchSchema = partialOf(z.object(ticketTypeFields)).strict();
 export type TicketTypePatch = z.infer<typeof TicketTypePatchSchema>;
 
 export const HoldRequestSchema = z

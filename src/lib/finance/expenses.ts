@@ -5,6 +5,7 @@ import { CurrencySchema } from "@/lib/money/items";
 import { emitEvent } from "@/lib/events/bus";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Expenses: cash out, optionally tied to a job (ref_kind/ref_id) and billable to a client. */
 
@@ -91,7 +92,7 @@ export const ExpenseInputSchema = z
   })
   .strict();
 export type ExpenseInput = z.infer<typeof ExpenseInputSchema>;
-export const ExpensePatchSchema = ExpenseInputSchema.partial().strict();
+export const ExpensePatchSchema = partialOf(ExpenseInputSchema).strict();
 export type ExpensePatch = z.infer<typeof ExpensePatchSchema>;
 
 export interface ListExpensesOpts {

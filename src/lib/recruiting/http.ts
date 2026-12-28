@@ -31,7 +31,7 @@ export async function hrScope(opts: { area?: "team" | null; edit: boolean; bucke
   return { ok: true, scope };
 }
 
-export async function readJson<T extends z.ZodTypeAny>(req: NextRequest, schema: T, maxBytes = 64_000): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
+export async function readJson<T extends z.ZodType>(req: NextRequest, schema: T, maxBytes = 64_000): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
   const text = await readCappedText(req, maxBytes);
   if (text === null) return { ok: false, res: NextResponse.json({ error: "payload_too_large" }, { status: 413 }) };
   let json: unknown = {};

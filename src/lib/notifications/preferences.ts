@@ -56,7 +56,7 @@ export function isNotificationCategory(v: unknown): v is NotificationCategory {
 const HHMM = z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/, "HH:MM");
 export const PreferencesPatchSchema = z
   .object({
-    channels: z.record(z.enum(NOTIFICATION_CATEGORIES), z.object({ in_app: z.boolean().optional(), email: z.boolean().optional(), push: z.boolean().optional(), sms: z.boolean().optional() }).strict()).optional(),
+    channels: z.partialRecord(z.enum(NOTIFICATION_CATEGORIES), z.object({ in_app: z.boolean().optional(), email: z.boolean().optional(), push: z.boolean().optional(), sms: z.boolean().optional() }).strict()).optional(),
     digest: z.enum(["daily", "weekly", "off"]).optional(),
     digest_hour: z.number().int().min(0).max(23).optional(),
     digest_weekday: z.number().int().min(0).max(6).optional().nullable(),

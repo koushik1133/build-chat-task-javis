@@ -7,7 +7,7 @@ import { keepWidget, ownSite } from "@/lib/studio/store";
 
 export const runtime = "nodejs";
 
-const Body = z.object({ revisionId: z.string().uuid() });
+const Body = z.object({ revisionId: z.guid() });
 
 export async function POST(
   req: Request,

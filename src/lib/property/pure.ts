@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CurrencySchema } from "@/lib/money/items";
 import { RefundRequestKey } from "@/lib/money/refund-key";
 import { PROPERTY_KINDS, UNIT_KINDS, FREQUENCIES, LATE_FEE_KINDS, INSPECTION_KINDS, CONDITIONS, MAINTENANCE_CATEGORIES, PRIORITIES, BILL_TO, CANCELLATION_POLICIES, HOUSEKEEPING_STATUSES, HIRE_KINDS, USAGE_UNITS, isYmd, ymd, addDays, daysBetween, addMonths, nightsOf } from "./pure.shared";
+import { partialOf } from "@/lib/validation/partial";
 export * from "./pure.shared";
 
 /** Property, rentals and stays: constants, request schemas and money/date rules. Pure and client-safe. */
@@ -294,7 +295,7 @@ export const PropertyInput = z
     maintenance_limit_minor: Money.optional(),
   })
   .strict();
-export const PropertyPatch = PropertyInput.omit({ currency: true }).partial().extend({ status: z.enum(["active", "archived"]).optional() }).strict();
+export const PropertyPatch = partialOf(PropertyInput.omit({ currency: true })).extend({ status: z.enum(["active", "archived"]).optional() }).strict();
 
 export const UnitInput = z
   .object({
@@ -326,10 +327,10 @@ export const UnitInput = z
     checkin_instructions: Text(5000),
   })
   .strict();
-export const UnitPatch = UnitInput.omit({ property_id: true }).partial().extend({ status: z.enum(["active", "archived"]).optional() }).strict();
+export const UnitPatch = partialOf(UnitInput.omit({ property_id: true })).extend({ status: z.enum(["active", "archived"]).optional() }).strict();
 
 export const OwnerInput = z.object({ name: z.string().trim().min(1).max(200), email: z.string().trim().toLowerCase().email().max(320).nullable().optional(), phone: Text(40), notes: Text(2000), contact_id: Id.nullable().optional() }).strict();
-export const OwnerPatch = OwnerInput.partial().extend({ archived: z.boolean().optional() }).strict();
+export const OwnerPatch = partialOf(OwnerInput).extend({ archived: z.boolean().optional() }).strict();
 export const OwnershipInput = z
   .object({ owners: z.array(z.object({ owner_id: Id, share_bp: z.number().int().min(1).max(10_000) }).strict()).max(50) })
   .strict()
@@ -496,7 +497,7 @@ export const HireItemInput = z
     current_reading: z.number().int().min(0).max(10_000_000).optional(),
   })
   .strict();
-export const HireItemPatch = HireItemInput.omit({ currency: true, product_id: true }).partial().extend({ status: z.enum(["active", "archived"]).optional() }).strict();
+export const HireItemPatch = partialOf(HireItemInput.omit({ currency: true, product_id: true })).extend({ status: z.enum(["active", "archived"]).optional() }).strict();
 export const HireBookingInput = z
   .object({
     item_id: Id,

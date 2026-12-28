@@ -11,7 +11,7 @@ const Day = z.string().describe("YYYY-MM-DD");
 const When = z.string().describe("ISO-8601 timestamp");
 
 export const Property = z.object({
-  id: Id, name: z.string(), kind: z.string(), address: z.record(z.string().nullable()).nullable(), description: z.string().nullable(), amenities: z.array(z.string()), currency: Currency, timezone: z.string(),
+  id: Id, name: z.string(), kind: z.string(), address: z.record(z.string(), z.string().nullable()).nullable(), description: z.string().nullable(), amenities: z.array(z.string()), currency: Currency, timezone: z.string(),
   mgmt_fee_bp: z.number().int(), maintenance_limit_minor: Money, status: z.string(), units: z.number().int(), created_at: When, updated_at: When,
 });
 

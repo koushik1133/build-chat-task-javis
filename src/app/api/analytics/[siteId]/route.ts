@@ -11,7 +11,7 @@ type Ctx = { params: Promise<{ siteId: string }> };
 const HOUR = 60 * 60 * 1000;
 
 async function corsFor(siteId: string) {
-  const allowedOrigins = z.string().uuid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
+  const allowedOrigins = z.guid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
   return { allowedOrigins };
 }
 
@@ -34,7 +34,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const corsHeaders = corsHeadersFor(req, await corsFor(siteId));
   try {
 
-    if (!z.string().uuid().safeParse(siteId).success) {
+    if (!z.guid().safeParse(siteId).success) {
       return NextResponse.json(
         { error: "Invalid site ID" },
         { status: 400, headers: corsHeaders }

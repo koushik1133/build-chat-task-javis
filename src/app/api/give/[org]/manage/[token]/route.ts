@@ -39,7 +39,7 @@ async function getHandler(req: NextRequest, ctx: Ctx) {
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.enum(["cancel", "pause", "resume"]) }).strict(),
   z.object({ action: z.literal("save_card") }).strict(),
-  z.object({ action: z.literal("finish_card"), setup: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("finish_card"), setup: z.guid() }).strict(),
   z.object({ action: z.literal("pay") }).strict(),
 ]);
 

@@ -35,7 +35,7 @@ export async function posWriteLimit(scope: Scope, bucket: string, limit = 240): 
   return r.allowed ? null : NextResponse.json({ error: "rate_limited" }, { status: 429, headers: { "Retry-After": "60", ...NO_STORE } });
 }
 
-export async function parseBody<T extends z.ZodTypeAny>(req: NextRequest, schema: T, maxBytes = 64_000): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
+export async function parseBody<T extends z.ZodType>(req: NextRequest, schema: T, maxBytes = 64_000): Promise<{ ok: true; data: z.infer<T> } | { ok: false; res: NextResponse }> {
   const text = await readCappedText(req, maxBytes);
   if (text === null) return { ok: false, res: NextResponse.json({ error: "payload_too_large" }, { status: 413 }) };
   let json: unknown = {};

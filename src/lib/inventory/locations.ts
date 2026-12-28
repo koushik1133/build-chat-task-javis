@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { LOCATION_KINDS } from "./locations-pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Stock locations. `products.stock_on_hand` / `stock_reserved` stay the
@@ -32,7 +33,7 @@ export const LocationInputSchema = z
   .strict();
 export type LocationInput = z.infer<typeof LocationInputSchema>;
 
-export const LocationPatchSchema = LocationInputSchema.partial().extend({ active: z.boolean().optional() }).strict();
+export const LocationPatchSchema = partialOf(LocationInputSchema).extend({ active: z.boolean().optional() }).strict();
 export type LocationPatch = z.infer<typeof LocationPatchSchema>;
 
 export interface LocationRow {

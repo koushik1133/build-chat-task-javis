@@ -10,7 +10,7 @@ import { findForbiddenKeys, findSecretPaths, MAX_ITEMS_PER_SECTION, MAX_SNAPSHOT
 const short = (n: number) => z.string().trim().min(1).max(n);
 const opt = (n: number) => z.string().max(n).nullable().optional();
 const json = z.unknown();
-const arr = <T extends z.ZodTypeAny>(s: T) => z.array(s).max(MAX_ITEMS_PER_SECTION).optional();
+const arr = <T extends z.ZodType>(s: T) => z.array(s).max(MAX_ITEMS_PER_SECTION).optional();
 
 const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const httpsUrl = z
@@ -90,7 +90,7 @@ const RecordTypeItem = z
     description: opt(2000),
     fields: z.array(json).max(100),
     stages: z.array(json).max(50),
-    views: z.record(json).default({}),
+    views: z.record(z.string(), json).default({}),
     copilot_prompt: opt(4000),
     pack_slug: opt(80),
   })
@@ -114,7 +114,7 @@ const SlaItem = z
     first_response_minutes: z.number().int().min(1).max(525_600),
     resolution_minutes: z.number().int().min(1).max(525_600),
     business_hours_only: z.boolean().optional(),
-    priority_overrides: z.record(json).nullable().optional(),
+    priority_overrides: z.record(z.string(), json).nullable().optional(),
     is_default: z.boolean().optional(),
   })
   .strict();
@@ -126,7 +126,7 @@ const AutomationItem = z
     name: short(120),
     description: opt(1000),
     trigger_type: z.string().max(20),
-    trigger_config: z.record(json).default({}),
+    trigger_config: z.record(z.string(), json).default({}),
     conditions: json.nullable().optional(),
     steps: z.array(json).max(50),
     autonomy: z.enum(["approve", "auto"]),
@@ -186,12 +186,12 @@ const SequenceItem = z
     trigger: z.string().max(30),
     /** Audience referenced by NAME (ids are workspace specific). */
     trigger_config: z.object({ audience_name: z.string().max(120).optional(), event_type: z.string().max(120).optional() }).strict().default({}),
-    steps: z.array(z.record(json)).min(1).max(20),
+    steps: z.array(z.record(z.string(), json)).min(1).max(20),
     status: z.enum(["active", "paused"]).optional(),
   })
   .strict();
 
-const AudienceItem = z.object({ name: short(120), definition: z.record(json).default({}), is_dynamic: z.boolean().optional() }).strict();
+const AudienceItem = z.object({ name: short(120), definition: z.record(z.string(), json).default({}), is_dynamic: z.boolean().optional() }).strict();
 
 const SavedReportItem = z
   .object({ name: short(120), description: opt(1000), spec: json, chart: json.optional(), visibility: z.enum(["private", "org"]).optional() })

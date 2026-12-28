@@ -30,7 +30,7 @@ const Patch = z
     allowlist: z.array(z.string().min(1).max(64)).max(50).nullable().optional(),
     dailyCapUsd: z.number().min(0).max(10_000).nullable().optional(),
     /** Monthly cap per feature in USD; omitted features are uncapped. */
-    featureCapsUsd: z.record(z.enum(FEATURES), z.number().min(0).max(10_000)).nullable().optional(),
+    featureCapsUsd: z.partialRecord(z.enum(FEATURES), z.number().min(0).max(10_000)).nullable().optional(),
     maxTokensPerCall: z.number().int().min(100).max(32_000).nullable().optional(),
     fallbackModel: z.string().trim().min(1).max(80).nullable().optional(),
   })

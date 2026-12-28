@@ -8,7 +8,7 @@ import { clientIp, rateLimitAsync, readCappedText } from "@/lib/request-limits";
 export const WIDGET_CORS = { methods: "GET, POST, PATCH, OPTIONS", headers: "Content-Type, Authorization" };
 
 export function isUuid(v: string): boolean {
-  return z.string().uuid().safeParse(v).success;
+  return z.guid().safeParse(v).success;
 }
 
 export async function widgetCors(req: Request, siteId: string): Promise<Record<string, string>> {

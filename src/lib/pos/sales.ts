@@ -287,7 +287,7 @@ export type QuoteInput = z.infer<typeof QuoteSchema>;
 export const CompleteSaleSchema = z
   .object({
     ...CartFields,
-    client_uuid: z.string().uuid(),
+    client_uuid: z.guid(),
     parked_sale_id: z.string().max(100).optional(),
     tenders: z.array(TenderSchema).max(30),
     staff_token: z.string().max(300).optional(),
@@ -300,7 +300,7 @@ export const CompleteSaleSchema = z
   .strict();
 export type CompleteSaleInput = z.infer<typeof CompleteSaleSchema>;
 
-export const ParkSaleSchema = z.object({ ...CartFields, client_uuid: z.string().uuid().optional(), staff_token: z.string().max(300).optional(), label: z.string().trim().max(120).optional() }).strict();
+export const ParkSaleSchema = z.object({ ...CartFields, client_uuid: z.guid().optional(), staff_token: z.string().max(300).optional(), label: z.string().trim().max(120).optional() }).strict();
 export type ParkSaleInput = z.infer<typeof ParkSaleSchema>;
 
 export const VoidSaleSchema = z.object({ reason: z.string().trim().max(500).optional(), staff_token: z.string().max(300).optional(), approval: ApprovalSchema.optional() }).strict();

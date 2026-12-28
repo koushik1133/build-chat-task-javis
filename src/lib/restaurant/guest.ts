@@ -18,7 +18,7 @@ const PENDING_PER_TABLE = 4;
 
 export const GuestOrderSchema = z
   .object({
-    client_uuid: z.string().uuid(),
+    client_uuid: z.guid(),
     guest_name: z.string().trim().max(60).optional(),
     note: z.string().trim().max(300).optional(),
     lines: z.array(z.object({ item_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(20), option_ids: z.array(z.string().max(60)).max(40).optional(), note: z.string().trim().max(200).optional() }).strict()).min(1).max(30),

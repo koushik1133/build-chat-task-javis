@@ -20,6 +20,7 @@ import {
   type TaskAssignee,
   type TemplateTask,
 } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Onboarding / offboarding checklists: reusable templates whose tasks carry
@@ -42,7 +43,7 @@ export const TemplateInputSchema = z
   })
   .strict();
 export type TemplateInput = z.infer<typeof TemplateInputSchema>;
-export const TemplatePatchSchema = TemplateInputSchema.partial().strict();
+export const TemplatePatchSchema = partialOf(TemplateInputSchema).strict();
 
 interface TemplateRow {
   id: string;

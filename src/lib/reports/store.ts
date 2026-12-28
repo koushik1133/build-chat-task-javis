@@ -6,6 +6,7 @@ import { getOrgSettings } from "@/lib/org-settings";
 import { ChartConfigSchema, ReportSpecSchema, type ChartConfig, type ReportSpec } from "./spec";
 import { CADENCES, nextRunAt, type Cadence } from "./schedule";
 import { deleteInBatches } from "@/lib/db/batch";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Saved reports, schedules and dashboards (CRUD keyed by org data id). */
 
@@ -81,7 +82,7 @@ export const SavedReportInputSchema = z
   })
   .strict();
 export type SavedReportInput = z.infer<typeof SavedReportInputSchema>;
-export const SavedReportPatchSchema = SavedReportInputSchema.partial();
+export const SavedReportPatchSchema = partialOf(SavedReportInputSchema);
 
 /** Private reports are only visible to their author. */
 const VISIBLE = `(visibility = 'org' OR created_by = $2)`;
@@ -200,7 +201,7 @@ export const ScheduleInputSchema = z
   })
   .strict();
 export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;
-export const SchedulePatchSchema = ScheduleInputSchema.partial().omit({ report_id: true });
+export const SchedulePatchSchema = partialOf(ScheduleInputSchema).omit({ report_id: true });
 
 export async function listSchedules(dataId: string, reportId?: string | null): Promise<ReportSchedule[]> {
   const rows = reportId
@@ -273,7 +274,7 @@ export const DashboardInputSchema = z
   })
   .strict();
 export type DashboardInput = z.infer<typeof DashboardInputSchema>;
-export const DashboardPatchSchema = DashboardInputSchema.partial();
+export const DashboardPatchSchema = partialOf(DashboardInputSchema);
 
 export interface DashboardRow {
   id: string;

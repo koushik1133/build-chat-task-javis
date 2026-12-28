@@ -4,11 +4,12 @@ import { paramId, parseBody } from "@/lib/money/http";
 import { recordAudit } from "@/lib/audit";
 import { fundErrorResponse } from "@/lib/fundraising/http";
 import { DesignationInputSchema, updateDesignation } from "@/lib/fundraising/campaigns";
+import { partialOf } from "@/lib/validation/partial";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const Patch = DesignationInputSchema.partial().strict();
+const Patch = partialOf(DesignationInputSchema).strict();
 
 /** PATCH /api/fundraising/funds/[id] */
 export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

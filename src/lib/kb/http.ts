@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Zod schemas for the knowledge-base routes. */
 export const ArticleBodySchema = z
@@ -15,4 +16,4 @@ export const ArticleBodySchema = z
   })
   .strict();
 
-export const ArticlePatchSchema = ArticleBodySchema.partial();
+export const ArticlePatchSchema = partialOf(ArticleBodySchema);

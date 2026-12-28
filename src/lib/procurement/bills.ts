@@ -10,6 +10,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { getPurchaseOrder, listReceipts, PoLinesSchema, parsePoLines, type PoLine } from "./purchase-orders";
 import { getSupplier } from "./suppliers";
 import { BILL_PAYMENT_METHODS, BILL_STATUSES, buildAging, deriveBillStatus, isBillOverdue, receivedByProduct, type AgingBucket, type AgingRow, type BillStatus } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Supplier bills (accounts payable) and their payments.
@@ -124,7 +125,7 @@ export const SupplierBillInputSchema = z
   .strict();
 export type SupplierBillInput = z.infer<typeof SupplierBillInputSchema>;
 
-export const SupplierBillPatchSchema = SupplierBillInputSchema.omit({ status: true }).partial().extend({ status: z.enum(["draft", "open", "void"]).optional() }).strict();
+export const SupplierBillPatchSchema = partialOf(SupplierBillInputSchema.omit({ status: true })).extend({ status: z.enum(["draft", "open", "void"]).optional() }).strict();
 export type SupplierBillPatch = z.infer<typeof SupplierBillPatchSchema>;
 
 export const BillPaymentInputSchema = z

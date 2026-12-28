@@ -7,6 +7,7 @@ import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/paginat
 import { MfgError } from "./errors";
 import { getManufacturingSettings } from "./settings";
 import { assertNoCycle, BOM_KINDS, BOM_STATUSES, rollUpCost, type BomKind, type BomLite, type BomStatus, type CostRollup } from "./pure";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Bills of materials: versioned recipes for a finished good (components per
@@ -49,7 +50,7 @@ export const BomInputSchema = z
   })
   .strict();
 export type BomInput = z.infer<typeof BomInputSchema>;
-export const BomPatchSchema = BomInputSchema.omit({ product_id: true }).partial().strict();
+export const BomPatchSchema = partialOf(BomInputSchema.omit({ product_id: true })).strict();
 export type BomPatch = z.infer<typeof BomPatchSchema>;
 
 interface BomRow {

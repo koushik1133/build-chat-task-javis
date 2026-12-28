@@ -12,7 +12,7 @@ type Ctx = { params: Promise<{ siteId: string }> };
 const CORS = { methods: "POST, OPTIONS", headers: "Content-Type" };
 
 async function corsFor(siteId: string) {
-  const allowedOrigins = z.string().uuid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
+  const allowedOrigins = z.guid().safeParse(siteId).success ? await siteAllowedOrigins(siteId) : [];
   return { allowedOrigins, ...CORS };
 }
 
@@ -36,7 +36,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   const cors = corsHeadersFor(req, await corsFor(siteId));
   const reply = (res: NextResponse) => withCors(res, cors);
   try {
-    if (!z.string().uuid().safeParse(siteId).success) {
+    if (!z.guid().safeParse(siteId).success) {
       return reply(NextResponse.json({ error: "Invalid site ID format" }, { status: 400 }));
     }
     const ip = clientIp(req);

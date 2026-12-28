@@ -8,6 +8,7 @@ import { resolveCurrency } from "@/lib/money/workspace-currency";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { parseOptions, parseOptionValues, sortVariants, type OptionValues, type ProductOption } from "./options.shared";
 import { OptionsError, syncVariants } from "./variants";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Pricebook / inventory products. Money is minor units; `tax_rate_bp` is basis
@@ -171,7 +172,7 @@ export const ProductInputSchema = z
   .strict();
 export type ProductInput = z.infer<typeof ProductInputSchema>;
 
-export const ProductPatchSchema = ProductInputSchema.partial().strict();
+export const ProductPatchSchema = partialOf(ProductInputSchema).strict();
 export type ProductPatch = z.infer<typeof ProductPatchSchema>;
 
 export interface ListProductsOpts {

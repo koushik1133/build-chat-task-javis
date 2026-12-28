@@ -41,7 +41,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("save"), consent: z.literal(true), lang: z.string().max(10).optional(), simulate: z.enum(["ok", "decline"]).optional() }).strict(),
-  z.object({ action: z.literal("finish"), setup: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("finish"), setup: z.guid() }).strict(),
   z.object({ action: z.literal("remove") }).strict(),
 ]);
 

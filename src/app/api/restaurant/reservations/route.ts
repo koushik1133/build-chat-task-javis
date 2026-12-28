@@ -25,7 +25,7 @@ const Body = z
     starts_at: z.string().datetime({ offset: true }),
     note: z.string().trim().max(600).nullable().optional(),
     staff_note: z.string().trim().max(600).nullable().optional(),
-    client_uuid: z.string().uuid(),
+    client_uuid: z.guid(),
     table_ids: z.array(z.string().min(1).max(100)).max(8).optional(),
     contact_id: z.string().max(100).nullable().optional(),
     force: z.boolean().optional(),

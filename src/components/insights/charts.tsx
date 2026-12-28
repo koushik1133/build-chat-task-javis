@@ -27,7 +27,7 @@ export const VIZ_STYLE = `
 const FONT = 11;
 
 /** Width of the chart's wrapper in CSS pixels, so the SVG can be drawn 1:1. */
-function useContainerWidth(fallback = 720): [React.RefObject<HTMLDivElement>, number] {
+function useContainerWidth(fallback = 720): [React.RefObject<HTMLDivElement | null>, number] {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(fallback);
   useEffect(() => {

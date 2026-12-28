@@ -22,7 +22,7 @@ const Github = z.object({
     .max(100)
     .regex(/^[a-zA-Z0-9._-]+$/, "letters, numbers, dot, dash, underscore only"),
   enablePages: z.boolean().default(true),
-  githubToken: z.string({ required_error: "Add your own GitHub access token." }).trim().min(1, "Add your own GitHub access token."),
+  githubToken: z.string({ error: "Add your own GitHub access token." }).trim().min(1, "Add your own GitHub access token."),
 });
 
 type Ctx = { params: Promise<{ id: string }> };

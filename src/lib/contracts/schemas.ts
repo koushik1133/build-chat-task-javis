@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MergeFieldSchema } from "@/lib/documents/schemas";
 import { isIsoDate } from "./pure";
 import { BILLING_KINDS, CONTRACT_STATUSES, CONTRACT_TYPES, COUNTERPARTY_KINDS, OBLIGATION_KINDS, OBLIGATION_STATUSES } from "./types";
+import { partialOf } from "@/lib/validation/partial";
 
 /** Zod request schemas shared by the app routes, agent tools and the API v1 registry (client-safe). */
 
@@ -37,7 +38,7 @@ export const ContractCreateSchema = z
   .strict();
 export type ContractCreateInput = z.infer<typeof ContractCreateSchema>;
 
-export const ContractPatchSchema = ContractCreateSchema.omit({ term_months: true, quote_id: true }).partial().strict();
+export const ContractPatchSchema = partialOf(ContractCreateSchema.omit({ term_months: true, quote_id: true })).strict();
 export type ContractPatchInput = z.infer<typeof ContractPatchSchema>;
 
 export const ContractListQuerySchema = z.object({
@@ -84,7 +85,7 @@ export const ClauseCreateSchema = z
     approved: z.boolean().optional(),
   })
   .strict();
-export const ClausePatchSchema = ClauseCreateSchema.partial().extend({ archived: z.boolean().optional() }).strict();
+export const ClausePatchSchema = partialOf(ClauseCreateSchema).extend({ archived: z.boolean().optional() }).strict();
 
 export const ContractTemplateCreateSchema = z
   .object({
@@ -96,7 +97,7 @@ export const ContractTemplateCreateSchema = z
     fields: z.array(MergeFieldSchema).max(60).optional(),
   })
   .strict();
-export const ContractTemplatePatchSchema = ContractTemplateCreateSchema.partial().strict();
+export const ContractTemplatePatchSchema = partialOf(ContractTemplateCreateSchema).strict();
 
 export const ApprovalRuleCreateSchema = z
   .object({
@@ -110,7 +111,7 @@ export const ApprovalRuleCreateSchema = z
     active: z.boolean().optional(),
   })
   .strict();
-export const ApprovalRulePatchSchema = ApprovalRuleCreateSchema.partial().strict();
+export const ApprovalRulePatchSchema = partialOf(ApprovalRuleCreateSchema).strict();
 
 export const ObligationCreateSchema = z
   .object({
@@ -123,7 +124,7 @@ export const ObligationCreateSchema = z
     source: z.enum(["manual", "extracted"]).optional(),
   })
   .strict();
-export const ObligationPatchSchema = ObligationCreateSchema.omit({ source: true }).partial().extend({ status: z.enum(OBLIGATION_STATUSES).optional() }).strict();
+export const ObligationPatchSchema = partialOf(ObligationCreateSchema.omit({ source: true })).extend({ status: z.enum(OBLIGATION_STATUSES).optional() }).strict();
 
 export const SavedViewCreateSchema = z
   .object({

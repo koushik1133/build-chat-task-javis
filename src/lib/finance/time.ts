@@ -4,6 +4,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { CurrencySchema } from "@/lib/money/items";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { partialOf } from "@/lib/validation/partial";
 
 /**
  * Time tracking. An entry with `ended_at = NULL` is a running timer; stopping
@@ -107,7 +108,7 @@ export const TimeEntryInputSchema = z
   })
   .strict();
 export type TimeEntryInput = z.infer<typeof TimeEntryInputSchema>;
-export const TimeEntryPatchSchema = TimeEntryInputSchema.partial().strict();
+export const TimeEntryPatchSchema = partialOf(TimeEntryInputSchema).strict();
 export type TimeEntryPatch = z.infer<typeof TimeEntryPatchSchema>;
 
 export interface ListTimeOpts {

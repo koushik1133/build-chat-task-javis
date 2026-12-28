@@ -1,4 +1,4 @@
-import type { ZodTypeAny } from "zod";
+import type { ZodType } from "zod";
 import type { Area } from "@/lib/auth/roles";
 
 /**
@@ -82,7 +82,7 @@ export interface ToolSpec<TInput = unknown> {
   /** Module the tool belongs to — used for scoping copilots and MCP listing. */
   module: string;
   /** Validation for the model's arguments. */
-  input: ZodTypeAny;
+  input: ZodType;
   /** JSON Schema handed to the model (zod v3 has no built-in exporter). */
   parameters: Record<string, unknown>;
   scope: "read" | "write";
