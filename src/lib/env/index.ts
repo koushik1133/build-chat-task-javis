@@ -94,9 +94,16 @@ export function validateEnv(opts: { strict?: boolean; env?: EnvSource } = {}): E
     }
   }
 
+  // One database is enough: DATABASE_URL, or DSQL_ENDPOINT.
+  const hosted = val(env, "DATABASE_URL");
+  if (!hosted && !val(env, "DSQL_ENDPOINT")) missing.push("DATABASE_URL");
+  if (hosted && !/^postgres(ql)?:\/\//.test(hosted)) invalid.push("DATABASE_URL must start with postgresql://");
+
   // Database mode companions.
   const local = isLocalDb(env);
-  if (local) {
+  if (hosted) {
+    // DSQL_ENDPOINT is not used.
+  } else if (local) {
     if (production) warnings.push("DSQL_ENDPOINT points at localhost while NODE_ENV=production — expected only inside Docker Compose");
   } else if (val(env, "DSQL_ENDPOINT") && !val(env, "AWS_REGION")) {
     warnings.push("AWS_REGION is unset; Aurora DSQL IAM signing defaults to us-east-1");

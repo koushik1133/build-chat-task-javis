@@ -103,7 +103,10 @@ for (const spec of catalogue.vars) {
   if (spec.devOnly && production && (value === "1" || value === "true")) promote(`${spec.name}=${value} is a development-only switch and NODE_ENV is production`);
 }
 
-const ep = val("DSQL_ENDPOINT");
+const hosted = val("DATABASE_URL");
+if (!hosted && !val("DSQL_ENDPOINT")) missing.push("DATABASE_URL");
+if (hosted && !/^postgres(ql)?:\/\//.test(hosted)) invalid.push("DATABASE_URL must start with postgresql://");
+const ep = hosted ? "" : val("DSQL_ENDPOINT"); // not used with DATABASE_URL
 const local = ep === "localhost" || ep === "127.0.0.1";
 if (local) { if (production) warnings.push("DSQL_ENDPOINT points at localhost while NODE_ENV=production — expected only inside Docker Compose"); }
 else if (ep && !val("AWS_REGION")) warnings.push("AWS_REGION is unset; Aurora DSQL IAM signing defaults to us-east-1");

@@ -319,3 +319,32 @@ export async function applyStatements({ entries, hashOf, query, local, tableExis
   out.remaining = hashes.filter((h) => !done.has(h)).length;
   return out;
 }
+
+/** The two roles Supabase gives to anyone holding the public key. Other databases do not have them. */
+const PUBLIC_ROLES = ["anon", "authenticated"];
+
+/**
+ * Keep the app's tables out of reach of Supabase's public web API. The app itself connects as the owner, so it is not
+ * affected; without this, every table could be read and changed with the key that is in the browser. Run it before the
+ * tables are made (new ones then start closed) and again after. Returns how many tables are still open: 0 is the goal,
+ * and null means the database has no such roles.
+ */
+export async function lockPublicAccess(query) {
+  const roles = (await query("SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY($1)", [PUBLIC_ROLES])).map((r) => r.rolname);
+  if (!roles.length) return null;
+  const who = PUBLIC_ROLES.filter((r) => roles.includes(r)).join(", ");
+  for (const what of ["TABLES", "SEQUENCES", "FUNCTIONS"]) {
+    await query(`ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON ${what} FROM ${who}`);
+    await query(`REVOKE ALL ON ALL ${what} IN SCHEMA public FROM ${who}`);
+  }
+  const open = "SELECT c.relname AS name FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relrowsecurity ORDER BY c.relname";
+  for (const t of await query(open)) await query(`ALTER TABLE public."${String(t.name).replace(/"/g, '""')}" ENABLE ROW LEVEL SECURITY`);
+  const left = await query(
+    `SELECT c.relname AS name FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm')
+        AND ((c.relkind IN ('r', 'p') AND NOT c.relrowsecurity)
+          OR EXISTS (SELECT 1 FROM unnest($1::text[]) AS r(role) WHERE has_table_privilege(r.role, c.oid, 'SELECT, INSERT, UPDATE, DELETE')))`,
+    [roles]
+  );
+  return left.length;
+}

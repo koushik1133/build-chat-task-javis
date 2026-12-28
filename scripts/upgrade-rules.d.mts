@@ -28,3 +28,5 @@ export function applyStatements(opts: {
   pollMs?: number;
   log?: (kind: "applied" | "skipped" | "failed", sql: string, error?: string) => void;
 }): Promise<UpgradeRun>;
+
+export function lockPublicAccess(query: (sql: string, params?: unknown[]) => Promise<Array<Record<string, unknown>>>): Promise<number | null>;

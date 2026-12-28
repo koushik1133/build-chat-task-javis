@@ -2,7 +2,7 @@ import { readFileSync } from "fs";
 import { createHash } from "crypto";
 import { join } from "path";
 import { query } from "@/lib/dsql";
-import { applyStatements, type UpgradeRun } from "../../../scripts/upgrade-rules.mjs";
+import { applyStatements, lockPublicAccess, type UpgradeRun } from "../../../scripts/upgrade-rules.mjs";
 
 /**
  * In-app schema migrations (the same statements and hashes as scripts/run-migrations.mjs).
@@ -89,6 +89,9 @@ const REPORTED_FAILURES = 20;
  */
 export async function runPendingMigrations(opts: { budgetMs?: number } = {}): Promise<UpgradeRun> {
   const deadline = Date.now() + Math.max(2000, opts.budgetMs ?? 40_000);
+  // On Supabase: closed before the first table is made, and any left open closed again at the end.
+  const lock = () => (isPlainPostgres() ? lockPublicAccess((sql, params) => query(sql, params)) : null);
+  await lock();
   await ensureTable();
   const { tableExists } = await import("@/lib/table-exists");
   const run = await applyStatements({
@@ -99,5 +102,6 @@ export async function runPendingMigrations(opts: { budgetMs?: number } = {}): Pr
     tableExists: (t) => tableExists(t).catch(() => false),
     deadline,
   });
+  if (run.applied) await lock();
   return { ...run, failed: run.failed.slice(0, REPORTED_FAILURES) };
 }

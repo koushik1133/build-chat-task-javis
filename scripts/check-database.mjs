@@ -10,25 +10,16 @@
  * Connection settings are the same as scripts/run-migrations.mjs: the environment, else .env.local.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "fs";
+import { readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+import { databaseTarget, loadEnvFile } from "./db-target.mjs";
 import { statementFor } from "./upgrade-rules.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const apply = process.argv.includes("--apply");
 
-const envFile = join(ROOT, ".env.local");
-if (existsSync(envFile)) {
-  for (const line of readFileSync(envFile, "utf8").split("\n")) {
-    const t = line.trim();
-    const eq = t.indexOf("=");
-    if (!t || t.startsWith("#") || eq === -1) continue;
-    const key = t.slice(0, eq).trim();
-    const val = t.slice(eq + 1).trim().replace(/^(["'])(.*)\1$/, "$2");
-    if (!process.env[key]) process.env[key] = val;
-  }
-}
+loadEnvFile(join(ROOT, ".env.local"));
 
 /* ── what the code needs ─────────────────────────────────────────────────── */
 
@@ -91,23 +82,14 @@ for (const sql of statements) {
 
 /* ── what the database has ───────────────────────────────────────────────── */
 
-const endpoint = process.env.DSQL_ENDPOINT;
-if (!endpoint) {
-  console.error("DSQL_ENDPOINT is not set (environment or .env.local)");
+const db = databaseTarget();
+if (!db) {
+  console.error("No database is set: add DATABASE_URL or DSQL_ENDPOINT (environment or .env.local)");
   process.exit(1);
 }
-const isLocal = endpoint === "localhost" || endpoint === "127.0.0.1";
 
 const { default: pg } = await import("pg");
-let config;
-if (isLocal) {
-  config = { host: endpoint, user: process.env.DB_USER || "postgres", password: process.env.DB_PASSWORD || "", database: process.env.DB_NAME || "postgres", port: 5432 };
-} else {
-  const { DsqlSigner } = await import("@aws-sdk/dsql-signer");
-  const token = await new DsqlSigner({ hostname: endpoint, region: process.env.AWS_REGION ?? "us-east-2" }).getDbConnectAdminAuthToken();
-  config = { host: endpoint, user: "admin", password: token, database: "postgres", port: 5432, ssl: { rejectUnauthorized: false } };
-}
-const client = new pg.Client(config);
+const client = new pg.Client(await db.config());
 await client.connect();
 
 async function compare() {
@@ -160,7 +142,7 @@ const failures = [];
 if (apply && missing.fix.length) {
   console.log(`Creating what is missing (${missing.fix.length} statements)…`);
   for (const raw of missing.fix) {
-    const sql = statementFor(raw, isLocal);
+    const sql = statementFor(raw, db.plain);
     try {
       await client.query(sql);
     } catch (err) {
@@ -175,7 +157,7 @@ await client.end();
 const complete = missing.fix.length === 0 && missing.unusable.length === 0;
 const list = (title, items) => `${title}: ${items.length}${items.length ? `\n  ${items.join("\n  ")}` : ""}`;
 const report = [
-  `Database check (${isLocal ? "local Postgres" : "Aurora DSQL"})${apply ? " after --apply" : ""}`,
+  `Database check (${db.kind})${apply ? " after --apply" : ""}`,
   `Expected: ${tables.size} tables, ${indexes.size} named indexes`,
   list("Missing tables", missing.tables),
   list("Missing columns", missing.columns),

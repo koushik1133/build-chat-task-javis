@@ -9,6 +9,20 @@ created by an older version will not have them, and the app now says so plainly
 ("The database schema is out of date", HTTP 503, code `schema_outdated`) instead of
 showing "unauthorized".
 
+### Supabase as the database (recommended)
+
+1. Supabase > Connect > Transaction pooler: put the address (port 6543) in `DATABASE_URL`, with symbols in the password
+   URL-encoded. `SUPABASE_SERVICE_ROLE_KEY` is the *secret* key, not the public one.
+2. `node scripts/run-migrations.mjs --remote` creates every table and closes all of them to the public key. Run it again
+   after each release that changes `aws/*.sql`. It must end with "Every table is closed to the public Supabase key".
+3. `node scripts/check-database.mjs` only reads, and should report that nothing is missing.
+4. Set the same values in the hosting project and redeploy. Chat messages and website visits are then stored here too, so
+   no AWS settings are needed; remove `DSQL_ENDPOINT` and the `AWS_*` and `DYNAMODB_*` values once the site works.
+
+The free plan has no automatic backups and pauses unused projects: use a paid plan before real customers depend on it.
+
+### Aurora DSQL
+
 Required environment variables for the database: `DSQL_ENDPOINT` (cluster endpoint),
 `AWS_REGION`, and AWS credentials that can connect as `admin`
 (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`), plus `CRON_SECRET`.

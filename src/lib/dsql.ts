@@ -37,9 +37,7 @@ function getPool(): Pool | AuroraDSQLPool {
   const hosted = hostedPgConfig();
   if (hosted) {
     _pool = new Pool({ ...hosted, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
-    // A pooler may close an idle connection; without a listener that would stop the whole process.
-    _pool.on("error", (err) => console.error("[database] idle connection closed:", err.message));
-    return _pool;
+    return listen(_pool);
   }
 
   const host = process.env.DSQL_ENDPOINT;
@@ -67,7 +65,13 @@ function getPool(): Pool | AuroraDSQLPool {
     });
   }
 
-  return _pool;
+  return listen(_pool);
+}
+
+/** The server may close an idle connection; without a listener that would stop the whole process. */
+function listen<P extends Pool | AuroraDSQLPool>(pool: P): P {
+  pool.on("error", (err: Error) => console.error("[database] idle connection closed:", err.message));
+  return pool;
 }
 
 
