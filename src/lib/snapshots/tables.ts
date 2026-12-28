@@ -62,6 +62,7 @@ export const EXPORT_TABLES: readonly string[] = [
   "campaigns",
   "carts",
   "change_orders",
+  "chat_messages",
   "chat_sessions",
   "chats",
   "co_counters",

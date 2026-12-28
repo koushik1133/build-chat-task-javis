@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { parseBody } from "@/lib/money/http";
 import { parseCsv } from "@/lib/import/parse";
-import { suggestMapping } from "@/lib/import/mapping";
+import { suggestMapping } from "@/lib/import/suggest-mapping";
 import { describeTargets, getImportTarget, IMPORT_TARGET_KEYS } from "@/lib/import/targets";
 import { MAX_IMPORT_ROWS } from "@/lib/import/run";
 
