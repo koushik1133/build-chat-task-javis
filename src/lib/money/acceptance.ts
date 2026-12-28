@@ -18,6 +18,8 @@ import { recipientI18n } from "./email-locale";
 
 export const OTP_TTL_MS = 10 * 60_000;
 export const OTP_MAX_ATTEMPTS = 5;
+/** Guesses for one quote and address in a day, across all the codes sent. */
+export const OTP_TRIES_PER_DAY = 25;
 /** Codes one quote may ask for in ten minutes, over all addresses. */
 export const OTP_REQUESTS_PER_QUOTE = 10;
 export const CODE_NOT_SENT = "We could not email your code just now. Please try again in a few minutes, or contact the business that sent you this link.";
@@ -107,13 +109,14 @@ export async function verifyOtp(quoteId: string, email: string, otp: string, pur
   if (!row || !row.otp_hash) throw new Error("Request a verification code first");
   if (Number(row.version) !== currentVersion) throw new Error("The quote changed since the code was sent; request a new code");
   if (row.otp_expires_at && new Date(row.otp_expires_at).getTime() < Date.now()) throw new Error("Verification code expired; request a new one");
-  if (Number(row.otp_attempts) >= OTP_MAX_ATTEMPTS) throw new Error("Too many attempts; request a new code");
+  // A new code starts a new count, so guesses are also counted per quote and address over the day.
+  if (!(await rateLimitAsync(`quote-otp-try:${quoteId}:${email.trim().toLowerCase()}`, OTP_TRIES_PER_DAY, 86_400_000)).allowed) throw new Error("Too many attempts; please try again tomorrow or contact the business");
+  // The guess is counted before the code is compared, so guesses sent at the same moment cannot share one count.
+  const claimed = await queryOne<{ id: string }>(`UPDATE quote_acceptances SET otp_attempts = otp_attempts + 1 WHERE id = $1 AND otp_attempts < $2 RETURNING id`, [row.id, OTP_MAX_ATTEMPTS]);
+  if (!claimed) throw new Error("Too many attempts; request a new code");
   const expected = hashOtp(quoteId, email, otp, purpose);
   const good = expected.length === row.otp_hash.length && timingSafeEqual(Buffer.from(expected), Buffer.from(row.otp_hash));
-  if (!good) {
-    await query(`UPDATE quote_acceptances SET otp_attempts = otp_attempts + 1 WHERE id = $1`, [row.id]);
-    throw new Error("Incorrect verification code");
-  }
+  if (!good) throw new Error("Incorrect verification code");
   return { id: row.id };
 }
 

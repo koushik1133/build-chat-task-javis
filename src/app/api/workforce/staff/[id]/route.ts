@@ -15,7 +15,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   try {
     const staff = await getStaff(s.scope.dataId, await paramId(ctx));
     if (!staff) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    return NextResponse.json({ staff });
+    return NextResponse.json({ staff: s.scope.can("books") ? staff : { ...staff, hourly_rate_minor: null } });
   } catch (err) {
     return workforceError(err, "workforce.staff.get");
   }

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { query, queryOne, withRetry } from "@/lib/dsql";
+import { escapeLike } from "@/lib/like";
 import { dispatch } from "./channels";
 import { isNotificationChannel, type NotificationChannel } from "./status";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -222,11 +223,19 @@ export async function drainOutbox(limit = 50, until = Number.POSITIVE_INFINITY):
   return result;
 }
 
+/** SQL fragment: rows addressed to everyone in the org, or specifically to this member. */
+export function memberClause(member: string, values: unknown[]): string {
+  values.push(`%"member_user_id":"${escapeLike(member)}"%`);
+  return `(data IS NULL OR data NOT LIKE '%"member_user_id"%' OR data LIKE $${values.length})`;
+}
+
 export interface ListOutboxOptions {
   channel?: NotificationChannel | null;
   status?: OutboxStatus | null;
   /** Only unread in-app rows (status sent, read_at null). */
   unreadInApp?: boolean;
+  /** With `unreadInApp`: only rows for everyone or for this person. */
+  member?: string;
   limit?: number;
   /** Keyset cursor (created_at, id). */
   cursor?: Cursor | null;
@@ -237,6 +246,7 @@ export async function listOutbox(dataId: string, opts: ListOutboxOptions = {}): 
   const values: unknown[] = [dataId];
   if (opts.unreadInApp) {
     where.push(`channel = 'in_app'`, `status = 'sent'`, `read_at IS NULL`, `(snoozed_until IS NULL OR snoozed_until <= NOW())`);
+    if (opts.member) where.push(memberClause(opts.member, values));
   } else {
     if (opts.channel) {
       values.push(opts.channel);
@@ -256,23 +266,27 @@ export async function listOutbox(dataId: string, opts: ListOutboxOptions = {}): 
   );
 }
 
-export async function countUnreadInApp(dataId: string): Promise<number> {
+export async function countUnreadInApp(dataId: string, member: string): Promise<number> {
+  const values: unknown[] = [dataId];
+  const mine = memberClause(member, values);
   const row = await queryOne<{ count: string }>(
     `SELECT COUNT(*)::text AS count FROM notification_outbox
       WHERE user_id = $1 AND channel = 'in_app' AND status = 'sent' AND read_at IS NULL
-        AND (snoozed_until IS NULL OR snoozed_until <= NOW())`,
-    [dataId]
+        AND (snoozed_until IS NULL OR snoozed_until <= NOW()) AND ${mine}`,
+    values
   );
   return parseInt(row?.count ?? "0", 10);
 }
 
-export async function markInAppRead(dataId: string, ids: string[] | "all"): Promise<void> {
+export async function markInAppRead(dataId: string, member: string, ids: string[] | "all"): Promise<void> {
+  const values: unknown[] = [dataId];
+  const mine = memberClause(member, values);
   if (ids === "all") {
     await query(
       `UPDATE notification_outbox SET status = 'read', read_at = NOW()
         WHERE user_id = $1 AND channel = 'in_app' AND read_at IS NULL
-          AND (snoozed_until IS NULL OR snoozed_until <= NOW())`,
-      [dataId]
+          AND (snoozed_until IS NULL OR snoozed_until <= NOW()) AND ${mine}`,
+      values
     );
     return;
   }
@@ -280,7 +294,7 @@ export async function markInAppRead(dataId: string, ids: string[] | "all"): Prom
   if (list.length === 0) return;
   await query(
     `UPDATE notification_outbox SET status = 'read', read_at = NOW()
-      WHERE user_id = $1 AND channel = 'in_app' AND read_at IS NULL AND id = ANY($2)`,
-    [dataId, list]
+      WHERE user_id = $1 AND channel = 'in_app' AND read_at IS NULL AND ${mine} AND id = ANY($${values.length + 1})`,
+    [...values, list]
   );
 }

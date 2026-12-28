@@ -20,7 +20,7 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
-  const scope = await engScope("crm", true);
+  const scope = await engScope("billing", true);
   if (isResponse(scope)) return scope;
   const limited = await writeLimit(scope, "loyalty");
   if (limited) return limited;

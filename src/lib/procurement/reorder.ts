@@ -28,7 +28,7 @@ export async function reorderSuggestions(dataId: string, limit = 200): Promise<{
   const rows = await query<LowRow>(
     `SELECT p.id, p.name, p.sku, p.stock_on_hand, p.stock_reserved, p.reorder_point, p.cost_minor, p.last_cost_minor, p.currency,
             p.preferred_supplier_id, s.name AS supplier_name
-       FROM products p LEFT JOIN suppliers s ON s.id = p.preferred_supplier_id AND s.deleted_at IS NULL
+       FROM products p LEFT JOIN suppliers s ON s.id = p.preferred_supplier_id AND s.user_id = p.user_id AND s.deleted_at IS NULL
       WHERE p.user_id = $1 AND p.deleted_at IS NULL AND p.active = TRUE AND p.track_stock = TRUE
         AND (p.stock_on_hand - p.stock_reserved) <= p.reorder_point
       ORDER BY (p.stock_on_hand - p.stock_reserved - p.reorder_point) ASC, p.name ASC
@@ -42,7 +42,7 @@ export async function reorderSuggestions(dataId: string, limit = 200): Promise<{
       `SELECT p.id, p.name, p.sku, s.on_hand AS stock_on_hand, s.reserved AS stock_reserved, s.reorder_point, p.cost_minor, p.last_cost_minor, p.currency,
               p.preferred_supplier_id, sp.name AS supplier_name
          FROM stock_levels s JOIN products p ON p.id = s.product_id AND p.user_id = s.user_id
-         LEFT JOIN suppliers sp ON sp.id = p.preferred_supplier_id AND sp.deleted_at IS NULL
+         LEFT JOIN suppliers sp ON sp.id = p.preferred_supplier_id AND sp.user_id = p.user_id AND sp.deleted_at IS NULL
         WHERE s.user_id = $1 AND s.reorder_point IS NOT NULL AND p.deleted_at IS NULL AND p.active = TRUE AND p.track_stock = TRUE
           AND (s.on_hand - s.reserved) <= s.reorder_point
         ORDER BY (s.on_hand - s.reserved - s.reorder_point) ASC LIMIT $2`,

@@ -31,14 +31,25 @@ const SELF_FILTERING = new Set(["home.summary", "reports.run", "reports.list_sav
 /** Tools whose module bucket is not the area their screen asks for. */
 const GATE_AREA: Record<string, Area> = { "chat.send": "messaging", "optimize.pricing": "billing" };
 
+/** The area a person needs for this tool: the one its screen asks for. */
+function gateArea(spec: ToolSpec): Area {
+  // The Strategy screens open with access to knowledge, not to reports.
+  return GATE_AREA[spec.name] ?? (spec.module === "strategy" ? "knowledge" : areaForTool(spec));
+}
+
+/** Whether someone with these permissions could do on screen what the tool does. */
+export function mayUseTool(spec: ToolSpec, can: ToolContext["can"]): boolean {
+  return !can || SELF_FILTERING.has(spec.name) || can(gateArea(spec), spec.scope === "write");
+}
+
 /**
  * Whoever a run acts for carries a `can` check; a tool refuses when they could not do the same on screen. Books and
- * bank is checked for every caller that has one, every other area for runs (`ctx.everyArea`). A call with no `can`
+ * bank is checked for every caller that has one, every other area for runs and the in-app assistant (`ctx.everyArea`). A call with no `can`
  * is owner-run work, which is allowed.
  */
 function guardAccess(spec: ToolSpec): ToolSpec {
   if (SELF_FILTERING.has(spec.name)) return spec;
-  const area = GATE_AREA[spec.name] ?? areaForTool(spec);
+  const area = gateArea(spec);
   const run = spec.run;
   return {
     ...spec,

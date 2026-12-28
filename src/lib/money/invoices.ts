@@ -206,6 +206,10 @@ export async function createInvoice(dataId: string, input: CreateInvoiceInput): 
     const c = await queryOne(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contact_id, dataId]);
     if (!c) throw new Error("Contact not found");
   }
+  if (input.quote_id) {
+    const q = await queryOne(`SELECT id FROM quotes WHERE id = $1 AND user_id = $2`, [input.quote_id, dataId]);
+    if (!q) throw new Error("Quote not found");
+  }
   const id = randomUUID();
   const [settings, totals] = await Promise.all([getBillingSettings(dataId), resolveDocumentTotals(dataId, input.items, { contactId: input.contact_id ?? null, shipTo: input.ship_to ?? null, reverseCharge: input.reverse_charge })]);
   assertNonNegativeTotal(totals);

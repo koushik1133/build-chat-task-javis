@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { recordAudit } from "@/lib/audit";
 import { requireScope } from "@/lib/auth/scope";
 import { dateParam, financeErrorResponse } from "@/lib/finance/http";
 import { ACCOUNTING_ENTITIES, AccountingNotConfiguredError, describeAccountingProviders, getAccountingProvider, type AccountingEntity } from "@/lib/accounting";
@@ -15,10 +16,12 @@ export async function GET(req: NextRequest) {
     if (!(ACCOUNTING_ENTITIES as readonly string[]).includes(entity)) {
       return NextResponse.json({ error: "invalid_entity", detail: `entity must be one of ${ACCOUNTING_ENTITIES.join(", ")}` }, { status: 400 });
     }
+    if (!scope.can("billing")) return NextResponse.json({ error: "forbidden", detail: "This export needs access to Billing." }, { status: 403 });
     const provider = getAccountingProvider(sp.get("provider"));
     const range = { from: dateParam(req, "from"), to: dateParam(req, "to") };
     const fn = { invoices: provider.exportInvoices, expenses: provider.exportExpenses, payments: provider.exportPayments }[entity as AccountingEntity];
     const file = await fn.call(provider, scope.dataId, range);
+    await recordAudit(scope, { action: "export", entity: `accounting_${entity}`, after: { rows: file.rows }, req });
     return new NextResponse(file.body, {
       status: 200,
       headers: {

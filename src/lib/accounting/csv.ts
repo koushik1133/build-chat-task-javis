@@ -120,7 +120,7 @@ export const csvProvider: AccountingProvider = {
     const params: unknown[] = [dataId];
     const sql = `SELECT i.number, i.created_at, i.due_at, i.status, i.currency, i.subtotal_minor, i.tax_minor, i.total_minor, i.paid_minor, ${creditedSql("i")} AS credited_minor, i.notes,
                         c.full_name AS customer, c.email AS customer_email, q.number AS quote_number
-                   FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id LEFT JOIN quotes q ON q.id = i.quote_id
+                   FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id LEFT JOIN quotes q ON q.id = i.quote_id AND q.user_id = i.user_id
                   WHERE i.user_id = $1 AND i.status <> 'draft'${rangeClause("i.created_at", params, range)}
                   ORDER BY i.created_at ASC`;
     const rows = await query<Record<string, string | number | null>>(sql, params);

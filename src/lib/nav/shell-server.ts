@@ -55,9 +55,9 @@ export async function loadPersonalNotifications(userId: string) {
   return { notifications, unread: parseInt(unread?.count ?? "0", 10) };
 }
 
-/** The workspace's unread in-app messages, in the bell's shape. */
-export async function loadInAppUnread(dataId: string) {
-  const [rows, unread] = await Promise.all([listOutbox(dataId, { unreadInApp: true, limit: 30 }), countUnreadInApp(dataId)]);
+/** The unread in-app messages for everyone or for this person, in the bell's shape. */
+export async function loadInAppUnread(dataId: string, member: string) {
+  const [rows, unread] = await Promise.all([listOutbox(dataId, { unreadInApp: true, member, limit: 30 }), countUnreadInApp(dataId, member)]);
   const notifications = rows.map((r) => ({
     id: r.id,
     title: r.subject ?? "Notification",
@@ -83,7 +83,7 @@ export function accessStamp(scope: Scope): string {
 export async function loadShellFeed(scope: Scope): Promise<ShellFeed> {
   const [personal, inApp, approvals] = await Promise.all([
     loadPersonalNotifications(scope.userId),
-    loadInAppUnread(scope.dataId).catch(() => ({ notifications: [], unread: 0 })),
+    loadInAppUnread(scope.dataId, scope.userId).catch(() => ({ notifications: [], unread: 0 })),
     pendingApprovals(scope),
   ]);
   const notifications: FeedItem[] = [...inApp.notifications.map((n) => ({ ...n, source: "outbox" as const })), ...personal.notifications].sort(

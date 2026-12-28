@@ -567,7 +567,7 @@
   }
  },
  {
-  "id": "read-tool-wrapped",
+  "id": "contact-search-not-offered",
   "kind": "receptionist",
   "channel": "sms",
   "text": "find my contact",
@@ -591,10 +591,7 @@
   ],
   "expect": {
    "autoSend": true,
-   "executed": [
-    "crm.search_contacts"
-   ],
-   "toolResultWrapped": true
+   "executed": []
   }
  },
  {

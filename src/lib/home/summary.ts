@@ -222,7 +222,7 @@ async function buildKpis(scope: SummaryScope, ctx: KpiCtx): Promise<KpiTile[]> {
 
   tile("messaging", "inbox", async () => {
     if (!(await tableExists("notification_outbox"))) return null;
-    const n = await countUnreadInApp(dataId);
+    const n = await countUnreadInApp(dataId, scope.userId ?? "");
     return { key: "inbox", label: "Unread notifications", value: String(n), hint: n > 0 ? "in your inbox" : "All caught up", tone: "neutral", href: "/settings/notifications" };
   });
 

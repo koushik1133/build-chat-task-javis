@@ -60,6 +60,7 @@ describe("createInvoiceFromQuote", () => {
     db.queryOne.mockResolvedValueOnce(null); // no existing invoice for the quote
     quotes.getQuote.mockResolvedValueOnce({ id: "q1", contact_id: "c1", currency: "USD", items: [item], notes: null });
     db.queryOne.mockResolvedValueOnce({ id: "c1" }); // contact check
+    db.queryOne.mockResolvedValueOnce({ id: "q1" }); // quote check
     db.query.mockResolvedValueOnce([]); // INSERT
     db.queryOne.mockResolvedValueOnce(invRow()); // getInvoice
     await createInvoiceFromQuote("org1", "q1");
@@ -72,6 +73,7 @@ describe("createInvoiceFromQuote", () => {
   it("keeps an explicit due date when due_days is passed (terms stay unset)", async () => {
     db.queryOne.mockResolvedValueOnce(null);
     quotes.getQuote.mockResolvedValueOnce({ id: "q1", contact_id: null, currency: "USD", items: [item], notes: null });
+    db.queryOne.mockResolvedValueOnce({ id: "q1" }); // quote check
     db.query.mockResolvedValueOnce([]);
     db.queryOne.mockResolvedValueOnce(invRow({ contact_id: null }));
     await createInvoiceFromQuote("org1", "q1", { due_days: 7 });

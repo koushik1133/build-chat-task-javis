@@ -67,8 +67,9 @@ export function buildSecurityHeaders(env: SecurityHeaderEnv): Array<{ key: strin
     { key: env.cspEnforce ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only", value: buildCsp(env) },
     { key: "X-Content-Type-Options", value: "nosniff" },
     { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-    // Location is for this origin only (time clock location check, always behind the browser's own prompt); embedding sites never get it.
-    { key: "Permissions-Policy", value: `camera=(), microphone=(), geolocation=${env.embeddable ? "()" : "(self)"}` },
+    // Camera (scanning barcodes at the till and tickets at the door) and location (time clock) are for this origin only,
+    // always behind the browser's own prompt; pages other sites may embed never get them.
+    { key: "Permissions-Policy", value: env.embeddable ? "camera=(), microphone=(), geolocation=()" : "camera=(self), microphone=(), geolocation=(self)" },
   ];
   if (!env.embeddable) headers.push({ key: "X-Frame-Options", value: "DENY" });
   if (!env.isDev) {

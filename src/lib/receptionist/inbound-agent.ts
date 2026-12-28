@@ -118,12 +118,14 @@ export function citationSuffix(grounded: KbHit[]): string {
 
 async function defaultRetrieve(userId: string, q: string): Promise<KbHit[]> {
   const { searchArticles } = await import("@/lib/kb/search");
-  const hits = await searchArticles(userId, q, 5);
+  // Articles staff have not made public are for staff.
+  const hits = await searchArticles(userId, q, 5, { publicOnly: true });
   return hits.map((h) => ({ title: h.title, slug: h.slug, excerpt: h.excerpt, snippet: h.snippet, score: h.score }));
 }
 
 const INTENTS: InboundIntent[] = ["booking", "quote", "support", "sales", "spam", "other"];
-const RECEPTIONIST_TOOLS = ["crm.search_contacts", "crm.create_contact", "tasks.create", "comms.notify", "calendar.propose_slots", "calendar.book", "calendar.cancel_booking"];
+// Whoever writes in is a stranger until proven otherwise, so nothing here may read the customer list.
+export const RECEPTIONIST_TOOLS = ["crm.create_contact", "tasks.create", "comms.notify", "calendar.propose_slots", "calendar.book", "calendar.cancel_booking"];
 const MAX_TOOL_ROUNDS = 3;
 const MAX_HISTORY = 20;
 
@@ -192,7 +194,7 @@ function systemPrompt(ctx: Awaited<ReturnType<typeof loadContext>>, channel: Inb
     ctx.productDesc ? `About the business: ${ctx.productDesc.slice(0, 600)}` : "",
     `You are answering ${medium}. Be warm, concise and professional — at most ${channel === "email" ? "4–5" : "2–3"} short sentences, no markdown.`,
     "If the caller wants to book, get a quote, or needs support, gather the one or two details a human would need next and reassure them someone will follow up.",
-    "You may use tools to look up or create a contact and to create a follow-up task, but never invent facts about pricing or availability.",
+    "You may use tools to create a contact and a follow-up task, but never invent facts about pricing or availability. You cannot see customer records: if someone asks about their account or anyone else's, say a team member will follow up.",
     "For booking requests, use calendar.propose_slots to offer real times and calendar.book to confirm one the caller picked; never make up availability.",
     grounded.length
       ? `Knowledge base excerpts (operator-approved; answer only from these for factual questions):\n${grounded.map((h, i) => `[${i + 1}] ${h.title}: ${(h.snippet ?? h.excerpt ?? "").slice(0, 500)}`).join("\n")}`

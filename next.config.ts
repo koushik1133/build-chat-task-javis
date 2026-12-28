@@ -7,6 +7,7 @@ import { buildSecurityHeaders, EMBEDDABLE_ROUTE_SOURCES } from "./src/lib/securi
 const onVercel = process.env.VERCEL === "1";
 
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   typescript: { ignoreBuildErrors: onVercel },
   // Standalone output bundles the Node server for Docker / Cloud Run
   output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
@@ -17,7 +18,7 @@ const nextConfig: NextConfig = {
     "/api/admin/migrate": ["./aws/schema.sql", "./aws/migrations.sql"],
     "/api/cron/agents": ["./aws/schema.sql", "./aws/migrations.sql"],
   },
-  serverExternalPackages: ["pdf-parse", "pptxgenjs", "pg", "@aws/aurora-dsql-node-postgres-connector"],
+  serverExternalPackages: ["pdf-parse", "pg", "@aws/aurora-dsql-node-postgres-connector"],
   experimental: {
     serverActions: { bodySizeLimit: "20mb" },
     // src/proxy.ts runs before the API routes, and Next cuts what it passes on at 10 MB unless told otherwise. The largest

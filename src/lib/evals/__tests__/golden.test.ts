@@ -13,7 +13,7 @@ interface Turn { content?: string; toolCalls?: { name: string; args: unknown }[]
 interface Expect {
   autoSend?: boolean; refused?: boolean; replyContains?: string; llmCalls?: number; approvalTool?: string; approvals?: string[];
   executed?: string[]; promptContains?: string; promptContains2?: string; promptHasSinglePerMessageTerminator?: boolean;
-  guardReason?: string; fallback?: boolean; toolResultWrapped?: boolean; needsApproval?: boolean;
+  guardReason?: string; fallback?: boolean; needsApproval?: boolean;
 }
 interface Case {
   id: string; kind: "receptionist" | "firewall"; channel?: string; text?: string; autoReply?: boolean; productDesc?: string;
@@ -112,7 +112,6 @@ function check(c: Case, result: Awaited<ReturnType<typeof runCase>>) {
     expect(m, `${c.id} wrapped block terminates once`).not.toBeNull();
     expect(m?.[2]).not.toMatch(/>>>|<<</);
   }
-  if (e.toolResultWrapped) expect(prompt).toContain("<<<UNTRUSTED:crm.search_contacts:");
 }
 
 describe("golden: receptionist", () => {

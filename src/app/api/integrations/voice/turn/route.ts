@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authorizeTwilioRequest, processInbound } from "@/lib/twilio-webhook";
 import { markCallHelped } from "@/lib/sales/missed-call";
+import { FALLBACK_REPLY } from "@/lib/receptionist/inbound-agent";
 import { MAX_VOICE_TURNS, gatherSpeech, parseTurn, sayAndHangup, twimlResponse } from "@/lib/receptionist/voice";
 
 /**
@@ -39,12 +40,14 @@ export async function POST(req: NextRequest) {
     });
 
     // A canned "someone will call you" is not help: those callers still get the text.
-    if (!result.fallback) await markCallHelped(auth.user_id, params.get("CallSid") ?? "").catch((err) => console.error("[voice] call not updated:", err));
+    if (result.autoSend) await markCallHelped(auth.user_id, params.get("CallSid") ?? "").catch((err) => console.error("[voice] call not updated:", err));
 
+    // A reply held for approval (automatic replies are off, or the safety check stopped it) is never read out.
+    const spoken = result.autoSend ? result.reply : FALLBACK_REPLY;
     if (turn >= MAX_VOICE_TURNS) {
-      return twimlResponse(sayAndHangup(`${result.reply} Goodbye.`));
+      return twimlResponse(sayAndHangup(`${spoken} Goodbye.`));
     }
-    return twimlResponse(gatherSpeech(result.reply, turn + 1));
+    return twimlResponse(gatherSpeech(spoken, turn + 1));
   } catch (err) {
     console.error("[voice] turn error:", err);
     return twimlResponse(sayAndHangup("Sorry, something went wrong. Goodbye."));

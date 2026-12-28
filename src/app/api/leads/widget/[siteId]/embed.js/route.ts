@@ -1,10 +1,13 @@
 import type { NextRequest } from "next/server";
+import { isUuid } from "@/lib/uuid";
 
 export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ siteId: string }> }
 ) {
   const { siteId } = await params;
+  // The id is written into the script below, so nothing but a real id may pass.
+  if (!isUuid(siteId)) return new Response("not found", { status: 404 });
   
   // The app url where this is hosted
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";

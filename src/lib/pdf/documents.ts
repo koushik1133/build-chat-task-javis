@@ -162,7 +162,7 @@ export async function buildInvoicePdf(dataId: string, invoice: InvoiceDTO): Prom
   const [{ branding, timezone, business }, parties, locale] = await Promise.all([docContext(dataId), docParties(dataId, invoice.contact_id, invoice.items), recipientPdfLocale(dataId, { contactId: invoice.contact_id })]);
   let quote_number: string | null = null;
   if (invoice.quote_id) {
-    const q = await queryOne<{ number: string }>(`SELECT number FROM quotes WHERE id = $1`, [invoice.quote_id]).catch(() => null);
+    const q = await queryOne<{ number: string }>(`SELECT number FROM quotes WHERE id = $1 AND user_id = $2`, [invoice.quote_id, dataId]).catch(() => null);
     quote_number = q?.number ?? null;
   }
   const bytes = renderInvoicePdf({ ...invoice, quote_number, parties }, branding, { business, timezone, locale });
