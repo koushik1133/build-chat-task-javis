@@ -1,3 +1,4 @@
+import { dateOrNull } from "@/lib/date-param";
 import { NextResponse, type NextRequest } from "next/server";
 import { recordAudit } from "@/lib/audit";
 import { parseBody } from "@/lib/money/http";
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest) {
   if (!s.ok) return s.res;
   const q = req.nextUrl.searchParams;
   try {
-    const attendance = await listAttendance(s.scope.dataId, { from: q.get("from"), to: q.get("to"), staffId: q.get("staff_id"), limit: Number(q.get("limit")) || undefined });
+    const attendance = await listAttendance(s.scope.dataId, { from: dateOrNull(q.get("from")), to: dateOrNull(q.get("to")), staffId: q.get("staff_id"), limit: Number(q.get("limit")) || undefined });
     return NextResponse.json({ attendance });
   } catch (err) {
     return workforceError(err, "workforce.attendance.list");

@@ -150,6 +150,9 @@ export async function withRetry<T>(fn: () => Promise<T>, attempts = 4): Promise<
   throw lastErr;
 }
 
+/** Postgres text cannot hold the null character, and refuses the whole statement when one is pasted or sent along. */
+const withoutNull = (v: unknown): unknown => (typeof v === "string" ? (v.includes("\0") ? v.replaceAll("\0", "") : v) : Array.isArray(v) ? v.map(withoutNull) : v);
+
 /** Run a parameterised query and return all rows. Throws DbError on failure. */
 export async function query<T extends QueryResultRow = QueryResultRow>(
   sql: string,
@@ -157,10 +160,11 @@ export async function query<T extends QueryResultRow = QueryResultRow>(
 ): Promise<T[]> {
   try {
     const pool = getPool();
-    const result = await pool.query<T>(sql, values);
+    const result = await pool.query<T>(sql, values.map(withoutNull));
     return result.rows;
   } catch (err) {
-    console.error("[DSQL Query Error]", sql, values, err);
+    // Never the values: they hold customers' details, and logs are kept elsewhere.
+    console.error("[DSQL Query Error]", sql, `(${values.length} values)`, err instanceof Error ? err.message : err);
     throw new DbError(err instanceof Error ? err.message : String(err), err);
   }
 }

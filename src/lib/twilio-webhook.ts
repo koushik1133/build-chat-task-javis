@@ -139,7 +139,8 @@ export async function authorizeTwilioRequest(
   const integration = await findIntegrationByNumber(toNumber);
   if (!integration) return unknownNumber();
 
-  const skipVerification = process.env.TWILIO_SKIP_SIGNATURE_VERIFICATION === "true";
+  // The dev-only bypass is ignored in production so a leaked env flag can never open the webhook.
+  const skipVerification = process.env.TWILIO_SKIP_SIGNATURE_VERIFICATION === "true" && process.env.NODE_ENV !== "production";
   if (!skipVerification) {
     const authToken = resolveAuthToken(integration);
     if (!authToken || !verifyTwilioSignature(req, params, authToken)) {

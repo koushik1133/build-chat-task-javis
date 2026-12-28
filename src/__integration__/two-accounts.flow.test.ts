@@ -182,4 +182,36 @@ describeDb("two accounts", () => {
     });
     expect({ leaks, changed, tied: [...new Set(tied)] }).toEqual({ leaks: [], changed: [], tied: [] });
   }, 400_000);
+
+  it("someone in the workspace without access to anything sees none of its data", async () => {
+    setScope(first, { role: "viewer", userId: randomUUID(), email: "nobody@example.test", can: () => false });
+    leaks.length = 0;
+    const jobs = routes.filter((r) => /GET/.test(r.source)).flatMap((r) => (r.keys.length ? ids.map((id) => r.url.replace(/\[[^\]]+\]/g, id)) : [r.url]));
+    // Everyone in the workspace may read its name, the staff directory and the org chart (work details only).
+    const OPEN = new Set(["/api/me", "/api/people/directory", "/api/people/org-chart"]);
+    await inPool(jobs.filter((path) => !OPEN.has(path)), 12, async (path) => see(`GET ${path}`, await send("GET", path)));
+    expect(leaks).toEqual([]);
+  }, 400_000);
+
+  it("someone who may only look changes nothing", async () => {
+    setScope(first, { role: "viewer", userId: randomUUID(), email: "viewer@example.test" });
+    const start = await fingerprint(first.dataId);
+    const done = new Set<string>();
+    // A person's own bookmarks and notification settings, two calculators that save nothing, and doors for the public
+    // or the phone company, which check their caller themselves.
+    const OWN = /^\w+ \/api\/(favorites|notifications|notifications\/preferences|marketing\/preview|manufacturing\/planner|p\/portal\/request-link|integrations\/(sms|whatsapp|voice)\/\w+)$/;
+    const note = (what: string, r: { status: number; text: string } | null) => { if (r && r.status < 300 && !OWN.test(what)) done.add(`${what} -> ${r.status} ${r.text.slice(0, 100)}`); };
+    for (const s of steps) {
+      if (s.method === "GET" || s.path === "/api/copilot" || s.path.includes("/public/") || s.path.startsWith("/api/careers")) continue;
+      const path = fill(s.path, vars[s.area]), body = s.body ? fill(s.body, vars[s.area]) : undefined;
+      if (/\{\{\w+\}\}/.test(path + (body ?? ""))) continue;
+      note(`${s.method} ${s.path}`, await send(s.method, path, body ? JSON.parse(body) : undefined));
+    }
+    const jobs = routes.flatMap((route) => METHODS.slice(1).filter((m) => new RegExp(`\\b${m}\\b`).test(route.source)).flatMap((m) => (route.keys.length ? ids : [""]).map((id) => ({ m, url: route.url, path: route.url.replace(/\[[^\]]+\]/g, id) }))));
+    await inPool(jobs, 12, async ({ m, url, path }) => note(`${m} ${url}`, await send(m, path, {})));
+    await new Promise((r) => setTimeout(r, 1500));
+    const end = await fingerprint(first.dataId);
+    const changed = [...start].filter(([t, h]) => end.get(t) !== h).map(([t, h]) => `${t}: ${h} -> ${end.get(t)}`);
+    expect({ done: [...done], changed: changed.filter((c) => !/^(favorites|notification_preferences):/.test(c)) }).toEqual({ done: [], changed: [] });
+  }, 400_000);
 });
