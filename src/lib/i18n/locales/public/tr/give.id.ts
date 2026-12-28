@@ -97,6 +97,7 @@ export const give_id: Partial<PublicMessages> = {
   "public.give.start.sent": "Periksa kotak masuk Anda: buka tautan yang kami kirim ke {email} dalam 7 hari untuk menerbitkan halaman Anda.",
   "public.give.start.invalid": "Periksa kembali data Anda: judul minimal 3 karakter dan target minimal 1.",
   "public.give.start.failed": "Tidak dapat memulai halaman Anda.",
+  "public.give.start.emailFailed": "Kami tidak dapat mengirim email konfirmasi, jadi halaman Anda belum dibuat. Silakan coba lagi dalam beberapa menit.",
   "public.give.verify.title": "Terbitkan “{title}”",
   "public.give.verify.text": "Konfirmasi untuk menjadikan halaman penggalangan dana Anda publik. Donasi yang masuk akan dihitung ke target Anda dan kampanye.",
   "public.give.verify.publish": "Terbitkan halaman saya",

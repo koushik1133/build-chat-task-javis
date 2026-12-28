@@ -20,6 +20,7 @@ import {
   type SwapDTO,
 } from "./pure";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /**
  * Shifts (the rota). Drafts are invisible to staff; `publishShifts` flips
@@ -70,7 +71,7 @@ export function toShiftDTO(r: ShiftRow, names?: Map<string, string>): ShiftDTO {
   };
 }
 
-const Iso = z.string().datetime({ offset: true });
+const Iso = Timestamp;
 
 export const ShiftInputSchema = z
   .object({

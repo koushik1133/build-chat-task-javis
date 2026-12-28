@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { query, queryOne } from "@/lib/dsql";
-import { getLocalNow, isScheduleDue } from "@/lib/automation-scheduler";
+import { dueScheduleDate, getLocalNow } from "@/lib/automation-scheduler";
 import { evaluateConditions, getPath } from "./conditions";
 import { definitionOf, enqueueRun, listAutomations, type AutomationRow } from "./store";
 import type { AutomationDefinition, RunContext, RunEvent, TriggerConfig } from "./types";
@@ -247,28 +247,37 @@ export async function fanOutEvents(limit = 200): Promise<FanOutResult> {
 
 /* ─── schedules ────────────────────────────────────────────────────────── */
 
+/** Take the run for `date`. Loses when another worker moved `last_scheduled_date` since this one read it. */
+export async function claimSchedule(id: string, date: string, seen: string | null): Promise<boolean> {
+  const claimed = await queryOne<{ id: string }>(
+    `UPDATE automations SET last_scheduled_date = $1 WHERE id::text = $2 AND last_scheduled_date IS NOT DISTINCT FROM $3::text RETURNING id::text AS id`,
+    [date, id, seen ?? null]
+  ).catch(() => null);
+  return Boolean(claimed);
+}
+
 /** Queue a run for every v2 schedule automation whose local time is due (claims via last_scheduled_date). */
 export async function fireDueSchedules(): Promise<{ checked: number; queued: number }> {
   const rows = await query<AutomationRow & { last_scheduled_date: string | null }>(
-    `SELECT ${"id::text AS id, user_id, name, trigger_config, conditions, steps, enabled, autonomy, status, last_scheduled_date, trigger_type, trigger_event, action_type, kanban_label, action_config, schedule_time, schedule_timezone, schedule_days, version, description, template_key, run_count, error_count, last_run_at, last_error, created_at, updated_at"}
+    `SELECT ${"id::text AS id, user_id, name, trigger_config, conditions, steps, enabled, autonomy, status, last_scheduled_date, trigger_type, trigger_event, action_type, kanban_label, action_config, schedule_time, schedule_timezone, schedule_days, version, description, template_key, run_count, error_count, last_run_at, last_error, created_at::timestamptz AS created_at, updated_at"}
        FROM automations WHERE trigger_type = 'schedule' AND enabled = TRUE`
   ).catch(() => []);
   let queued = 0;
   for (const row of rows) {
-    const def = definitionOf(row);
-    const sch = def.trigger_config.schedule;
-    if (!sch) continue;
-    const local = getLocalNow(sch.timezone);
-    if (!isScheduleDue({ schedule_time: sch.time, schedule_timezone: sch.timezone, schedule_days: sch.days, last_scheduled_date: row.last_scheduled_date }, local)) continue;
-    const claimed = await queryOne<{ id: string }>(
-      `UPDATE automations SET last_scheduled_date = $1 WHERE id::text = $2 AND (last_scheduled_date IS DISTINCT FROM $1) RETURNING id::text AS id`,
-      [local.date, row.id]
-    ).catch(() => null);
-    if (!claimed) continue;
-    const event = syntheticEvent("automation.schedule", { date: local.date, time: local.time, timezone: sch.timezone }, "automation", row.id);
-    const context = await buildContext(row.user_id, { id: row.id, name: def.name }, event, null);
-    if (!evaluateConditions(def.conditions, context)) continue;
-    if (await enqueueRun(row.user_id, row.id, context, null)) queued++;
+    try {
+      const def = definitionOf(row);
+      const sch = def.trigger_config.schedule;
+      if (!sch) continue;
+      const local = getLocalNow(sch.timezone);
+      const due = dueScheduleDate({ schedule_time: sch.time, schedule_timezone: sch.timezone, schedule_days: sch.days, last_scheduled_date: row.last_scheduled_date, created_at: row.created_at }, local);
+      if (!due || !(await claimSchedule(row.id, due, row.last_scheduled_date))) continue;
+      const event = syntheticEvent("automation.schedule", { date: due, time: local.time, timezone: sch.timezone }, "automation", row.id);
+      const context = await buildContext(row.user_id, { id: row.id, name: def.name }, event, null);
+      if (!evaluateConditions(def.conditions, context)) continue;
+      if (await enqueueRun(row.user_id, row.id, context, null)) queued++;
+    } catch (err) {
+      console.error(`[automations] schedule of ${row.id} failed:`, err);
+    }
   }
   return { checked: rows.length, queued };
 }

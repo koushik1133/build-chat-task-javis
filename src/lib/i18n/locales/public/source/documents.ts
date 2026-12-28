@@ -76,6 +76,7 @@ export const documents = {
   "public.doc.err.tooManyAttempts": "Too many attempts. Request a new code.",
   "public.doc.err.incorrectCode": "Incorrect verification code.",
   "public.doc.err.tooManyCodeRequests": "Too many code requests. Please wait a few minutes and try again.",
+  "public.doc.err.codeNotSent": "We could not email your code just now. Please try again in a few minutes, or contact the business that sent you this link.",
   "public.doc.err.quoteChanged": "The quote changed since the code was sent. Request a new code.",
   "public.doc.err.quoteAccepted": "This quote has already been accepted.",
   "public.doc.err.quoteDeclined": "This quote was declined.",
@@ -246,4 +247,5 @@ export const documents = {
   "public.lookup.emailLabel": "Email address",
   "public.lookup.submit": "Email me a link",
   "public.lookup.rateLimited": "Too many requests. Please try again in a few minutes.",
+  "public.lookup.unavailable": "We cannot send email right now. Please contact the business for your link.",
 } as const;

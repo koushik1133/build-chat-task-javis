@@ -3,6 +3,7 @@ import { CurrencySchema } from "@/lib/money/items";
 import { RefundRequestKey } from "@/lib/money/refund-key";
 import { PROPERTY_KINDS, UNIT_KINDS, FREQUENCIES, LATE_FEE_KINDS, INSPECTION_KINDS, CONDITIONS, MAINTENANCE_CATEGORIES, PRIORITIES, BILL_TO, CANCELLATION_POLICIES, HOUSEKEEPING_STATUSES, HIRE_KINDS, USAGE_UNITS, isYmd, ymd, addDays, daysBetween, addMonths, nightsOf } from "./pure.shared";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 export * from "./pure.shared";
 
 /** Property, rentals and stays: constants, request schemas and money/date rules. Pure and client-safe. */
@@ -425,7 +426,7 @@ export const MaintenanceInput = z
   .strict();
 export const MaintenanceAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("estimate"), estimate_minor: Money, bill_to: z.enum(BILL_TO).optional() }).strict(),
-  z.object({ action: z.literal("assign"), staff_id: Id.nullable().optional(), supplier_id: Id.nullable().optional(), scheduled_start: z.string().datetime({ offset: true }).nullable().optional(), scheduled_end: z.string().datetime({ offset: true }).nullable().optional() }).strict(),
+  z.object({ action: z.literal("assign"), staff_id: Id.nullable().optional(), supplier_id: Id.nullable().optional(), scheduled_start: Timestamp.nullable().optional(), scheduled_end: Timestamp.nullable().optional() }).strict(),
   z.object({ action: z.literal("approve") }).strict(),
   z.object({ action: z.literal("decline"), reason: z.string().trim().min(3).max(500) }).strict(),
   z.object({ action: z.literal("complete"), cost_minor: Money }).strict(),
@@ -506,8 +507,8 @@ export const HireBookingInput = z
     customer_name: z.string().trim().min(1).max(200),
     customer_email: z.string().trim().toLowerCase().email().max(320),
     customer_phone: Text(40),
-    starts_at: z.string().datetime({ offset: true }),
-    ends_at: z.string().datetime({ offset: true }),
+    starts_at: Timestamp,
+    ends_at: Timestamp,
     notes: Text(2000),
   })
   .strict()

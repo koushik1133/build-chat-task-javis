@@ -34,9 +34,16 @@ describe("dsql-compat DDL rules", () => {
     ["DSQL014", "CREATE TABLE a (id TEXT, d JSONB);"],
     ["DSQL014", "CREATE TABLE a (id TEXT, tags TEXT[]);"],
     ["DSQL015", "CREATE MATERIALIZED VIEW v AS SELECT 1;"],
+    ["DSQL018", "CREATE INDEX ASYNC IF NOT EXISTS i ON a (user_id, at DESC);"],
+    ["DSQL018", "CREATE UNIQUE INDEX ASYNC IF NOT EXISTS i ON a (x ASC, y);"],
+    ["DSQL018", "CREATE INDEX ASYNC IF NOT EXISTS i ON a (x NULLS LAST);"],
     ["DSQL016", "UPDATE a SET x = 1 WHERE x IS NULL;"],
   ])("%s flags %s", (rule, sql) => {
     expect(ids(sql)).toContain(rule);
+  });
+
+  it("does not mistake a column named like a direction, or a sorted query, for DSQL018", () => {
+    expect(ids("CREATE INDEX ASYNC IF NOT EXISTS i ON a (desc_text, ascii); SELECT 1 FROM a ORDER BY at DESC;".replace("; ", ";\n"))).toEqual([]);
   });
 
   it("reports the line number of the statement and strips comments", () => {

@@ -2,7 +2,9 @@ name: Background worker tick
 
 # Triggers the app's worker endpoints on a schedule. Vercel Hobby only allows daily
 # crons, so this workflow provides the frequent tick (GitHub's minimum is 5 minutes
-# and scheduled runs can be delayed). Needs repository secrets:
+# and scheduled runs are often hours late, so an every-minute pinger or a Pro plan
+# is better for anything time-critical; see docs/DEPLOY.md). The run fails when the
+# secrets are missing or an endpoint does not answer 200. Needs repository secrets:
 #   APP_URL      e.g. https://your-app.vercel.app   (no trailing slash)
 #   CRON_SECRET  the same value as the CRON_SECRET env var in the deployment
 on:
@@ -25,12 +27,19 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "APP_URL / CRON_SECRET secrets not set; skipping."
-            exit 0
+            echo "::error::The background worker is not running: set the repository secrets APP_URL and CRON_SECRET (Settings, Secrets and variables, Actions)."
+            exit 1
           fi
+          failed=0
+          # /api/cron/agents does everything; the second call picks up automations its work triggered.
           for path in /api/cron/agents /api/cron/automations; do
-            code=$(curl -sS -o /tmp/out.txt -w "%{http_code}" --max-time 55 \
-              -X POST -H "Authorization: Bearer $CRON_SECRET" "${APP_URL%/}$path" || echo "000")
+            code=$(curl -sS -o /tmp/out.txt -w "%{http_code}" --max-time 70 \
+              -X POST -H "Authorization: Bearer $CRON_SECRET" "${APP_URL%/}$path") || true
             echo "$path -> $code"
-            if [ "$code" != "200" ]; then head -c 300 /tmp/out.txt; echo; fi
+            if [ "$code" != "200" ]; then
+              echo "::error::$path answered $code"
+              head -c 300 /tmp/out.txt 2>/dev/null || true; echo
+              failed=1
+            fi
           done
+          exit $failed

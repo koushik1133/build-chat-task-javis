@@ -149,7 +149,7 @@ registerTool<ScheduleInputT>({
          WHERE id = $2 AND user_id = $3 AND status IN ('draft','scheduled','failed') RETURNING ${POST_COLS}`,
         [when.toISOString(), input.id, ctx.userId]
       );
-      if (!row) return fail("Post not found or already published");
+      if (!row) return fail("Post not found, already published or being published right now");
       return { ok: true, data: row, summary: `Scheduled ${row.platform} post for ${when.toISOString()}` };
     } catch (err) {
       return fail(`Schedule failed: ${errMsg(err)}`);
@@ -174,10 +174,10 @@ registerTool<PublishInputT>({
     try {
       const row = await queryOne<PostRow>(
         `UPDATE social_posts SET status = 'scheduled', scheduled_at = NOW(), publish_error = NULL, updated_at = NOW()
-         WHERE id = $1 AND user_id = $2 AND status <> 'published' RETURNING ${POST_COLS}`,
+         WHERE id = $1 AND user_id = $2 AND status NOT IN ('published', 'publishing') RETURNING ${POST_COLS}`,
         [input.id, ctx.userId]
       );
-      if (!row) return fail("Post not found or already published");
+      if (!row) return fail("Post not found, already published or being published right now");
       return {
         ok: true,
         data: row,

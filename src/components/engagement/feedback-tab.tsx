@@ -12,7 +12,9 @@ import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
 import { defaultQuestions } from "@/lib/engagement/pure.shared";
 import type { Question, SurveyKind } from "@/lib/engagement/pure";
 import type { SurveyDTO, SurveyResults } from "@/lib/engagement/surveys";
+import type { TestimonialDTO } from "@/lib/engagement/reviews";
 import { apiJson, errMsg } from "./shared";
+import { TestimonialActions, TestimonialList } from "./testimonials";
 
 const TRIGGERS = [
   { v: "", l: "Only when I share the link" },
@@ -53,7 +55,7 @@ function Trend({ points, label }: { points: Array<{ week: string; value: number 
   );
 }
 
-function Results({ id }: { id: string }) {
+function Results({ id, testimonials, onTestimonials }: { id: string; testimonials: TestimonialDTO[]; onTestimonials: () => void }) {
   const [r, setR] = useState<SurveyResults | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -62,7 +64,7 @@ function Results({ id }: { id: string }) {
   }, [id]);
   useEffect(() => { void load(); }, [load]);
   async function publish(responseId: string) {
-    try { await apiJson("/api/engagement/responses", { method: "PATCH", json: { id: responseId, action: "publish" } }); setNote("Added to your testimonials."); await load(); } catch (e) { setNote(errMsg(e)); }
+    try { await apiJson("/api/engagement/responses", { method: "PATCH", json: { id: responseId, action: "publish" } }); setNote("Added to your testimonials."); onTestimonials(); await load(); } catch (e) { setNote(errMsg(e)); }
   }
   if (err) return <ErrorState message={err} onRetry={() => void load()} />;
   if (!r) return <Loading label="Loading results…" />;
@@ -122,7 +124,7 @@ function Results({ id }: { id: string }) {
                   <p className="mt-0.5 text-xs text-muted-foreground">{c.contact_name ?? "Anonymous"} · score {c.score ?? "-"} · {new Date(c.created_at).toLocaleDateString()}</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {c.testimonial_id ? <Pill tone="success">Testimonial</Pill> : c.public ? <Button size="sm" variant="outline" touch onClick={() => void publish(c.id)}><Star className="mr-1 h-4 w-4" aria-hidden />Use as testimonial</Button> : <Pill tone="neutral" title="The customer did not tick the public-display box">Private</Pill>}
+                  {c.testimonial_id ? <TestimonialActions id={c.testimonial_id} testimonials={testimonials} onChanged={onTestimonials} /> : c.public ? <Button size="sm" variant="outline" touch onClick={() => void publish(c.id)}><Star className="mr-1 h-4 w-4" aria-hidden />Use as testimonial</Button> : <Pill tone="neutral" title="The customer did not tick the public-display box">Private</Pill>}
                 </div>
               </li>
             ))}
@@ -191,6 +193,12 @@ export function FeedbackTab() {
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<SurveyDTO | "new" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [testimonials, setTestimonials] = useState<TestimonialDTO[]>([]);
+  const loadTestimonials = useCallback(async () => {
+    try { setTestimonials((await apiJson<{ testimonials: TestimonialDTO[] }>("/api/engagement/testimonials?limit=200")).testimonials); setTestimonialsErr(null); } catch (e) { setTestimonialsErr(errMsg(e)); }
+  }, []);
+  const [testimonialsErr, setTestimonialsErr] = useState<string | null>(null);
+  useEffect(() => { void loadTestimonials(); }, [loadTestimonials]);
   const load = useCallback(async () => {
     try { const j = await apiJson<{ surveys: SurveyDTO[] }>("/api/engagement/surveys"); setSurveys(j.surveys); setErr(null); setSelected((s) => s ?? j.surveys[0]?.id ?? null); } catch (e) { setErr(errMsg(e)); }
   }, []);
@@ -219,7 +227,8 @@ export function FeedbackTab() {
             </tbody></table>
         </TableScroller>
       )}
-      {selected && <Results id={selected} key={selected} />}
+      {selected && <Results id={selected} key={selected} testimonials={testimonials} onTestimonials={() => void loadTestimonials()} />}
+      <TestimonialList items={testimonials} error={testimonialsErr} onRetry={() => void loadTestimonials()} onChanged={() => void loadTestimonials()} />
       {editing && <Editor survey={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={() => void load()} />}
     </div>
   );

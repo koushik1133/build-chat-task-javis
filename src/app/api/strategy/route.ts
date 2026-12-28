@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
-import { complete, LlmNotConfiguredError } from "@/lib/llm";
+import { complete } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import {
   buildBusinessContext,
@@ -32,11 +32,12 @@ async function generateStrategy(
   let content = "";
   try {
     content = await complete(
+      userId,
       [{ role: "user", content: getStrategyPrompt(type, ctx) }],
       { maxTokens: 2000, retries: 2 }
     );
   } catch (err) {
-    if (err instanceof LlmNotConfiguredError) throw err;
+    if (llmNotConfiguredResponse(err)) throw err;
     console.error("[strategy] LLM call failed:", err);
     content = `# ${title}\n\nGeneration failed. Please try again.`;
   }

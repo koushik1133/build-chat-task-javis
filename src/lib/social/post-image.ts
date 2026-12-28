@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import { recordUsage } from "@/lib/llm/metering";
 import { createAdminClient } from "@/lib/supabase/server";
 
 const IMAGE_MODEL = "gpt-image-2.6-flare";
@@ -23,7 +24,15 @@ export async function createPostImage(dataId: string, prompt: string): Promise<s
       console.warn("[social] image request failed:", res.status);
       return null;
     }
-    const b64 = (await res.json())?.data?.[0]?.b64_json;
+    const reply = await res.json();
+    await recordUsage(dataId, {
+      feature: "generate",
+      provider: "openai",
+      model: IMAGE_MODEL,
+      promptTokens: Number(reply?.usage?.input_tokens) || 0,
+      completionTokens: Number(reply?.usage?.output_tokens) || 0,
+    });
+    const b64 = reply?.data?.[0]?.b64_json;
     if (typeof b64 !== "string" || !b64) return null;
     const storage = createAdminClient().storage;
     const path = `${dataId}/social-${randomUUID()}.jpg`;

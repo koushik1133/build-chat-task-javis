@@ -6,7 +6,7 @@ import { decodeCursor, encodeCursor } from "@/lib/public-api/pagination";
 import { createCampaign, launchCampaign, listCampaigns, statsForCampaigns } from "@/lib/marketing/campaigns";
 import { marketingError, marketingScope } from "@/lib/marketing/http";
 import { CampaignCreateSchema, CampaignListQuerySchema } from "@/lib/marketing/schemas";
-import { channelStatus } from "@/lib/notifications/status";
+import { channelStatusFor } from "@/lib/notifications/status";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   if (!q.success) return NextResponse.json({ error: "invalid_query", detail: q.error.flatten() }, { status: 400 });
   try {
     const migrated = await tableExists("campaigns");
-    if (!migrated) return NextResponse.json({ campaigns: [], next_cursor: null, migrated: false, channels: channelStatus() });
+    if (!migrated) return NextResponse.json({ campaigns: [], next_cursor: null, migrated: false, channels: await channelStatusFor(s.scope.dataId) });
     const limit = q.data.limit ?? 50;
     const rows = await listCampaigns(s.scope.dataId, { status: q.data.status ?? null, limit: limit + 1, cursor: decodeCursor(q.data.cursor) });
     const pageRows = rows.slice(0, limit);
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
       campaigns: pageRows.map((c) => ({ ...c, stats: stats.get(c.id) })),
       next_cursor: rows.length > limit && last ? encodeCursor({ created_at: last.created_at, id: last.id }) : null,
       migrated: true,
-      channels: channelStatus(),
+      channels: await channelStatusFor(s.scope.dataId),
     });
   } catch (err) {
     return marketingError(err, "marketing/campaigns.list");

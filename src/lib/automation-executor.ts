@@ -8,7 +8,7 @@ import { type UserIntegrations } from "@/lib/user-integrations";
 import { runAgentJob } from "@/lib/agent-runner";
 import { AgentNotFoundError, startRun } from "@/lib/agents/runner";
 import { enqueueJob } from "@/lib/agents/queue";
-import { sendEmailUnified } from "@/lib/email-sender";
+import { sendDirectEmail } from "@/lib/notifications/direct";
 
 export type AutomationContext = {
   user_id: string;
@@ -141,8 +141,8 @@ async function sendWebhook(url: string, payload: Record<string, unknown>): Promi
 // ─── Email (Resend) with delivery verification ────────────────────────────────
 
 
-async function sendEmail(to: string, subject: string, html: string, fromName?: string | null): Promise<ExecuteResult> {
-  const result = await sendEmailUnified({ to, subject, html, fromName });
+async function sendEmail(dataId: string, to: string, subject: string, html: string, fromName?: string | null): Promise<ExecuteResult> {
+  const result = await sendDirectEmail(dataId, "automation.email", { to, subject, html, fromName });
   if (!result.success) {
     const raw = result.detail ?? result.message;
     const isSandboxError = /your own email address/i.test(raw) || 
@@ -220,6 +220,7 @@ async function runAgentWithDelivery(
 
   const excerpt = run.output.length > 280 ? `${run.output.slice(0, 280)}…` : run.output;
   const delivered: string[] = [];
+  let emailProblem = "";
 
   // Fire all delivery channels in parallel for speed
   const deliveryPromises: Promise<void>[] = [];
@@ -248,8 +249,8 @@ async function runAgentWithDelivery(
         <p style="color:#888;font-size:12px">Stored in KernelHub → AI Agents → Run history</p>
       </div>`;
       deliveryPromises.push(
-        sendEmail(to, subject, html, integrations?.email_from_name)
-          .then((r) => { if (r.success) delivered.push("email"); })
+        sendEmail(userId, to, subject, html, integrations?.email_from_name)
+          .then((r) => { if (r.success) delivered.push("email"); else emailProblem = r.detail ?? r.message; })
       );
     }
   }
@@ -270,7 +271,7 @@ async function runAgentWithDelivery(
   return {
     success: true,
     message: `Agent ran — output saved (${delivered.join(", ") || "stored"})`,
-    detail: `Run ID: ${run.runId}`,
+    detail: `Run ID: ${run.runId}${emailProblem ? `. The email was not sent: ${emailProblem}` : ""}`,
   };
 }
 
@@ -326,7 +327,7 @@ export async function executeAutomationAction(
         }
         const subject = interpolate(config.subject ?? "KernelHub: {{workflow}}", ctx);
         const html = `<div style="font-family:sans-serif;line-height:1.5"><h2>${ctx.workflow_name}</h2><p>${msg.replace(/\n/g, "<br>")}</p><p style="color:#888;font-size:12px">Sent by KernelHub Automations</p></div>`;
-        return sendEmail(to, subject, html, integrations?.email_from_name);
+        return sendEmail(ctx.user_id, to, subject, html, integrations?.email_from_name);
       }
 
       case "Send Notification":

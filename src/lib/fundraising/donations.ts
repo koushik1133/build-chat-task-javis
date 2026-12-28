@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { assertScaleReady } from "@/lib/money/legacy-scale";
 import { isLegacyScale, minorDigitsFor } from "@/lib/money/minor";
 import { query, queryOne, withRetry } from "@/lib/dsql";
@@ -337,7 +338,7 @@ export const StaffDonationSchema = z
     amount_minor: z.number().int().min(1).max(100_000_000_000),
     currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/),
     method: z.enum(DONATION_METHODS).refine((m) => m !== "card" && m !== "simulated", "Card gifts come through the donation form"),
-    received_at: z.string().datetime({ offset: true }).optional(),
+    received_at: Timestamp.optional(),
     anonymous: z.boolean().optional(),
     message: z.string().trim().max(1000).nullable().optional(),
     donor_tax_id: z.string().trim().max(40).nullable().optional(),

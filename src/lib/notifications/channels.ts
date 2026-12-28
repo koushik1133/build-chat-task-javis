@@ -1,4 +1,4 @@
-import { emailIsLive, twilioIsLive, type NotificationChannel } from "./status";
+import { emailIsLive, twilioIsLive, workspaceTwilio, type NotificationChannel } from "./status";
 import { outboundUrlRefusal } from "@/lib/webhooks/url";
 
 /**
@@ -60,7 +60,16 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 }
 
+/** The workspace's own phone account first, the shared one second. */
 async function sendTwilio(msg: OutboundMessage): Promise<SendOutcome> {
+  const own = await workspaceTwilio(msg.ownerId);
+  if (own) {
+    const { sendViaTwilio } = await import("@/lib/messaging/twilio");
+    const channel = msg.channel === "whatsapp" ? "whatsapp" : "sms";
+    const strip = (n: string) => n.replace(/^whatsapp:/, "");
+    const providerId = await sendViaTwilio({ ...own, twilio_from_number: strip(own.twilio_from_number ?? "") }, channel, strip(msg.recipient), [msg.subject, msg.body].filter(Boolean).join("\n\n"));
+    return { status: "sent", providerId };
+  }
   if (!twilioIsLive()) return { status: "simulated" };
   const sid = process.env.TWILIO_ACCOUNT_SID ?? "";
   const token = process.env.TWILIO_AUTH_TOKEN ?? "";

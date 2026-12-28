@@ -36,7 +36,7 @@ export function StartPageForm({ org, campaign, currency }: { org: string; campai
       });
       const data = (await res.json().catch(() => null)) as { error?: string; detail?: unknown } | null;
       if (!res.ok) {
-        throw new LocalizedError(publicErrorText(t, locale, res.status, data, { invalid_body: "public.give.start.invalid" }, "public.give.start.failed"));
+        throw new LocalizedError(publicErrorText(t, locale, res.status, data, { invalid_body: "public.give.start.invalid", email_unavailable: "public.give.start.emailFailed" }, "public.give.start.failed"));
       }
       setSent(true);
     } catch (err) {

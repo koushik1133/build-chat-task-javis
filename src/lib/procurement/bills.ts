@@ -11,6 +11,7 @@ import { getPurchaseOrder, listReceipts, PoLinesSchema, parsePoLines, type PoLin
 import { getSupplier } from "./suppliers";
 import { BILL_PAYMENT_METHODS, BILL_STATUSES, buildAging, deriveBillStatus, isBillOverdue, receivedByProduct, type AgingBucket, type AgingRow, type BillStatus } from "./pure";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /**
  * Supplier bills (accounts payable) and their payments.
@@ -116,8 +117,8 @@ export const SupplierBillInputSchema = z
     supplier_ref: z.string().trim().max(100).nullable().optional(),
     currency: CurrencySchema.optional(),
     items: PoLinesSchema.default([]),
-    issued_at: z.string().datetime({ offset: true }).nullable().optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    issued_at: Timestamp.nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
     notes: z.string().trim().max(4000).nullable().optional(),
     /** Create directly as `open` (default) or keep as a draft. */
     status: z.enum(["draft", "open"]).default("open"),
@@ -131,7 +132,7 @@ export type SupplierBillPatch = z.infer<typeof SupplierBillPatchSchema>;
 export const BillPaymentInputSchema = z
   .object({
     amount_minor: z.number().int().min(1).max(1_000_000_000_000),
-    paid_at: z.string().datetime({ offset: true }).optional(),
+    paid_at: Timestamp.optional(),
     method: z.enum(BILL_PAYMENT_METHODS).default("bank"),
     ref: z.string().trim().max(100).nullable().optional(),
     note: z.string().trim().max(1000).nullable().optional(),

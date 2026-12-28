@@ -99,6 +99,7 @@ export const give_fr: Partial<PublicMessages> = {
   "public.give.start.sent": "Consultez votre boîte de réception : ouvrez le lien envoyé à {email} dans les 7 jours pour publier votre page.",
   "public.give.start.invalid": "Veuillez vérifier les informations : le titre doit comporter au moins 3 caractères et l’objectif au moins 1.",
   "public.give.start.failed": "Impossible de créer votre page.",
+  "public.give.start.emailFailed": "L’e-mail de confirmation n’a pas pu être envoyé, votre page n’a donc pas été créée. Réessayez dans quelques minutes.",
   "public.give.verify.title": "Publier « {title} »",
   "public.give.verify.text": "Confirmez pour rendre votre page de collecte publique. Les dons qui y sont faits comptent pour votre objectif et pour la campagne.",
   "public.give.verify.publish": "Publier ma page",

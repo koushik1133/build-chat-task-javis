@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { CATEGORY_LABELS, NOTIFICATION_CATEGORIES, PREF_CHANNELS, PreferencesPatchSchema, getPreferences, updatePreferences } from "@/lib/notifications/preferences";
-import { channelStatus } from "@/lib/notifications/status";
+import { channelStatusFor } from "@/lib/notifications/status";
 import { parseJson, reportsError } from "@/lib/reports/http";
 
 export const runtime = "nodejs";
@@ -16,7 +16,7 @@ export async function GET() {
   }
   try {
     const preferences = await getPreferences(scope.dataId, scope.userId);
-    return NextResponse.json({ preferences, categories: NOTIFICATION_CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABELS[c] })), channels: PREF_CHANNELS, channel_status: channelStatus() });
+    return NextResponse.json({ preferences, categories: NOTIFICATION_CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABELS[c] })), channels: PREF_CHANNELS, channel_status: await channelStatusFor(scope.dataId) });
   } catch (err) {
     return reportsError(err, "notifications.preferences.GET");
   }

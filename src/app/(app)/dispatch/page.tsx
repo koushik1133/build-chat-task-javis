@@ -410,7 +410,7 @@ function AssignDialog({ job, day, date, onClose, onDone }: { job: JobDTO; day: D
           <Input type="time" value={time} onChange={(e) => { setTime(e.target.value); setConflict(null); }} required />
         </Field>
         <Field label="Duration (min)">
-          <Input type="number" min={5} max={1440} step={5} value={duration} onChange={(e) => { setDuration(e.target.value); setConflict(null); }} />
+          <Input type="number" min={5} max={1440} step={1} value={duration} onChange={(e) => { setDuration(e.target.value); setConflict(null); }} />
         </Field>
       </div>
       {conflict && (

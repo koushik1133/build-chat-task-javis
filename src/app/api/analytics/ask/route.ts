@@ -15,8 +15,8 @@ export async function POST(req: NextRequest) {
 
     const rawBody = await req.json().catch(() => null);
     if (!rawBody || typeof rawBody !== "object") return Response.json({ error: "Invalid JSON body" }, { status: 400 });
-    const { question } = rawBody;
-    if (!question) {
+    const question = typeof rawBody.question === "string" ? rawBody.question.slice(0, 8000) : "";
+    if (!question.trim()) {
       return new Response(JSON.stringify({ error: "Missing question" }), { status: 400 });
     }
 
@@ -52,7 +52,7 @@ Format your response exactly as:
 User metrics context: 
 ${metricsContext}`;
 
-    const stream = await streamChat([
+    const stream = await streamChat(scope.dataId, [
       { role: "system", content: systemPrompt },
       { role: "user", content: question }
     ]);
@@ -60,13 +60,10 @@ ${metricsContext}`;
     const encoder = new TextEncoder();
     const customStream = new ReadableStream({
       async start(controller) {
-        for await (const chunk of stream) {
-          const content = chunk.choices[0]?.delta?.content || "";
-          if (content) {
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ chunk: content })}\n\n`));
-          }
+        for await (const content of stream) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ chunk: content })}\n\n`));
         }
-        controller.enqueue(encoder.encode('data: [DONE]\\n\\n'));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       }
     });

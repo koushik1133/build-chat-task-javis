@@ -6,6 +6,7 @@ import { getTemplate } from "./templates";
 import { REDACTED_SECRET } from "./secrets";
 import type { AutomationDTO, AutomationDefinition, AutomationRunDTO, ConditionNode, RunContext, Step, StepResult, TriggerConfig, TriggerType } from "./types";
 import { deleteInBatches } from "@/lib/db/batch";
+import { getLocalNow, latestOccurrenceDate } from "@/lib/automation-scheduler";
 
 /** Persistence for automations v2 + run history. All queries are scoped by user_id (= org data id). */
 
@@ -155,6 +156,17 @@ export async function createAutomation(dataId: string, def: AutomationDefinition
   return row;
 }
 
+/** The run a schedule has already missed as of now. Marked as handled when a schedule is switched on or changed, so it starts with the next one. */
+function missedRunDate(def: AutomationDefinition): string | null {
+  const sch = def.enabled && def.trigger_type === "schedule" ? def.trigger_config.schedule : null;
+  if (!sch) return null;
+  try {
+    return latestOccurrenceDate(sch.time, getLocalNow(sch.timezone));
+  } catch {
+    return null; // unknown time zone
+  }
+}
+
 /**
  * Replace the definition (full v2 shape). Bumps `version`; converts a legacy row on first save. Pass `authors` when
  * what the automation does changed: it now answers to them.
@@ -164,7 +176,10 @@ export async function saveAutomation(dataId: string, id: string, def: Automation
   return queryOne<AutomationRow>(
     `UPDATE automations SET name = $3, trigger_event = $4, action_type = $5, schedule_time = $6, schedule_timezone = $7, schedule_days = $8, status = $9,
        trigger_type = $10, trigger_config = $11, conditions = $12, steps = $13, enabled = $14, autonomy = $15, description = $16,
-       version = COALESCE(version, 0) + 1, updated_at = NOW(), edited_by = COALESCE($17, edited_by)
+       version = COALESCE(version, 0) + 1, updated_at = NOW(), edited_by = COALESCE($17, edited_by),
+       last_scheduled_date = CASE WHEN $18::text IS NOT NULL
+           AND (schedule_time IS DISTINCT FROM $6 OR schedule_timezone IS DISTINCT FROM $7 OR schedule_days IS DISTINCT FROM $8 OR NOT COALESCE(enabled, status = 'active'))
+         THEN GREATEST(COALESCE(last_scheduled_date, ''), $18::text) ELSE last_scheduled_date END
      WHERE id::text = $1 AND user_id = $2 RETURNING ${AUTOMATION_COLS}`,
     [
       id,
@@ -184,14 +199,19 @@ export async function saveAutomation(dataId: string, id: string, def: Automation
       def.autonomy,
       def.description ?? null,
       joinAuthors(opts.authors),
+      missedRunDate(def),
     ]
   );
 }
 
 export async function setEnabled(dataId: string, id: string, enabled: boolean): Promise<AutomationRow | null> {
+  const row = enabled ? await getAutomation(dataId, id) : null;
+  const missed = row ? missedRunDate({ ...definitionOf(row), enabled: true }) : null;
   return queryOne<AutomationRow>(
-    `UPDATE automations SET enabled = $3, status = $4, updated_at = NOW() WHERE id::text = $1 AND user_id = $2 RETURNING ${AUTOMATION_COLS}`,
-    [id, dataId, enabled, enabled ? "active" : "paused"]
+    `UPDATE automations SET enabled = $3, status = $4, updated_at = NOW(),
+       last_scheduled_date = CASE WHEN $5::text IS NOT NULL AND NOT COALESCE(enabled, status = 'active') THEN GREATEST(COALESCE(last_scheduled_date, ''), $5::text) ELSE last_scheduled_date END
+     WHERE id::text = $1 AND user_id = $2 RETURNING ${AUTOMATION_COLS}`,
+    [id, dataId, enabled, enabled ? "active" : "paused", missed]
   );
 }
 

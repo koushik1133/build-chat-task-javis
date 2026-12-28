@@ -23,6 +23,7 @@
 import { Pool, types } from "pg";
 import { AuroraDSQLPool } from "@aws/aurora-dsql-node-postgres-connector";
 import type { PoolClient, QueryResultRow } from "pg";
+import { hostedPgConfig } from "@/lib/pg-config";
 
 // A DATE has no time zone. The driver's default reads it as midnight where the server happens to run, which is the day
 // before in UTC for every zone east of it; midnight UTC is the same calendar day everywhere.
@@ -33,11 +34,15 @@ let _pool: Pool | AuroraDSQLPool | null = null;
 function getPool(): Pool | AuroraDSQLPool {
   if (_pool) return _pool;
 
+  const hosted = hostedPgConfig();
+  if (hosted) {
+    _pool = new Pool({ ...hosted, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
+    return listen(_pool);
+  }
+
   const host = process.env.DSQL_ENDPOINT;
   if (!host) {
-    throw new Error(
-      "DSQL_ENDPOINT is not set. Add your Aurora DSQL cluster endpoint to environment variables."
-    );
+    throw new Error("No database is set. Add DATABASE_URL (Supabase or any Postgres) or DSQL_ENDPOINT (Aurora DSQL).");
   }
 
   if (host === "localhost" || host === "127.0.0.1") {
@@ -60,7 +65,13 @@ function getPool(): Pool | AuroraDSQLPool {
     });
   }
 
-  return _pool;
+  return listen(_pool);
+}
+
+/** The server may close an idle connection; without a listener that would stop the whole process. */
+function listen<P extends Pool | AuroraDSQLPool>(pool: P): P {
+  pool.on("error", (err: Error) => console.error("[database] idle connection closed:", err.message));
+  return pool;
 }
 
 

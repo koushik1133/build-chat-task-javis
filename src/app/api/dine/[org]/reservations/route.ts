@@ -2,6 +2,7 @@ import { z } from "zod";
 import { book } from "@/lib/restaurant/reservations";
 import { ok, parseBody, publicOrgRoute } from "@/lib/restaurant/http";
 import { rateLimitAsync } from "@/lib/request-limits";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,7 +13,7 @@ const Body = z
     email: z.string().trim().email().max(200),
     phone: z.string().trim().max(40).regex(/^[+\d\s().-]*$/).optional(),
     party: z.number().int().min(1).max(50),
-    starts_at: z.string().datetime({ offset: true }),
+    starts_at: Timestamp,
     note: z.string().trim().max(400).optional(),
     client_uuid: z.guid(),
   })

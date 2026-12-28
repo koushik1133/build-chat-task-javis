@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
-import { enqueueNotification } from "@/lib/notifications/outbox";
+import { sendNow } from "@/lib/notifications/immediate";
 import { appOrigin, hashToken } from "@/lib/share-tokens";
 import { businessName } from "@/lib/money/quotes";
 import { FundError } from "./http";
@@ -124,8 +124,9 @@ export async function createPeerPage(dataId: string, campaign: { id: string; slu
   if (Number(pendingFromEmail?.n ?? 0) >= 3) {
     const waiting = await queryOne<{ id: string; slug: string; title: string; owner_name: string }>(`SELECT id, slug, title, owner_name FROM fund_pages WHERE user_id = $1 AND campaign_id = $2 AND lower(owner_email) = $3 AND status = 'pending' ORDER BY created_at DESC LIMIT 1`, [dataId, campaign.id, input.owner.email]);
     if (waiting) {
+      // The new link replaces the old one only when it was sent.
+      if (!(await emailVerifyLink(dataId, campaign, orgSlug, { id: waiting.id, slug: waiting.slug, title: waiting.title, name: waiting.owner_name, email: input.owner.email }, token))) throw emailNotSent();
       await query(`UPDATE fund_pages SET verify_token_hash = $3, verify_expires_at = $4, updated_at = NOW() WHERE user_id = $1 AND id = $2`, [dataId, waiting.id, hashToken(token), expires]);
-      await emailVerifyLink(dataId, campaign, orgSlug, { id: waiting.id, slug: waiting.slug, title: waiting.title, name: waiting.owner_name, email: input.owner.email }, token);
     }
     return { slug, page: null };
   }
@@ -136,14 +137,22 @@ export async function createPeerPage(dataId: string, campaign: { id: string; slu
     [randomUUID(), dataId, campaign.id, slug, input.title, input.story_md ?? null, input.goal_minor, input.owner.name, input.owner.email, contact.id, hashToken(token), expires]
   );
   if (!row) throw new FundError("slug_taken", "That page address is taken, try another", 409);
-  await emailVerifyLink(dataId, campaign, orgSlug, { id: row.id, slug, title: input.title, name: input.owner.name, email: input.owner.email }, token);
+  if (!(await emailVerifyLink(dataId, campaign, orgSlug, { id: row.id, slug, title: input.title, name: input.owner.name, email: input.owner.email }, token))) {
+    // Nobody can open this page without the link, so the next try starts afresh.
+    await query(`DELETE FROM fund_pages WHERE user_id = $1 AND id = $2 AND status = 'pending'`, [dataId, row.id]);
+    throw emailNotSent();
+  }
   return { slug: row.slug, page: toDTO(row) };
 }
 
-async function emailVerifyLink(dataId: string, campaign: { slug: string; title: string }, orgSlug: string, page: { id: string; slug: string; title: string; name: string; email: string }, token: string): Promise<void> {
+/** The same words whoever the address belongs to and however many pages it has waiting. */
+const emailNotSent = () => new FundError("email_unavailable", "We could not send the confirmation email, so your page was not started. Please try again in a few minutes.", 503);
+
+/** Someone is waiting for this on screen, so it goes out now. False when it could not be sent. */
+async function emailVerifyLink(dataId: string, campaign: { slug: string; title: string }, orgSlug: string, page: { id: string; slug: string; title: string; name: string; email: string }, token: string): Promise<boolean> {
   const link = `${appOrigin()}/give/${orgSlug}/${campaign.slug}/p/${page.slug}?verify=${token}`;
   const org = await businessName(dataId);
-  await enqueueNotification(dataId, {
+  return sendNow(dataId, {
     channel: "email",
     recipient: page.email,
     subject: `Confirm your fundraising page for ${campaign.title}`,

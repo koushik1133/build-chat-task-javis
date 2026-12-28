@@ -5,6 +5,7 @@ import { parseBody, paramId } from "@/lib/money/http";
 import { schedulingError } from "@/lib/scheduling/http";
 import { cancelSeries, listSeriesBookings, rescheduleSeries } from "@/lib/scheduling/series";
 import { recordAudit } from "@/lib/audit";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -25,7 +26,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cancel"), from_booking_id: z.string().max(100).nullable().optional(), reason: z.string().trim().max(500).nullable().optional() }).strict(),
-  z.object({ action: z.literal("reschedule"), from_booking_id: z.string().min(1).max(100), starts_at: z.string().datetime({ offset: true }), force: z.boolean().optional() }).strict(),
+  z.object({ action: z.literal("reschedule"), from_booking_id: z.string().min(1).max(100), starts_at: Timestamp, force: z.boolean().optional() }).strict(),
 ]);
 
 /** POST /api/scheduling/series/[id] — cancel all / this-and-following, or shift this-and-following. */

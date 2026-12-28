@@ -1,7 +1,7 @@
-import { randomUUID } from "crypto";
+import { createHash } from "crypto";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { query, queryOne } from "@/lib/dsql";
+import { isConcurrencyConflict, query, queryOne, withRetry } from "@/lib/dsql";
 import { requestMemo } from "@/lib/request-cache";
 import { requireUser } from "@/lib/supabase/server";
 import { isMissingTable, loadOrgPolicy, policyFromRow, type OrgPolicyRow } from "@/lib/security/session-state";
@@ -80,27 +80,65 @@ function slugify(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 40) || "workspace";
 }
 
-/** Create the personal org for a user on first use. Idempotent. */
-export async function ensurePersonalOrg(userId: string, email: string | null): Promise<OrgRow> {
-  const existing = await queryOne<OrgRow>(
-    `SELECT id, name, slug, owner_user_id, settings FROM organizations WHERE owner_user_id = $1`,
-    [userId]
-  );
-  if (existing) return existing;
+/** Run a write that is safe to repeat, again when a simultaneous request got in its way. */
+async function write(sql: string, params: unknown[]): Promise<void> {
+  const run = () => query(sql, params);
+  await run().catch((err) => {
+    if (!isConcurrencyConflict(err)) throw err;
+    return withRetry(run);
+  });
+}
 
-  const id = randomUUID();
+/** The id of a person's own workspace is made from theirs, so requests arriving together can only ever make one. */
+function personalOrgId(userId: string): string {
+  const h = createHash("sha256").update(`personal-org:${userId}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/** The owner's own membership, if there is none. It carries the workspace's id, so there is never a second one. */
+async function ensureOwnerMembership(orgId: string, userId: string): Promise<void> {
+  await write(
+    `INSERT INTO memberships (id, org_id, user_id, role, status, accepted_at)
+     SELECT $1::text, $1::text, $2::text, 'owner', 'active', NOW()
+      WHERE NOT EXISTS (SELECT 1 FROM memberships WHERE org_id = $1::text AND user_id = $2::text)
+     ON CONFLICT DO NOTHING`,
+    [orgId, userId]
+  );
+}
+
+/** The same for a workspace that already works: a failure is only logged, and the next request tries again. */
+async function repairOwnerMembership(orgId: string, userId: string): Promise<void> {
+  await ensureOwnerMembership(orgId, userId).catch((err) =>
+    console.error("[scope] owner membership not repaired:", err instanceof Error ? err.message.slice(0, 200) : "error")
+  );
+}
+
+/** Create the personal org for a user on first use. Idempotent, also for requests arriving together. */
+export async function ensurePersonalOrg(userId: string, email: string | null): Promise<OrgRow> {
+  const find = () => queryOne<OrgRow>(`SELECT id, name, slug, owner_user_id, settings FROM organizations WHERE owner_user_id = $1`, [userId]);
+  const existing = await find();
+  if (existing) {
+    await repairOwnerMembership(existing.id, userId);
+    return existing;
+  }
+
+  const id = personalOrgId(userId);
   const base = slugify(email?.split("@")[0] ?? "workspace");
-  const slug = `${base}-${id.slice(0, 6)}`;
   const name = email ? `${email.split("@")[0]}'s workspace` : "My workspace";
-  await query(
-    `INSERT INTO organizations (id, name, slug, owner_user_id, settings) VALUES ($1, $2, $3, $4, NULL)`,
-    [id, name, slug, userId]
-  );
-  await query(
-    `INSERT INTO memberships (id, org_id, user_id, role, status, accepted_at) VALUES ($1, $2, $3, 'owner', 'active', NOW())`,
-    [randomUUID(), id, userId]
-  );
-  return { id, name, slug, owner_user_id: userId, settings: null };
+  let org: OrgRow | null = null;
+  // The second address is for when another workspace has the short one.
+  for (const slug of [`${base}-${id.slice(0, 6)}`, `${base}-${id}`]) {
+    await write(
+      `INSERT INTO organizations (id, name, slug, owner_user_id, settings) VALUES ($1, $2, $3, $4, NULL) ON CONFLICT DO NOTHING`,
+      [id, name, slug, userId]
+    );
+    org = await find();
+    if (org) break;
+  }
+  // Never carry on with a workspace that is not theirs: the next line makes them its owner.
+  if (!org) throw new Error("The personal workspace could not be created.");
+  await ensureOwnerMembership(org.id, userId);
+  return org;
 }
 
 /** What a role may do in one workspace right now, including the owner's role changes. */
@@ -183,13 +221,19 @@ async function ruleFor<T extends OrgRow>(org: T): Promise<Ruled<T>> {
 /** The personal workspace and its rule. Created on first use. */
 async function loadPersonalRuled(userId: string, email: string | null): Promise<Ruled<OrgRow>> {
   try {
-    const row = await queryOne<OrgRow & OrgPolicyRow>(
-      `SELECT o.id, o.name, o.slug, o.owner_user_id, o.settings, p.require_two_step, p.grace_until, p.accept_sso
+    const row = await queryOne<OrgRow & OrgPolicyRow & { has_owner?: boolean }>(
+      `SELECT o.id, o.name, o.slug, o.owner_user_id, o.settings, p.require_two_step, p.grace_until, p.accept_sso,
+              EXISTS (SELECT 1 FROM memberships own WHERE own.org_id = o.id AND own.user_id = o.owner_user_id) AS has_owner
          FROM organizations o LEFT JOIN org_security_policies p ON p.user_id = o.owner_user_id
         WHERE o.owner_user_id = $1`,
       [userId]
     );
-    if (row) return splitRule(row);
+    if (row) {
+      const { has_owner, ...rest } = row;
+      // Made while an upgrade was running, before there was a table for members.
+      if (has_owner === false) await repairOwnerMembership(row.id, userId);
+      return splitRule(rest);
+    }
   } catch (err) {
     if (!isMissingTable(err)) throw unavailable(err);
   }
@@ -342,7 +386,7 @@ export function infraErrorResponse(err: Error): NextResponse {
       { status: 503 }
     );
   }
-  if (/DSQL_ENDPOINT is not set/i.test(text)) {
+  if (/DSQL_ENDPOINT is not set|No database is set/i.test(text)) {
     return NextResponse.json({ error: "The database is not set up yet. Ask whoever runs this system.", code: "db_not_configured" }, { status: 503 });
   }
   return NextResponse.json({ error: "The database is temporarily unavailable. Please try again.", code: "database_unavailable" }, { status: 503 });

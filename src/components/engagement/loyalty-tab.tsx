@@ -52,7 +52,7 @@ function ProgramForm() {
         <Field label={`For every (${currency}) spent`}><Input key={currency} type="number" min={minorStep(currency)} step={minorStep(currency)} defaultValue={minorToMajor(p.per_minor, currency)} onChange={(e) => setP({ ...p, per_minor: inputMinor(e.target.value, currency) })} inputMode="decimal" /></Field>
         <Field label={`One point is worth (${currency})`} hint="Taken off at checkout."><Input key={currency} type="number" min={minorStep(currency)} step={minorStep(currency)} defaultValue={minorToMajor(p.redeem_value_minor_per_point, currency)} onChange={(e) => setP({ ...p, redeem_value_minor_per_point: inputMinor(e.target.value, currency) })} inputMode="decimal" /></Field>
         <Field label="Fewest points that can be used"><Input type="number" min={0} value={p.min_redeem_points} onChange={num("min_redeem_points")} inputMode="numeric" /></Field>
-        <Field label="Max share of order (%)" hint="Points can pay for at most this much of a subtotal."><Input type="number" min={1} max={100} value={p.max_redeem_pct_bp / 100} onChange={(e) => setP({ ...p, max_redeem_pct_bp: Math.round((Number(e.target.value) || 0) * 100) })} inputMode="numeric" /></Field>
+        <Field label="Max share of order (%)" hint="Points can pay for at most this much of a subtotal."><Input type="number" min={1} max={100} step="0.01" value={p.max_redeem_pct_bp / 100} onChange={(e) => setP({ ...p, max_redeem_pct_bp: Math.round((Number(e.target.value) || 0) * 100) })} inputMode="decimal" /></Field>
         <Field label="Points expire after (months)" hint="Leave empty for no expiry."><Input type="number" min={1} value={p.expiry_months ?? ""} onChange={(e) => setP({ ...p, expiry_months: e.target.value ? Number(e.target.value) : null })} inputMode="numeric" /></Field>
       </div>
       <fieldset className="space-y-2">
@@ -62,7 +62,7 @@ function ProgramForm() {
           <div key={i} className="grid gap-2 sm:grid-cols-[1fr_8rem_6rem_2fr_5rem]">
             <Input aria-label={`Level ${i + 1} name`} value={t.name} onChange={(e) => setTier(i, { name: e.target.value })} maxLength={40} />
             <Input aria-label={`Level ${i + 1} points needed`} type="number" min={0} value={t.min_points} onChange={(e) => setTier(i, { min_points: Number(e.target.value) || 0 })} inputMode="numeric" />
-            <Input aria-label={`Level ${i + 1} points multiplier`} type="number" min={1} max={10} step="0.25" value={t.multiplier} onChange={(e) => setTier(i, { multiplier: Number(e.target.value) || 1 })} />
+            <Input aria-label={`Level ${i + 1} points multiplier`} type="number" min={1} max={10} step="any" value={t.multiplier} onChange={(e) => setTier(i, { multiplier: Number(e.target.value) || 1 })} />
             <Input aria-label={`Level ${i + 1} perks`} value={t.perks ?? ""} onChange={(e) => setTier(i, { perks: e.target.value })} maxLength={300} placeholder="Perks shown to members" />
             <Button type="button" variant="ghost" size="sm" touch onClick={() => setP({ ...p, tiers: p.tiers.filter((_, j) => j !== i) })}>Remove</Button>
           </div>

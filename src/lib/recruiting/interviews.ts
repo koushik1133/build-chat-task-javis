@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne } from "@/lib/dsql";
 import { availableSlots, describeInstant, getBookingType, orgTimezone } from "@/lib/calendar/booking";
 import { appOrigin } from "@/lib/share-tokens";
@@ -62,8 +63,8 @@ export const InterviewCreateSchema = z
     title: z.string().trim().min(1).max(160).default("Interview"),
     mode: z.enum(INTERVIEW_MODES),
     booking_type_id: z.string().trim().max(100).nullable().optional(),
-    scheduled_at: z.string().datetime({ offset: true }).nullable().optional(),
-    proposed_slots: z.array(z.string().datetime({ offset: true })).max(6).optional(),
+    scheduled_at: Timestamp.nullable().optional(),
+    proposed_slots: z.array(Timestamp).max(6).optional(),
     slot_count: z.number().int().min(1).max(6).default(3),
     duration_minutes: z.number().int().min(10).max(480).default(45),
     location: z.string().trim().max(300).nullable().optional(),
@@ -76,7 +77,7 @@ export type InterviewCreate = z.infer<typeof InterviewCreateSchema>;
 
 export const InterviewPatchSchema = z
   .object({
-    scheduled_at: z.string().datetime({ offset: true }).nullable().optional(),
+    scheduled_at: Timestamp.nullable().optional(),
     status: z.enum(INTERVIEW_STATUSES).optional(),
     location: z.string().trim().max(300).nullable().optional(),
     interviewer_ids: z.array(z.string().trim().min(1).max(100)).max(10).optional(),

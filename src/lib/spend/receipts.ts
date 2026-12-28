@@ -2,6 +2,7 @@ import { AttachmentError, openAttachment, uploadAttachment } from "@/lib/attachm
 import { resolveAttachmentType } from "@/lib/attachments/types";
 import type { AttachmentDTO } from "@/lib/attachments/types";
 import { UNTRUSTED_PREAMBLE, wrapUntrusted } from "@/lib/ai/untrusted";
+import { assertAiRate } from "@/lib/llm/limits";
 import { meteredComplete } from "@/lib/llm/metering";
 import { minorDigitsFor } from "@/lib/money/minor";
 import { SpendError } from "./errors";
@@ -80,6 +81,7 @@ export async function suggestFromReceipt(dataId: string, bytes: Buffer, contentT
 export async function suggestFromText(dataId: string, text: string): Promise<ReceiptSuggestion> {
   const heuristic = extractReceiptFields(text, "pdf_text");
   try {
+    await assertAiRate(dataId);
     const raw = await meteredComplete(
       dataId,
       "other",

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { runAgentJob } from "@/lib/agent-runner";
 import { AgentNotFoundError, startRun } from "@/lib/agents/runner";
+import { assertAiRate } from "@/lib/llm/limits";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { queryOne } from "@/lib/dsql";
 
@@ -38,6 +39,14 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     const parsed = bodySchema.safeParse(json);
     if (!parsed.success) return NextResponse.json({ error: "Invalid body" }, { status: 400 });
     prompt = parsed.data.prompt ?? null;
+  }
+
+  try {
+    await assertAiRate(scope.dataId);
+  } catch (err) {
+    const refused = llmNotConfiguredResponse(err);
+    if (refused) return refused;
+    throw err;
   }
 
   if (!sync) {

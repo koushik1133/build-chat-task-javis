@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { FULFIL_STATUSES, ITEM_STATUSES, RESERVATION_STATUSES, TAB_KINDS, TAB_STATUSES } from "@/lib/restaurant/pure";
 import { SearchListQuery } from "./schemas";
 
@@ -12,7 +13,7 @@ export const Reservation = z.object({
   id: Id, status: z.enum(RESERVATION_STATUSES), source: z.string(), name: z.string(), email: z.string().nullable(), phone: z.string().nullable(), contact_id: z.string().nullable(), party: z.number().int(), starts_at: When, ends_at: When,
   table_ids: z.array(z.string()), note: z.string().nullable(), staff_note: z.string().nullable(), tab_id: z.string().nullable(), deposit_status: z.string(), deposit_minor: Money, currency: z.string().nullable(), confirmed_at: When.nullable(), seated_at: When.nullable(), cancelled_at: When.nullable(), created_at: When,
 });
-export const ReservationListQuery = SearchListQuery.extend({ status: z.enum(RESERVATION_STATUSES).optional(), from: z.string().datetime({ offset: true }).optional(), to: z.string().datetime({ offset: true }).optional() });
+export const ReservationListQuery = SearchListQuery.extend({ status: z.enum(RESERVATION_STATUSES).optional(), from: Timestamp.optional(), to: Timestamp.optional() });
 
 export const Tab = z.object({
   id: Id, number: z.string(), kind: z.enum(TAB_KINDS), status: z.enum(TAB_STATUSES), table_ids: z.array(z.string()), covers: z.number().int(), register_id: z.string().nullable(), currency: z.string().length(3), contact_id: z.string().nullable(), reservation_id: z.string().nullable(),

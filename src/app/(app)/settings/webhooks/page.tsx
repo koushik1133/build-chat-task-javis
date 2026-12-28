@@ -224,7 +224,7 @@ export default function WebhooksSettingsPage() {
     try {
       const res = await fetch(`/api/webhooks/${encodeURIComponent(subId)}/deliveries/${encodeURIComponent(deliveryId)}/retry`, { method: "POST" });
       if (!res.ok) throw new Error(await readError(res, "Retry failed"));
-      setNotice({ tone: "success", text: "Queued — it will be sent on the next worker tick (within a minute)." });
+      setNotice({ tone: "success", text: "Queued. It goes out the next time background work runs; the result then shows in this list." });
       await loadDeliveries(subId);
     } catch (err) {
       setDrawerError(err instanceof Error ? err.message : "Retry failed.");

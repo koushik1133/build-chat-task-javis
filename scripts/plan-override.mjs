@@ -17,26 +17,14 @@
  * Connects with the same env as scripts/run-migrations.mjs (the environment, else .env.local), under the same rule:
  * the host is printed first, and one that is not localhost or 127.0.0.1 is used only with --remote.
  */
-import { readFileSync, existsSync } from "fs";
+import { readFileSync } from "fs";
 import { join, dirname } from "path";
 import { fileURLToPath } from "url";
+import { databaseTarget, loadEnvFile } from "./db-target.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 // Where the host came from is printed with it, so a forgotten .env.local is not a surprise.
-const hostFrom = process.env.DSQL_ENDPOINT ? "the environment" : ".env.local";
-const envFile = join(ROOT, ".env.local");
-if (existsSync(envFile)) {
-  for (const line of readFileSync(envFile, "utf8").split("\n")) {
-    const t = line.trim();
-    if (!t || t.startsWith("#")) continue;
-    const eq = t.indexOf("=");
-    if (eq === -1) continue;
-    const key = t.slice(0, eq).trim();
-    let val = t.slice(eq + 1).trim();
-    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-    if (!process.env[key]) process.env[key] = val;
-  }
-}
+const hostFrom = loadEnvFile(join(ROOT, ".env.local"));
 
 const PLANS = ["free", "starter", "growth", "scale", "enterprise"];
 const LIMITS = ["seats", "child_workspaces", "contacts", "ai_credits_included_per_month", "storage_mb", "api_rate_limit_per_min", "api_keys"];
@@ -75,24 +63,17 @@ for (let i = 0; i < rest.length; i++) {
   } else usage(`unknown flag ${a}`);
 }
 
-const host = process.env.DSQL_ENDPOINT;
-if (!host) usage("DSQL_ENDPOINT is not set");
+const db = databaseTarget();
+if (!db) usage("no database is set: add DATABASE_URL or DSQL_ENDPOINT");
 if (cmd === "set" && !opts.reason) usage("--reason is required");
-const isLocal = host === "localhost" || host === "127.0.0.1";
-console.log(`Database host: ${host} (${isLocal ? "local Postgres" : "NOT local"}, from ${hostFrom})`);
-if (!isLocal && !allowRemote) {
+console.log(`Database host: ${db.host} (${db.local ? "local Postgres" : "NOT local"}, from ${hostFrom})`);
+if (!db.local && !allowRemote) {
   console.error("✗ That is not a local database, so nothing was read or changed. To use it, run again with --remote");
   process.exit(1);
 }
 const { default: pg } = await import("pg");
-let client;
-if (isLocal) {
-  client = new pg.Client({ host, user: process.env.DB_USER || "postgres", password: process.env.DB_PASSWORD || "", database: process.env.DB_NAME || "postgres", port: 5432 });
-} else {
-  const { DsqlSigner } = await import("@aws-sdk/dsql-signer").catch(() => import("@aws/aurora-dsql-node-postgres-connector"));
-  const token = await new DsqlSigner({ hostname: host, region: process.env.AWS_REGION ?? "us-east-2" }).getDbConnectAdminAuthToken();
-  client = new pg.Client({ host, user: "admin", password: token, database: "postgres", port: 5432, ssl: { rejectUnauthorized: true } });
-}
+const config = await db.config();
+const client = new pg.Client(db.plain ? config : { ...config, ssl: { rejectUnauthorized: true } });
 await client.connect();
 try {
   if (cmd === "show") {

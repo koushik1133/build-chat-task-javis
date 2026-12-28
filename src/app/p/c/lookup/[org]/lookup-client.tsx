@@ -7,6 +7,14 @@ import { Field } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Banner } from "@/components/ui/feedback";
 import { useT } from "@/components/i18n/provider";
+import type { MessageKey } from "@/lib/i18n";
+
+/** What to say about an answer that is not a yes; null when the request was taken. */
+export function lookupProblem(status: number): MessageKey | null {
+  if (status >= 200 && status < 300) return null;
+  if (status === 429) return "public.lookup.rateLimited";
+  return status === 503 ? "public.lookup.unavailable" : "public.common.somethingWrong";
+}
 
 /** "Email me my portal link" — public, branded by the /p layout, never reveals whether an email is on file. */
 export function LookupClient({ org }: { org: string }) {
@@ -22,11 +30,12 @@ export function LookupClient({ org }: { org: string }) {
     setError(null);
     try {
       const r = await fetch("/api/p/portal/request-link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ org, email }) });
-      if (r.status === 429) {
-        setError(t("public.lookup.rateLimited"));
+      const problem = lookupProblem(r.status);
+      if (problem) {
+        setError(t(problem));
         return;
       }
-      // The API always answers with the same generic message (no enumeration); show it in the reader's language.
+      // Every accepted request gets the same generic message (no enumeration); show it in the reader's language.
       setDone(true);
     } catch {
       setError(t("public.common.somethingWrong"));

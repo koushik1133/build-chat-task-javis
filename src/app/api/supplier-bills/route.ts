@@ -6,6 +6,7 @@ import { financeErrorResponse } from "@/lib/finance/http";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { createBillFromPO, createSupplierBill, listSupplierBills, SupplierBillInputSchema } from "@/lib/procurement/bills";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -30,7 +31,7 @@ const FromPoSchema = z
   .object({
     from_purchase_order_id: z.string().min(1).max(100),
     supplier_ref: z.string().trim().max(100).nullable().optional(),
-    due_at: z.string().datetime({ offset: true }).nullable().optional(),
+    due_at: Timestamp.nullable().optional(),
   })
   .strict();
 

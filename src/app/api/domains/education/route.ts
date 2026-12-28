@@ -42,7 +42,7 @@ Respond with JSON in this exact format:
   ]
 }`;
       
-      const response = await complete([{ role: "user", content: prompt }]);
+      const response = await complete(scope.dataId, [{ role: "user", content: prompt }]);
       const planData = parseModelJson(response);
       if (!planData) return unreadable();
 
@@ -69,7 +69,7 @@ Respond with JSON in this exact format:
     "citations_needed": ["citation need 1"]
   }
 }`;
-       const response = await complete([{ role: "user", content: prompt }]);
+       const response = await complete(scope.dataId, [{ role: "user", content: prompt }]);
        const parsed = parseModelJson(response);
        if (!parsed) return unreadable();
        return NextResponse.json(parsed);
@@ -89,7 +89,7 @@ Respond with JSON in this exact format:
   "score_out_of_100": 85,
   "feedback": "Detailed feedback text"
 }`;
-       const response = await complete([{ role: "user", content: prompt }]);
+       const response = await complete(scope.dataId, [{ role: "user", content: prompt }]);
        const parsed = parseModelJson(response);
        if (!parsed) return unreadable();
        return NextResponse.json(parsed);
@@ -110,7 +110,7 @@ Respond with JSON in this exact format:
     }
   ]
 }`;
-       const response = await complete([{ role: "user", content: prompt }]);
+       const response = await complete(scope.dataId, [{ role: "user", content: prompt }]);
        const parsed = parseModelJson(response);
        if (!parsed) return unreadable();
        return NextResponse.json(parsed);

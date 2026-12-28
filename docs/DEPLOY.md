@@ -9,6 +9,20 @@ created by an older version will not have them, and the app now says so plainly
 ("The database schema is out of date", HTTP 503, code `schema_outdated`) instead of
 showing "unauthorized".
 
+### Supabase as the database (recommended)
+
+1. Supabase > Connect > Transaction pooler: put the address (port 6543) in `DATABASE_URL`, with symbols in the password
+   URL-encoded. `SUPABASE_SERVICE_ROLE_KEY` is the *secret* key, not the public one.
+2. `node scripts/run-migrations.mjs --remote` creates every table and closes all of them to the public key. Run it again
+   after each release that changes `aws/*.sql`. It must end with "Every table is closed to the public Supabase key".
+3. `node scripts/check-database.mjs` only reads, and should report that nothing is missing.
+4. Set the same values in the hosting project and redeploy. Chat messages and website visits are then stored here too, so
+   no AWS settings are needed; remove `DSQL_ENDPOINT` and the `AWS_*` and `DYNAMODB_*` values once the site works.
+
+The free plan has no automatic backups and pauses unused projects: use a paid plan before real customers depend on it.
+
+### Aurora DSQL
+
 Required environment variables for the database: `DSQL_ENDPOINT` (cluster endpoint),
 `AWS_REGION`, and AWS credentials that can connect as `admin`
 (`AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`), plus `CRON_SECRET`.
@@ -24,7 +38,9 @@ curl -s -X POST -H "Authorization: Bearer $CRON_SECRET" https://YOUR-APP/api/adm
 ```
 
 Or set `AUTO_MIGRATE=1` in the deployment: the worker tick (`/api/cron/agents`) then applies
-pending migrations itself, a bounded batch per tick. From a machine with AWS access,
+pending migrations itself, about 20 seconds of work per tick. Use it only when the tick runs every
+few minutes. With the once-a-day cron in `vercel.json` a large upgrade would take days, and pages
+that need the new tables would be down until then: call the endpoint above instead. From a machine with AWS access,
 `npm run migrate -- --remote` does the same thing. The command prints the database host
 first, and writes to a host that is not `localhost`/`127.0.0.1` only with `--remote`.
 
@@ -32,9 +48,29 @@ Both runners apply the base schema (`aws/schema.sql`: chats, tasks, sites, agent
 then `aws/migrations.sql`. Base-schema indexes are skipped for tables that already exist, so
 upgrading an existing database does not create duplicate indexes.
 
-On a hosted database both runners add new columns without a default, skip the few old index
-statements that a later one replaces, and carry on after a statement that fails. Afterwards run
-`node scripts/check-database.mjs` (it only reads) and see that nothing is missing.
+On a hosted database both runners add new columns without a default, leave `ASC`/`DESC` out of
+indexes, skip the few old index statements that a later one replaces, and carry on after a
+statement that fails. Afterwards run `node scripts/check-database.mjs` (it only reads) and see
+that nothing is missing.
+
+**Order and time.** Tables come first, then columns, then data, then indexes (unique ones before
+the rest), so the app's pages work again early in the run. The database builds indexes in the
+background. The runners ask for all of them without waiting and check them together at the end. A
+full upgrade is about 1,500 short statements sent one after another: expect a few minutes from the
+command line, or several 40-second calls, and longer when existing tables hold many rows. This has
+not been timed on a live cluster. In the answer, `building` is the number of indexes that are not
+finished: wait a minute and call again.
+
+**Stopping and starting again.** A run can be interrupted at any point and repeated. Only changes
+that are really there are recorded, and a connection that closes is opened again.
+
+**When an index fails.** It is listed under `failed` with the reason, for example two rows with the
+same value under a unique index. The runners never remove anything themselves: correct the data,
+run `DROP INDEX <name>`, and run the upgrade again.
+
+**After the new version is live, run the upgrade once more.** The version before it saves website
+enquiries without their owner until it is replaced. Every run fills these in, also when nothing
+else is pending.
 
 ### Upgrading a site that is already in use
 

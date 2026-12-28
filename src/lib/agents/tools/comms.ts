@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { registerTool } from "@/lib/agents/registry";
-import { sendEmailUnified } from "@/lib/email-sender";
+import { sendDirectEmail } from "@/lib/notifications/direct";
 import type { ToolResult } from "@/lib/agents/types";
 
 /** Outbound communication tools: email drafts/sends and in-app notifications. */
@@ -77,7 +77,7 @@ registerTool<EmailInputT>({
         `SELECT company_name FROM business_profile WHERE user_id = $1`,
         [ctx.userId]
       ).catch(() => null);
-      const res = await sendEmailUnified({
+      const res = await sendDirectEmail(ctx.userId, "agent.email", {
         to: input.to,
         subject: input.subject,
         html: textToHtml(input.body),

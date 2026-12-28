@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("@/lib/dsql", () => ({ query: vi.fn(async () => []), queryOne: vi.fn(async () => null), withRetry: vi.fn(async (fn: () => unknown) => fn()) }));
 vi.mock("@/lib/llm", () => ({ isLlmConfigured: () => false, complete: vi.fn() }));
 
-import { heuristicMapping, normaliseHeader, sniffType, suggestMapping } from "@/lib/import/mapping";
+import { heuristicMapping, normaliseHeader, sniffType } from "@/lib/import/mapping";
+import { suggestMapping } from "@/lib/import/suggest-mapping";
 import { coerceValue, dedupeKeyFor, toBoolean, toIsoDate, toMoneyMinor } from "@/lib/import/run";
 import { IMPORT_TARGETS } from "@/lib/import/targets";
 
@@ -93,7 +94,7 @@ describe("heuristicMapping", () => {
 
 describe("suggestMapping", () => {
   it("falls back to the heuristic when no LLM is configured", async () => {
-    const s = await suggestMapping(["Name", "Email"], [["Ada", "ada@x.io"]], IMPORT_TARGETS.crm_contacts);
+    const s = await suggestMapping(["Name", "Email"], [["Ada", "ada@x.io"]], IMPORT_TARGETS.crm_contacts, { dataId: "ws1" });
     expect(s.source).toBe("heuristic");
     expect(s.mapping.email).toBe("Email");
   });

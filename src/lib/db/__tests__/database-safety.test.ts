@@ -61,7 +61,7 @@ describe("run-migrations.mjs", () => {
     dir = mkdtempSync(join(tmpdir(), "migrate-guard-"));
     mkdirSync(join(dir, "scripts"));
     mkdirSync(join(dir, "aws"));
-    for (const f of ["scripts/run-migrations.mjs", "scripts/upgrade-rules.mjs", "aws/schema.sql", "aws/migrations.sql"]) copyFileSync(join(process.cwd(), f), join(dir, f));
+    for (const f of ["scripts/run-migrations.mjs", "scripts/db-target.mjs", "scripts/upgrade-rules.mjs", "aws/schema.sql", "aws/migrations.sql"]) copyFileSync(join(process.cwd(), f), join(dir, f));
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -106,7 +106,7 @@ describe("plan-override.mjs", () => {
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "override-guard-"));
     mkdirSync(join(dir, "scripts"));
-    copyFileSync(join(process.cwd(), "scripts/plan-override.mjs"), join(dir, "scripts/plan-override.mjs"));
+    for (const f of ["scripts/plan-override.mjs", "scripts/db-target.mjs"]) copyFileSync(join(process.cwd(), f), join(dir, f));
   });
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 

@@ -54,7 +54,7 @@ ${JSON.stringify(standups, null, 2)}
 Provide a concise, Slack-formatted status report for the team. Highlight active projects, project progress, overdue risks, and blockers reported in daily standups.
 Context:
 ${agencyContext}`;
-    responseText = await complete([
+    responseText = await complete(scope.dataId, [
       { role: "system", content: prompt },
       { role: "user", content: "Give me the team project status update." },
     ]);
@@ -64,7 +64,7 @@ A team member submitted a standup inquiry/log: "${text}".
 Acknowledge the standup, summarize key tasks completed, flag any blockers to management, and provide a friendly team response.
 Context:
 ${agencyContext}`;
-    responseText = await complete([
+    responseText = await complete(scope.dataId, [
       { role: "system", content: prompt },
       { role: "user", content: text || "Daily standup update" },
     ]);
@@ -74,7 +74,7 @@ Answer the team member's question about projects, code, architecture, or agency 
 User (${user_name}): "${text}"
 Context:
 ${agencyContext}`;
-    responseText = await complete([
+    responseText = await complete(scope.dataId, [
       { role: "system", content: prompt },
       { role: "user", content: text },
     ]);

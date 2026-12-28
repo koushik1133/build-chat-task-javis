@@ -57,6 +57,7 @@ export const documents_hi: Partial<PublicMessages> = {
   "public.doc.err.tooManyAttempts": "बहुत अधिक प्रयास। नया कोड मांगें।",
   "public.doc.err.incorrectCode": "सत्यापन कोड गलत है।",
   "public.doc.err.tooManyCodeRequests": "कोड के बहुत अधिक अनुरोध। कृपया कुछ मिनट रुककर फिर से कोशिश करें।",
+  "public.doc.err.codeNotSent": "हम अभी आपका कोड ईमेल नहीं कर सके। कृपया कुछ मिनट बाद फिर से कोशिश करें, या उस व्यवसाय से संपर्क करें जिसने आपको यह लिंक भेजा है।",
   "public.doc.err.quoteChanged": "कोड भेजे जाने के बाद कोटेशन बदल गया है। नया कोड मांगें।",
   "public.doc.err.quoteAccepted": "यह कोटेशन पहले ही स्वीकार किया जा चुका है।",
   "public.doc.err.quoteDeclined": "यह कोटेशन अस्वीकार कर दिया गया था।",
@@ -213,4 +214,5 @@ export const documents_hi: Partial<PublicMessages> = {
   "public.lookup.emailLabel": "ईमेल पता",
   "public.lookup.submit": "मुझे लिंक ईमेल करें",
   "public.lookup.rateLimited": "बहुत अधिक अनुरोध। कृपया कुछ मिनट बाद फिर से कोशिश करें।",
+  "public.lookup.unavailable": "हम अभी ईमेल नहीं भेज सकते। अपने लिंक के लिए कृपया व्यवसाय से संपर्क करें।",
 };

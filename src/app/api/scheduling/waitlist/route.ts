@@ -4,6 +4,7 @@ import { requireScope } from "@/lib/auth/scope";
 import { parseBody } from "@/lib/money/http";
 import { schedulingError } from "@/lib/scheduling/http";
 import { joinWaitlist, promoteWaitlist } from "@/lib/scheduling/classes";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,8 +13,8 @@ const Body = z
   .object({
     session_id: z.string().max(100).nullable().optional(),
     booking_type_id: z.string().max(100).nullable().optional(),
-    window_from: z.string().datetime({ offset: true }).nullable().optional(),
-    window_to: z.string().datetime({ offset: true }).nullable().optional(),
+    window_from: Timestamp.nullable().optional(),
+    window_to: Timestamp.nullable().optional(),
     name: z.string().trim().min(1).max(200),
     email: z.string().trim().email().max(320).nullable().optional(),
     phone: z.string().trim().max(40).nullable().optional(),

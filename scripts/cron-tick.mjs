@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * KernelHub — cron sidecar. POSTs /api/cron/agents with the Bearer CRON_SECRET
- * on an interval. No dependencies; intended for Docker Compose or any host
+ * on an interval. That one route drives every background job, automations and
+ * social posts included. No dependencies; intended for Docker Compose or any host
  * without a native scheduler (Vercel Cron / Cloud Scheduler replace it).
  *
  *   CRON_SECRET=… CRON_TARGET=http://app:3001 node scripts/cron-tick.mjs
@@ -17,6 +18,8 @@ if (!secret) {
 }
 const target = (process.env.CRON_TARGET || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3001").replace(/\/$/, "");
 const interval = Math.max(5_000, Number(process.env.CRON_INTERVAL_MS) || 60_000);
+/** The route may take 60 s; a shorter limit would report a tick that worked as failed. */
+const TIMEOUT_MS = 70_000;
 const once = process.env.CRON_ONCE === "1";
 const url = `${target}/api/cron/agents`;
 
@@ -29,7 +32,7 @@ async function tick() {
     const res = await fetch(url, {
       method: "POST",
       headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
-      signal: AbortSignal.timeout(interval - 1_000),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const body = await res.text();
     const level = res.ok ? "info" : "error";

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useModal } from "@/components/ui/hooks";
 import Link from "next/link";
-import { Archive, BarChart3, Camera, Minus, PauseCircle, Plus, ScanLine, Search, ShoppingCart, Trash2, UserRound, Users, Wallet, WifiOff } from "lucide-react";
+import { Archive, BarChart3, Camera, Minus, PauseCircle, Plus, ReceiptText, ScanLine, Search, ShoppingCart, Trash2, UserRound, Users, Wallet, WifiOff } from "lucide-react";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { CloseButton, Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
@@ -21,7 +21,9 @@ import type { TillGiftCard } from "@/lib/pos/giftcards";
 import type { SessionDTO } from "@/lib/pos/sessions";
 import { minorPlaceholder, minorToText } from "@/lib/money/minor";
 import { isNetworkError, METHOD_LABEL, parseAmount, posFetch, PosApiError, safeStorage } from "./api";
+import { SalesDialog } from "./sales-dialog";
 import { SessionDrawer } from "./session-drawer";
+import { ManagerApproval, PinPad, useStaffList } from "./staff-pin";
 import { TenderDialog, type TenderQuote } from "./tender-dialog";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
@@ -43,13 +45,6 @@ interface Cashier {
   name: string;
   manager: boolean;
   token: string;
-}
-
-interface StaffOption {
-  id: string;
-  name: string;
-  manager: boolean;
-  has_pin: boolean;
 }
 
 interface ParkedSale {
@@ -117,7 +112,7 @@ export function PosTerminal() {
   const [cashier, setCashier] = useState<Cashier | null>(null);
 
   const [sheet, setSheet] = useState(false);
-  const [dialog, setDialog] = useState<null | "tender" | "customer" | "parked" | "session" | "staff" | "approval" | "discount" | "camera" | "zreport">(null);
+  const [dialog, setDialog] = useState<null | "tender" | "customer" | "parked" | "session" | "staff" | "approval" | "discount" | "camera" | "zreport" | "sales">(null);
   const [editKey, setEditKey] = useState<string | null>(null);
   const [quote, setQuote] = useState<TenderQuote | null>(null);
   const [quoting, setQuoting] = useState(false);
@@ -493,7 +488,7 @@ export function PosTerminal() {
   );
 
   return (
-    <div className="flex min-h-[calc(100dvh-4rem)] flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <style>{PRINT_CSS}</style>
       {(!online || pending > 0) && (
         <div role="status" className={`flex items-center gap-2 px-4 py-2 text-sm ${online ? "bg-amber-500/15" : "bg-destructive/15"}`}>
@@ -506,13 +501,15 @@ export function PosTerminal() {
         <h1 className="mr-auto min-w-0 basis-full truncate text-base font-semibold sm:basis-auto">{register.name}</h1>
         <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("staff")}><Users className="h-4 w-4 max-sm:hidden" aria-hidden="true" /><span className="max-w-24 truncate">{cashier ? cashier.name : "Cashier"}</span></Button>
         <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("parked")}><Archive className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Parked</Button>
+        <Button type="button" variant="outline" size="sm" className="min-h-12" disabled={!online} onClick={() => setDialog("sales")}><ReceiptText className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Sales</Button>
         <Button type="button" variant="outline" size="sm" className="min-h-12" onClick={() => setDialog("session")}><Wallet className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Cash drawer</Button>
         <Button asChild variant="ghost" size="sm" className="min-h-12"><Link href="/pos/reports"><BarChart3 className="h-4 w-4 max-sm:hidden" aria-hidden="true" />Reports</Link></Button>
       </header>
       {notice && <Banner tone={notice.tone} onDismiss={() => setNotice(null)} className="m-3">{notice.text}</Banner>}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px]">
-        <section aria-label="Products" className="flex min-h-0 flex-col gap-3 p-3 pb-24 lg:pb-3">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_380px]">
+        {/* The app frame does not scroll. On a phone this whole column does; on a wide screen the search stays put and only the products do. */}
+        <section aria-label="Products" className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3 pb-24 lg:overflow-y-hidden lg:pb-3">
           <form
             className="flex gap-2"
             onSubmit={(e) => {
@@ -535,7 +532,7 @@ export function PosTerminal() {
             <Input aria-label="Search products" placeholder="Search products" value={q} onChange={(e) => setQ(e.target.value)} className="h-12 pl-9" />
           </div>
           {categories.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Categories">
+            <div className="flex shrink-0 gap-2 overflow-x-auto pb-1" role="group" aria-label="Categories">
               {[null, ...categories].map((c) => (
                 <button key={c ?? "all"} type="button" aria-pressed={category === c} onClick={() => setCategory(c)} className={`min-h-12 shrink-0 rounded-full border px-4 text-sm ${category === c ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}>{c ?? "All"}</button>
               ))}
@@ -544,7 +541,7 @@ export function PosTerminal() {
           {products.length === 0 ? (
             <Empty title={q ? "No matching products" : "No products to sell yet"} text={q ? "Nothing matches that search." : "Add products in Inventory and they appear here."} action={q ? <Button type="button" variant="outline" className="h-12" onClick={() => setQ("")}>Clear search</Button> : <Button asChild variant="outline" className="h-12"><Link href="/inventory">Open inventory</Link></Button>} />
           ) : (
-            <ul className="grid grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-4" aria-label="Product grid">
+            <ul className="grid grid-cols-2 content-start gap-2 sm:grid-cols-3 lg:min-h-0 lg:flex-1 lg:overflow-y-auto xl:grid-cols-4" aria-label="Product grid">
               {tiles.map(({ key, product: p, choices }) => {
                 const out = choices ? choices.every((c) => c.track_stock && (c.available ?? 0) <= 0) : p.track_stock && (p.available ?? 0) <= 0;
                 const price = choices ? Math.min(...choices.map((c) => c.unit_price_minor)) : p.unit_price_minor;
@@ -601,6 +598,7 @@ export function PosTerminal() {
       )}
       {dialog === "approval" && pendingTenders && (
         <ManagerApproval
+          description="This discount or price change needs a manager."
           onClose={() => setDialog("tender")}
           onApprove={(a) => {
             setDialog("tender");
@@ -660,6 +658,9 @@ export function PosTerminal() {
           }}
         />
       )}
+      {dialog === "sales" && (
+        <SalesDialog registerId={register.id} sessionId={session.id} staffToken={cashier?.token ?? null} onClose={() => { setDialog(null); refocus(); }} onChanged={() => void loadProducts()} />
+      )}
       {dialog === "camera" && <CameraScanner onClose={() => setDialog(null)} onCode={(c) => { setDialog(null); void lookupBarcode(c); }} />}
       {dialog === "session" && (
         <SessionDrawer
@@ -699,6 +700,7 @@ function RegisterPicker({ registers, onPick, onCreated }: { registers: RegisterD
     }
   };
   return (
+    <div className="h-full overflow-y-auto">
     <div className="mx-auto max-w-lg space-y-6 p-4">
       <h1 className="text-xl font-semibold">Choose a register</h1>
       {registers.length > 0 && (
@@ -725,6 +727,7 @@ function RegisterPicker({ registers, onPick, onCreated }: { registers: RegisterD
         <Button data-creates type="submit" className="h-12 w-full" disabled={!name.trim()}>Create register</Button>
       </form>
     </div>
+    </div>
   );
 }
 
@@ -740,6 +743,7 @@ function OpenSession({ register, registers, onSwitch, onOpened }: { register: Re
     }
   };
   return (
+    <div className="h-full overflow-y-auto">
     <form className="mx-auto max-w-md space-y-4 p-4" onSubmit={(e) => { e.preventDefault(); void open(); }}>
       <h1 className="text-xl font-semibold">Open {register.name}</h1>
       {error && <Banner tone="error">{error}</Banner>}
@@ -749,6 +753,7 @@ function OpenSession({ register, registers, onSwitch, onOpened }: { register: Re
       {registers.length > 1 && <Button type="button" variant="ghost" className="h-12 w-full" onClick={() => onSwitch(null)}>Switch register</Button>}
       <Button asChild variant="ghost" className="h-12 w-full"><Link href="/pos/reports"><BarChart3 className="h-4 w-4" aria-hidden="true" />Past sales and reports</Link></Button>
     </form>
+    </div>
   );
 }
 
@@ -893,27 +898,6 @@ function ParkedDialog({ registerId, currency, onClose, onResume }: { registerId:
   );
 }
 
-function PinPad({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <div className="space-y-2">
-      <p className="text-center text-2xl tracking-[0.5em]" aria-live="polite" aria-label={`${value.length} digits entered`}>{"•".repeat(value.length) || " "}</p>
-      <div className="grid grid-cols-3 gap-2">
-        {["1", "2", "3", "4", "5", "6", "7", "8", "9", "C", "0", "⌫"].map((d) => (
-          <button key={d} type="button" className="min-h-14 rounded-lg border border-border text-xl" aria-label={d === "C" ? "Clear" : d === "⌫" ? "Delete digit" : d} onClick={() => onChange(d === "C" ? "" : d === "⌫" ? value.slice(0, -1) : value.length < 6 ? value + d : value)}>{d}</button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function useStaffList() {
-  const [staff, setStaff] = useState<StaffOption[] | null>(null);
-  useEffect(() => {
-    void posFetch<{ staff: StaffOption[] }>("/api/pos/staff-pin").then((r) => setStaff(r.staff.filter((s) => s.has_pin))).catch(() => setStaff([]));
-  }, []);
-  return staff;
-}
-
 function StaffDialog({ current, onClose, onSignedIn }: { current: Cashier | null; onClose: () => void; onSignedIn: (c: Cashier | null) => void }) {
   const staff = useStaffList();
   const [who, setWho] = useState<string>("");
@@ -943,30 +927,6 @@ function StaffDialog({ current, onClose, onSignedIn }: { current: Cashier | null
       <DialogFooter>
         {current && <Button type="button" variant="outline" className="h-12" onClick={() => onSignedIn(null)}>Sign out</Button>}
         <Button type="button" className="h-12" disabled={!who || pin.length < 4} onClick={() => void submit()}>Sign in</Button>
-      </DialogFooter>
-    </Dialog>
-  );
-}
-
-function ManagerApproval({ onClose, onApprove }: { onClose: () => void; onApprove: (a: { staff_id: string; pin: string }) => void }) {
-  const staff = useStaffList();
-  const managers = (staff ?? []).filter((s) => s.manager);
-  const [who, setWho] = useState("");
-  const [pin, setPin] = useState("");
-  return (
-    <Dialog title="Manager approval" description="This discount or price change needs a manager." onClose={onClose} size="sm">
-      {!staff ? <Loading /> : managers.length === 0 ? <Empty title="No manager PINs" text="Ask a workspace manager to set a manager PIN, or sign in as a manager." /> : (
-        <div className="space-y-3">
-          <Select aria-label="Manager" value={who} onChange={(e) => setWho(e.target.value)} className="h-12">
-            <option value="">Choose manager…</option>
-            {managers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </Select>
-          <PinPad value={pin} onChange={setPin} />
-        </div>
-      )}
-      <DialogFooter>
-        <Button type="button" variant="outline" className="h-12" onClick={onClose}>Cancel</Button>
-        <Button type="button" className="h-12" disabled={!who || pin.length < 4} onClick={() => onApprove({ staff_id: who, pin })}>Approve</Button>
       </DialogFooter>
     </Dialog>
   );

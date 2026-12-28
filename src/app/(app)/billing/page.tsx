@@ -3,10 +3,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Ban, Banknote, CalendarClock, CheckCircle2, Copy, FileCheck2, FileDown, FileMinus, Link2, ListChecks, Loader2, MessageSquare, Paperclip, Pencil, PiggyBank, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
+import { Ban, Banknote, CalendarClock, CheckCircle2, Clock, Copy, FileCheck2, FileDown, FileMinus, Link2, ListChecks, Loader2, MessageSquare, Paperclip, Pencil, PiggyBank, Plus, Receipt, RefreshCw, RotateCcw, Send, Sparkles, Tag, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Pill, type Tone } from "@/components/ui/pill";
-import { Input, Textarea } from "@/components/ui/input";
+import { Checkbox, Input, Textarea } from "@/components/ui/input";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Field } from "@/components/ui/field";
 import { Banner, Empty, ErrorState, Loading } from "@/components/ui/feedback";
@@ -15,6 +15,7 @@ import { isAbortError, useAbortable } from "@/components/ui/hooks";
 import { PageContainer } from "@/components/page-container";
 import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { BLANK_ITEM, LineItemsEditor, StatusPill, TotalsSummary, useDocTotals, useTaxRates, type LineItem } from "@/components/billing/shared";
+import { BillablesDialog } from "@/components/billing/billables-dialog";
 import { RecurringTab } from "@/components/billing/recurring-tab";
 import { PlanDialog } from "@/components/payment-plans/plan-dialog";
 import { PlansTab } from "@/components/payment-plans/plans-tab";
@@ -75,6 +76,7 @@ export default function BillingPage() {
   const [acceptFor, setAcceptFor] = useState<Quote | null>(null);
   const [creditFor, setCreditFor] = useState<Invoice | null>(null);
   const [discountFor, setDiscountFor] = useState<Invoice | null>(null);
+  const [billablesFor, setBillablesFor] = useState<Invoice | null>(null);
   const [refundFor, setRefundFor] = useState<Invoice | null>(null);
   const [planFor, setPlanFor] = useState<Invoice | null>(null);
   const [termsFor, setTermsFor] = useState<Quote | null>(null);
@@ -380,6 +382,7 @@ export default function BillingPage() {
               onCreditNote={(i) => setCreditFor(i)}
               onDiscount={(i) => setDiscountFor(i)}
               onRefund={(i) => setRefundFor(i)}
+              onBillables={(i) => setBillablesFor(i)}
               onRecordPayment={(i) => setPayFor(i)}
               onPayments={(i) => setPaymentsFor(i)}
               onEdit={(i) => setEditing({ kind: "invoice", doc: i })}
@@ -474,6 +477,17 @@ export default function BillingPage() {
           }}
         />
       )}
+      {billablesFor && (
+        <BillablesDialog
+          invoice={billablesFor}
+          onClose={() => setBillablesFor(null)}
+          onDone={(msg) => {
+            setBillablesFor(null);
+            setNotice({ tone: "success", text: msg });
+            void load();
+          }}
+        />
+      )}
       {refundFor && (
         <RefundDialog
           invoice={refundFor}
@@ -518,9 +532,14 @@ export default function BillingPage() {
             setDialog(null);
             setEditing(null);
           }}
-          onSaved={(msg) => {
+          onSaved={(msg, addWork) => {
             setDialog(null);
             setEditing(null);
+            if (addWork) {
+              setTab("invoices");
+              setInvoiceView("invoices");
+              setBillablesFor(addWork);
+            }
             setNotice({ tone: "success", text: msg });
             void load();
           }}
@@ -647,9 +666,9 @@ const QuoteRow = memo(function QuoteRow({ q, canEdit, focused, busy, onSend, onC
   );
 });
 
-function InvoiceList({ canEdit, focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+function InvoiceList({ canEdit, focusId, invoices, syncState, busyId, onNew, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit, onBillables }: {
   canEdit: boolean;
-  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void;
+  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void; onBillables: (i: Invoice) => void;
   focusId?: string | null; invoices: Invoice[]; syncState: Record<string, SyncState> | null; busyId: string | null; onNew: () => void; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
@@ -673,15 +692,15 @@ function InvoiceList({ canEdit, focusId, invoices, syncState, busyId, onNew, onS
   return (
     <ul className="divide-y divide-border rounded-xl border border-border bg-card" aria-label="Invoices">
       {invoices.map((i) => (
-        <InvoiceRow key={i.id} canEdit={canEdit} onPlan={onPlan} onTextPay={onTextPay} onRecordPayment={onRecordPayment} onPayments={onPayments} onEdit={onEdit} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
+        <InvoiceRow key={i.id} canEdit={canEdit} onPlan={onPlan} onTextPay={onTextPay} onRecordPayment={onRecordPayment} onPayments={onPayments} onEdit={onEdit} onBillables={onBillables} i={i} focused={focusId === i.id} sync={syncState ? (syncState[i.id] ?? (i.status === "draft" || i.status === "void" ? null : "pending")) : null} busy={busyId === i.id} onFiles={onFiles} onSend={onSend} onPayLink={onPayLink} onVoid={onVoid} onCopy={onCopy} onCreditNote={onCreditNote} onRefund={onRefund} onDiscount={onDiscount} />
       ))}
     </ul>
   );
 }
 
-const InvoiceRow = memo(function InvoiceRow({ i, canEdit, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit }: {
+const InvoiceRow = memo(function InvoiceRow({ i, canEdit, focused, sync, busy, onSend, onPayLink, onVoid, onCopy, onCreditNote, onRefund, onFiles, onDiscount, onPlan, onTextPay, onRecordPayment, onPayments, onEdit, onBillables }: {
   canEdit: boolean;
-  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void;
+  onPlan: (i: Invoice) => void; onTextPay: (i: Invoice) => void; onRecordPayment: (i: Invoice) => void; onPayments: (i: Invoice) => void; onEdit: (i: Invoice) => void; onBillables: (i: Invoice) => void;
   i: Invoice; focused?: boolean; sync: SyncState | null; busy: boolean; onFiles: (i: Invoice) => void;
   onSend: (i: Invoice) => void; onPayLink: (i: Invoice) => void; onVoid: (i: Invoice) => void; onCopy: (t: string) => void;
   onCreditNote: (i: Invoice) => void; onRefund: (i: Invoice) => void; onDiscount: (i: Invoice) => void;
@@ -742,6 +761,7 @@ const InvoiceRow = memo(function InvoiceRow({ i, canEdit, focused, sync, busy, o
           actions={[
             open && !showRecord && i.outstanding_minor > 0 && { label: "Record payment", icon: <Banknote aria-hidden />, disabled: busy, onSelect: () => onRecordPayment(i) },
             open && !showEdit && { label: "Edit", icon: <Pencil aria-hidden />, disabled: busy, onSelect: () => onEdit(i) },
+            showEdit && { label: "Add unbilled time and expenses", icon: <Clock aria-hidden />, disabled: busy, onSelect: () => onBillables(i) },
             open && { label: "Copy payment link", icon: <Link2 aria-hidden />, disabled: busy, onSelect: () => onPayLink(i) },
             open && { label: "Text payment link", icon: <MessageSquare aria-hidden />, disabled: busy, onSelect: () => onTextPay(i) },
             open && { label: "Pay in instalments", icon: <CalendarClock aria-hidden />, disabled: busy, onSelect: () => onPlan(i) },
@@ -777,7 +797,7 @@ function toDateInput(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invoice"; existing: EditTarget | null; onClose: () => void; onSaved: (msg: string) => void }) {
+function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invoice"; existing: EditTarget | null; onClose: () => void; /** `addWork` is the new draft when the person wants to put unbilled time and expenses on it next. */ onSaved: (msg: string, addWork?: Invoice) => void }) {
   const workspaceCurrency = useWorkspaceCurrency();
   const doc = existing?.doc ?? null;
   const invoiceDoc = existing?.kind === "invoice" ? existing.doc : null;
@@ -793,6 +813,7 @@ function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invo
   const [date, setDate] = useState(originalDate);
   const originalTerms = invoiceDoc?.terms_days != null ? String(invoiceDoc.terms_days) : "";
   const [terms, setTerms] = useState(originalTerms);
+  const [addWork, setAddWork] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { rates, inclusive, rounding } = useTaxRates();
@@ -813,13 +834,13 @@ function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invo
     setError(null);
     try {
       const clean = items.filter((it) => it.description.trim());
-      if (!linesLocked && clean.length === 0) throw new Error("Add at least one line item.");
+      if (!linesLocked && clean.length === 0 && !addWork) throw new Error("Add at least one line item.");
       if (!existing) {
         const body: Record<string, unknown> = { contact_id: customer?.id ?? null, currency, items: clean, notes: notes || null };
         if (date) body[kind === "quote" ? "valid_until" : "due_at"] = new Date(date + "T23:59:59").toISOString();
         if (kind === "invoice" && terms !== "") body.terms_days = Number(terms);
-        const r = await api<{ quote?: { number: string }; invoice?: { number: string } }>(kind === "quote" ? "/api/quotes" : "/api/invoices", { method: "POST", body: JSON.stringify(body) });
-        onSaved(`Created ${r.quote?.number ?? r.invoice?.number ?? kind}.`);
+        const r = await api<{ quote?: Quote; invoice?: Invoice }>(kind === "quote" ? "/api/quotes" : "/api/invoices", { method: "POST", body: JSON.stringify(body) });
+        onSaved(`Created ${r.quote?.number ?? r.invoice?.number ?? kind}.`, addWork ? r.invoice : undefined);
         return;
       }
       // An edit sends what changed. The lines go only when they, the customer or the currency changed, because sending them
@@ -889,6 +910,7 @@ function DocDialog({ kind, existing, onClose, onSaved }: { kind: "quote" | "invo
         ) : (
           <LineItemsEditor items={items} onChange={setItems} rates={rates} currency={currency} catalog />
         )}
+        {!existing && kind === "invoice" && <Checkbox label="Add unbilled time and expenses next" checked={addWork} onChange={(e) => setAddWork(e.target.checked)} />}
 
         <Field label="Notes" hint="Visible to the client">
           <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />

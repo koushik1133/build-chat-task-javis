@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { DEFAULT_VOICE, VOICES } from "./twiml";
 import { isValidTimeZone, parseHm } from "./window";
 
@@ -28,7 +29,7 @@ export const createCampaignSchema = z
     name: z.string().trim().min(1).max(120),
     script: z.string().trim().min(10).max(3000),
     voice: z.enum(VOICES).default(DEFAULT_VOICE),
-    schedule_at: z.string().datetime({ offset: true }).optional().nullable(),
+    schedule_at: Timestamp.optional().nullable(),
     window_start: hm.default("09:00"),
     window_end: hm.default("18:00"),
     timezone: z.string().max(60).refine(isValidTimeZone, "Unknown timezone").default("UTC"),

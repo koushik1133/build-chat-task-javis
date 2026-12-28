@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "company_name and product_desc required" }, { status: 400 });
       }
 
-      const pitch = await complete([
+      const pitch = await complete(scope.dataId, [
         {
           role: "user",
           content: `You are a startup pitch expert. Create a comprehensive pitch deck outline for the following startup:
@@ -107,7 +107,7 @@ Format as structured text with clear slide separations.`
       const product_desc = typeof body.product_desc === "string" ? body.product_desc.slice(0, 8000) : undefined;
       if (!company_name?.trim()) return NextResponse.json({ error: "company_name required" }, { status: 400 });
 
-      const gtm = await complete([
+      const gtm = await complete(scope.dataId, [
         {
           role: "user",
           content: `You are a Go-To-Market strategy expert. Create a detailed GTM strategy for:
@@ -142,7 +142,7 @@ Keep actionable and specific.`
       const net_burn = (monthly_burn as number) - (monthly_revenue ?? 0 as number);
       const runway_months = net_burn > 0 ? Math.floor((cash_on_hand as number) / net_burn) : 999;
 
-      const analysis = await complete([
+      const analysis = await complete(scope.dataId, [
         {
           role: "user",
           content: `You are a startup financial advisor. Analyze this startup's financial position:

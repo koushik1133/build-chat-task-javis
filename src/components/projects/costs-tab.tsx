@@ -250,7 +250,7 @@ function LogTimeDialog({ project, onClose, onSaved }: { project: ProjectDTO; onC
             <Input type="datetime-local" value={started} onChange={(e) => setStarted(e.target.value)} required />
           </Field>
           <Field label="Minutes" required>
-            <Input type="number" min={1} step={5} inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} required />
+            <Input type="number" min={1} step={1} inputMode="numeric" value={minutes} onChange={(e) => setMinutes(e.target.value)} required />
           </Field>
         </div>
         <Field label="What did you do?">

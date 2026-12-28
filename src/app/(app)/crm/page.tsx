@@ -486,7 +486,7 @@ export default function CrmPage() {
                 </Select>
               </Field>
               <Field label={`Deal value (${fmt.currency})`}>
-                <Input type="number" min={0} value={form.deal_value} onFocus={e => e.target.select()} onChange={e => setForm(f => ({ ...f, deal_value: Number(e.target.value) }))} />
+                <Input type="number" min={0} step="0.01" inputMode="decimal" value={form.deal_value} onFocus={e => e.target.select()} onChange={e => setForm(f => ({ ...f, deal_value: Number(e.target.value) }))} />
               </Field>
             </div>
 

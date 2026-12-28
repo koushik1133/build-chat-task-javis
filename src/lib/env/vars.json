@@ -4,7 +4,9 @@
     { "name": "NEXT_PUBLIC_SUPABASE_URL", "group": "core", "required": true, "format": "url", "description": "Supabase project URL (auth + storage)." },
     { "name": "NEXT_PUBLIC_SUPABASE_ANON_KEY", "group": "core", "required": true, "description": "Supabase publishable/anon key used by the browser and SSR client." },
     { "name": "SUPABASE_SERVICE_ROLE_KEY", "group": "core", "required": true, "secret": true, "description": "Supabase service-role key (server only). JWT payload role must be service_role." },
-    { "name": "DSQL_ENDPOINT", "group": "core", "required": true, "description": "Aurora DSQL cluster host, or localhost / 127.0.0.1 for plain Postgres." },
+    { "name": "DATABASE_URL", "group": "core", "secret": true, "description": "Supabase (or any Postgres) address: Connect > Transaction pooler, port 6543. Used instead of DSQL_ENDPOINT and DynamoDB. One of the two is required." },
+    { "name": "DATABASE_CA_CERT", "group": "database", "description": "Optional certificate (PEM, \\n for line breaks) used to check the identity of the server in DATABASE_URL." },
+    { "name": "DSQL_ENDPOINT", "group": "core", "description": "Aurora DSQL cluster host, or localhost / 127.0.0.1 for plain Postgres. Not needed with DATABASE_URL." },
     { "name": "CRON_SECRET", "group": "core", "required": true, "secret": true, "minLength": 16, "description": "Bearer token for /api/cron/agents. openssl rand -hex 32." },
     { "name": "MARKETING_TRACKING_SECRET", "group": "core", "secret": true, "minLength": 16, "description": "HMAC secret signing marketing open/click/unsubscribe links. Required in production. openssl rand -hex 32." },
     { "name": "TICKETING_QR_SECRET", "group": "core", "secret": true, "minLength": 16, "description": "HMAC secret signing event-ticket QR codes (door scanners reject unsigned codes). Falls back to a key derived from CREDENTIAL_ENCRYPTION_KEY / CRON_SECRET. openssl rand -hex 32." },
@@ -38,7 +40,7 @@
 
     { "name": "PINECONE_API_KEY", "group": "provider", "provider": "pinecone", "secret": true, "description": "Pinecone key for RAG vectors." },
     { "name": "PINECONE_INDEX", "group": "provider", "provider": "pinecone", "description": "Pinecone index name." },
-    { "name": "GITHUB_TOKEN", "group": "provider", "provider": "github", "secret": true, "description": "Fine-grained PAT for repo review and site publishing." },
+    { "name": "GITHUB_TOKEN", "group": "provider", "provider": "github", "secret": true, "description": "Token that can read public repositories only, used for repo review and readme writing." },
 
     { "name": "EMAIL_PROVIDER", "group": "flag", "enum": ["resend", "gmail"], "default": "resend", "description": "Outbound email transport for the platform mailer." },
     { "name": "RESEND_API_KEY", "group": "provider", "provider": "resend", "secret": true, "description": "Resend API key (platform + transactional email)." },

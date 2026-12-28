@@ -63,6 +63,7 @@ export const documentsFr: Partial<Record<keyof typeof documents, string>> = {
   "public.doc.err.tooManyAttempts": "Trop de tentatives. Demandez un nouveau code.",
   "public.doc.err.incorrectCode": "Code de vérification incorrect.",
   "public.doc.err.tooManyCodeRequests": "Trop de demandes de code. Patientez quelques minutes puis réessayez.",
+  "public.doc.err.codeNotSent": "Nous n’avons pas pu vous envoyer le code par e-mail. Réessayez dans quelques minutes ou contactez l’entreprise qui vous a envoyé ce lien.",
   "public.doc.err.quoteChanged": "Le devis a été modifié depuis l’envoi du code. Demandez un nouveau code.",
   "public.doc.err.quoteAccepted": "Ce devis a déjà été accepté.",
   "public.doc.err.quoteDeclined": "Ce devis a été refusé.",
@@ -226,4 +227,5 @@ export const documentsFr: Partial<Record<keyof typeof documents, string>> = {
   "public.lookup.emailLabel": "Adresse e-mail",
   "public.lookup.submit": "M’envoyer un lien",
   "public.lookup.rateLimited": "Trop de demandes. Réessayez dans quelques minutes.",
+  "public.lookup.unavailable": "Nous ne pouvons pas envoyer d’e-mails pour le moment. Contactez l’entreprise pour obtenir votre lien.",
 };

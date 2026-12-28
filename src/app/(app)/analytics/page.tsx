@@ -8,6 +8,9 @@ import {
 } from "lucide-react";
 import { InfoTooltip } from "@/components/ui/info-tooltip";
 import { ErrorState, Loading } from "@/components/ui/feedback";
+import { aiErrorText } from "@/lib/llm/error-text";
+
+const NO_ANSWER = "No answer came back. Please try again.";
 
 type Analytics = {
   totalLeads: number;
@@ -327,7 +330,10 @@ function ConsultantPanel() {
         body: JSON.stringify({ question: q }),
       });
 
-      if (!res.ok) throw new Error("Failed to fetch");
+      if (!res.ok) {
+        setAnswer(await aiErrorText(res, NO_ANSWER));
+        return;
+      }
 
       const reader = res.body?.getReader();
       const decoder = new TextDecoder();
@@ -359,7 +365,7 @@ function ConsultantPanel() {
       }
     } catch (err) {
       console.error(err);
-      setAnswer("No answer came back. Please try again.");
+      setAnswer(NO_ANSWER);
     } finally {
       setLoading(false);
     }

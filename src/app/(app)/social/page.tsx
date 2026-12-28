@@ -207,7 +207,11 @@ export default function SocialPage() {
   async function handleDelete(postId: string) {
     if (!(await confirmDialog({ title: "Delete this post?", body: "This cannot be undone.", confirmLabel: "Delete post", tone: "danger" }))) return;
     const res = await fetch(`/api/social/posts/${postId}`, { method: "DELETE" }).catch(() => null);
-    if (!res?.ok) { setNotice({ tone: "error", text: "The post could not be deleted." }); return; }
+    if (!res?.ok) {
+      const data = await res?.json().catch(() => null);
+      setNotice({ tone: "error", text: data?.error ?? "The post could not be deleted." });
+      return;
+    }
     setPosts(prev => prev.filter(p => p.id !== postId));
     setCalPosts(prev => prev.filter(p => p.id !== postId));
   }

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { formatMoney } from "@/lib/money/items";
@@ -96,8 +97,8 @@ registerTool<z.infer<typeof LookupInput>>({
 /* ---------- events.create_draft ---------- */
 const CreateInput = z.object({
   title: z.string().trim().min(1).max(200),
-  starts_at: z.string().datetime({ offset: true }),
-  ends_at: z.string().datetime({ offset: true }),
+  starts_at: Timestamp,
+  ends_at: Timestamp,
   timezone: z.string().max(64).optional(),
   kind: z.enum(EVENT_KINDS).optional(),
   location_kind: z.enum(LOCATION_KINDS).optional(),

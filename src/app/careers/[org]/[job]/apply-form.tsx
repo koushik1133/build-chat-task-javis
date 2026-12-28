@@ -126,7 +126,7 @@ export function ApplyForm({ orgSlug, jobSlug, orgName, fields, turnstileSiteKey 
           ) : f.type === "checkbox" ? (
             <Checkbox label={t("public.careers.form.yes")} checked={answers[f.key] === true} onChange={(e) => setAnswers((a) => ({ ...a, [f.key]: e.target.checked }))} />
           ) : (
-            <Input type={f.type === "number" ? "number" : f.type === "email" ? "email" : f.type === "url" ? "url" : f.type === "phone" ? "tel" : "text"} value={String(answers[f.key] ?? "")} onChange={(e) => setAnswers((a) => ({ ...a, [f.key]: e.target.value }))} required={f.required} maxLength={500} />
+            <Input type={f.type === "number" ? "number" : f.type === "email" ? "email" : f.type === "url" ? "url" : f.type === "phone" ? "tel" : "text"} step={f.type === "number" ? "any" : undefined} value={String(answers[f.key] ?? "")} onChange={(e) => setAnswers((a) => ({ ...a, [f.key]: e.target.value }))} required={f.required} maxLength={500} />
           )}
         </Field>
       ))}

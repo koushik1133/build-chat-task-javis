@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
-import { sendEmailUnified } from "@/lib/email-sender";
+import { sendDirectEmail } from "@/lib/notifications/direct";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { optedOutOf } from "@/lib/notifications/optouts";
 import { notAnId } from "@/lib/crm/convert";
@@ -46,7 +46,8 @@ export async function POST(req: Request) {
     if (!f.email) return NextResponse.json({ error: "no_email", detail: "This enquiry has no email address." }, { status: 400 });
     // Someone who asked for no email (or asked to be erased) gets none, even as a reply to their own enquiry.
     if (await optedOutOf(scope.dataId, "email", { email: f.email })) return NextResponse.json({ error: "opted_out", detail: "This person asked not to be emailed." }, { status: 409 });
-    const result = await sendEmailUnified({ to: f.email, subject: subject || "Thanks for getting in touch", html: `<div style="font-family:sans-serif;line-height:1.6">${esc(body).replace(/\r?\n/g, "<br>")}</div>` });
+    const result = await sendDirectEmail(scope.dataId, "lead.reply", { to: f.email, subject: subject || "Thanks for getting in touch", html: `<div style="font-family:sans-serif;line-height:1.6">${esc(body).replace(/\r?\n/g, "<br>")}</div>` });
+    if (result.limited) return NextResponse.json({ error: "daily_limit", detail: result.message }, { status: 429 });
     if (!result.success) return NextResponse.json({ error: "send_failed", detail: result.message }, { status: 502 });
   } else {
     if (!f.phone) return NextResponse.json({ error: "no_phone", detail: "This enquiry has no phone number." }, { status: 400 });

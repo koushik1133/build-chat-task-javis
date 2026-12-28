@@ -328,7 +328,7 @@ function TaskDialog({ task, milestones, members, tasks, readOnly, onClose, onSav
           </Field>
         </div>
         <Field label="Estimate (hours)">
-          <Input type="number" min={0} step="0.25" inputMode="decimal" value={estimate} onChange={(e) => setEstimate(e.target.value)} disabled={readOnly} />
+          <Input type="number" min={0} step="any" inputMode="decimal" value={estimate} onChange={(e) => setEstimate(e.target.value)} disabled={readOnly} />
         </Field>
         {tasks.length > 1 && (
           <fieldset className="rounded-lg border border-border p-3">

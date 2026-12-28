@@ -49,6 +49,7 @@ import {
 import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 import { fmtMinorMoney } from "@/lib/money/minor";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /**
  * Field service jobs: create (manually or from a booking / quote / ticket), schedule and assign
@@ -175,8 +176,8 @@ export const JobInputSchema = z
     checklist_template_id: z.string().max(100).nullable().optional(),
     checklist: z.array(z.object({ label: z.string().trim().min(1).max(300), required: z.boolean().optional() }).strict()).max(100).optional(),
     parts: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(100_000) }).strict()).max(100).optional(),
-    scheduled_start: z.string().datetime({ offset: true }).nullable().optional(),
-    scheduled_end: z.string().datetime({ offset: true }).nullable().optional(),
+    scheduled_start: Timestamp.nullable().optional(),
+    scheduled_end: Timestamp.nullable().optional(),
     assigned_staff_ids: z.array(z.string().min(1).max(100)).max(20).optional(),
     resource_id: z.string().max(100).nullable().optional(),
   })
@@ -190,8 +191,8 @@ export type JobPatch = z.infer<typeof JobPatchSchema>;
 
 export const ScheduleSchema = z
   .object({
-    scheduled_start: z.string().datetime({ offset: true }).nullable(),
-    scheduled_end: z.string().datetime({ offset: true }).nullable().optional(),
+    scheduled_start: Timestamp.nullable(),
+    scheduled_end: Timestamp.nullable().optional(),
     duration_minutes: z.number().int().min(5).max(24 * 60).optional(),
     assigned_staff_ids: z.array(z.string().min(1).max(100)).max(20).optional(),
     resource_id: z.string().max(100).nullable().optional(),

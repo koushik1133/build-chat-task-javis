@@ -96,6 +96,25 @@ export async function getUserIntegrations(userId: string): Promise<UserIntegrati
   ).catch(() => null);
 }
 
+/**
+ * The publishing profile this workspace may post through. Names saved before only the operator could set them may have
+ * been typed by a workspace they do not belong to. When two workspaces hold the same one nothing here can tell which is
+ * right, so neither may use it until the operator removes it from the wrong one.
+ */
+export async function publishingProfile(userId: string): Promise<{ profile: string | null; disputed: boolean }> {
+  const row = await queryOne<{ upload_post_profile: string | null }>(
+    `SELECT upload_post_profile FROM user_integrations WHERE user_id = $1`,
+    [userId]
+  );
+  const profile = row?.upload_post_profile?.trim() || null;
+  if (!profile) return { profile: null, disputed: false };
+  const other = await queryOne<{ user_id: string }>(
+    `SELECT user_id FROM user_integrations WHERE LOWER(TRIM(upload_post_profile)) = LOWER($1) AND user_id <> $2 LIMIT 1`,
+    [profile, userId]
+  );
+  return other ? { profile: null, disputed: true } : { profile, disputed: false };
+}
+
 export function toPublicView(row: UserIntegrations | null): IntegrationsPublic {
   const verified = !!row?.email_verified && !!row?.email_default_to?.trim();
   return {

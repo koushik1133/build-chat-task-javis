@@ -99,6 +99,7 @@ export const give_hi: Partial<PublicMessages> = {
   "public.give.start.sent": "अपना इनबॉक्स देखें: अपना पेज प्रकाशित करने के लिए 7 दिनों के भीतर {email} पर भेजा गया लिंक खोलें।",
   "public.give.start.invalid": "कृपया जानकारी जांचें: शीर्षक में कम से कम 3 अक्षर और लक्ष्य कम से कम 1 होना चाहिए।",
   "public.give.start.failed": "आपका पेज शुरू नहीं हो सका।",
+  "public.give.start.emailFailed": "हम पुष्टि ईमेल नहीं भेज सके, इसलिए आपका पेज शुरू नहीं हुआ। कृपया कुछ मिनट बाद फिर से कोशिश करें।",
   "public.give.verify.title": "“{title}” प्रकाशित करें",
   "public.give.verify.text": "अपना धन जुटाने वाला पेज सार्वजनिक करने के लिए पुष्टि करें। इस पर दिए गए दान आपके लक्ष्य और अभियान में गिने जाएंगे।",
   "public.give.verify.publish": "मेरा पेज प्रकाशित करें",

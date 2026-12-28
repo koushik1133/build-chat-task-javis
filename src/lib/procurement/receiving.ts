@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { adjustStock } from "@/lib/inventory/stock";
@@ -33,14 +34,14 @@ export const ReceiveLinesSchema = z
             qty: z.number().int().min(1).max(1_000_000),
             /** Lot/serial tracked products only: supplier batch code and expiry (auto-coded when omitted). */
             lot_code: z.string().trim().min(1).max(80).optional(),
-            expires_at: z.string().datetime({ offset: true }).optional(),
+            expires_at: Timestamp.optional(),
           })
           .strict()
       )
       .min(1)
       .max(200),
     note: z.string().trim().max(1000).nullable().optional(),
-    received_at: z.string().datetime({ offset: true }).optional(),
+    received_at: Timestamp.optional(),
     /** Stock location to receive into (default location when omitted). */
     location_id: z.string().min(1).max(100).nullable().optional(),
   })

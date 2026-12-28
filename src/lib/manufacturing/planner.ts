@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query } from "@/lib/dsql";
 import { createPurchaseOrder, parseReceiptLines, type PurchaseOrderDTO } from "@/lib/procurement/purchase-orders";
 import { loadActiveBomGraph } from "./boms";
@@ -17,7 +18,7 @@ import { expandKitItems, planMrp, type MrpPlan, type PlannerDemand, type Planner
 export const PlannerRunSchema = z
   .object({
     /** Extra demand to plan for (make-to-order / forecast). */
-    demand: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000), due_at: z.string().datetime({ offset: true }).nullable().optional() }).strict()).max(500).default([]),
+    demand: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000), due_at: Timestamp.nullable().optional() }).strict()).max(500).default([]),
     include_orders: z.boolean().default(true),
   })
   .strict();
@@ -25,8 +26,8 @@ export type PlannerRunInput = z.infer<typeof PlannerRunSchema>;
 
 export const PlannerApplySchema = z
   .object({
-    production: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000), due_at: z.string().datetime({ offset: true }).nullable().optional() }).strict()).max(200).default([]),
-    purchases: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000), supplier_id: z.string().max(100).nullable().optional(), unit_cost_minor: z.number().int().min(0).max(1_000_000_000_000).optional(), need_by: z.string().datetime({ offset: true }).nullable().optional() }).strict()).max(500).default([]),
+    production: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000), due_at: Timestamp.nullable().optional() }).strict()).max(200).default([]),
+    purchases: z.array(z.object({ product_id: z.string().min(1).max(100), qty: z.number().int().min(1).max(1_000_000), supplier_id: z.string().max(100).nullable().optional(), unit_cost_minor: z.number().int().min(0).max(1_000_000_000_000).optional(), need_by: Timestamp.nullable().optional() }).strict()).max(500).default([]),
   })
   .strict();
 export type PlannerApplyInput = z.infer<typeof PlannerApplySchema>;

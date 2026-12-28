@@ -8,6 +8,7 @@ import { billNow } from "@/lib/memberships/billing";
 import { memberErrorResponse } from "@/lib/memberships/http";
 import { cancelSubscription, changeSubscription, keepSubscription, pauseSubscription, resumeSubscription } from "@/lib/memberships/subscriptions";
 import { getSubscription, listCharges } from "@/lib/memberships/store";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
 }
 
 const ActionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("pause"), until: z.string().datetime({ offset: true }).nullable().optional() }).strict(),
+  z.object({ action: z.literal("pause"), until: Timestamp.nullable().optional() }).strict(),
   z.object({ action: z.literal("resume") }).strict(),
   z.object({ action: z.literal("cancel"), at_period_end: z.boolean().default(true), reason: z.string().max(300).nullable().optional() }).strict(),
   z.object({ action: z.literal("keep") }).strict(),

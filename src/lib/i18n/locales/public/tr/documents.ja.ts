@@ -57,6 +57,7 @@ export const documents_ja: Partial<PublicMessages> = {
   "public.doc.err.tooManyAttempts": "試行回数が多すぎます。新しいコードをリクエストしてください。",
   "public.doc.err.incorrectCode": "認証コードが正しくありません。",
   "public.doc.err.tooManyCodeRequests": "コードのリクエストが多すぎます。数分待ってから、もう一度お試しください。",
+  "public.doc.err.codeNotSent": "現在、コードをメールで送信できませんでした。数分待ってからもう一度お試しいただくか、このリンクを送信した事業者にお問い合わせください。",
   "public.doc.err.quoteChanged": "コードの送信後に見積書が変更されました。新しいコードをリクエストしてください。",
   "public.doc.err.quoteAccepted": "この見積書はすでに承諾されています。",
   "public.doc.err.quoteDeclined": "この見積書は辞退されました。",
@@ -211,4 +212,5 @@ export const documents_ja: Partial<PublicMessages> = {
   "public.lookup.emailLabel": "メールアドレス",
   "public.lookup.submit": "リンクをメールで送信",
   "public.lookup.rateLimited": "リクエストが多すぎます。数分待ってから、もう一度お試しください。",
+  "public.lookup.unavailable": "現在メールを送信できません。リンクについては事業者にお問い合わせください。",
 };

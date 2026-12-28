@@ -1,6 +1,6 @@
 /** Determines if a scheduled automation is due to run right now. */
 
-/** Seconds into the scheduled minute we allow a fire (1s poll → first tick at :00 or :01). */
+/** Seconds into the scheduled minute during which `msUntilNextScheduleCheck` still counts it as now. */
 export const SCHEDULE_FIRE_WINDOW_SEC = 10;
 
 export type ScheduleRow = {
@@ -8,6 +8,8 @@ export type ScheduleRow = {
   schedule_timezone?: string | null;
   schedule_days?: string | null;
   last_scheduled_date?: string | null;
+  /** When the schedule was made: a time that had already passed by then is not caught up. */
+  created_at?: string | Date | null;
 };
 
 export type LocalNow = {
@@ -18,9 +20,8 @@ export type LocalNow = {
   weekdayShort: string;
 };
 
-export function getLocalNow(timezone: string): LocalNow {
+export function getLocalNow(timezone: string, d: Date = new Date()): LocalNow {
   const tz = timezone || "UTC";
-  const d = new Date();
   const date = d.toLocaleDateString("en-CA", { timeZone: tz });
   const timeParts = new Intl.DateTimeFormat("en-GB", {
     timeZone: tz,
@@ -43,23 +44,55 @@ export function getLocalNow(timezone: string): LocalNow {
   };
 }
 
-export function isScheduleDue(row: ScheduleRow, now?: LocalNow): boolean {
+/** The calendar day before, as a LocalNow at the same time of day. */
+function dayBefore(local: LocalNow): LocalNow {
+  const weekday = (local.weekday + 6) % 7;
+  return {
+    ...local,
+    date: new Date(Date.parse(`${local.date}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10),
+    weekday,
+    weekdayShort: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][weekday],
+  };
+}
+
+/** Local date of the most recent moment `time` came round: today once it has passed, otherwise yesterday. */
+export function latestOccurrenceDate(time: string, local: LocalNow): string {
+  return timeToMinutes(local.time) >= timeToMinutes(time) ? local.date : dayBefore(local).date;
+}
+
+/**
+ * The local date of the run that is due, or null. The worker may come round minutes or hours late, so the most
+ * recent scheduled moment, today's or yesterday's, counts until the next one replaces it: a missed run happens once,
+ * late, and older misses are dropped. Store the returned date in `last_scheduled_date` when claiming.
+ */
+export function dueScheduleDate(row: ScheduleRow, now?: LocalNow): string | null {
   const scheduleTime = normalizeTime(row.schedule_time?.trim() ?? "");
-  if (!scheduleTime) return false;
+  if (!scheduleTime) return null;
 
-  const local = now ?? getLocalNow(row.schedule_timezone ?? "UTC");
+  const tz = row.schedule_timezone ?? "UTC";
+  const local = now ?? getLocalNow(tz);
+  const last = row.last_scheduled_date || null;
+  if (last === local.date) return null;
 
-  if (row.last_scheduled_date === local.date) return false;
-  if (!dayMatches(row.schedule_days, local)) return false;
+  // On a day the schedule skips, yesterday's run may still be owed (a Friday run when the worker comes on Saturday).
+  const passed = timeToMinutes(local.time) >= timeToMinutes(scheduleTime);
+  const today = passed && dayMatches(row.schedule_days, local);
+  const day = today ? local : dayBefore(local);
+  if (!dayMatches(row.schedule_days, day)) return null;
+  if (!today && last && last >= day.date) return null;
 
-  const nowMin = timeToMinutes(local.time);
-  const schedMin = timeToMinutes(scheduleTime);
+  const made = row.created_at ? new Date(row.created_at) : null;
+  if (made && !Number.isNaN(made.getTime())) {
+    const madeLocal = getLocalNow(tz, made);
+    if (`${madeLocal.date} ${madeLocal.time}` > `${day.date} ${scheduleTime}`) return null;
+  } else if (!today && !last) {
+    return null; // nothing shows the schedule existed yesterday
+  }
+  return day.date;
+}
 
-  // Must be the scheduled minute (not a late catch-up on :46)
-  if (nowMin !== schedMin) return false;
-
-  // Fire within the first N seconds → e.g. schedule 3:45 → fires at 3:45:00–3:45:29
-  return local.second < SCHEDULE_FIRE_WINDOW_SEC;
+export function isScheduleDue(row: ScheduleRow, now?: LocalNow): boolean {
+  return dueScheduleDate(row, now) !== null;
 }
 
 export function msUntilNextScheduleCheck(timezone: string, scheduleTime: string): number {

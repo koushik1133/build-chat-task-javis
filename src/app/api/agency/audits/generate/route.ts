@@ -38,6 +38,7 @@ Return ONLY valid JSON with keys:
 
   try {
   const aiResult = await completeJson<GeneratedAudit>(
+    scope.dataId,
     [
       { role: "system", content: systemPrompt },
       {

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
@@ -108,7 +109,7 @@ export function fmtWhen(iso: string | Date, timezone: string, i18n?: Pick<I18nBu
 export const SessionInputSchema = z
   .object({
     booking_type_id: z.string().min(1).max(100),
-    starts_at: z.string().datetime({ offset: true }),
+    starts_at: Timestamp,
     duration_minutes: z.number().int().min(5).max(1440).optional(),
     staff_id: z.string().max(100).nullable().optional(),
     resource_id: z.string().max(100).nullable().optional(),

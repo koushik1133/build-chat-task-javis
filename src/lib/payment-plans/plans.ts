@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { logger } from "@/lib/log/logger";
@@ -131,7 +132,7 @@ export const PlanInputSchema = z
     count: z.number().int().min(2).max(36),
     interval: z.enum(INTERVAL_UNITS),
     /** First due date; leave out to take the first payment when the customer agrees. */
-    first_due_at: z.string().datetime({ offset: true }).optional(),
+    first_due_at: Timestamp.optional(),
     /** First payment, when it differs from the others. */
     first_minor: z.number().int().min(1).max(1_000_000_000_000).optional(),
     notify: z.boolean().default(true),

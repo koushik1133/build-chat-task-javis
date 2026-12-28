@@ -442,7 +442,7 @@ function CampaignWizard({ onClose, onDone }: { onClose: () => void; onDone: (c: 
                 <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} />
               </Field>
             )}
-            <p className="text-xs text-muted-foreground">Sending happens in the background a few at a time; large audiences take a few minutes.</p>
+            <p className="text-xs text-muted-foreground">Sending happens in the background, a few at a time. A large audience can take hours, or more than a day if it goes over your workspace&rsquo;s daily sending limit.</p>
           </fieldset>
         )}
         {step === 4 && (
@@ -452,7 +452,7 @@ function CampaignWizard({ onClose, onDone }: { onClose: () => void; onDone: (c: 
             <Row k="Audience" v={newAudience ? `${newAudience.name} (new) — ${describeAudience(newAudience.definition)}` : pickedAudience ? pickedAudience.name : "—"} />
             <Row k="Eligible" v={preview.data ? `${eligible} of ${preview.data.count} contacts` : "…"} />
             {channel === "email" && <Row k="Subject" v={content.subject} />}
-            <Row k="Schedule" v={when === "later" && scheduleAt ? new Date(scheduleAt).toLocaleString() : "Immediately"} />
+            <Row k="Schedule" v={when === "later" && scheduleAt ? new Date(scheduleAt).toLocaleString() : "Starts after launch"} />
           </dl>
         )}
         {step === 4 && eligible === 0 && (

@@ -105,6 +105,7 @@ export const give_ar: Partial<PublicMessages> = {
   "public.give.start.sent": "تحقّق من بريدك الوارد: افتح الرابط الذي أرسلناه إلى {email} خلال 7 أيام لنشر صفحتك.",
   "public.give.start.invalid": "يُرجى التحقق من البيانات: يجب أن يتكوّن العنوان من 3 أحرف على الأقل وأن يكون الهدف 1 على الأقل.",
   "public.give.start.failed": "تعذّر إنشاء صفحتك.",
+  "public.give.start.emailFailed": "تعذّر إرسال رسالة التأكيد، لذلك لم يتم إنشاء صفحتك. يُرجى المحاولة مرة أخرى بعد بضع دقائق.",
   "public.give.verify.title": "نشر «{title}»",
   "public.give.verify.text": "أكّد لجعل صفحة جمع التبرعات عامة. تُحتسب التبرعات المقدّمة عبرها ضمن هدفك وضمن الحملة.",
   "public.give.verify.publish": "نشر صفحتي",

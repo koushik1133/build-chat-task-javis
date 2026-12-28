@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { parseBody } from "@/lib/money/http";
 import { parseCsv } from "@/lib/import/parse";
-import { suggestMapping } from "@/lib/import/mapping";
+import { suggestMapping } from "@/lib/import/suggest-mapping";
 import { describeTargets, getImportTarget, IMPORT_TARGET_KEYS } from "@/lib/import/targets";
 import { MAX_IMPORT_ROWS } from "@/lib/import/run";
 
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
   }
 
   const sample = csv.rows.slice(0, 25);
-  const suggestion = await suggestMapping(csv.headers, sample, target, { useAi: parsed.data.ai !== false });
+  const suggestion = await suggestMapping(csv.headers, sample, target, { useAi: parsed.data.ai !== false, dataId: scope.dataId });
 
   return NextResponse.json({
     target: { key: target.key, label: target.label, fields: target.fields, dedupeKey: target.dedupeKey },

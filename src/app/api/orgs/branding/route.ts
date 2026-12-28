@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { planGate } from "@/lib/plans/http";
 import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { dbUnavailableResponse } from "@/lib/api-db";
@@ -133,11 +132,19 @@ export async function PATCH(req: Request) {
   if (!parsed.success) {
     return NextResponse.json({ error: "bad request", issues: parsed.error.issues }, { status: 400 });
   }
-  if (parsed.data.custom_domain) {
-    const gate = await planGate(scope, { feature: "custom_domain" });
-    if (gate) return gate;
-  }
   const patch: BrandingPatch = { ...parsed.data };
+  // Custom domains are not built: a saved one is kept and can be removed (null), but none can be set.
+  if (patch.custom_domain) {
+    try {
+      const saved = (await getBranding(scope.dataId)).custom_domain;
+      if (saved?.trim().toLowerCase() !== patch.custom_domain) {
+        return NextResponse.json({ error: "custom_domain_unavailable", detail: "Custom domains are not available yet." }, { status: 400 });
+      }
+    } catch (err) {
+      return dbUnavailableResponse(err, "orgs/branding");
+    }
+    delete patch.custom_domain;
+  }
 
   try {
     if (files.logo) patch.logo_url = await uploadImage(scope.dataId, "logo", files.logo);

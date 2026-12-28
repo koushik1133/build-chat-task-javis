@@ -159,6 +159,12 @@ export const RULES: Rule[] = [
     fix: "Use SQL comments (-- ...) in the migration file instead.",
     test: (s) => /^COMMENT\s+ON\b/i.test(s),
   },
+  {
+    id: "DSQL018", name: "index-direction", severity: "error", scope: "ddl",
+    rationale: "DSQL rejects ASC / DESC (and NULLS FIRST / LAST) on index columns; Postgres accepts them, so the index is missing only in production.",
+    fix: "List the columns without a direction; an index is read backwards for ORDER BY ... DESC.",
+    test: (s) => isCreateIndex(s) && /\b(ASC|DESC|NULLS\s+(FIRST|LAST))\s*(,|\)|NULLS\b)/i.test(s),
+  },
   // ── source (DML) rules ────────────────────────────────────────────────────
   {
     id: "DSQLS01", name: "truncate-dml", severity: "error", scope: "source",

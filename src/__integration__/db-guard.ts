@@ -5,6 +5,8 @@
  */
 export function guardIntegrationDb(env: Record<string, string | undefined> = process.env): void {
   if (env.DB_INTEGRATION !== "1") return;
+  // The app prefers DATABASE_URL, so a hosted one in the shell would win over the local host below.
+  delete env.DATABASE_URL;
   const host = env.DSQL_ENDPOINT || "127.0.0.1";
   if (host !== "localhost" && host !== "127.0.0.1") {
     throw new Error(`Refusing to run database tests against "${host}": DSQL_ENDPOINT must be localhost or 127.0.0.1.`);

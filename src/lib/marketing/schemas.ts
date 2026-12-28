@@ -2,8 +2,9 @@
 import { z } from "zod";
 import { AudienceDefinitionSchema, CAMPAIGN_STATUSES, MARKETING_CHANNELS, RECIPIENT_STATUSES, SEQUENCE_STATUSES, SEQUENCE_TRIGGERS, SequenceStepSchema, SequenceTriggerConfigSchema, TEMPLATE_CATEGORIES } from "./types";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
-const isoDate = z.string().datetime({ offset: true });
+const isoDate = Timestamp;
 
 export const AudienceCreateSchema = z.object({ name: z.string().trim().min(1).max(120), definition: AudienceDefinitionSchema.default({}), is_dynamic: z.boolean().optional() }).strict();
 export const AudiencePatchSchema = partialOf(AudienceCreateSchema).strict();

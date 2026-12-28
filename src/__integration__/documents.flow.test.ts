@@ -138,6 +138,11 @@ describeDb("documents flow", () => {
     const otp = await import("@/app/api/p/sign/[token]/otp/route");
     const wrong = await api<{ detail: string }>(otp.POST, `/api/p/sign/${token1}/otp`, { json: { email: "stranger@example.test" }, params: { token: token1 }, expect: 400 });
     expect(wrong.body.detail).toMatch(/different email/);
+    // A server that cannot send email says so instead of promising a code.
+    for (const [k, v] of [["NODE_ENV", "production"], ["RESEND_API_KEY", ""], ["EMAIL_PROVIDER", ""]]) vi.stubEnv(k, v);
+    const unsent = await api<{ detail: string }>(otp.POST, `/api/p/sign/${token1}/otp`, { json: { email: signer1 }, params: { token: token1 }, expect: 503 });
+    vi.unstubAllEnvs();
+    expect(unsent.body.detail).toMatch(/could not email your code/);
     await api(otp.POST, `/api/p/sign/${token1}/otp`, { json: { email: signer1 }, params: { token: token1 }, expect: 200 });
     const code = await otpFor(org.dataId, signer1);
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { orgTimezone } from "@/lib/calendar/booking";
 import { emitEvent } from "@/lib/events/bus";
@@ -16,7 +17,7 @@ import { FIX_PROBLEM_TEXT, netMinutes, resolveFix } from "./pure";
  * pressing approve at once change the hours once.
  */
 
-const Iso = z.string().datetime({ offset: true });
+const Iso = Timestamp;
 
 export const FixInputSchema = z
   .object({

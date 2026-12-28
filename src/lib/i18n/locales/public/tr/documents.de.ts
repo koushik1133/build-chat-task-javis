@@ -57,6 +57,7 @@ export const documents_de: Partial<PublicMessages> = {
   "public.doc.err.tooManyAttempts": "Zu viele Versuche. Fordern Sie einen neuen Code an.",
   "public.doc.err.incorrectCode": "Falscher Bestätigungscode.",
   "public.doc.err.tooManyCodeRequests": "Zu viele Code-Anfragen. Bitte warten Sie einige Minuten und versuchen Sie es erneut.",
+  "public.doc.err.codeNotSent": "Wir konnten Ihren Code gerade nicht per E-Mail senden. Bitte versuchen Sie es in einigen Minuten erneut oder wenden Sie sich an das Unternehmen, das Ihnen diesen Link gesendet hat.",
   "public.doc.err.quoteChanged": "Das Angebot wurde geändert, seit der Code gesendet wurde. Fordern Sie einen neuen Code an.",
   "public.doc.err.quoteAccepted": "Dieses Angebot wurde bereits angenommen.",
   "public.doc.err.quoteDeclined": "Dieses Angebot wurde abgelehnt.",
@@ -213,4 +214,5 @@ export const documents_de: Partial<PublicMessages> = {
   "public.lookup.emailLabel": "E-Mail-Adresse",
   "public.lookup.submit": "Link per E-Mail senden",
   "public.lookup.rateLimited": "Zu viele Anfragen. Bitte versuchen Sie es in einigen Minuten erneut.",
+  "public.lookup.unavailable": "Wir können derzeit keine E-Mails senden. Bitte wenden Sie sich für Ihren Link an das Unternehmen.",
 };

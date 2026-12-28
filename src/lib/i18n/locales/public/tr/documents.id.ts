@@ -57,6 +57,7 @@ export const documents_id: Partial<PublicMessages> = {
   "public.doc.err.tooManyAttempts": "Terlalu banyak percobaan. Minta kode baru.",
   "public.doc.err.incorrectCode": "Kode verifikasi salah.",
   "public.doc.err.tooManyCodeRequests": "Terlalu banyak permintaan kode. Mohon tunggu beberapa menit lalu coba lagi.",
+  "public.doc.err.codeNotSent": "Kami tidak dapat mengirim kode Anda lewat email saat ini. Silakan coba lagi dalam beberapa menit, atau hubungi bisnis yang mengirimkan tautan ini kepada Anda.",
   "public.doc.err.quoteChanged": "Penawaran berubah sejak kode dikirim. Minta kode baru.",
   "public.doc.err.quoteAccepted": "Penawaran ini sudah diterima.",
   "public.doc.err.quoteDeclined": "Penawaran ini ditolak.",
@@ -211,4 +212,5 @@ export const documents_id: Partial<PublicMessages> = {
   "public.lookup.emailLabel": "Alamat email",
   "public.lookup.submit": "Kirim tautan ke email saya",
   "public.lookup.rateLimited": "Terlalu banyak permintaan. Silakan coba lagi dalam beberapa menit.",
+  "public.lookup.unavailable": "Kami tidak dapat mengirim email saat ini. Silakan hubungi bisnis tersebut untuk mendapatkan tautan Anda.",
 };

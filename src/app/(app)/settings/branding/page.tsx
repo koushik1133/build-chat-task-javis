@@ -1,7 +1,6 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { UpgradePrompt } from "@/components/plans/upgrade-prompt";
 import { Check, Globe2, ImageIcon, Loader2, Palette, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
@@ -40,7 +39,6 @@ type Form = {
   primary_color: string;
   accent_color: string;
   email_footer: string;
-  custom_domain: string;
   support_email: string;
 };
 
@@ -55,7 +53,6 @@ function toForm(b: Branding): Form {
     primary_color: b.primary_color,
     accent_color: b.accent_color,
     email_footer: b.email_footer ?? "",
-    custom_domain: b.custom_domain ?? "",
     support_email: b.support_email ?? "",
   };
 }
@@ -196,7 +193,6 @@ export default function BrandingSettingsPage() {
       fd.set("primary_color", form.primary_color.toLowerCase());
       fd.set("accent_color", form.accent_color.toLowerCase());
       fd.set("email_footer", form.email_footer.trim());
-      fd.set("custom_domain", form.custom_domain.trim().toLowerCase());
       fd.set("support_email", form.support_email.trim());
       const logo = logoRef.current?.files?.[0];
       const favicon = faviconRef.current?.files?.[0];
@@ -329,10 +325,13 @@ export default function BrandingSettingsPage() {
                 <Field label={t("settings.branding.supportEmail")} hint={t("common.optional")}>
                   <Input type="email" value={form.support_email} onChange={(e) => update("support_email", e.target.value)} placeholder="help@yourbrand.com" spellCheck={false} autoComplete="off" />
                 </Field>
-                <Field label={t("settings.branding.customDomain")} hint="At your domain provider, point the address at this app, then type it here. For example: book.yourshop.com.">
-                  <Input value={form.custom_domain} onChange={(e) => update("custom_domain", e.target.value)} placeholder="portal.yourbrand.com" spellCheck={false} autoComplete="off" inputMode="url" />
-                </Field>
-                <UpgradePrompt feature="custom_domain" className="sm:col-span-2" />
+                {branding?.custom_domain && (
+                  <div className="min-w-0 text-sm">
+                    <p className="text-xs font-medium">{t("settings.branding.customDomain")}</p>
+                    <p className="mt-1 [overflow-wrap:anywhere]">{branding.custom_domain}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Custom domains are not available yet, so this address does not open your pages. We have kept it for when they are.</p>
+                  </div>
+                )}
               </div>
 
               <Field label={t("settings.branding.emailFooter")} hint={t("common.optional")}>

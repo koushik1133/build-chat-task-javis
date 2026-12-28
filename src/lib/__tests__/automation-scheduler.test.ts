@@ -3,6 +3,7 @@ import {
   SCHEDULE_FIRE_WINDOW_SEC,
   TIMEZONE_OPTIONS,
   getLocalNow,
+  dueScheduleDate,
   isScheduleDue,
   msUntilNextScheduleCheck,
   type LocalNow,
@@ -120,20 +121,46 @@ describe("isScheduleDue", () => {
       expect(isScheduleDue(baseRow, localNow({ second: SCHEDULE_FIRE_WINDOW_SEC - 1 }))).toBe(true);
     });
 
-    it("does not fire once the fire window has elapsed", () => {
-      expect(isScheduleDue(baseRow, localNow({ second: SCHEDULE_FIRE_WINDOW_SEC }))).toBe(false);
-      expect(isScheduleDue(baseRow, localNow({ second: 59 }))).toBe(false);
+    it("does not fire early", () => {
+      expect(isScheduleDue(baseRow, localNow({ time: "08:59", second: 59 }))).toBe(false);
     });
 
-    it("does not fire one minute early or late (no catch-up)", () => {
-      expect(isScheduleDue(baseRow, localNow({ time: "08:59", second: 59 }))).toBe(false);
-      expect(isScheduleDue(baseRow, localNow({ time: "09:01", second: 0 }))).toBe(false);
-      expect(isScheduleDue(baseRow, localNow({ time: "09:46", second: 0 }))).toBe(false);
+    it("still fires when the worker comes round late", () => {
+      expect(isScheduleDue(baseRow, localNow({ second: 59 }))).toBe(true);
+      expect(isScheduleDue(baseRow, localNow({ time: "09:01" }))).toBe(true);
+      expect(isScheduleDue(baseRow, localNow({ time: "17:46" }))).toBe(true);
+    });
+
+    it("catches up last night's run after midnight, once, under last night's date", () => {
+      const row = { ...baseRow, schedule_time: "23:58", last_scheduled_date: "2026-09-14" };
+      const now = localNow({ time: "00:03" });
+      expect(dueScheduleDate(row, now)).toBe("2026-09-15");
+      expect(dueScheduleDate({ ...row, last_scheduled_date: "2026-09-15" }, now)).toBeNull();
+      expect(dueScheduleDate({ ...row, last_scheduled_date: "2026-09-15" }, localNow({ time: "23:59" }))).toBe("2026-09-16");
+    });
+
+    it("checks the day filter against the day it was meant for", () => {
+      const sat = localNow({ date: "2026-09-19", weekday: 6, weekdayShort: "Sat", time: "03:00" });
+      const row = { ...baseRow, schedule_days: "weekdays", last_scheduled_date: "2026-09-17" };
+      expect(dueScheduleDate(row, sat)).toBe("2026-09-18");
+      expect(dueScheduleDate({ ...row, last_scheduled_date: "2026-09-18" }, { ...sat, time: "10:00" })).toBeNull();
+      // A worker that comes once a day, a little later each time, must not lose Friday's run either.
+      expect(dueScheduleDate(row, { ...sat, time: "10:00" })).toBe("2026-09-18");
+      expect(dueScheduleDate(row, localNow({ date: "2026-09-20", weekday: 0, weekdayShort: "Sun", time: "10:00" }))).toBeNull();
+    });
+
+    it("does not run at once for a schedule made after its time that day", () => {
+      const now = localNow({ time: "14:05" });
+      expect(isScheduleDue({ ...baseRow, created_at: "2026-09-16T14:00:00Z" }, now)).toBe(false);
+      expect(isScheduleDue({ ...baseRow, created_at: "2026-09-16T08:00:00Z" }, now)).toBe(true);
+      // ...and the next morning it waits for its time.
+      expect(isScheduleDue({ ...baseRow, created_at: "2026-09-16T14:00:00Z" }, localNow({ date: "2026-09-17", time: "08:00" }))).toBe(false);
+      expect(isScheduleDue({ ...baseRow, created_at: "2026-09-16T14:00:00Z" }, localNow({ date: "2026-09-17", time: "09:03" }))).toBe(true);
     });
 
     it("handles the 00:00 and 23:59 edges", () => {
       expect(isScheduleDue({ ...baseRow, schedule_time: "00:00" }, localNow({ time: "00:00" }))).toBe(true);
-      expect(isScheduleDue({ ...baseRow, schedule_time: "00:00" }, localNow({ time: "23:59" }))).toBe(false);
+      expect(isScheduleDue({ ...baseRow, schedule_time: "00:00" }, localNow({ time: "23:59" }))).toBe(true);
       expect(isScheduleDue({ ...baseRow, schedule_time: "23:59" }, localNow({ time: "23:59" }))).toBe(true);
       expect(isScheduleDue({ ...baseRow, schedule_time: "23:59" }, localNow({ time: "00:00" }))).toBe(false);
     });

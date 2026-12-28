@@ -223,8 +223,8 @@ export interface RunQueuedResult {
   reaped: number;
 }
 
-/** Execute due runs (oldest first). Safe to call concurrently: claims are conditional updates. */
-export async function runQueued(limit = 50, deps: Deps = defaultDeps): Promise<RunQueuedResult> {
+/** Execute due runs (oldest first) until `until` (epoch ms). Safe to call concurrently: claims are conditional updates. */
+export async function runQueued(limit = 50, deps: Deps = defaultDeps, until = Number.POSITIVE_INFINITY): Promise<RunQueuedResult> {
   ensureToolsLoaded();
   const out: RunQueuedResult = { claimed: 0, done: 0, waiting: 0, failed: 0, resumed: 0, reaped: 0 };
   out.reaped = await reapStaleRunning();
@@ -235,6 +235,7 @@ export async function runQueued(limit = 50, deps: Deps = defaultDeps): Promise<R
   );
   const autoCache = new Map<string, AutomationRow | null>();
   for (const { id } of due) {
+    if (Date.now() >= until) break;
     const run = await claim(id);
     if (!run) continue;
     out.claimed++;

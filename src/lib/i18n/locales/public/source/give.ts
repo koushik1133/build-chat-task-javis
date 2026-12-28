@@ -102,6 +102,7 @@ export const give = {
   "public.give.start.sent": "Check your inbox: open the link we sent to {email} within 7 days to publish your page.",
   "public.give.start.invalid": "Please check the details: the title needs 3+ characters and the goal at least 1.",
   "public.give.start.failed": "Could not start your page.",
+  "public.give.start.emailFailed": "We could not send the confirmation email, so your page was not started. Please try again in a few minutes.",
   "public.give.verify.title": "Publish “{title}”",
   "public.give.verify.text": "Confirm to make your fundraising page public. Gifts made on it count toward your goal and the campaign.",
   "public.give.verify.publish": "Publish my page",

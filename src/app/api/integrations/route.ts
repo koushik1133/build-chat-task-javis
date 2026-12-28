@@ -34,8 +34,17 @@ export async function PATCH(req: Request) {
   // Incoming texts and calls are routed by this number and nothing here can prove who it belongs to, so whoever runs
   // the system connects it. A workspace may remove its number, or send back the one it already has.
   const wanted = str(b.twilio_from_number)?.trim();
+  // The same goes for the publishing profile: every workspace shares one publishing key, so a profile name is all it
+  // takes to post to the social accounts behind it.
+  const wantedProfile = str(b.upload_post_profile)?.trim();
+  const current = wanted || wantedProfile ? await getUserIntegrations(scope.dataId) : null;
+  if (wantedProfile && wantedProfile !== current?.upload_post_profile?.trim()) {
+    return NextResponse.json(
+      { error: "Publishing profiles are connected by the team that runs KernelHub. Ask them to add yours." },
+      { status: 403 }
+    );
+  }
   if (wanted) {
-    const current = await getUserIntegrations(scope.dataId);
     if (wanted !== current?.twilio_from_number && !samePhoneNumber(wanted, current?.twilio_from_number)) {
       return NextResponse.json(
         { error: "Phone numbers are connected by the team that runs KernelHub. Ask them to add this one." },
@@ -51,7 +60,7 @@ export async function PATCH(req: Request) {
     // A number sent back unchanged is left exactly as stored.
     twilio_from_number: wanted === "" ? "" : undefined,
     messaging_auto_reply: bool(b.messaging_auto_reply),
-    upload_post_profile: str(b.upload_post_profile),
+    upload_post_profile: wantedProfile === "" ? "" : undefined,
   });
 
   if (!row) {

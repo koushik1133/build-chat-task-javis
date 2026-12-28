@@ -8,6 +8,7 @@ import {
   Loader2, FlaskConical, ChevronRight, Sparkles, ExternalLink, Share2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import { dispatchNotificationRefresh } from "@/components/notification-bell";
 import { OperatorDetails } from "@/components/settings/operator-details";
@@ -48,6 +49,7 @@ export default function ConnectionsPage() {
   const [autoReply, setAutoReply] = useState(false);
   const [savingMessaging, setSavingMessaging] = useState(false);
 
+  const confirm = useConfirm();
   const [publishProfile, setPublishProfile] = useState("");
   const [savingPublishing, setSavingPublishing] = useState(false);
 
@@ -93,22 +95,30 @@ export default function ConnectionsPage() {
     setSavingMessaging(false);
   }
 
-  async function savePublishing() {
+  async function removePublishing() {
+    // Only the operator can connect it again, so a slip here would stop posting until they do.
+    const ok = await confirm({
+      title: "Remove your publishing profile?",
+      body: "Scheduled posts will stop going out. Only the team that runs KernelHub can connect it again.",
+      confirmLabel: "Remove profile",
+      tone: "danger",
+    });
+    if (!ok) return;
     setSavingPublishing(true);
     setTestResults(r => ({ ...r, publishing: "Saving..." }));
     const res = await fetch("/api/integrations", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ upload_post_profile: publishProfile }),
+      body: JSON.stringify({ upload_post_profile: "" }),
     }).then(r => r.json()).catch(() => null);
 
     if (res?.integrations) {
       const i = res.integrations as Integrations;
       setData(i);
       setPublishProfile(i.upload_post_profile ?? "");
-      setTestResults(r => ({ ...r, publishing: "✓ Publishing profile saved." }));
+      setTestResults(r => ({ ...r, publishing: "✓ Publishing profile removed." }));
     } else {
-      setTestResults(r => ({ ...r, publishing: `✗ ${res?.error ?? "Failed to save publishing profile."}` }));
+      setTestResults(r => ({ ...r, publishing: `✗ ${res?.error ?? "Failed to remove publishing profile."}` }));
     }
     setSavingPublishing(false);
   }
@@ -441,27 +451,28 @@ export default function ConnectionsPage() {
             <p className="text-xs font-semibold">How it works</p>
             <ol className="text-xs text-muted-foreground space-y-1.5 list-decimal list-inside">
               <li>Your KernelHub admin connects the publishing service once for the whole platform</li>
-              <li>Create a publishing profile there and link your social accounts to it</li>
-              <li>Enter that profile name below — scheduled posts in <strong className="text-foreground">Social Media</strong> publish through it</li>
+              <li>They set up a publishing profile for your business and link your social accounts to it</li>
+              <li>Scheduled posts in <strong className="text-foreground">Social Media</strong> then publish through that profile</li>
             </ol>
           </div>
           {data?.publishing_available === false && (
             <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 p-3 mb-4 text-xs text-amber-800 dark:text-amber-200">
-              Publishing is not switched on for this system yet. You can still save your profile name now.
+              Publishing is not switched on for this system yet.
               <OperatorDetails>
                 Set <code className="bg-white/50 dark:bg-black/20 px-1 rounded">UPLOAD_POST_API_KEY</code> in the server environment.
               </OperatorDetails>
             </div>
           )}
-          <Field label="Publishing Profile Name">
-            <input aria-label="my-brand" value={publishProfile} onChange={e => setPublishProfile(e.target.value)}
-              placeholder="my-brand" className={inputCls} />
-          </Field>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={savePublishing} disabled={savingPublishing}>
-              {savingPublishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Save"}
+          <p className="rounded-lg bg-secondary/50 p-3 mb-4 text-xs text-muted-foreground">
+            {publishProfile
+              ? <>Your publishing profile is <strong className="text-foreground">{publishProfile}</strong>.</>
+              : "No publishing profile is connected yet. The team that runs KernelHub connects them. Ask them to add yours."}
+          </p>
+          {publishProfile && (
+            <Button size="sm" variant="outline" onClick={() => void removePublishing()} disabled={savingPublishing}>
+              {savingPublishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Remove profile"}
             </Button>
-          </div>
+          )}
           {testResults.publishing && <TestResult msg={testResults.publishing} />}
         </ConnectionCard>
 

@@ -5,7 +5,10 @@ import { RefundSaleSchema, refundSale } from "@/lib/pos/sales";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** POST — { lines?: [{line, qty}], restock?, reason?, approval? } refund to the original tenders. */
+/**
+ * POST — { refund_id?, lines?: [{line, qty}], restock?, reason?, approval? } refund to the original tenders.
+ * The same refund_id again answers 200 with the refund already recorded, after retrying any money marked `returned: false`.
+ */
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
     const scope = await posScope(true);
@@ -13,7 +16,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (limited) return limited;
     const body = await parseBody(req, RefundSaleSchema, 16_000);
     if (!body.ok) return body.res;
-    return NextResponse.json(await refundSale(scope.dataId, actorOf(scope, req), await paramId(ctx), body.data), { status: 201 });
+    const result = await refundSale(scope.dataId, actorOf(scope, req), await paramId(ctx), body.data);
+    return NextResponse.json(result, { status: result.duplicate ? 200 : 201 });
   } catch (err) {
     return posError(err, "pos.sales.id.refund.POST");
   }

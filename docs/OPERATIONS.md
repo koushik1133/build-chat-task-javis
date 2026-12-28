@@ -22,7 +22,13 @@ Owner/admin page backed by `/api/system/status`. Sections: database latency, pro
 
 ## Cron (`/api/cron/agents`)
 
-Single scheduled entry point (GET or POST, `Authorization: Bearer $CRON_SECRET`, 503 if the secret is unset, 401 on mismatch, `maxDuration = 60`). Each tick records counts in `system_state`. If jobs stall:
+Single scheduled entry point (GET or POST, `Authorization: Bearer $CRON_SECRET`, 503 if the secret is unset, 401 on mismatch, `maxDuration = 60`). Each tick records counts in `system_state`. It runs, in order: the outbox, automations (`src/lib/automations/tick.ts`), due social posts (`src/lib/social/publish-due.ts`), agent jobs, the periodic sweeps and reminders, and the outbox once more, so a reminder written in a tick leaves in the same tick. Each step is on its own: one that fails is logged and the rest still run. Work is claimed row by row, so overlapping ticks are safe. The last outbox pass starts after 50 seconds at the latest; a tick that had to answer while a step was still running reports `unfinished: 1`.
+
+`/api/cron/automations` runs only the automations step. It is optional.
+
+Daily automations that a late tick missed run once when it comes, until the next scheduled time and up to the end of the next day; older misses are dropped. A schedule that was just made, changed or switched on starts with its next time. The worker publishes approved social posts up to 48 hours late; older ones wait for someone to press Publish. A post interrupted while it was being sent is marked failed and never sent again by itself.
+
+If jobs stall:
 
 1. Confirm the scheduler is firing: Compose `docker compose logs cron`; Vercel → Cron Jobs tab; Cloud Scheduler job history.
 2. Run a tick manually: `CRON_ONCE=1 CRON_TARGET=https://host CRON_SECRET=… node scripts/cron-tick.mjs` (exit 0 on 200).
@@ -41,7 +47,9 @@ Client IP for rate-limit keys is the `TRUSTED_PROXY_HOPS`-th entry from the righ
 
 ## Notification outbox
 
-Every outbound message (email, SMS, WhatsApp, push, in-app, webhook) is a row written by `enqueueNotification()` (`src/lib/notifications/outbox.ts`) and delivered by `drainOutbox(50)` on each cron tick. Status: `queued → sent | simulated | failed` (`read` for in-app). When a channel has no live provider (`channelStatus()` in `src/lib/notifications/status.ts`) the row is marked `simulated` with the full body, so OTPs and invite links are readable at **Settings → Outbox** (`/settings/outbox`). A growing `queued` count means the cron is not running; a growing `failed` count means provider credentials or sender identities are wrong.
+Every outbound message (email, SMS, WhatsApp, push, in-app, webhook) is a row written by `enqueueNotification()` (`src/lib/notifications/outbox.ts`) and delivered by `drainOutbox()` at the start and end of each cron tick. Status: `queued → sent | simulated | failed` (`read` for in-app). When a channel has no live provider (`channelStatus()` in `src/lib/notifications/status.ts`) the row is marked `simulated` with the full body, so OTPs and invite links are readable at **Settings → Outbox** (`/settings/outbox`). Quote, signing and portal sign-in codes skip the queue (`sendNow()` in `immediate.ts`): they are sent during the request, the outbox keeps a record without the code, and in production the customer is told when sending fails. A growing `queued` count means the cron is not running or a workspace reached its daily limit; a growing `failed` count means provider credentials or sender identities are wrong.
+
+Codes, sign-in links and invites go first, then one message per workspace in turn. Each workspace has a daily limit for email and for texts by plan (`DAILY_LIMITS` in `src/lib/notifications/limits.ts`; a trial counts as free). Messages over the limit wait, the workspace gets a notice, and they leave as the last 24 hours free up. Texts from a workspace's own Twilio account have no limit here. With 5,000 messages of one kind waiting, further ones are refused, except campaign and sequence messages, which the worker adds in small batches.
 
 ## Webhooks (outbound)
 
@@ -124,7 +132,7 @@ Platform rules (`user_id` NULL: `cron_stale` > 10 min, `jobs_queued` > 500) only
 |---|---|---|
 | **Cron not ticking** | `kh_cron_last_tick_age_minutes` > 10, `cron_stale` alert, System health "Cron last tick" red | Check the scheduler hits `/api/cron/agents` with `Authorization: Bearer $CRON_SECRET` (401 = secret drift, 503 = secret unset). Run the call by hand and read the JSON counts. A tick longer than 60 s means a sweep is stuck: look for the slow `route` in logs by `req_id`. |
 | **Agent queue stuck** | `kh_agent_jobs{status="queued"}` rising while `running` is flat | Jobs claimed by a dead worker stay `running` until `locked_at` expires; confirm cron is ticking, then check `last_error` of `failed`/`dead` rows. Re-queue by setting `status='queued', run_after=NOW()` for the affected ids. |
-| **Outbox failing** | `kh_outbox_rows{status="failed"}`, "Notification failures" alert | `notification_outbox.error` names the provider error. Typical: expired `RESEND_API_KEY`/Twilio creds, bounced recipients. Fix the provider, then `UPDATE notification_outbox SET status='queued', attempts=0 WHERE status='failed' AND created_at > NOW() - INTERVAL '1 day'`. |
+| **Outbox failing** | `kh_outbox_rows{status="failed"}`, "Notification failures" alert | `notification_outbox.error` names the provider error. A failed send is retried after five minutes, three times in all. Typical: expired `RESEND_API_KEY`/Twilio creds, bounced recipients. Fix the provider, then `UPDATE notification_outbox SET status='queued', attempts=0 WHERE status='failed' AND created_at > NOW() - INTERVAL '1 day'`. |
 | **Webhook dead letters** | `kh_webhook_deliveries{status="dead"}`, "Dead webhook deliveries" alert | Settings → Webhooks → delivery log shows the response status. Receiver down: wait or fix then replay from the UI. Receiver gone: disable the subscription. |
 | **5xx spike** | `kh_http_requests_total{status="5xx"}`, System health error list | Top fingerprints on the Diagnostics tab; find the log line via `req_id`/`route`. Roll back code if it started with a deploy (schema is additive). |
 | **DB unreachable** | `/api/ready` 503, health 503 | Check Aurora DSQL/Postgres status and connection limits; app instances recover on their own when the DB returns. |

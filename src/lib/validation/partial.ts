@@ -5,8 +5,9 @@ import { z } from "zod";
  * out. Zod's own `.partial()` fills it with the form's default instead, which would reset what was saved.
  */
 export function partialOf<S extends z.ZodObject>(schema: S): ReturnType<S["partial"]> {
-  // `undefined` is tried first, so a missing field never reaches the default behind it.
-  const shape = Object.fromEntries(Object.entries(schema.shape).map(([key, field]) => [key, z.union([z.undefined(), field as z.ZodType]).optional()]));
+  // The step in front hides a field's default from `.optional()`, which would otherwise fill it in for a missing field.
+  // Not a union: that would answer "Invalid input" for the whole field instead of naming the nested value that is wrong.
+  const shape = Object.fromEntries(Object.entries(schema.shape).map(([key, field]) => [key, z.preprocess((v) => v, field as z.ZodType).optional()]));
   const partial = z.object(shape);
   const { catchall } = schema.def;
   return (catchall ? partial.catchall(catchall) : partial) as unknown as ReturnType<S["partial"]>;

@@ -12,6 +12,7 @@ import { getSupplier } from "./suppliers";
 import { assertNotGroups } from "@/lib/inventory/variants";
 import { PO_STATUSES, orderedByProduct, receivedByProduct, receiptProgress, type PoStatus, type ReceiptProgress } from "./pure";
 import { partialOf } from "@/lib/validation/partial";
+import { Timestamp } from "@/lib/validation/timestamp";
 
 /**
  * Purchase orders: what we asked a supplier to deliver. Line items reuse the
@@ -122,7 +123,7 @@ export const PurchaseOrderInputSchema = z
     supplier_id: z.string().min(1).max(100),
     currency: CurrencySchema.optional(),
     items: PoLinesSchema.default([]),
-    expected_at: z.string().datetime({ offset: true }).nullable().optional(),
+    expected_at: Timestamp.nullable().optional(),
     notes: z.string().trim().max(4000).nullable().optional(),
   })
   .strict();

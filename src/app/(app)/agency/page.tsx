@@ -1067,7 +1067,7 @@ export default function AgencyPage() {
                 </Select>
               </Field>
               <Field label="Budget ($)">
-                <Input type="number" value={projectForm.budget} onChange={e => setProjectForm(f => ({ ...f, budget: Number(e.target.value) }))} />
+                <Input type="number" min={0} step={1} inputMode="numeric" value={projectForm.budget} onChange={e => setProjectForm(f => ({ ...f, budget: Number(e.target.value) }))} />
               </Field>
               <Field label="Deadline">
                 <Input type="date" value={projectForm.deadline} onChange={e => setProjectForm(f => ({ ...f, deadline: e.target.value }))} />

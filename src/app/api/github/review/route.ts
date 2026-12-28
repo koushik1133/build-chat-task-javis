@@ -18,8 +18,9 @@ export const maxDuration = 120;
 const Body = z.object({ repoUrl: z.string().min(5) });
 
 export async function POST(req: Request) {
+  let scope;
   try {
-    await requireScope({ area: "agents", edit: true });
+    scope = await requireScope({ area: "agents", edit: true });
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
     const content = raw.slice(0, 1500);
     let review: string;
     try {
-      review = await complete([
+      review = await complete(scope.dataId, [
         { role: "system", content: REVIEW_SYS },
         { role: "user", content: `File: ${t.path}\n\n${content}` },
       ]);

@@ -187,7 +187,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
             </Select>
           </Field>
           <Field label="Batch output"><Input type="number" min={1} inputMode="numeric" disabled={readOnly} value={draft.output_qty} onChange={(e) => set({ output_qty: e.target.value })} /></Field>
-          <Field label="Yield %"><Input type="number" min={1} max={100} inputMode="decimal" disabled={readOnly} value={draft.yield_pct} onChange={(e) => set({ yield_pct: e.target.value })} /></Field>
+          <Field label="Yield %"><Input type="number" min={1} max={100} step="any" inputMode="decimal" disabled={readOnly} value={draft.yield_pct} onChange={(e) => set({ yield_pct: e.target.value })} /></Field>
         </div>
 
         <fieldset className="space-y-2" disabled={readOnly}>
@@ -201,7 +201,7 @@ function BomEditor({ draft, setDraft, products, byId, onClose, onSaved, notify }
                 </Select>
               </Field>
               <Field label="Qty"><Input type="number" min={0} step="any" inputMode="decimal" value={l.qty} onChange={(e) => set({ lines: draft.lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)) })} /></Field>
-              <Field label="Scrap %"><Input type="number" min={0} max={100} inputMode="decimal" value={l.scrap_pct} onChange={(e) => set({ lines: draft.lines.map((x, j) => (j === i ? { ...x, scrap_pct: e.target.value } : x)) })} /></Field>
+              <Field label="Scrap %"><Input type="number" min={0} max={100} step="any" inputMode="decimal" value={l.scrap_pct} onChange={(e) => set({ lines: draft.lines.map((x, j) => (j === i ? { ...x, scrap_pct: e.target.value } : x)) })} /></Field>
               <Button variant="ghost" size="icon" touch aria-label="Remove component" onClick={() => set({ lines: draft.lines.filter((_, j) => j !== i) })}><Trash2 className="h-4 w-4" aria-hidden /></Button>
               <div className="col-span-4 -mt-1"><Checkbox label="Optional" checked={l.optional} onChange={(e) => set({ lines: draft.lines.map((x, j) => (j === i ? { ...x, optional: e.target.checked } : x)) })} /></div>
             </div>

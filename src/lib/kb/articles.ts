@@ -419,6 +419,7 @@ export async function draftArticleFromTickets(dataId: string, ticketIds: string[
     .slice(0, 24_000);
 
   const raw = await complete(
+    dataId,
     [
       {
         role: "system",

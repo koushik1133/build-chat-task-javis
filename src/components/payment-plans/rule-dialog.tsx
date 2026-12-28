@@ -93,7 +93,7 @@ export function PaymentRuleDialog({ kind, targetId, title, currency: targetCurre
                 <option value="fixed">Fixed amount</option>
               </Select>
             </Field>
-            {f.mode === "percent" && !(forClass && full) && <Field label="Percent"><Input type="number" min={1} max={100} step="0.5" value={f.percent} onChange={(e) => set({ percent: e.target.value })} /></Field>}
+            {f.mode === "percent" && !(forClass && full) && <Field label="Percent"><Input type="number" min={1} max={100} step="0.01" value={f.percent} onChange={(e) => set({ percent: e.target.value })} /></Field>}
             {f.mode === "fixed" && <Field label="Amount"><Input inputMode="decimal" value={f.amount} placeholder={fromMinor(toMinor("50", currency), currency)} onChange={(e) => set({ amount: e.target.value })} /></Field>}
           </div>
           {f.mode !== "none" && (

@@ -5,6 +5,8 @@ import { executeRun, resumeRun } from "@/lib/agents/runner";
 import { promoteDueTriggers } from "@/lib/agents/triggers";
 import { ensureToolsLoaded } from "@/lib/agents/tools";
 import { drainOutbox } from "@/lib/notifications/outbox";
+import { runAutomationTick } from "@/lib/automations/tick";
+import { publishDuePosts } from "@/lib/social/publish-due";
 import { runSlaSweep } from "@/lib/helpdesk/tickets";
 import { deliverPending, fanOutNewEvents } from "@/lib/webhooks/dispatch";
 import { expireQuotes } from "@/lib/money/quotes";
@@ -47,8 +49,22 @@ import type { JobRow } from "@/lib/agents/types";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+/**
+ * How far into the tick (60 s at most) each long step may still start new work. Whatever is left waits for the next
+ * tick; the end is kept free so that messages written during this tick also leave in it.
+ */
+const FIRST_OUTBOX_MS = 10_000;
+const AUTOMATIONS_MS = 20_000;
+const SOCIAL_MS = 22_000;
 /** Stop claiming new jobs once a tick has been running this long. */
-const DRAIN_BUDGET_MS = 45_000;
+const DRAIN_BUDGET_MS = 35_000;
+const SWEEPS_END_MS = 48_000;
+/** The last outbox pass starts by now, whether or not the steps before it are done. */
+const STEPS_END_MS = 50_000;
+const LAST_OUTBOX_MS = 55_000;
+/** Steps still running after it get until here; then the tick answers, before the host cuts it off. */
+const ANSWER_MS = 57_000;
+const OUTBOX_BATCH = 50;
 const CLAIM_BATCH = 5;
 
 /**
@@ -121,33 +137,27 @@ async function processJob(job: JobRow): Promise<"done" | "failed"> {
   }
 }
 
-async function handleTick(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) {
-    return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 503 });
+const newCounts = () => ({ promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, outbox_last: 0, automations_queued: 0, automations_ran: 0, automations_failed: 0, social_published: 0, social_failed: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, business_ran: 0, business_failed: 0, business_skipped: 0, hourly_ran: 0, unfinished: 0, ms: 0 });
+
+/** Resolves to false after `ms`. */
+const pause = (ms: number) => new Promise<false>((resolve) => { setTimeout(() => resolve(false), Math.max(0, ms)).unref(); });
+
+/** Everything between the two outbox passes. A step that fails is logged and the next one still runs. */
+async function runSteps(counts: ReturnType<typeof newCounts>, tickStart: number, worked: number, workerId: string): Promise<void> {
+  try {
+    const a = await runAutomationTick(worked + AUTOMATIONS_MS);
+    counts.automations_queued = a.v2.fanout + a.v2.schedules;
+    counts.automations_ran = a.v2.done + a.v2.waiting + a.v2.resumed + a.ran.length;
+    counts.automations_failed = a.v2.failed;
+  } catch (err) {
+    console.error("[cron/agents] automations failed:", err);
   }
-  const auth = Buffer.from(req.headers.get("authorization") ?? "");
-  const want = Buffer.from(`Bearer ${secret}`);
-  if (auth.length !== want.length || !timingSafeEqual(auth, want)) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  }
-
-  ensureToolsLoaded();
-  const tickStart = Date.now();
-  const workerId = `cron-${randomUUID().slice(0, 8)}`;
-
-  const counts = { promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, business_ran: 0, business_failed: 0, business_skipped: 0, hourly_ran: 0, ms: 0 };
-
-  // Optional self-migration so a hosted deployment keeps its schema current without a shell.
-  if (process.env.AUTO_MIGRATE === "1") {
-    try {
-      const m = await runPendingMigrations({ budgetMs: 20_000 });
-      counts.migrations_applied = m.applied;
-      counts.migrations_remaining = m.remaining;
-      if (m.failed.length) console.error("[cron/agents] migration failures:", m.failed.slice(0, 3));
-    } catch (err) {
-      console.error("[cron/agents] auto-migrate failed:", err);
-    }
+  try {
+    const social = await publishDuePosts(worked + SOCIAL_MS);
+    counts.social_published = social.published.length;
+    counts.social_failed = social.failed.length;
+  } catch (err) {
+    console.error("[cron/agents] social publishing failed:", err);
   }
 
   try {
@@ -189,11 +199,6 @@ async function handleTick(req: Request) {
     }
   }
 
-  try {
-    counts.outbox = (await drainOutbox(50)).claimed;
-  } catch (err) {
-    console.error("[cron/agents] outbox drain failed:", err);
-  }
   try {
     const sla = await runSlaSweep(200);
     counts.sla = sla.breachedFirstResponse + sla.breachedResolution;
@@ -251,11 +256,69 @@ async function handleTick(req: Request) {
   try { counts.invoice_reminders = (await sendReminders(100)).sent; } catch (err) { console.error("[cron/agents] reminder sweep failed:", err); }
   try { counts.recurring_invoices = (await runDueSchedules(50)).created; } catch (err) { console.error("[cron/agents] recurring sweep failed:", err); }
   // Throttled steps keep their own slot (not the shared hourly one), so a step skipped for time runs next tick, not next hour.
-  const sweeps = await runBusinessSweeps(businessSteps(), { budgetMs: Math.max(5_000, Math.min(25_000, 55_000 - (Date.now() - tickStart))), store: systemStateStore });
-  counts.business_ran = sweeps.ran;
-  counts.business_failed = sweeps.failed;
-  counts.business_skipped = sweeps.skipped;
+  try {
+    const sweeps = await runBusinessSweeps(businessSteps(), { budgetMs: Math.max(3_000, Math.min(25_000, SWEEPS_END_MS - (Date.now() - tickStart))), store: systemStateStore });
+    counts.business_ran = sweeps.ran;
+    counts.business_failed = sweeps.failed;
+    counts.business_skipped = sweeps.skipped;
+  } catch (err) {
+    console.error("[cron/agents] business sweeps failed:", err);
+  }
   await pruneRateLimits().catch(() => 0);
+}
+
+async function handleTick(req: Request) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) {
+    return NextResponse.json({ error: "CRON_SECRET not configured" }, { status: 503 });
+  }
+  const auth = Buffer.from(req.headers.get("authorization") ?? "");
+  const want = Buffer.from(`Bearer ${secret}`);
+  if (auth.length !== want.length || !timingSafeEqual(auth, want)) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  try { ensureToolsLoaded(); } catch (err) { console.error("[cron/agents] loading tools failed:", err); }
+  const tickStart = Date.now();
+  const workerId = `cron-${randomUUID().slice(0, 8)}`;
+
+  const counts = newCounts();
+
+  // Optional self-migration so a hosted deployment keeps its schema current without a shell.
+  if (process.env.AUTO_MIGRATE === "1") {
+    try {
+      const m = await runPendingMigrations({ budgetMs: 20_000 });
+      counts.migrations_applied = m.applied;
+      counts.migrations_remaining = m.remaining;
+      if (m.failed.length) console.error("[cron/agents] migration failures:", m.failed.slice(0, 3));
+    } catch (err) {
+      console.error("[cron/agents] auto-migrate failed:", err);
+    }
+  }
+
+  // People are waiting for these, so they go before anything that can take long.
+  const worked = Date.now(); // time an optional migration took does not count against the first steps
+  try { counts.outbox = (await drainOutbox(OUTBOX_BATCH, worked + FIRST_OUTBOX_MS)).claimed; } catch (err) { console.error("[cron/agents] outbox drain failed:", err); }
+  // One slow step (a long agent run, a mailbox that hangs) must not use up the time kept for the last outbox pass.
+  const steps = runSteps(counts, tickStart, worked, workerId).then(() => true, (err) => { console.error("[cron/agents] steps stopped early:", err); return true; });
+  const finished = await Promise.race([steps, pause(tickStart + STEPS_END_MS - Date.now())]);
+
+  // Reminders, receipts and digests written above leave now, not on the next tick (which may be hours away).
+  try {
+    const until = tickStart + LAST_OUTBOX_MS;
+    while (Date.now() < until) {
+      const { claimed, more } = await drainOutbox(OUTBOX_BATCH, until);
+      counts.outbox_last += claimed;
+      if (!more) break;
+    }
+  } catch (err) {
+    console.error("[cron/agents] last outbox drain failed:", err);
+  }
+
+  if (!finished && !(await Promise.race([steps, pause(tickStart + ANSWER_MS - Date.now())]))) {
+    counts.unfinished = 1;
+    console.warn("[cron/agents] some steps were still running when the tick had to end");
+  }
 
   counts.ms = Date.now() - tickStart;
   await recordCronTick(counts).catch(() => undefined);

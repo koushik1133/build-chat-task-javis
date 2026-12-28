@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { z } from "zod";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { Timestamp } from "@/lib/validation/timestamp";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
 import { recordAudit } from "@/lib/audit";
@@ -93,9 +94,19 @@ export interface RefundDTO {
   restock: boolean;
   reason: string | null;
   items: Array<{ line: number; qty: number; amount_minor: number; restocked: number }>;
-  tenders: Array<{ payment_id: string; method: string; amount_minor: number; ref: string | null }>;
+  /** `returned` is false when the app has not managed to put the money back on the gift card or card (see refundSale). */
+  tenders: Array<{ payment_id: string; method: string; amount_minor: number; ref: string | null; returned: boolean }>;
   created_at: string;
 }
+
+/** A refund line as stored. `stock` is what still has to go back on the shelf; it is taken off when that is done. */
+type StoredRefundItem = RefundDTO["items"][number] & { stock?: { units: number; moves: Array<{ product_id: string; qty: number; location_id: string | null }> } };
+const withoutStock = ({ line, qty, amount_minor, restocked }: StoredRefundItem): RefundDTO["items"][number] => ({ line, qty, amount_minor, restocked });
+type StoredTender = Omit<RefundDTO["tenders"][number], "returned">;
+
+/** Money the app gives back by itself, which leaves a reference. Cash and the external terminal are done by the cashier. */
+const RETURNED_BY_APP: ReadonlySet<string> = new Set(["gift_card", "store_credit", "card"]);
+const isReturned = (t: StoredTender): boolean => !RETURNED_BY_APP.has(t.method) || t.ref !== null;
 
 export interface SaleDTO {
   id: string;
@@ -293,7 +304,7 @@ export const CompleteSaleSchema = z
     staff_token: z.string().max(300).optional(),
     approval: ApprovalSchema.optional(),
     /** When the sale was rung up on the device (offline queue); ignored when implausible. */
-    offline_at: z.string().datetime({ offset: true }).optional(),
+    offline_at: Timestamp.optional(),
     /** Where to email the code of a gift card sold on this sale (default: the attached customer's email). */
     gift_card_email: z.string().trim().toLowerCase().email().max(320).optional(),
   })
@@ -306,6 +317,8 @@ export type ParkSaleInput = z.infer<typeof ParkSaleSchema>;
 export const VoidSaleSchema = z.object({ reason: z.string().trim().max(500).optional(), staff_token: z.string().max(300).optional(), approval: ApprovalSchema.optional() }).strict();
 export const RefundSaleSchema = z
   .object({
+    /** Made by the client, one per refund: sent again (lost answer, money that could not be returned) it continues the same refund. */
+    refund_id: z.guid().optional(),
     /** Lines to refund; omit to refund everything still refundable. */
     lines: z.array(z.object({ line: z.number().int().min(0).max(199), qty: z.number().int().min(1).max(100_000) }).strict()).min(1).max(200).optional(),
     restock: z.boolean().optional(),
@@ -462,8 +475,8 @@ async function loadRefunds(dataId: string, saleId: string): Promise<RefundDTO[]>
     cash_minor: Number(r.cash_minor),
     restock: Boolean(r.restock),
     reason: r.reason,
-    items: parseJson<RefundDTO["items"]>(r.items, []),
-    tenders: parseJson<RefundDTO["tenders"]>(r.tenders, []),
+    items: parseJson<StoredRefundItem[]>(r.items, []).map(withoutStock),
+    tenders: parseJson<StoredTender[]>(r.tenders, []).map((t) => ({ ...t, returned: isReturned(t) })),
     created_at: iso(r.created_at) ?? "",
   }));
 }
@@ -947,6 +960,7 @@ async function returnTender(dataId: string, saleId: string, p: PaymentDTO, amoun
   if (p.method === "card" && p.provider_ref && p.provider === "simulated") {
     return (await getProvider("simulated").refund({ providerRef: p.provider_ref, amountMinor: amount, currency, invoiceId: saleId, reason: "POS refund" })).refundRef;
   }
+  if (RETURNED_BY_APP.has(p.method)) throw new Error(`No way to return money to this ${p.method} payment`);
   // cash: out of the drawer. external: the cashier reverses it on the terminal; we only record it.
   return null;
 }
@@ -961,16 +975,35 @@ async function clawbackPoints(dataId: string, contactId: string | null, points: 
   }
 }
 
+/** Give back every tender of a voided sale that has not gone back yet. One that fails keeps its status, so voiding again retries it. */
+async function returnVoidedTenders(dataId: string, sale: SaleDTO): Promise<void> {
+  for (const p of sale.payments) {
+    if (p.status === "voided") continue;
+    try {
+      await returnTender(dataId, sale.id, p, p.amount_minor - p.refunded_minor, sale.currency, "void");
+    } catch (err) {
+      console.error(`[pos] void tender reversal failed for ${sale.id}:`, err);
+      continue;
+    }
+    await query(`UPDATE pos_payments SET status = 'voided' WHERE id = $1 AND user_id = $2`, [p.id, dataId]);
+  }
+}
+
 /**
  * Void a completed sale while its session is still open: stock goes back to
  * the location it came from, every tender is reversed, vouchers and points
  * are released and the order is cancelled. After the session closes a sale
- * can only be refunded.
+ * can only be refunded. Voiding a voided sale again only gives back money that
+ * could not be returned the first time (its payment is not `voided` yet).
  */
 export async function voidSale(dataId: string, actor: PosActor, id: string, input: z.infer<typeof VoidSaleSchema> = {}): Promise<SaleDTO> {
   const sale = await getSale(dataId, id);
   if (!sale) throw new PosError(404, "not_found", "Sale not found");
-  if (sale.status === "voided") return sale;
+  if (sale.status === "voided") {
+    if (sale.payments.every((p) => p.status === "voided")) return sale;
+    await returnVoidedTenders(dataId, sale);
+    return (await getSale(dataId, id)) ?? sale;
+  }
   if (sale.status !== "completed") throw new PosError(409, "not_voidable", sale.status === "parked" ? "A parked sale is discarded, not voided" : "A refunded sale cannot be voided");
   if (sale.items.some((l) => l.gift_card)) throw new PosError(409, "gift_card_sale", "This sale includes a gift card. Void the card under Engagement, gift cards, then deal with the money there.");
   const session = sale.session_id ? await queryOne<{ status: string }>(`SELECT status FROM pos_sessions WHERE id = $1 AND user_id = $2`, [sale.session_id, dataId]) : null;
@@ -995,10 +1028,7 @@ export async function voidSale(dataId: string, actor: PosActor, id: string, inpu
     if (!line.product_id || line.stock_consumed <= 0) continue;
     await adjustStock(dataId, line.product_id, { kind: "receive", qty: line.stock_consumed, ref_kind: "pos_sale", ref_id: id, note: `POS sale ${sale.number ?? ""} voided`, location_id: line.location_id }, actor.userId).catch((err) => console.error(`[pos] void restock failed for ${id}:`, err));
   }
-  for (const p of sale.payments) {
-    await returnTender(dataId, id, p, p.amount_minor - p.refunded_minor, sale.currency, "void").catch((err) => console.error(`[pos] void tender reversal failed for ${id}:`, err));
-  }
-  await query(`UPDATE pos_payments SET status = 'voided' WHERE user_id = $1 AND sale_id = $2`, [dataId, id]);
+  await returnVoidedTenders(dataId, sale);
   if (sale.order_id) {
     await import("@/lib/engagement/discounts").then((m) => m.releaseOrderDiscounts(dataId, sale.order_id as string, sale.contact_id)).catch(() => undefined);
     await query(`UPDATE orders SET status = 'cancelled', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [sale.order_id, dataId]);
@@ -1016,14 +1046,108 @@ export async function voidSale(dataId: string, actor: PosActor, id: string, inpu
 export interface RefundResult {
   sale: SaleDTO;
   refund: RefundDTO;
+  /** True when this refund_id had already been recorded: nothing was refunded again. */
+  duplicate: boolean;
 }
+
+type RefundInput = z.infer<typeof RefundSaleSchema>;
 
 /**
  * Refund all or some lines. Money goes back to the original tenders (non-cash
  * first, cash last, which comes out of the open drawer on this register);
  * `restock` puts the units back at the location they were sold from.
+ *
+ * The refund is recorded in one step, then the money and stock move. Money that
+ * could not go back to a gift card or card is reported (`returned: false`) and
+ * stays owed on the refund: the same `refund_id` sent again tries only that part.
  */
-export async function refundSale(dataId: string, actor: PosActor, id: string, input: z.infer<typeof RefundSaleSchema> = {}): Promise<RefundResult> {
+export async function refundSale(dataId: string, actor: PosActor, id: string, input: RefundInput = {}): Promise<RefundResult> {
+  const known = input.refund_id;
+  if (known && (await isRecorded(dataId, id, known, input.lines))) return continueRefund(dataId, actor, id, known);
+  try {
+    return await newRefund(dataId, actor, id, input);
+  } catch (err) {
+    // The same refund sent twice at once: the other request recorded it after we looked.
+    if (known && err instanceof PosError && (await isRecorded(dataId, id, known, input.lines))) return continueRefund(dataId, actor, id, known);
+    throw err;
+  }
+}
+
+/** Has this refund been recorded on this sale? The id stands for one refund, so other items under it are refused. */
+async function isRecorded(dataId: string, saleId: string, refundId: string, lines: RefundInput["lines"]): Promise<boolean> {
+  const r = await queryOne<{ items: string | null }>(`SELECT items FROM pos_refunds WHERE id = $1 AND user_id = $2 AND sale_id = $3`, [refundId, dataId, saleId]);
+  if (!r) return false;
+  const left = new Map<number, number>();
+  for (const i of parseJson<StoredRefundItem[]>(r.items, [])) left.set(i.line, i.qty);
+  for (const l of lines ?? []) left.set(l.line, (left.get(l.line) ?? 0) - l.qty);
+  if (lines && [...left.values()].some((n) => n !== 0)) throw new PosError(409, "refund_id_used", "This refund was already recorded for other items. Reload the sale and try again.");
+  return true;
+}
+
+async function continueRefund(dataId: string, actor: PosActor, id: string, refundId: string): Promise<RefundResult> {
+  const sale = await getSale(dataId, id);
+  if (!sale) throw new PosError(404, "not_found", "Sale not found");
+  await settleRefund(dataId, actor, sale, refundId);
+  return { ...(await refundResult(dataId, id, refundId)), duplicate: true };
+}
+
+async function refundResult(dataId: string, id: string, refundId: string): Promise<{ sale: SaleDTO; refund: RefundDTO }> {
+  const sale = await getSale(dataId, id);
+  const refund = sale?.refunds.find((r) => r.id === refundId);
+  if (!sale || !refund) throw new Error("Refund vanished after insert");
+  return { sale, refund };
+}
+
+/** Move what a recorded refund still owes: money first, then stock. Safe to run again, and by two requests at once. */
+async function settleRefund(dataId: string, actor: PosActor, sale: SaleDTO, refundId: string): Promise<void> {
+  const stored = () => queryOne<{ items: string; tenders: string }>(`SELECT items, tenders FROM pos_refunds WHERE id = $1 AND user_id = $2`, [refundId, dataId]);
+  const refund = await stored();
+  if (!refund) throw new Error("Refund vanished after insert");
+
+  const refs = new Map<string, string>();
+  for (const t of parseJson<StoredTender[]>(refund.tenders, [])) {
+    if (isReturned(t)) continue;
+    const p = sale.payments.find((x) => x.id === t.payment_id);
+    try {
+      // The gift card ledger takes each refund of a payment once, however often it is sent.
+      const ref = p ? await returnTender(dataId, sale.id, p, t.amount_minor, sale.currency, refundId) : null;
+      if (ref) refs.set(t.payment_id, ref);
+    } catch (err) {
+      console.error(`[pos] refund tender failed for ${sale.id}:`, err);
+    }
+  }
+  // Added to what is stored now, so another request settling the same refund is never undone.
+  for (let attempt = 0; refs.size > 0; attempt++) {
+    const raw = (await stored())?.tenders ?? "[]";
+    const next = JSON.stringify(parseJson<StoredTender[]>(raw, []).map((t) => (t.ref === null ? { ...t, ref: refs.get(t.payment_id) ?? null } : t)));
+    if (next === raw) break;
+    const saved = await withRetry(() => query<{ id: string }>(`UPDATE pos_refunds SET tenders = $3 WHERE id = $1 AND user_id = $2 AND tenders = $4 RETURNING id`, [refundId, dataId, next, raw]));
+    if (saved.length > 0) break;
+    if (attempt >= 4) throw new Error("Refund kept changing while it was being settled");
+  }
+
+  const items = parseJson<StoredRefundItem[]>(refund.items, []);
+  if (!items.some((i) => i.stock)) return;
+  // Claimed by taking the work off the row, so the units go back on the shelf once.
+  const done: RefundDTO["items"] = items.map(withoutStock);
+  const claimed = await withRetry(() => query<{ id: string }>(`UPDATE pos_refunds SET items = $3 WHERE id = $1 AND user_id = $2 AND items = $4 RETURNING id`, [refundId, dataId, JSON.stringify(done), refund.items]));
+  if (claimed.length === 0) return;
+  for (const [n, item] of items.entries()) {
+    for (const move of item.stock?.moves ?? []) {
+      try {
+        await adjustStock(dataId, move.product_id, { kind: "receive", qty: move.qty, ref_kind: "pos_refund", ref_id: refundId, note: `POS refund ${sale.number ?? ""}`, location_id: move.location_id }, actor.userId);
+        done[n].restocked = item.stock?.units ?? 0;
+      } catch (err) {
+        console.error(`[pos] refund restock failed for ${sale.id}:`, err);
+      }
+    }
+  }
+  await query(`UPDATE pos_refunds SET items = $3 WHERE id = $1 AND user_id = $2`, [refundId, dataId, JSON.stringify(done)]);
+}
+
+async function newRefund(dataId: string, actor: PosActor, id: string, input: RefundInput): Promise<RefundResult> {
+  // Read before the sale: the claim below only wins while the lines are still exactly these.
+  const before = await saleRow(dataId, id);
   const sale = await getSale(dataId, id);
   if (!sale) throw new PosError(404, "not_found", "Sale not found");
   if (sale.status !== "completed" && sale.status !== "partially_refunded") throw new PosError(409, "not_refundable", `This sale is ${sale.status.replace("_", " ")} and cannot be refunded`);
@@ -1066,84 +1190,62 @@ export async function refundSale(dataId: string, actor: PosActor, id: string, in
   const session = await currentSession(dataId, sale.register_id);
   if (cash > 0 && !session) throw new PosError(409, "no_session", "Open a session on this register to refund cash from the drawer");
 
-  // Claim: the refunded total only moves from the value we read, so two refunds can never both win.
-  const status: SaleStatus = full ? "refunded" : "partially_refunded";
-  const claimed = await withRetry(() =>
-    query<{ id: string }>(
-      `UPDATE pos_sales SET refunded_minor = refunded_minor + $3, items = $4, status = $5, updated_at = NOW()
-        WHERE id = $1 AND user_id = $2 AND refunded_minor = $6 AND status = ANY($7) RETURNING id`,
-      [id, dataId, amount, JSON.stringify(items), status, sale.refunded_minor, ["completed", "partially_refunded"]]
-    )
-  );
-  if (claimed.length === 0) throw new PosError(409, "conflict", "This sale changed. Reload and try again.");
-
-  const refundId = randomUUID();
-  const tenders: RefundDTO["tenders"] = [];
-  for (const t of plan) {
-    const p = sale.payments.find((x) => x.id === t.payment_id);
-    if (!p) continue;
-    let ref: string | null = null;
-    try {
-      ref = await returnTender(dataId, id, p, t.amount_minor, sale.currency, refundId);
-    } catch (err) {
-      console.error(`[pos] refund tender failed for ${id}:`, err);
-    }
-    await query(
-      `UPDATE pos_payments SET refunded_minor = refunded_minor + $3, status = CASE WHEN refunded_minor + $3 >= amount_minor THEN 'refunded' ELSE 'partially_refunded' END WHERE id = $1 AND user_id = $2`,
-      [p.id, dataId, t.amount_minor]
-    );
-    tenders.push({ payment_id: p.id, method: p.method, amount_minor: t.amount_minor, ref });
-  }
-
-  const refundItems: RefundDTO["items"] = [];
-  for (const part of parts) {
+  const refundId = input.refund_id ?? randomUUID();
+  const refundItems = parts.map((part): StoredRefundItem => {
     const line = sale.items[part.line];
-    let restocked = 0;
-    if (input.restock && line.kit?.length) {
-      for (const k of line.kit) {
+    const item = { line: part.line, qty: part.qty, amount_minor: part.amount_minor, restocked: 0 };
+    if (!input.restock) return item;
+    if (line.kit?.length) {
+      const moves = line.kit.flatMap((k) => {
         // Share of the component units these kits used; the last kits of the line take the remainder.
         const share = (n: number): number => Math.floor((k.qty * Math.min(n, line.qty)) / line.qty);
         const qty = share(line.refunded_qty + part.qty) - share(line.refunded_qty);
-        if (qty <= 0) continue;
-        try {
-          await adjustStock(dataId, k.product_id, { kind: "receive", qty, ref_kind: "pos_refund", ref_id: refundId, note: `POS refund ${sale.number ?? ""}`, location_id: line.location_id }, actor.userId);
-          restocked = part.qty;
-        } catch (err) {
-          console.error(`[pos] refund restock failed for ${id}:`, err);
-        }
-      }
-    } else if (input.restock && line.product_id) {
-      // Only units that actually left stock can come back (an allowed oversell consumed fewer than were sold).
-      const alreadyBack = Math.min(line.refunded_qty, line.stock_consumed);
-      const qty = Math.max(0, Math.min(part.qty, line.stock_consumed - alreadyBack));
-      if (qty > 0) {
-        try {
-          await adjustStock(dataId, line.product_id, { kind: "receive", qty, ref_kind: "pos_refund", ref_id: refundId, note: `POS refund ${sale.number ?? ""}`, location_id: line.location_id }, actor.userId);
-          restocked = qty;
-        } catch (err) {
-          console.error(`[pos] refund restock failed for ${id}:`, err);
-        }
-      }
+        return qty > 0 ? [{ product_id: k.product_id, qty, location_id: line.location_id }] : [];
+      });
+      return moves.length > 0 ? { ...item, stock: { units: part.qty, moves } } : item;
     }
-    refundItems.push({ line: part.line, qty: part.qty, amount_minor: part.amount_minor, restocked });
-  }
+    // Only units that actually left stock can come back (an allowed oversell consumed fewer than were sold).
+    const alreadyBack = Math.min(line.refunded_qty, line.stock_consumed);
+    const qty = Math.max(0, Math.min(part.qty, line.stock_consumed - alreadyBack));
+    return line.product_id && qty > 0 ? { ...item, stock: { units: qty, moves: [{ product_id: line.product_id, qty, location_id: line.location_id }] } } : item;
+  });
+  const tenders: StoredTender[] = plan.map((t) => ({ ...t, ref: null }));
 
-  await query(
-    `INSERT INTO pos_refunds (id, user_id, sale_id, session_id, items, tenders, amount_minor, tax_minor, cash_minor, restock, reason, staff_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-    [refundId, dataId, id, session?.id ?? null, JSON.stringify(refundItems), JSON.stringify(tenders), amount, tax, cash, input.restock === true, input.reason ?? null, staff?.id ?? null, actor.userId]
+  // The claim and the refund are written together: a crash leaves both or neither. The sale only moves from the
+  // lines and total we read, so two refunds can never both win; the refund id is the key, so one is recorded once.
+  const status: SaleStatus = full ? "refunded" : "partially_refunded";
+  await withRetry(() =>
+    transaction(async (c) => {
+      const recorded = await c.query(
+        `INSERT INTO pos_refunds (id, user_id, sale_id, session_id, items, tenders, amount_minor, tax_minor, cash_minor, restock, reason, staff_id, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [refundId, dataId, id, session?.id ?? null, JSON.stringify(refundItems), JSON.stringify(tenders), amount, tax, cash, input.restock === true, input.reason ?? null, staff?.id ?? null, actor.userId]
+      );
+      const claimed = recorded.rows.length === 0 ? recorded : await c.query(
+        `UPDATE pos_sales SET refunded_minor = refunded_minor + $3, items = $4, status = $5, updated_at = NOW()
+          WHERE id = $1 AND user_id = $2 AND refunded_minor = $6 AND status = ANY($7) AND items = $8 RETURNING id`,
+        [id, dataId, amount, JSON.stringify(items), status, sale.refunded_minor, ["completed", "partially_refunded"], before?.items]
+      );
+      if (claimed.rows.length === 0) throw new PosError(409, "conflict", "This sale changed. Reload and try again.");
+      for (const t of tenders) {
+        await c.query(
+          `UPDATE pos_payments SET refunded_minor = refunded_minor + $3, status = CASE WHEN refunded_minor + $3 >= amount_minor THEN 'refunded' ELSE 'partially_refunded' END WHERE id = $1 AND user_id = $2`,
+          [t.payment_id, dataId, t.amount_minor]
+        );
+      }
+      if (full && sale.order_id) await c.query(`UPDATE orders SET status = 'refunded', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [sale.order_id, dataId]);
+    })
   );
 
   const earned = sale.discounts?.earned_points ?? 0;
   const earnBase = sale.discounts?.earn_base_minor ?? sale.total_minor;
   if (earned > 0 && earnBase > 0) await clawbackPoints(dataId, sale.contact_id, full ? Math.max(0, earned - Math.floor((earned * sale.refunded_minor) / earnBase)) : Math.min(earned, Math.floor((earned * amount) / earnBase)), `POS refund ${sale.number ?? ""}`, actor.userId);
   if (full && sale.order_id) {
-    await query(`UPDATE orders SET status = 'refunded', cancelled_at = NOW(), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND channel = 'pos'`, [sale.order_id, dataId]);
     void emitEvent(dataId, { type: "order.cancelled", entity: "order", entityId: sale.order_id, data: { channel: "pos", sale_id: id, previous_status: "fulfilled", refunded_minor: sale.refunded_minor + amount, reason: input.reason ?? "POS refund", contact_id: sale.contact_id } });
   }
   void recordAudit({ dataId, userId: actor.userId }, { action: "pos.sale.refunded", entity: "pos_sale", entityId: id, after: { number: sale.number, refund_id: refundId, amount_minor: amount, cash_minor: cash, restock: input.restock === true, reason: input.reason ?? null, approved_by: approvedBy, staff_id: staff?.id ?? null } });
 
-  const fresh = await getSale(dataId, id);
-  const refund = fresh?.refunds.find((r) => r.id === refundId);
-  if (!fresh || !refund) throw new Error("Refund vanished after insert");
-  return { sale: fresh, refund };
+  // Last: this is what sending the same refund again can finish. The steps above happen only here.
+  await settleRefund(dataId, actor, sale, refundId);
+  return { ...(await refundResult(dataId, id, refundId)), duplicate: false };
 }

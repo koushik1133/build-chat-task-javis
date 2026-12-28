@@ -57,6 +57,7 @@ export const documents_zh: Partial<PublicMessages> = {
   "public.doc.err.tooManyAttempts": "尝试次数过多。请重新获取验证码。",
   "public.doc.err.incorrectCode": "验证码不正确。",
   "public.doc.err.tooManyCodeRequests": "验证码请求次数过多。请等待几分钟后重试。",
+  "public.doc.err.codeNotSent": "目前无法将验证码发送到您的邮箱。请几分钟后重试，或联系向您发送此链接的商家。",
   "public.doc.err.quoteChanged": "自发送验证码后报价单已变更。请重新获取验证码。",
   "public.doc.err.quoteAccepted": "此报价单已被接受。",
   "public.doc.err.quoteDeclined": "此报价单已被拒绝。",
@@ -211,4 +212,5 @@ export const documents_zh: Partial<PublicMessages> = {
   "public.lookup.emailLabel": "电子邮箱地址",
   "public.lookup.submit": "给我发送链接",
   "public.lookup.rateLimited": "请求过于频繁。请几分钟后再试。",
+  "public.lookup.unavailable": "我们目前无法发送电子邮件。请联系商家获取您的链接。",
 };

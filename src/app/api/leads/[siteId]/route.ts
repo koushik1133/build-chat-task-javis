@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { queryOne } from "@/lib/dsql";
+import { isConcurrencyConflict, isUndefinedColumn, queryOne, withRetry } from "@/lib/dsql";
 import { enrichLead } from "@/lib/lead-enrichment";
 import { emitEvent } from "@/lib/events/bus";
 import { notifyNewEnquiry } from "@/lib/leads/notify";
@@ -24,6 +24,26 @@ async function corsFor(siteId: string) {
 export async function OPTIONS(req: Request, { params }: Ctx) {
   const { siteId } = await params;
   return corsPreflight(req, await corsFor(siteId));
+}
+
+/**
+ * Run the first statement this database can take. An enquiry must be kept even when the database has not been upgraded
+ * to this version yet, so the later ones name fewer columns.
+ */
+async function firstThatFits<T extends Record<string, unknown>>(statements: Array<[sql: string, params: unknown[]]>): Promise<T | null> {
+  for (const [i, [sql, params]] of statements.entries()) {
+    const run = () => queryOne<T>(sql, params);
+    try {
+      return await run().catch((err) => {
+        // Refused because the row or the table changed at that moment, as happens while an upgrade is running.
+        if (!isConcurrencyConflict(err)) throw err;
+        return withRetry(run);
+      });
+    } catch (err) {
+      if (i === statements.length - 1 || !isUndefinedColumn(err)) throw err;
+    }
+  }
+  return null;
 }
 
 /** The page a visitor lands on after sending a plain HTML form. No script, and nothing from the request is echoed. */
@@ -81,10 +101,11 @@ export async function POST(req: Request, { params }: Ctx) {
     if (!data || !Object.keys(data).length) return fail(400, "Invalid payload", "The form was empty. Go back and fill it in.");
 
     // Application-layer integrity check — verify site exists
-    const site = await queryOne<{ user_id: string; spec: string | null; published_slug: string | null }>(
-      "SELECT user_id, spec, published_slug FROM sites WHERE id = $1 AND deleted_at IS NULL",
-      [siteId],
-    );
+    const site = await firstThatFits<{ user_id: string; spec?: string | null; published_slug?: string | null }>([
+      ["SELECT user_id, spec, published_slug FROM sites WHERE id = $1 AND deleted_at IS NULL", [siteId]],
+      ["SELECT user_id FROM sites WHERE id = $1 AND deleted_at IS NULL", [siteId]],
+      ["SELECT user_id FROM sites WHERE id = $1", [siteId]],
+    ]);
     if (!site) return fail(404, "Site not found", "This form is no longer in use.");
 
     const thanks = () =>
@@ -95,10 +116,13 @@ export async function POST(req: Request, { params }: Ctx) {
     if (trapped) return thanks();
 
     // data is stored as TEXT in DSQL (JSON.stringify)
-    const result = await queryOne<{ id: string }>(
-      "INSERT INTO site_leads (site_id, user_id, data, status) VALUES ($1, $2, $3, 'new') RETURNING id",
-      [siteId, site.user_id, JSON.stringify(data)]
-    );
+    const stored = JSON.stringify(data);
+    const result = await firstThatFits<{ id: string }>([
+      ["INSERT INTO site_leads (site_id, user_id, data, status) VALUES ($1, $2, $3, 'new') RETURNING id", [siteId, site.user_id, stored]],
+      ["INSERT INTO site_leads (site_id, user_id, data) VALUES ($1, $2, $3) RETURNING id", [siteId, site.user_id, stored]],
+      // The upgrade fills in the owner of these from the site.
+      ["INSERT INTO site_leads (site_id, data) VALUES ($1, $2) RETURNING id", [siteId, stored]],
+    ]);
 
     if (result?.id) {
       void emitEvent(site.user_id, { type: "lead.captured", entity: "site_lead", entityId: result.id, data: { siteId } });

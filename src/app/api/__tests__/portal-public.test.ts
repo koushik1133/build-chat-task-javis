@@ -40,6 +40,19 @@ describe("POST /api/p/portal/request-link", () => {
     expect(enqueue).toHaveBeenCalledTimes(1);
   });
 
+  it("says the same honest thing to everyone when the server cannot send email", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("RESEND_API_KEY", "");
+    vi.stubEnv("EMAIL_PROVIDER", "");
+    contactLookup.mockResolvedValue({ id: "c1", full_name: "Jo" });
+    const known = await requestLink(post("/api/p/portal/request-link", { org: "acme", email: "jo@example.com" }, "10.0.2.1"));
+    const unknown = await requestLink(post("/api/p/portal/request-link", { org: "nope", email: "x@example.com" }, "10.0.2.2"));
+    vi.unstubAllEnvs();
+    expect([known.status, unknown.status]).toEqual([503, 503]);
+    expect(await known.json()).toEqual(await unknown.json());
+    expect(contactLookup).not.toHaveBeenCalled();
+  });
+
   it("takes a similar minimum time for hits and misses (timing parity floor)", async () => {
     contactLookup.mockResolvedValue(null);
     const t0 = Date.now();
