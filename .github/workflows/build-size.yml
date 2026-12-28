@@ -9,9 +9,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: webpack, cmd: "npx next build" }
-          - { name: turbopack, cmd: "npx next build --turbopack" }
-          - { name: vercel-cli, cmd: "mkdir -p .vercel && echo '{\"projectId\":\"prj_x\",\"orgId\":\"team_x\",\"settings\":{\"framework\":\"nextjs\",\"nodeVersion\":\"22.x\"}}' > .vercel/project.json && npx --yes vercel@69.8.0 build --yes --token none" }
+          - { name: webpack-6g, cmd: "NODE_OPTIONS=--max-old-space-size=6144 npx next build" }
+          - { name: webpack-6g-1cpu, cmd: "sed -i 's/experimental: {/experimental: { cpus: 1, serverSourceMaps: false,/' next.config.ts && NODE_OPTIONS=--max-old-space-size=6144 npx next build" }
+          - { name: next16-turbopack, cmd: "npm i --no-audit --no-fund --legacy-peer-deps next@16.5.3 react@19.3.1 react-dom@19.3.1 >/dev/null 2>&1 && NODE_OPTIONS=--max-old-space-size=4096 npx next build --turbopack" }
+          - { name: next16-turbopack-1cpu, cmd: "npm i --no-audit --no-fund --legacy-peer-deps next@16.5.3 react@19.3.1 react-dom@19.3.1 >/dev/null 2>&1 && sed -i 's/experimental: {/experimental: { cpus: 1,/' next.config.ts && NODE_OPTIONS=--max-old-space-size=4096 npx next build --turbopack" }
+          - { name: next16-webpack-6g, cmd: "npm i --no-audit --no-fund --legacy-peer-deps next@16.5.3 react@19.3.1 react-dom@19.3.1 >/dev/null 2>&1 && NODE_OPTIONS=--max-old-space-size=6144 npx next build --webpack" }
     steps:
       - uses: actions/checkout@v4
       - name: Build with 2 processors and 8 GB, like Vercel
