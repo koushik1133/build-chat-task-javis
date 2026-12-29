@@ -10,6 +10,7 @@ import { publishDuePosts } from "@/lib/social/publish-due";
 import { runSlaSweep } from "@/lib/helpdesk/tickets";
 import { deliverPending, fanOutNewEvents } from "@/lib/webhooks/dispatch";
 import { expireQuotes } from "@/lib/money/quotes";
+import { sendQuoteFollowups } from "@/lib/money/quote-followups";
 import { syncDueAccounts } from "@/lib/mail/sync";
 import { dialNext } from "@/lib/voice/dialer";
 import { pruneRateLimits } from "@/lib/request-limits";
@@ -137,7 +138,7 @@ async function processJob(job: JobRow): Promise<"done" | "failed"> {
   }
 }
 
-const newCounts = () => ({ promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, outbox_last: 0, automations_queued: 0, automations_ran: 0, automations_failed: 0, social_published: 0, social_failed: 0, sla: 0, quotes_expired: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, business_ran: 0, business_failed: 0, business_skipped: 0, hourly_ran: 0, unfinished: 0, ms: 0 });
+const newCounts = () => ({ promoted: 0, claimed: 0, done: 0, failed: 0, dead: 0, outbox: 0, outbox_last: 0, automations_queued: 0, automations_ran: 0, automations_failed: 0, social_published: 0, social_failed: 0, sla: 0, quotes_expired: 0, quote_followups: 0, webhooks_fanout: 0, webhooks: 0, mail: 0, calls: 0, accounting_events: 0, accounting_push: 0, accounting_pull: 0, privacy_reminders: 0, retention: 0, invoices_overdue: 0, invoice_reminders: 0, recurring_invoices: 0, report_schedules: 0, digests: 0, documents_expired: 0, tasks_overdue: 0, carts_abandoned: 0, marketing_sent: 0, marketing_delivery: 0, sequence_steps: 0, sequence_joins: 0, attachments_purged: 0, shift_reminders: 0, calsync_events: 0, calsync_synced: 0, chat_events: 0, alerts: 0, migrations_applied: 0, migrations_remaining: 0, plans_renewed: 0, plan_credits: 0, memberships_billed: 0, memberships_swept: 0, shipments_advanced: 0, shipments_synced: 0, tax_reminders: 0, engagement_events: 0, points_expired: 0, gift_cards_expired: 0, business_ran: 0, business_failed: 0, business_skipped: 0, hourly_ran: 0, unfinished: 0, ms: 0 });
 
 /** Resolves to false after `ms`. */
 const pause = (ms: number) => new Promise<false>((resolve) => { setTimeout(() => resolve(false), Math.max(0, ms)).unref(); });
@@ -207,6 +208,7 @@ async function runSteps(counts: ReturnType<typeof newCounts>, tickStart: number,
   }
 
   try { counts.quotes_expired = (await expireQuotes(200)).expired; } catch (err) { console.error("[cron/agents] quote expiry sweep failed:", err); }
+  try { counts.quote_followups = (await sendQuoteFollowups(100)).sent; } catch (err) { console.error("[cron/agents] quote follow-ups failed:", err); }
   try { counts.webhooks_fanout = (await fanOutNewEvents(200)).created; } catch (err) { console.error("[cron/agents] webhook fan-out failed:", err); }
   try { counts.webhooks = (await deliverPending(50)).delivered; } catch (err) { console.error("[cron/agents] webhook delivery failed:", err); }
   try { counts.mail = (await syncDueAccounts(20)).claimed; } catch (err) { console.error("[cron/agents] mail sync failed:", err); }

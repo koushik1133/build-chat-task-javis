@@ -59,4 +59,10 @@ export const widget_id: Partial<PublicMessages> = {
   "public.widget.weUsuallyReplyQuickly": "Kami biasanya membalas dengan cepat",
   "public.widget.widgetSections": "Bagian widget",
   "public.widget.yourMessage": "Pesan Anda",
+  "public.widget.streetAddress": "Alamat jalan",
+  "public.widget.cityOrTown": "Kota",
+  "public.widget.postalCode": "Kode pos",
+  "public.widget.visitAddressMissing": "Masukkan alamat kunjungan: alamat jalan dan kota atau kode pos.",
+  "public.widget.payTheDeposit": "Bayar uang muka untuk menjaga waktu ini",
+  "public.widget.saveACard": "Simpan kartu untuk menjaga waktu ini",
 };

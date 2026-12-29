@@ -1,6 +1,7 @@
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import type { Area } from "@/lib/auth/roles";
+import { listDueBack } from "@/lib/calendar/due-back";
 import { formatMinor, type NeedsYouItem } from "./kpis";
 
 /**
@@ -47,12 +48,14 @@ const iso = (v: unknown): string => (v instanceof Date ? v.toISOString() : Strin
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The area each builder needs. Home asks `can(area)` before running it. */
-export const NEEDS_AREA: Record<"lead" | "low_stock" | "bill" | "booking" | "shop_order", Area> = {
+export const NEEDS_AREA: Record<"lead" | "low_stock" | "bill" | "booking" | "shop_order" | "due_back" | "quote", Area> = {
   lead: "leads",
   low_stock: "billing",
   bill: "billing",
   booking: "calendar",
   shop_order: "billing",
+  due_back: "calendar",
+  quote: "billing",
 };
 
 /** Website enquiries nobody has replied to yet (new, or a draft that was never sent) from the last 30 days. */
@@ -177,6 +180,54 @@ export async function unpaidShopOrderItems(ctx: NeedsCtx): Promise<NeedsYouItem[
       detail: `${formatMinor(Number(r?.total ?? 0), r?.currency || ctx.currency, ctx.locale)} waiting on the customer`,
       href: "/orders?status=pending_payment",
       rank: 3,
+    },
+  ];
+}
+
+/** Quotes sent three days ago or more that the customer has neither accepted nor declined, and that were not invoiced anyway. After two months they are old news. */
+export async function quotesWaitingItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
+  const read = (sent: string) =>
+    query<{ id: string; number: string; total_minor: string | number; currency: string | null; valid_until: string | Date | null; sent: string | Date; contact_name: string | null }>(
+      `SELECT q.id, q.number, q.total_minor, q.currency, q.valid_until, ${sent} AS sent, c.full_name AS contact_name
+         FROM quotes q LEFT JOIN crm_contacts c ON c.id = q.contact_id AND c.user_id = q.user_id
+        WHERE q.user_id = $1 AND q.status IN ('sent', 'viewed') AND (q.valid_until IS NULL OR q.valid_until > $2::timestamptz)
+          AND NOT EXISTS (SELECT 1 FROM invoices qi WHERE qi.quote_id = q.id AND qi.user_id = q.user_id AND qi.status <> 'void')
+          AND ${sent} <= $2::timestamptz - INTERVAL '3 days' AND ${sent} > $2::timestamptz - INTERVAL '60 days'
+        ORDER BY q.valid_until ASC NULLS LAST, ${sent} ASC LIMIT 3`,
+      [ctx.dataId, ctx.nowIso]
+    );
+  // The date of the last send is a newer column: without it the first send counts.
+  const rows = await read("COALESCE(q.last_sent_at, q.sent_at)").catch(() => read("q.sent_at"));
+  return rows.map((r) => {
+    const days = Math.floor((Date.parse(ctx.nowIso) - Date.parse(iso(r.sent))) / 86_400_000);
+    const left = r.valid_until ? Math.floor((Date.parse(iso(r.valid_until)) - Date.parse(ctx.nowIso)) / 86_400_000) : null;
+    const ends = left === null || left > 7 ? "" : left < 1 ? " · runs out within a day" : ` · runs out in ${plural(left, "day")}`;
+    return {
+      kind: "quote" as const,
+      id: r.id,
+      title: `Quote ${r.number} waiting for an answer`,
+      detail: `${r.contact_name ? `${r.contact_name} · ` : ""}${formatMinor(Number(r.total_minor), r.currency || ctx.currency, ctx.locale)} · sent ${plural(days, "day")} ago${ends}`,
+      href: `/billing?quote=${encodeURIComponent(r.id)}`,
+      rank: 3,
+    };
+  });
+}
+
+/** Regulars who usually would have booked again by now and have not been asked yet, as one item. */
+export async function dueBackItems(ctx: NeedsCtx): Promise<NeedsYouItem[]> {
+  const people = await listDueBack(ctx.dataId, { now: new Date(ctx.nowIso), unaskedOnly: true });
+  // One person can be due for two services: they are still one customer.
+  const names = [...new Map(people.map((p) => [p.contact_id, p.name])).values()];
+  if (names.length === 0) return [];
+  const shown = names.slice(0, 3).join(", ");
+  return [
+    {
+      kind: "due_back",
+      id: "due-back",
+      title: `${plural(names.length, "customer")} due back`,
+      detail: names.length > 3 ? `${shown} and ${names.length - 3} more have not booked again` : `${shown} ${names.length === 1 ? "has" : "have"} not booked again`,
+      href: "/calendar#due-back",
+      rank: 5,
     },
   ];
 }

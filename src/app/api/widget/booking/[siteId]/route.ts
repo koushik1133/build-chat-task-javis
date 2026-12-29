@@ -1,7 +1,8 @@
 import { NextRequest } from "next/server";
 import { z } from "zod";
-import { BookingConflictError, BookingValidationError, availableSlots, createBooking, getBookingTypeBySlug, listBookingTypes, recordBookingConsent } from "@/lib/calendar/booking";
+import { BookingConflictError, BookingValidationError, availableSlots, createBooking, getBookingTypeBySlug, homeVisitTypeIds, listBookingTypes, recordBookingConsent } from "@/lib/calendar/booking";
 import { bookingEmailAllowed } from "@/lib/calendar/booking-limits";
+import { parseVisitAddress } from "@/lib/calendar/visit-address";
 import { groupSlotsByDay } from "@/lib/calendar/slots";
 import { loadSiteForWidget } from "@/lib/webchat/public-config";
 import { clientIp, enforceLimits, isUuid, jsonWith, parseBody, widgetCors, widgetPreflight } from "@/lib/webchat/http";
@@ -39,8 +40,12 @@ async function getHandler(req: NextRequest, { params }: Ctx) {
     const to = sp.get("to") ? new Date(sp.get("to") as string) : new Date(from.getTime() + 14 * 86_400_000);
     if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return jsonWith(cors, { error: "invalid_range" }, 400);
     if (to.getTime() - from.getTime() > 62 * 86_400_000) return jsonWith(cors, { error: "range_too_large" }, 400);
-    const { timezone, slots } = await availableSlots(type, from, to, now);
-    return jsonWith(cors, { type: { slug: type.slug, name: type.name, durationMinutes: type.duration_minutes }, timezone, slots, byDay: groupSlotsByDay(slots, timezone) }, 200, { "Cache-Control": "no-store" });
+    const [{ timezone, slots }, homeVisit] = await Promise.all([
+      availableSlots(type, from, to, now),
+      // Only what the form shows: booking checks it again, and an unknown answer there is an error.
+      homeVisitTypeIds(site.user_id, [type.id]).then((ids) => ids.has(type.id)).catch(() => false),
+    ]);
+    return jsonWith(cors, { type: { slug: type.slug, name: type.name, durationMinutes: type.duration_minutes, homeVisit }, timezone, slots, byDay: groupSlotsByDay(slots, timezone) }, 200, { "Cache-Control": "no-store" });
   } catch (err) {
     console.error("[widget] booking GET failed:", err);
     return jsonWith(cors, { error: "internal" }, 500);
@@ -56,6 +61,8 @@ const BookSchema = z
     startsAt: z.string().min(10).max(40),
     notes: z.string().trim().max(2000).optional(),
     consent: z.object({ marketing: z.boolean() }).strict().optional(),
+    /** Home-visit types only; checked by `parseVisitAddress`. */
+    address: z.unknown().optional(),
   })
   .strict();
 
@@ -75,10 +82,19 @@ async function postHandler(req: NextRequest, { params }: Ctx) {
     const type = await getBookingTypeBySlug(site.user_id, body.data.type);
     if (!type || !type.active) return jsonWith(cors, { error: "not_found" }, 404);
 
+    // The same rule as the booking page: a home visit needs an address to drive to, other types never store one.
+    let siteAddress = null;
+    if ((await homeVisitTypeIds(site.user_id, [type.id])).has(type.id)) {
+      const a = parseVisitAddress(body.data.address);
+      if (!a.ok) return jsonWith(cors, { error: a.error }, 400);
+      siteAddress = a.address;
+    }
+
     if (!(await bookingEmailAllowed(site.user_id, body.data.email))) return jsonWith(cors, { error: "rate_limited" }, 429, { "Retry-After": "3600" });
 
     const created = await createBooking(site.user_id, {
       bookingTypeId: type.id,
+      siteAddress,
       name: body.data.name,
       email: body.data.email,
       phone: body.data.phone ?? null,
@@ -90,7 +106,7 @@ async function postHandler(req: NextRequest, { params }: Ctx) {
     if (body.data.consent) {
       void recordBookingConsent(site.user_id, created, body.data.consent.marketing, { ip, ua: req.headers.get("user-agent"), text_version: `site:${siteId}` }).catch(() => undefined);
     }
-    return jsonWith(cors, { booking: { id: booking.id, startsAt: booking.starts_at, endsAt: booking.ends_at, status: booking.status }, cancelPath: `/book/cancel/${cancelToken}` }, 201);
+    return jsonWith(cors, { booking: { id: booking.id, startsAt: booking.starts_at, endsAt: booking.ends_at, status: booking.status }, cancelPath: `/book/cancel/${cancelToken}`, depositUrl: created.payment.depositUrl, cardUrl: created.payment.cardUrl }, 201);
   } catch (err) {
     if (err instanceof BookingConflictError) return jsonWith(cors, { error: "conflict", detail: err.message }, 409);
     if (err instanceof BookingValidationError) return jsonWith(cors, { error: err.message }, 400);

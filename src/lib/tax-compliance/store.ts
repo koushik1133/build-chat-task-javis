@@ -2,6 +2,7 @@ import { randomUUID } from "crypto";
 import { z } from "zod";
 import { query, queryOne } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
+import { ExemptionExpiry, shownExpiry, storedExpiry } from "./exemption-expiry";
 import {
   FILING_FREQUENCIES, REGIMES, REGISTRATION_TYPES, parseProfileSettings,
   type ProfileSettings, type TaxProfile,
@@ -86,7 +87,8 @@ export const ExemptionInputSchema = z
     contact_id: z.string().min(1).max(100),
     jurisdiction: z.string().trim().toUpperCase().min(2).max(10),
     certificate_ref: z.string().trim().max(120).nullable().optional(),
-    expires_at: z.string().max(40).nullable().optional(),
+    /** The last day the certificate is valid (YYYY-MM-DD), or an exact moment. */
+    expires_at: ExemptionExpiry.nullable().optional(),
   })
   .strict();
 
@@ -103,15 +105,14 @@ export async function listExemptions(dataId: string, contactId?: string): Promis
        FROM tax_exemptions e LEFT JOIN crm_contacts c ON c.id = e.contact_id AND c.user_id = e.user_id WHERE ${where} ORDER BY e.created_at DESC LIMIT 500`,
     params
   );
-  const iso = (v: string | Date | null) => (v === null ? null : v instanceof Date ? v.toISOString() : String(v));
-  return rows.map((r) => ({ ...r, expires_at: iso(r.expires_at), created_at: iso(r.created_at) ?? "" }));
+  return rows.map((r) => ({ ...r, expires_at: shownExpiry(r.expires_at), created_at: iso(r.created_at) ?? "" }));
 }
 
 export async function createExemption(dataId: string, input: z.infer<typeof ExemptionInputSchema>): Promise<ExemptionDTO> {
   const c = await queryOne(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [input.contact_id, dataId]);
   if (!c) throw new Error("Contact not found");
   const id = randomUUID();
-  await query(`INSERT INTO tax_exemptions (id, user_id, contact_id, jurisdiction, certificate_ref, expires_at) VALUES ($1,$2,$3,$4,$5,$6)`, [id, dataId, input.contact_id, input.jurisdiction, input.certificate_ref ?? null, input.expires_at ?? null]);
+  await query(`INSERT INTO tax_exemptions (id, user_id, contact_id, jurisdiction, certificate_ref, expires_at) VALUES ($1,$2,$3,$4,$5,$6)`, [id, dataId, input.contact_id, input.jurisdiction, input.certificate_ref ?? null, storedExpiry(input.expires_at)]);
   const all = await listExemptions(dataId, input.contact_id);
   const out = all.find((e) => e.id === id);
   if (!out) throw new Error("Exemption vanished after insert");

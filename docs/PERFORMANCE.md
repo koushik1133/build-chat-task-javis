@@ -82,7 +82,7 @@ opaque base64url cursor, `limit` clamped to 1..200) and return `next_cursor`
 | --- | --- | --- |
 | `GET /api/crm/contacts` | first 50 newest + `next_cursor` (was 200 by `updated_at`) | `cursor`, `limit`, `q`, `domain`, `lifecycle` |
 | `GET /api/tasks` | first 50 + `next_cursor` | `cursor`, `limit` (TIMESTAMP column read via `AT TIME ZONE 'UTC'`) |
-| `GET /api/helpdesk/tickets` | first 50 newest + `next_cursor` + `policies` | `cursor`, `limit`, `status`, `priority`, `q`, `contact_id` |
+| `GET /api/helpdesk/tickets` | first 50 newest + `next_cursor` + `policies` | `cursor`, `limit`, `status`, `priority`, `q`, `contact_id`, `assignee` (`me`, `unassigned` or a user id) |
 | `GET /api/records/[type]` | board payload (all rows by `updated_at`, `next_cursor: null`) | `order=created` or `cursor` → 50/page |
 | `GET /api/products` | all by name, `next_cursor: null` | `order=created` or `cursor` |
 | `GET /api/expenses`, `GET /api/time` | legacy ordering, `next_cursor: null` | `order=created` or `cursor` |

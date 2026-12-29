@@ -212,11 +212,14 @@ export async function stopTimer(dataId: string, id: string, endedAt?: string): P
   return out;
 }
 
+const TIME_BILLED = "Duration and rate cannot change after the entry was invoiced";
+
 export async function updateTimeEntry(dataId: string, id: string, patch: TimeEntryPatch): Promise<TimeEntryDTO> {
   const existing = await getTimeEntry(dataId, id);
   if (!existing) throw new Error("Time entry not found");
-  if (existing.invoice_id && (patch.minutes !== undefined || patch.rate_minor !== undefined || patch.ended_at !== undefined || patch.started_at !== undefined)) {
-    throw new Error("Duration and rate cannot change after the entry was invoiced");
+  const currencyChanged = patch.currency !== undefined && patch.currency.toUpperCase() !== existing.currency.toUpperCase();
+  if (existing.invoice_id && (patch.minutes !== undefined || patch.rate_minor !== undefined || patch.ended_at !== undefined || patch.started_at !== undefined || currencyChanged)) {
+    throw new Error(TIME_BILLED);
   }
   const sets: string[] = [];
   const params: unknown[] = [id, dataId];
@@ -224,8 +227,19 @@ export async function updateTimeEntry(dataId: string, id: string, patch: TimeEnt
     params.push(v);
     sets.push(`${col} = $${params.length}`);
   };
-  for (const key of ["member_id", "ref_kind", "ref_id", "description", "rate_minor", "currency", "billable"] as const) {
+  for (const key of ["member_id", "ref_kind", "ref_id", "description", "billable"] as const) {
     if (patch[key] !== undefined) push(key, patch[key]);
+  }
+  // What the customer is charged from is written only when it really changes, and then only while the entry is unbilled:
+  // a form that sends the same rate again with a new description still saves on billed work.
+  let amountChanged = false;
+  if (patch.rate_minor !== undefined && patch.rate_minor !== existing.rate_minor) {
+    push("rate_minor", patch.rate_minor);
+    amountChanged = true;
+  }
+  if (currencyChanged) {
+    push("currency", patch.currency);
+    amountChanged = true;
   }
   const started_at = patch.started_at ?? existing.started_at;
   let ended_at = patch.ended_at === undefined ? existing.ended_at : patch.ended_at;
@@ -240,12 +254,21 @@ export async function updateTimeEntry(dataId: string, id: string, patch: TimeEnt
     } else {
       minutes = null;
     }
-    push("started_at", started_at);
-    push("ended_at", ended_at);
-    push("minutes", minutes);
+    const at = (v: string | null) => (v ? new Date(v).getTime() : null);
+    if (at(started_at) !== at(existing.started_at) || at(ended_at) !== at(existing.ended_at) || minutes !== existing.minutes) {
+      push("started_at", started_at);
+      push("ended_at", ended_at);
+      push("minutes", minutes);
+      amountChanged = true;
+    }
   }
   if (sets.length === 0) return existing;
-  await query(`UPDATE time_entries SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2`, params);
+  const saved = await query<{ id: string }>(`UPDATE time_entries SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2${amountChanged ? " AND invoice_id IS NULL" : ""} RETURNING id`, params);
+  if (saved.length === 0) {
+    // Billed or deleted between the read and the write.
+    const now = await getTimeEntry(dataId, id);
+    throw new Error(!now ? "Time entry not found" : now.invoice_id ? TIME_BILLED : "This time entry was being changed. Try again.");
+  }
   const out = await getTimeEntry(dataId, id);
   if (!out) throw new Error("Time entry not found");
   return out;
@@ -255,8 +278,11 @@ export async function deleteTimeEntry(dataId: string, id: string): Promise<boole
   const existing = await getTimeEntry(dataId, id);
   if (!existing) return false;
   if (existing.invoice_id) throw new Error("Invoiced time entries cannot be deleted");
-  await query(`DELETE FROM time_entries WHERE id = $1 AND user_id = $2`, [id, dataId]);
-  return true;
+  const gone = await query<{ id: string }>(`DELETE FROM time_entries WHERE id = $1 AND user_id = $2 AND invoice_id IS NULL RETURNING id`, [id, dataId]);
+  if (gone.length > 0) return true;
+  // Billed between the read and the delete, or already deleted by someone else.
+  if (await getTimeEntry(dataId, id)) throw new Error("Invoiced time entries cannot be deleted");
+  return false;
 }
 
 export async function markTimeInvoiced(dataId: string, ids: string[], invoiceId: string): Promise<number> {

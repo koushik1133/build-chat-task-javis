@@ -139,6 +139,67 @@ describeDb("records flow", () => {
     await api(one.GET, `/api/records/appointments/${record.id}`, { params: { type: "appointments", id: record.id }, expect: 404 });
   });
 
+  it("a deleted record is gone everywhere until someone who can edit restores it", async () => {
+    const list = await import("@/app/api/records/[type]/route");
+    const one = await import("@/app/api/records/[type]/[id]/route");
+    const move = await import("@/app/api/records/[type]/[id]/move/route");
+    const act = await import("@/app/api/records/[type]/[id]/activity/route");
+    const links = await import("@/app/api/records/[type]/[id]/links/route");
+    const restore = await import("@/app/api/records/[type]/[id]/restore/route");
+    const v1 = await import("@/app/api/v1/records/[type]/[id]/route");
+    const keys = await import("@/app/api/api-keys/route");
+    const id = record.id;
+    const params = { type: "patients", id };
+    const moves = async () => (await eventsFor(org.dataId, "record.moved")).length;
+    const before = await moves();
+
+    await api(restore.POST, "/x", { method: "POST", params, expect: 404 }); // not deleted
+    await api(one.DELETE, "/x", { method: "DELETE", params, expect: 200 });
+    await api(one.DELETE, "/x", { method: "DELETE", params, expect: 404 });
+
+    await api(one.GET, "/x", { params, expect: 404 });
+    await api(one.PATCH, "/x", { method: "PATCH", json: { title: "Changed" }, params, expect: 404 });
+    await api(move.POST, "/x", { json: { stage: "discharged" }, params, expect: 404 });
+    await api(act.GET, "/x", { params, expect: 404 });
+    await api(act.POST, "/x", { json: { body: "Hello" }, params, expect: 404 });
+    await api(links.GET, "/x", { params, expect: 404 });
+    await api(links.POST, "/x", { json: { target_kind: "contact", target_id: contactId }, params, expect: 404 });
+    const key = (await api<{ key: string }>(keys.POST, "/api/api-keys", { json: { name: "records", scopes: ["read:crm", "write:crm"] }, expect: 201 })).body.key;
+    const headers = { authorization: `Bearer ${key}` };
+    await api(v1.GET, "/x", { params, headers, expect: 404 });
+    await api(v1.PATCH, "/x", { method: "PATCH", json: { title: "Changed" }, params, headers, expect: 404 });
+    expect(await moves()).toBe(before);
+
+    // The restore list holds deleted records only, and only for people who can edit.
+    const deleted = await api<{ records: RecordItem[]; has_more: boolean }>(list.GET, "/x", { query: { deleted: "1" }, params: { type: "patients" }, expect: 200 });
+    expect(deleted.body.records.map((r) => r.id)).toEqual([id]);
+    expect(deleted.body.has_more).toBe(false);
+    setScope(org, { role: "viewer", userId: "itest-viewer" });
+    await api(list.GET, "/x", { query: { deleted: "1" }, params: { type: "patients" }, expect: 403 });
+    await api(restore.POST, "/x", { method: "POST", params, expect: 403 });
+
+    const other = await createTestOrg("records-other");
+    try {
+      setScope(other);
+      const packs = await import("@/app/api/records/packs/route");
+      await api(packs.POST, "/api/records/packs", { json: { slug: "healthcare" }, expect: 201 });
+      await api(restore.POST, "/x", { method: "POST", params, expect: 404 });
+    } finally {
+      setScope(org);
+      await cleanupDataIds([other.dataId]);
+    }
+
+    await api(restore.POST, "/x", { method: "POST", params: { type: "appointments", id }, expect: 404 }); // wrong type
+    await api(restore.POST, "/x", { method: "POST", params, expect: 200 });
+    const back = await api<{ record: RecordItem; activity: Array<{ kind: string }>; links: unknown[] }>(one.GET, "/x", { params, expect: 200 });
+    expect(back.body.record).toMatchObject({ title: "Pat P.", stage: "active" });
+    expect(back.body.activity.some((a) => a.kind === "restored")).toBe(true);
+    expect(back.body.links).toHaveLength(2);
+    const audits = await waitForRows<{ action: string }>(`SELECT action FROM audit_log WHERE user_id = $1 AND entity = 'record' AND entity_id = $2 AND action = 'record.restored'`, [org.dataId, id]);
+    expect(audits).toHaveLength(1);
+    expect(await sql(`SELECT id FROM audit_log WHERE user_id = $1 AND entity_id = $2 AND action = 'record.deleted'`, [org.dataId, id])).toHaveLength(1);
+  });
+
   it("migrate-legacy copies legacy rows once and is idempotent", async () => {
     for (const n of [1, 2]) {
       await sql(

@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import type { QueryResultRow } from "pg";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import type { LineItem } from "@/lib/money/items";
 import { getProduct, getProductsByIds, type ProductDTO } from "./products";
 import { emitEvent } from "@/lib/events/bus";
@@ -176,6 +177,8 @@ interface MoveOpts {
   /** adjust/receive may switch tracking on; otherwise the product must already track stock. */
   setTrack?: boolean;
   requireTracked?: boolean;
+  /** Runs the statement inside the caller's transaction. The level row must exist already (see ensureLevelRow). */
+  run?: <T extends QueryResultRow>(sql: string, params: unknown[]) => Promise<T[]>;
 }
 
 /**
@@ -187,8 +190,9 @@ interface MoveOpts {
 async function moveStock(dataId: string, productId: string, locationId: string | null, o: MoveOpts): Promise<boolean> {
   const setTrack = o.setTrack === true;
   const requireTracked = o.requireTracked === true;
+  const run: NonNullable<MoveOpts["run"]> = o.run ?? query;
   if (!locationId) {
-    const rows = await query<{ id: string }>(
+    const rows = await run<{ id: string }>(
       `UPDATE products SET stock_on_hand = stock_on_hand + $3, stock_reserved = GREATEST(stock_reserved + $4, 0), track_stock = (track_stock OR $5::boolean), updated_at = NOW()
         WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL AND (NOT $6::boolean OR track_stock OR $5::boolean)
           AND stock_on_hand + $3 >= 0 AND stock_on_hand + $3 - GREATEST(stock_reserved + $4, 0) >= 0
@@ -197,8 +201,8 @@ async function moveStock(dataId: string, productId: string, locationId: string |
     );
     return rows.length > 0;
   }
-  await ensureLevelRow(dataId, productId, locationId);
-  const rows = await query<{ id: string }>(
+  if (!o.run) await ensureLevelRow(dataId, productId, locationId);
+  const rows = await run<{ id: string }>(
     `WITH lvl AS (
        UPDATE stock_levels SET on_hand = on_hand + $4, reserved = GREATEST(reserved + $5, 0), updated_at = NOW()
         WHERE user_id = $1 AND product_id = $2 AND location_id = $3
@@ -334,6 +338,42 @@ export async function returnToStock(dataId: string, productId: string, qty: numb
   await logMovement(dataId, { product_id: productId, kind: "receive", qty: q, ref_kind: ref.kind, ref_id: ref.id, note: ref.note ?? null, created_by: ref.actorId ?? null, location_id: locationId });
   void emitEvent(dataId, { type: "product.stock_changed", entity: "product", entityId: productId, data: { kind: "receive", qty: q, location_id: locationId, ref_kind: ref.kind } });
   return true;
+}
+
+/**
+ * Receive units exactly once. `movementId` names this one move (for example the refund and the line it belongs to): the
+ * movement row and the stock change are written together under that id, so repeats and races after a crash change
+ * nothing. Units whose location is gone or archived come back to the default one. `gone` means the product was deleted,
+ * so there is no stock to put them back on.
+ */
+export async function receiveOnce(dataId: string, movementId: string, productId: string, qty: number, locationId: string | null, ref: LedgerRef): Promise<"received" | "already" | "gone"> {
+  const q = Math.trunc(qty);
+  if (!Number.isFinite(q) || q <= 0) throw new Error("qty must be a positive integer");
+  if (await queryOne<{ id: string }>(`SELECT id FROM stock_movements WHERE id = $1 AND user_id = $2`, [movementId, dataId])) return "already";
+  if (!(await getProduct(dataId, productId))) return "gone";
+  await assertNotGroups(dataId, [productId]);
+  const asked = locationId ? await getLocation(dataId, locationId) : null;
+  const loc = asked?.active ? asked.id : await findDefaultLocationId(dataId);
+  if (loc) await ensureLevelRow(dataId, productId, loc);
+  let received = false;
+  await withRetry(() =>
+    transaction(async (c) => {
+      received = false;
+      const logged = await c.query(
+        `INSERT INTO stock_movements (id, user_id, product_id, kind, qty, ref_kind, ref_id, note, created_by, location_id)
+         VALUES ($1, $2, $3, 'receive', $4, $5, $6, $7, $8, $9) ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [movementId, dataId, productId, q, ref.kind, ref.id, ref.note ?? null, ref.actorId ?? null, loc]
+      );
+      if (logged.rows.length === 0) return;
+      const run = async <T extends QueryResultRow>(sql: string, params: unknown[]): Promise<T[]> => (await c.query<T>(sql, params)).rows;
+      if (!(await moveStock(dataId, productId, loc, { onHand: q, reserved: 0, setTrack: true, run }))) throw new Error("The stock could not be put back");
+      received = true;
+    })
+  );
+  if (!received) return "already";
+  const p = await getProduct(dataId, productId).catch(() => null);
+  void emitEvent(dataId, { type: "product.stock_changed", entity: "product", entityId: productId, data: { kind: "receive", qty: q, location_id: loc, ref_kind: ref.kind, ...(p ? { stock_on_hand: p.stock_on_hand, stock_available: p.stock_available, low_stock: p.low_stock } : {}) } });
+  return "received";
 }
 
 export interface AdjustStockInput {

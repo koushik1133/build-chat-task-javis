@@ -5,6 +5,7 @@ import { enqueueNotification } from "@/lib/notifications/outbox";
 import { emailText } from "@/lib/i18n/email";
 import type { Locale } from "@/lib/i18n";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
+import { guestTicketMailAllowed } from "./mail-limits";
 import { ticketCountLine, ticketMail, ticketMoney, ticketWhen, ticketWhere } from "./messages";
 import { appOrigin, issueShareToken, resolveShareToken, revokeShareTokens } from "@/lib/share-tokens";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
@@ -329,6 +330,8 @@ async function sendTicketEmails(dataId: string, event: EventDTO, order: { custom
   for (const t of tickets) if (t.holder_email && t.holder_email !== order.customer_email.toLowerCase()) byHolder.set(t.holder_email, [...(byHolder.get(t.holder_email) ?? []), t]);
   for (const [email, list] of byHolder) {
     try {
+      // These addresses were typed by the buyer. Over the limit only this email is left out: the buyer has every ticket.
+      if (!(await guestTicketMailAllowed(dataId, email))) continue;
       const i18n = await getRecipientI18n(dataId, { email });
       const links: string[] = [];
       for (const t of list) links.push(`  ${t.ticket_type_name ?? emailText("email.ticket.type", i18n.locale)}: ${(await issueTicketLink(dataId, event, t)).url}`);
@@ -361,6 +364,8 @@ export async function transferTicket(dataId: string, ticketId: string, to: { nam
   if (t.status !== "valid") throw new TicketingError("not_transferable", `A ${t.status.replace("_", " ")} ticket cannot be transferred`, 409);
   if (event.status !== "published" || new Date(event.starts_at).getTime() <= Date.now()) throw new TicketingError("not_transferable", "Tickets can only be transferred before the event starts", 409);
   if (t.transfer_count >= 5 && actor === "holder") throw new TicketingError("too_many_transfers", "This ticket has been transferred too many times; contact the organiser", 409);
+  // Before the old ticket is closed: a refused transfer must leave the holder's ticket as it was.
+  if (actor === "holder" && !(await guestTicketMailAllowed(dataId, to.email))) throw new TicketingError("rate_limited", "Too many tickets were sent to this email address. Please try again in an hour.", 429);
   const closed = await withRetry(() => query<{ id: string }>(`UPDATE event_tickets SET status = 'transferred', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'valid' RETURNING id`, [ticketId, dataId]));
   if (closed.length === 0) throw new TicketingError("not_transferable", "The ticket changed; reload and try again", 409);
   const row = await queryOne<{ line_id: string; answers: string | null }>(`SELECT line_id, answers FROM event_tickets WHERE id = $1 AND user_id = $2`, [ticketId, dataId]);
@@ -382,6 +387,8 @@ export async function transferTicket(dataId: string, ticketId: string, to: { nam
     body: sent.body,
     data: { kind: "event_ticket_transfer", category: "orders", event_id: event.id, ticket_id: newId },
   }).catch((err) => console.error("[ticketing] transfer email failed:", err));
+  // The "you passed it on" note is a courtesy: left out when that inbox already had enough.
+  if (actor === "holder" && !(await guestTicketMailAllowed(dataId, t.holder_email))) return { ticket: fresh, url: link.url };
   const fromI18n = await getRecipientI18n(dataId, { email: t.holder_email });
   const gone = ticketMail(fromI18n, "ticketTransferred", { name: t.holder_name, type: t.ticket_type_name ?? emailText("email.ticket.typeInline", fromI18n.locale), event: event.title, recipient: to.name, from: event.organiser_name || (await orgName(dataId, fromI18n.locale)) });
   await enqueueNotification(dataId, {

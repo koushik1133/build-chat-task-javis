@@ -430,6 +430,26 @@ describeDb("recruiting + people flow", () => {
     expect(res.text).toBe("Employment contract");
   });
 
+  it("a date that does not exist (30 February) is refused before anything is saved", async () => {
+    const day = "2026-02-30";
+    const talks = await import("@/app/api/people/one-on-ones/route");
+    await api(talks.POST, "/api/people/one-on-ones", { json: { with_user_id: bob, held_on: day }, expect: 400 });
+    const staff = await import("@/app/api/workforce/staff/route");
+    await api(staff.POST, "/api/workforce/staff", { json: { display_name: "Feb Thirty", start_date: day }, expect: 400 });
+    const leave = await import("@/app/api/workforce/leave/route");
+    await api(leave.POST, "/api/workforce/leave", { json: { staff_id: staffId, kind: "unpaid", starts_on: day, ends_on: "2026-03-02" }, expect: 400 });
+    const docs = await import("@/app/api/people/documents/route");
+    const files = () => sql(`SELECT id FROM attachments WHERE user_id = $1 AND entity_kind = 'employee'`, [org.dataId]);
+    const before = (await files()).length;
+    const form = new FormData();
+    form.set("file", new File([new TextEncoder().encode("ID scan")], "id.txt", { type: "text/plain" }));
+    form.set("staff_id", staffId);
+    form.set("title", "ID");
+    form.set("expires_on", day);
+    await call(docs.POST, new NextRequest(new URL("/api/people/documents", BASE), { method: "POST", body: form }), {}, 400);
+    expect(await files()).toHaveLength(before);
+  });
+
   it("API v1: job postings and applications (read:team key), keyset pagination, no CV text", async () => {
     const { createApiKey } = await import("@/lib/api-keys");
     const { key } = await createApiKey(org.dataId, "recruiting", ["read:team"]);

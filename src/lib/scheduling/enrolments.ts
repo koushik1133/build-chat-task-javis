@@ -7,6 +7,7 @@ import { staffContact } from "./staff-contact";
 import { zonedToUtc } from "@/lib/calendar/slots";
 import { ClassError, bookSeat, cancelSeat, getSession, type SessionRow } from "./classes";
 import { parseYmd } from "./recurrence";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Term or course enrolment on a repeating class (a timetable made with "repeat").
@@ -27,17 +28,15 @@ export class EnrolmentError extends Error {
   }
 }
 
-const YMD = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-
 export const EnrolInputSchema = z
   .object({
     recurrence_id: z.string().min(1).max(100),
     contact_id: z.string().min(1).max(100).optional(),
     contact: z.object({ name: z.string().trim().min(1).max(200), email: z.string().trim().toLowerCase().email().max(320), phone: z.string().trim().max(40).optional() }).strict().optional(),
     /** First day of the enrolment. Omitted: the first session still to come. */
-    from_date: YMD.nullable().optional(),
+    from_date: CalendarDate.nullable().optional(),
     /** Last day (inclusive). Omitted: to the end of the series, including sessions added later. */
-    to_date: YMD.nullable().optional(),
+    to_date: CalendarDate.nullable().optional(),
     note: z.string().trim().max(500).nullable().optional(),
   })
   .strict()

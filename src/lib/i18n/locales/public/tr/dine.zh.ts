@@ -134,4 +134,5 @@ export const dine_zh: Partial<PublicMessages> = {
   "public.dine.mail.cancelledSubject": "已取消：您在 {org} 的餐桌，{when}",
   "public.dine.mail.cancelledBody": "{name}，您好：\n\n您在 {org} 的预订（{when}，人数：{party}）已取消。",
   "public.dine.mail.tableReady": "{name}，您在 {org} 的餐桌已准备好，请到迎宾台。",
+  "public.dine.tooMany": "您在这里已有多个即将到来的预订。请先取消其中一个，或联系餐厅。",
 };

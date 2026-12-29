@@ -204,4 +204,6 @@ export const shop_pt: Partial<PublicMessages> = {
   "public.track.history": "Histórico",
   "public.track.noScans": "Nenhuma leitura ainda.",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "Você já tem pedidos não pagos nesta loja. Pague um deles primeiro ou tente novamente mais tarde, quando tiverem expirado.",
+  "public.shop.error.busy": "Outro pedido seu está sendo feito agora. Tente novamente em instantes.",
 };

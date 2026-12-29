@@ -32,7 +32,7 @@ const SELF_FILTERING = new Set(["home.summary", "reports.run", "reports.list_sav
 const GATE_AREA: Record<string, Area> = { "chat.send": "messaging", "optimize.pricing": "billing" };
 
 /** The area a person needs for this tool: the one its screen asks for. */
-function gateArea(spec: ToolSpec): Area {
+export function gateArea(spec: ToolSpec): Area {
   // The Strategy screens open with access to knowledge, not to reports.
   return GATE_AREA[spec.name] ?? (spec.module === "strategy" ? "knowledge" : areaForTool(spec));
 }

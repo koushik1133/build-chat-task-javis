@@ -199,4 +199,6 @@ export const shop_ja: Partial<PublicMessages> = {
   "public.track.history": "履歴",
   "public.track.noScans": "スキャン履歴はまだありません。",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "このショップにお支払い待ちの注文がすでにあります。先にいずれかをお支払いいただくか、期限が切れてからもう一度お試しください。",
+  "public.shop.error.busy": "別のご注文を処理しています。少し待ってからもう一度お試しください。",
 };

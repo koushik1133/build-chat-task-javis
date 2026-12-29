@@ -32,7 +32,7 @@ vi.mock("@/lib/money/compliance-meta", () => ({ saveComplianceMeta: vi.fn(async 
 vi.mock("@/lib/table-exists", () => ({ tableExists: vi.fn(async () => true) }));
 vi.mock("@/lib/money/quotes", () => ({ businessName: vi.fn(async () => "Biz"), getQuote: vi.fn() }));
 
-import { deriveStatus, updateInvoice } from "@/lib/money/invoices";
+import { deriveStatus, getInvoice, updateInvoice } from "@/lib/money/invoices";
 import { isRefundedOpen, shownStatus } from "@/lib/money/credits";
 import { markOverdue, sendReminders } from "@/lib/money/dunning";
 
@@ -126,6 +126,28 @@ describe("editing an invoice", () => {
   it("refuses when a payment slipped in between reading and saving", async () => {
     query.mockImplementation(async () => []); // the guarded UPDATE matched no row
     await expect(updateInvoice("org", "inv1", { items: lines(10_000) })).rejects.toThrow(/changed while you were editing/);
+  });
+
+  const saved = () => query.mock.calls.find(([sql]) => /^UPDATE invoices SET updated_at = NOW\(\)/.test(sql));
+
+  it("refuses lines made from a version someone else has changed since, before any other check on the total", async () => {
+    const opened = (await getInvoice("org", "inv1"))?.lines_version as string;
+    const theirs = JSON.stringify([...lines(10_000), ...lines(5_000)]);
+    queryOne.mockImplementation(async (sql) => (/FROM invoices i LEFT JOIN crm_contacts/.test(sql) ? row({ items: theirs }) : null));
+    // 1 is also below what was paid: the message is still about the lines.
+    await expect(updateInvoice("org", "inv1", { items: lines(1), expected_lines_version: opened })).rejects.toThrow(/Someone else changed the lines/);
+    expect(saved()).toBeUndefined();
+    // Notes on their own never touch the lines.
+    await expect(updateInvoice("org", "inv1", { notes: "Thanks", expected_lines_version: opened })).resolves.toBeTruthy();
+    expect(saved()?.[0]).not.toContain("items");
+  });
+
+  it("saves lines made from the current version, still true after a payment, and only while the stored lines are the ones read", async () => {
+    const opened = (await getInvoice("org", "inv1"))?.lines_version as string;
+    queryOne.mockImplementation(async (sql) => (/FROM invoices i LEFT JOIN crm_contacts/.test(sql) ? row({ paid_minor: "5000", updated_at: "2026-02-01T00:00:00Z", reminder_count: 2 }) : null));
+    await updateInvoice("org", "inv1", { items: lines(12_000), expected_lines_version: opened });
+    expect(saved()?.[0]).toMatch(/ AND items IS NOT DISTINCT FROM \$\d+::text AND COALESCE/);
+    expect(saved()?.[1]).toContain(row().items);
   });
 
   it("does not let a paid or void invoice be edited", async () => {

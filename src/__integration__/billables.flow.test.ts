@@ -103,6 +103,83 @@ describeDb("billing unbilled work", () => {
     expect(await billedOn([e])).toEqual([null]);
   });
 
+  async function edit(id: string, json: Record<string, unknown>, expected: number) {
+    const r = await import("@/app/api/invoices/[id]/route");
+    return api<{ invoice: InvoiceDTO; detail?: string }>(r.PATCH, `/api/invoices/${id}`, { method: "PATCH", json, params: { id }, expect: expected });
+  }
+
+  it("refuses an edit made from lines that have changed since, so work added meanwhile stays on the invoice", async () => {
+    const id = await invoice(1);
+    const opened = await read(id);
+    const t = await time(2);
+    await add(id, { timeEntryIds: t });
+    const no = await edit(id, { items: [{ ...opened.items[0], description: "Typo fixed" }], expected_lines_version: opened.lines_version }, 400);
+    expect(no.body.detail).toContain("Someone else changed the lines");
+    const now = await read(id);
+    expect(now.items).toHaveLength(3);
+    expect(await billedOn(t)).toEqual([id, id]);
+    await edit(id, { items: now.items.map((l, i) => (i === 0 ? { ...l, description: "Typo fixed" } : l)), expected_lines_version: now.lines_version }, 200);
+    expect((await read(id)).items.map((l) => l.description)[0]).toBe("Typo fixed");
+  });
+
+  it("still saves an edit when only a payment came in since it was opened", async () => {
+    const id = await invoice(2);
+    await sql(`UPDATE invoices SET status = 'sent' WHERE id = $1`, [id]);
+    const opened = await read(id);
+    await sql(`INSERT INTO invoice_payments (id, invoice_id, provider, amount_minor, currency, status) VALUES ($1, $2, 'manual', 50, 'USD', 'succeeded')`, [randomUUID(), id]);
+    await (await import("@/lib/money/invoices")).recomputeInvoiceStatus(id);
+    expect((await read(id)).paid_minor).toBe(50);
+    await edit(id, { items: [...opened.items, line(9)], expected_lines_version: opened.lines_version }, 200);
+    expect((await read(id)).items).toHaveLength(3);
+  });
+
+  /** Bill the row in a transaction that is still open while `change` runs, so the change reads it as unbilled. */
+  async function whileBilling<T>(table: "time_entries" | "expenses", rowId: string, invoiceId: string, change: () => Promise<T>): Promise<T> {
+    const { transaction } = await import("@/lib/dsql");
+    let changing: Promise<T> | undefined;
+    await transaction(async (c) => {
+      await c.query(`UPDATE ${table} SET invoice_id = $2 WHERE id = $1`, [rowId, invoiceId]);
+      changing = change();
+      await sleep(400);
+    });
+    return changing as Promise<T>;
+  }
+  const row = async (table: "time_entries" | "expenses", rowId: string) => (await sql<Record<string, unknown>>(`SELECT * FROM ${table} WHERE id = $1`, [rowId]))[0];
+
+  it("refuses to change or delete a time entry that is being billed", async () => {
+    const id = await invoice();
+    const r = await import("@/app/api/time/[id]/route");
+    for (const method of ["PATCH", "DELETE"] as const) {
+      const [t] = await time(1);
+      const res = await whileBilling("time_entries", t, id, () => api<{ detail?: string }>(r[method], `/api/time/${t}`, { method, ...(method === "PATCH" ? { json: { minutes: 5 } } : {}), params: { id: t }, expect: 400 }));
+      expect(res.body.detail).toMatch(/invoiced/i);
+      expect(await row("time_entries", t)).toMatchObject({ minutes: 60, invoice_id: id });
+    }
+  });
+
+  it("refuses to change or delete an expense that is being billed", async () => {
+    const id = await invoice();
+    const r = await import("@/app/api/expenses/[id]/route");
+    for (const method of ["PATCH", "DELETE"] as const) {
+      const e = await expense("Paint");
+      const res = await whileBilling("expenses", e, id, () => api<{ detail?: string }>(r[method], `/api/expenses/${e}`, { method, ...(method === "PATCH" ? { json: { amount_minor: 1 } } : {}), params: { id: e }, expect: 400 }));
+      expect(res.body.detail).toMatch(/invoiced/i);
+      const after = await row("expenses", e);
+      expect([Number(after.amount_minor), after.invoice_id]).toEqual([500, id]);
+    }
+  });
+
+  it("keeps the currency of billed time, and still saves its description", async () => {
+    const id = await invoice();
+    const [t] = await time(1);
+    await add(id, { timeEntryIds: [t] });
+    const r = await import("@/app/api/time/[id]/route");
+    const patch = (json: Record<string, unknown>, expected: number) => api(r.PATCH, `/api/time/${t}`, { method: "PATCH", json, params: { id: t }, expect: expected });
+    await patch({ currency: "EUR" }, 400);
+    await patch({ description: "Site visit", currency: "USD" }, 200);
+    expect(await row("time_entries", t)).toMatchObject({ currency: "USD", description: "Site visit", invoice_id: id });
+  });
+
   it("leaves the work unbilled when the invoice cannot be saved", async () => {
     const id = await invoice();
     const t = await time(2);

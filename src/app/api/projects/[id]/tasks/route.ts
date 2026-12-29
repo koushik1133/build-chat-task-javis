@@ -36,7 +36,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const parsed = await parseBody(req, ProjectTaskInputSchema, 16_384);
   if (!parsed.ok) return parsed.res;
   try {
-    const task = await createProjectTask(s.scope.dataId, await paramId(ctx), parsed.data);
+    const task = await createProjectTask(s.scope.dataId, await paramId(ctx), parsed.data, { actorId: s.scope.userId });
     return NextResponse.json({ task }, { status: 201 });
   } catch (err) {
     return projectError(err, "projects.tasks.create");

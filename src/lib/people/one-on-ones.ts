@@ -5,6 +5,7 @@ import { RecruitingError } from "@/lib/recruiting/errors";
 import { parseJsonArray } from "@/lib/recruiting/postings";
 import { isActiveMember, isAdmin, memberNameMap, staffIdForUser, type Viewer } from "./access";
 import { canViewOneOnOne, type OneOnOneDTO } from "./types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * 1:1 notes, private to the two participants (owners/admins can read for
@@ -53,7 +54,7 @@ export const OneOnOneInputSchema = z
     /** The other participant. The caller is the manager unless `as_report` is set. */
     with_user_id: z.string().trim().min(1).max(100),
     as_report: z.boolean().default(false),
-    held_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    held_on: CalendarDate,
     title: z.string().trim().max(160).nullable().optional(),
     agenda: z.string().trim().max(8000).nullable().optional(),
     notes: z.string().trim().max(20_000).nullable().optional(),
@@ -63,7 +64,7 @@ export const OneOnOneInputSchema = z
 export type OneOnOneInput = z.infer<typeof OneOnOneInputSchema>;
 export const OneOnOnePatchSchema = z
   .object({
-    held_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    held_on: CalendarDate.optional(),
     title: z.string().trim().max(160).nullable().optional(),
     agenda: z.string().trim().max(8000).nullable().optional(),
     notes: z.string().trim().max(20_000).nullable().optional(),

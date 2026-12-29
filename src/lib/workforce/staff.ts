@@ -6,6 +6,7 @@ import { CurrencySchema } from "@/lib/money/items";
 import { EMPLOYMENT_TYPES, parseSkills, type StaffDTO } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
 import { partialOf } from "@/lib/validation/partial";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /** Staff profiles: people on the rota. A profile may have no login (field crew) — `membership_id` links it to a seat when it does. */
 
@@ -64,8 +65,6 @@ export function toStaffDTO(r: StaffRow): StaffDTO {
   };
 }
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
-
 export const StaffInputSchema = z
   .object({
     display_name: z.string().trim().min(1).max(120),
@@ -78,8 +77,8 @@ export const StaffInputSchema = z
     weekly_hours: z.number().int().min(0).max(168).default(40),
     skills: z.array(z.string().trim().min(1).max(40)).max(50).default([]),
     location: z.string().trim().max(120).nullable().optional(),
-    start_date: Ymd.nullable().optional(),
-    end_date: Ymd.nullable().optional(),
+    start_date: CalendarDate.nullable().optional(),
+    end_date: CalendarDate.nullable().optional(),
     membership_id: z.string().trim().max(100).nullable().optional(),
     active: z.boolean().default(true),
   })

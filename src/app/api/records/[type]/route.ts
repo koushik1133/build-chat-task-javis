@@ -1,16 +1,25 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
-import { createRecord, listRecords, stageCounts } from "@/lib/records/store";
+import { createRecord, listDeletedRecords, listRecords, stageCounts } from "@/lib/records/store";
 import { RecordBodySchema, parseBody, recordsErrorResponse, resolveType, type TypeCtx } from "@/lib/records/http";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
 export const runtime = "nodejs";
 
+/** How many deleted records the restore list shows. */
+const DELETED_LIMIT = 200;
+
 export async function GET(req: NextRequest, ctx: TypeCtx) {
   try {
-    const scope = await requireScope({ area: "crm" });
+    // `?deleted=1`: the records that can be restored, for people who may restore them.
+    const deleted = req.nextUrl.searchParams.get("deleted") === "1";
+    const scope = await requireScope(deleted ? { area: "crm", edit: true } : { area: "crm" });
     const t = await resolveType(scope.dataId, (await ctx.params).type);
     if (!t.ok) return t.res;
+    if (deleted) {
+      const rows = await listDeletedRecords(scope.dataId, t.type, DELETED_LIMIT + 1);
+      return NextResponse.json({ records: rows.slice(0, DELETED_LIMIT), has_more: rows.length > DELETED_LIMIT });
+    }
     const sp = req.nextUrl.searchParams;
     // Table view pages with ?order=created&cursor=&limit= (keyset, newest first);
     // the board keeps the legacy "every record, by updated_at" payload.

@@ -114,6 +114,12 @@ In-process fixed windows (`src/lib/request-limits.ts`). They bound a single inst
 | `POST /api/auth/reset` | IP | 5/hour, 20/day |
 | `POST /api/team/invite` | user | 20/hour |
 | Lead enrichment (LLM) | site | 20/hour |
+| Free event orders, attendee and transfer emails | recipient address per workspace | 6/hour |
+| Free event orders | workspace | 1,000/hour |
+| Attendee and transfer emails | workspace | 500/hour |
+| `POST /api/dine/:org/reservations` | IP per restaurant | 20/hour (plus 6/hour per email, 120/hour per restaurant) |
+
+Caps counted in the database (they hold across instances): free tickets per event (10 per email over several orders, 60 per network a day), unpaid shop orders per visitor (3 at once, and no more units of a product than one cart allows), upcoming online table reservations per guest (3). The visitor is stored only as a hash of the network address (`ticket_holds.client_key`, `orders.client_key`).
 
 ### Client IP and trusted proxy hops
 

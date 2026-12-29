@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { planGate } from "@/lib/plans/http";
 import { query, queryOne } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { parseContactLanguage } from "@/lib/crm/contact-language";
 import { likePattern, phoneDigitsOf } from "@/lib/crm/phone-search";
 import { emitEvent } from "@/lib/events/bus";
+import { Timestamp } from "@/lib/validation/timestamp";
 import { keysetClause, keysetOrder, normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
 /**
@@ -29,6 +31,35 @@ function normaliseTags(value: unknown): string[] {
     return trimmed.split(",").map((t) => t.trim()).filter(Boolean);
   }
   return [];
+}
+
+const LastContact = z.union([z.iso.date(), Timestamp]);
+
+/** DECIMAL(12,2) holds nothing larger. */
+const MAX_DEAL_VALUE = 9_999_999_999.99;
+
+/** What is wrong with the fields that were sent, in words for the person typing, or null. Fields left out are not checked. */
+function contactProblem(f: Record<string, unknown>): string | null {
+  if (f.full_name !== undefined && (typeof f.full_name !== "string" || !f.full_name.trim())) return "Enter the contact's name.";
+  if (f.deal_value !== undefined && f.deal_value !== null) {
+    // Saved values come back from the database as text ("100.00") and are sent again as they are.
+    const n = typeof f.deal_value === "number" ? f.deal_value : typeof f.deal_value === "string" && f.deal_value.trim() ? Number(f.deal_value) : Number.NaN;
+    if (!Number.isFinite(n) || Math.abs(n) > MAX_DEAL_VALUE) return "Enter the deal value as a number.";
+  }
+  if (f.lifecycle !== undefined && (typeof f.lifecycle !== "string" || !f.lifecycle.trim())) return "Choose a stage for this contact.";
+  if (f.last_contact !== undefined && f.last_contact !== null && !LastContact.safeParse(f.last_contact).success) return "Enter the last contact as a date.";
+  for (const k of ["invoice_reminders_opt_out", "receipt_emails_opt_out"]) {
+    if (f[k] !== undefined && f[k] !== null && typeof f[k] !== "boolean") return `${k} must be true or false.`;
+  }
+  return null;
+}
+
+const invalid = (detail: string) => NextResponse.json({ error: "invalid_body", detail }, { status: 400 });
+const notFound = () => NextResponse.json({ error: "not_found", detail: "This contact no longer exists. Refresh the page." }, { status: 404 });
+
+async function readObject(req: NextRequest): Promise<Record<string, unknown> | null> {
+  const body: unknown = await req.json().catch(() => null);
+  return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
 }
 
 /**
@@ -100,14 +131,17 @@ export async function POST(req: NextRequest) {
     const gate = await planGate(scope, { metric: "contacts" });
     if (gate) return gate;
 
-    const body = await req.json();
+    const body = await readObject(req);
+    if (!body) return invalid("Send the contact as a JSON object.");
     const {
       full_name, email = null, phone = null, company = null, role = null,
       tags = [], lifecycle = "lead", notes = null, deal_value = 0, domain = "general", language = null, receipt_emails_opt_out = false
     } = body;
-    if (language && !parseContactLanguage(language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
+    if (language && !parseContactLanguage(language)) return NextResponse.json({ error: "unsupported language", detail: "That language is not supported." }, { status: 400 });
 
-    if (!full_name?.trim()) return NextResponse.json({ error: "full_name required" }, { status: 400 });
+    if (typeof full_name !== "string" || !full_name.trim()) return NextResponse.json({ error: "full_name required", detail: "Enter the contact's name." }, { status: 400 });
+    const problem = contactProblem(body) ?? (typeof domain === "string" ? null : "The domain must be text.");
+    if (problem) return invalid(problem);
 
     const rows = await query(
       `INSERT INTO crm_contacts (user_id, domain, full_name, email, phone, company, role, tags, lifecycle, notes, deal_value, language)
@@ -138,19 +172,22 @@ export async function PATCH(req: NextRequest) {
       return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
     }
 
-    const body = await req.json();
+    const body = await readObject(req);
+    if (!body) return invalid("Send the changes as a JSON object.");
     const { id, ...updates } = body;
-    if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+    if (!id) return NextResponse.json({ error: "id required", detail: "Say which contact to change." }, { status: 400 });
+    const problem = contactProblem(updates);
+    if (problem) return invalid(problem);
 
     const allowed = ["full_name", "email", "phone", "company", "role", "tags", "lifecycle", "notes", "deal_value", "last_contact", "tax_number", "billing_address", "invoice_reminders_opt_out", "receipt_emails_opt_out", "language"];
-    if (updates.language && !parseContactLanguage(updates.language)) return NextResponse.json({ error: "unsupported language" }, { status: 400 });
+    if (updates.language && !parseContactLanguage(updates.language)) return NextResponse.json({ error: "unsupported language", detail: "That language is not supported." }, { status: 400 });
     const fields: string[] = [];
     const values: unknown[] = [];
 
     for (const [k, v] of Object.entries(updates)) {
       if (allowed.includes(k)) {
         fields.push(`${k} = $${values.length + 1}`);
-        values.push(k === "language" ? parseContactLanguage(v) : k === "tags" ? JSON.stringify(normaliseTags(v)) : k === "billing_address" && v && typeof v === "object" ? JSON.stringify(v) : v);
+        values.push(k === "full_name" ? String(v).trim() : k === "language" ? parseContactLanguage(v) : k === "tags" ? JSON.stringify(normaliseTags(v)) : k === "billing_address" && v && typeof v === "object" ? JSON.stringify(v) : v);
       }
     }
 
@@ -165,7 +202,8 @@ export async function PATCH(req: NextRequest) {
 
     const sql = `UPDATE crm_contacts SET ${fields.join(", ")} WHERE id = $${values.length - 1} AND user_id = $${values.length} RETURNING *`;
     const rows = await query(sql, values);
-    if (rows[0] && prevLifecycle !== null && prevLifecycle !== updates.lifecycle) void emitEvent(scope.dataId, { type: "crm.contact.stage_changed", entity: "crm_contact", entityId: String(id), data: { from: prevLifecycle, to: updates.lifecycle } });
+    if (!rows[0]) return notFound();
+    if (prevLifecycle !== null && prevLifecycle !== updates.lifecycle) void emitEvent(scope.dataId, { type: "crm.contact.stage_changed", entity: "crm_contact", entityId: String(id), data: { from: prevLifecycle, to: updates.lifecycle } });
     return NextResponse.json({ contact: rows[0] });
   } catch (err: unknown) {
     console.error("[crm/contacts] error:", err);
@@ -186,7 +224,8 @@ export async function DELETE(req: NextRequest) {
     const id = new URL(req.url).searchParams.get("id");
     if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
-    await query(`DELETE FROM crm_contacts WHERE id = $1 AND user_id = $2`, [id, scope.dataId]);
+    const gone = await query(`DELETE FROM crm_contacts WHERE id = $1 AND user_id = $2 RETURNING id`, [id, scope.dataId]);
+    if (gone.length === 0) return notFound();
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {
     console.error("[crm/contacts] error:", err);

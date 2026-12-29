@@ -19,6 +19,7 @@ import { SkeletonList } from "@/components/ui/feedback";
 import { PageSkeleton } from "@/components/ui/page-skeleton";
 import { api, Banner, Dialog, DialogFooter, Empty, Field, fromMinor, Loading, minorStep, TabPanel, Tabs, toMinor } from "@/components/finance/shared";
 import { AGING_BUCKET_LABELS, AGING_BUCKETS, type AgingBucket, type AgingRow, type BillStatus, type PoStatus, type ReorderGroup, type ReorderSuggestion } from "@/lib/procurement/pure";
+import { daysLeftText } from "@/lib/inventory/product-sales-pure";
 import { CloseShortDialog, ReturnGoodsDialog } from "@/components/procurement/supplier-return-dialogs";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
 
@@ -1132,6 +1133,17 @@ function AgingTable({ aging }: { aging: Aging }) {
 /* ── Reorder ─────────────────────────────────────────────────────────────── */
 
 function ReorderPanel({ groups, busy, onCreate }: { groups: ReorderGroup[]; busy: boolean; onCreate: (productIds?: string[]) => void }) {
+  // Loaded after the list, and left out when it cannot be read: it never changes what is suggested.
+  const [daysLeft, setDaysLeft] = useState<Record<string, number>>({});
+  useEffect(() => {
+    let live = true;
+    api<{ days_left: Record<string, number> }>("/api/inventory/product-sales?view=pace")
+      .then((r) => live && setDaysLeft(r.days_left ?? {}))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <div className="space-y-4">
       {groups.map((g) => (
@@ -1154,7 +1166,7 @@ function ReorderPanel({ groups, busy, onCreate }: { groups: ReorderGroup[]; busy
               <li key={l.product_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate font-medium">{l.name}{l.sku ? <span className="text-muted-foreground"> · {l.sku}</span> : null}</p>
-                  <p className="text-xs text-muted-foreground">{l.stock_available} available · reorder at {l.reorder_point}</p>
+                  <p className="text-xs text-muted-foreground">{l.stock_available} available · reorder at {l.reorder_point}{l.product_id in daysLeft && l.stock_available > 0 ? ` · ${daysLeftText(daysLeft[l.product_id])} at the pace of the last 30 days` : ""}</p>
                 </div>
                 <p className="tabular-nums text-muted-foreground">
                   Order <span className="font-medium text-foreground">{l.suggested_qty}</span> × {fmtMoney(l.unit_cost_minor, l.currency)}

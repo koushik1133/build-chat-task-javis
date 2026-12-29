@@ -193,6 +193,16 @@ export async function applyGiftCardToInvoice(dataId: string, invoiceId: string, 
   }
 }
 
+/** `releaseOrderDiscounts` for a caller that tries again: says so when something could not be given back. */
+export async function returnOrderDiscounts(dataId: string, orderId: string, contactId: string | null): Promise<void> {
+  if (!(await tableExists("vouchers"))) return;
+  const entity = { kind: "order", id: orderId };
+  await releaseRedemptions(dataId, entity);
+  if (!contactId) return;
+  const redeemed = await query<{ points: string | number }>(`SELECT points FROM loyalty_ledger WHERE user_id = $1 AND kind = 'redeem' AND ref_kind = 'order' AND ref_id = $2`, [dataId, orderId]);
+  await refundRedeemed(dataId, contactId, redeemed.reduce((sum, r) => sum + Math.abs(Number(r.points)), 0), { refKind: entity.kind, refId: entity.id });
+}
+
 export async function discountsAvailable(): Promise<boolean> {
   return tableExists("vouchers");
 }

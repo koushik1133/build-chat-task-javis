@@ -140,6 +140,31 @@ describeDb("email sent while somebody waits", () => {
     expect((await byAgent()).ok).toBe(true);
   });
 
+  it("emails sent at the same moment cannot pass the daily limit together, and a failed one is not counted", async () => {
+    const { sendDirectEmail } = await import("@/lib/notifications/direct");
+    const count = async () => Number((await sqlOne<{ n: string }>(`SELECT COUNT(*) AS n FROM notification_outbox WHERE user_id = $1 AND channel = 'email' AND status = 'sent' AND sent_at > NOW() - INTERVAL '24 hours'`, [org.dataId]))?.n);
+    const one = () => sendDirectEmail(org.dataId, "test.email", { to: "many@client.co", subject: "s", html: "h" });
+    await sql(`DELETE FROM notification_outbox WHERE user_id = $1 AND channel = 'email'`, [org.dataId]);
+    await sql(
+      `INSERT INTO notification_outbox (id, user_id, channel, recipient, subject, status, attempts, scheduled_at, sent_at)
+       SELECT $1 || i, $2, 'email', 'old@client.co', 's', 'sent', 1, NOW(), NOW() FROM generate_series(1, $3::int) i`,
+      [`${randomUUID()}-`, org.dataId, LOWEST_LIMIT.email - 1]
+    );
+    mail.up = false;
+    expect((await one()).success).toBe(false);
+    expect(await count()).toBe(LOWEST_LIMIT.email - 1);
+
+    mail.up = true;
+    await Promise.all(Array.from({ length: 10 }, one));
+    expect(mail.sent.length).toBeLessThanOrEqual(1);
+    expect(await count()).toBe(LOWEST_LIMIT.email - 1 + mail.sent.length);
+
+    // On its own, the last email of the day still goes out, and the next one does not.
+    if (mail.sent.length === 0) expect((await one()).success).toBe(true);
+    expect(await one()).toMatchObject({ success: false, limited: true });
+    expect(await count()).toBe(LOWEST_LIMIT.email);
+  });
+
   it("a post on its way to the network cannot be edited, rescheduled or deleted", async () => {
     const route = await import("@/app/api/social/posts/[id]/route");
     await import("@/lib/agents/tools/social");

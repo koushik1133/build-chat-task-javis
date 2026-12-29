@@ -175,7 +175,7 @@ export async function updateType(dataId: string, idOrSlug: string, patch: unknow
   return typeFromRow(row);
 }
 
-/** Delete a type and soft-delete its records. */
+/** Delete a type and soft-delete its records. They cannot be restored afterwards: restoring needs the type. */
 export async function deleteType(dataId: string, idOrSlug: string): Promise<boolean> {
   const existing = await getType(dataId, idOrSlug);
   if (!existing) return false;
@@ -196,7 +196,6 @@ export interface ListRecordsOptions {
   stage?: string | null;
   q?: string | null;
   limit?: number;
-  includeDeleted?: boolean;
   /** "updated" (default) or "created" (newest first, cursor-friendly). */
   order?: "updated" | "created";
   cursor?: Cursor | null;
@@ -204,8 +203,7 @@ export interface ListRecordsOptions {
 
 export async function listRecords(dataId: string, type: RecordType, opts: ListRecordsOptions = {}): Promise<RecordItem[]> {
   const params: unknown[] = [dataId, type.id];
-  let sql = `SELECT ${RECORD_COLS} FROM records WHERE user_id = $1 AND type_id = $2`;
-  if (!opts.includeDeleted) sql += ` AND deleted_at IS NULL`;
+  let sql = `SELECT ${RECORD_COLS} FROM records WHERE user_id = $1 AND type_id = $2 AND deleted_at IS NULL`;
   if (opts.stage) {
     params.push(opts.stage);
     sql += ` AND stage = $${params.length}`;
@@ -222,8 +220,18 @@ export async function listRecords(dataId: string, type: RecordType, opts: ListRe
   return rows.map(recordFromRow);
 }
 
+/** Deleted records of a type, last deleted first. */
+export async function listDeletedRecords(dataId: string, type: RecordType, limit = 200): Promise<RecordItem[]> {
+  const rows = await query<RecordRow>(
+    `SELECT ${RECORD_COLS} FROM records WHERE user_id = $1 AND type_id = $2 AND deleted_at IS NOT NULL ORDER BY deleted_at DESC, id DESC LIMIT $3`,
+    [dataId, type.id, Math.min(Math.max(limit, 1), 501)]
+  );
+  return rows.map(recordFromRow);
+}
+
+/** A record by id; a deleted one is not found. */
 export async function getRecord(dataId: string, id: string): Promise<RecordItem | null> {
-  const row = await queryOne<RecordRow>(`SELECT ${RECORD_COLS} FROM records WHERE id = $1 AND user_id = $2`, [id, dataId]);
+  const row = await queryOne<RecordRow>(`SELECT ${RECORD_COLS} FROM records WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [id, dataId]);
   return row ? recordFromRow(row) : null;
 }
 
@@ -324,7 +332,7 @@ export async function updateRecord(dataId: string, type: RecordType, id: string,
   const row = await queryOne<RecordRow>(
     `UPDATE records
         SET title = $3, data = $4, summary = $5, contact_id = $6, amount_minor = $7, currency = $8, due_at = $9, assigned_to = $10, updated_at = NOW()
-      WHERE id = $1 AND user_id = $2 RETURNING ${RECORD_COLS}`,
+      WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING ${RECORD_COLS}`,
     [
       id,
       dataId,
@@ -362,7 +370,7 @@ export async function moveRecord(
   const next = resolveStage(type.stages, stage);
   if (next === existing.stage) return existing;
   const row = await queryOne<RecordRow>(
-    `UPDATE records SET stage = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 RETURNING ${RECORD_COLS}`,
+    `UPDATE records SET stage = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING ${RECORD_COLS}`,
     [id, dataId, next]
   );
   if (!row) throw new Error("Record not found");
@@ -389,6 +397,18 @@ export async function softDeleteRecord(dataId: string, type: RecordType, id: str
     [id, dataId, type.id]
   );
   return rows.length > 0;
+}
+
+/** Undo `softDeleteRecord`. Null when there is no such deleted record of this type. */
+export async function restoreRecord(dataId: string, type: RecordType, id: string, actorId: string | null = null): Promise<RecordItem | null> {
+  const row = await queryOne<RecordRow>(
+    `UPDATE records SET deleted_at = NULL, updated_at = NOW()
+      WHERE id = $1 AND user_id = $2 AND type_id = $3 AND deleted_at IS NOT NULL RETURNING ${RECORD_COLS}`,
+    [id, dataId, type.id]
+  );
+  if (!row) return null;
+  await addActivity(dataId, id, { kind: "restored", actorId, body: "Restored after being deleted" });
+  return recordFromRow(row);
 }
 
 /* ─── Activity + links ─────────────────────────────────────────────────── */

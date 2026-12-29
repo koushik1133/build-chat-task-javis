@@ -59,4 +59,10 @@ export const widget_hi: Partial<PublicMessages> = {
   "public.widget.weUsuallyReplyQuickly": "हम आमतौर पर जल्दी उत्तर देते हैं",
   "public.widget.widgetSections": "विजेट अनुभाग",
   "public.widget.yourMessage": "आपका संदेश",
+  "public.widget.streetAddress": "सड़क का पता",
+  "public.widget.cityOrTown": "शहर या कस्बा",
+  "public.widget.postalCode": "पिन कोड",
+  "public.widget.visitAddressMissing": "कृपया विज़िट का पता दर्ज करें: सड़क का पता और शहर या पिन कोड।",
+  "public.widget.payTheDeposit": "यह समय रखने के लिए अग्रिम राशि चुकाएं",
+  "public.widget.saveACard": "यह समय रखने के लिए कार्ड सहेजें",
 };

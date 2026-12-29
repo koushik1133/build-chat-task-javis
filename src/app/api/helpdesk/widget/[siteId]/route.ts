@@ -3,6 +3,7 @@ import { z } from "zod";
 import { queryOne } from "@/lib/dsql";
 import { createTicket, formatTicketNumber } from "@/lib/helpdesk/tickets";
 import { WidgetTicketSchema } from "@/lib/helpdesk/http";
+import { notifyNewTicket } from "@/lib/helpdesk/notices";
 import { clientIp, rateLimitAsync, readCappedText } from "@/lib/request-limits";
 import { corsHeadersFor, corsPreflight, siteAllowedOrigins } from "@/lib/cors";
 
@@ -73,6 +74,7 @@ export async function POST(req: NextRequest, { params }: Ctx) {
       tags: ["widget"],
       author_kind: "customer",
     });
+    await notifyNewTicket(site.user_id, ticket);
 
     return reply(
       NextResponse.json({ success: true, ticket: { id: ticket.id, number: formatTicketNumber(ticket.number), status: ticket.status } }, { status: 201 })

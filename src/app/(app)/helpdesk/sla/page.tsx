@@ -71,6 +71,7 @@ type Notice = { tone: "success" | "error"; text: string };
 
 export default function SlaPoliciesPage() {
   const [policies, setPolicies] = useState<SlaPolicyRow[]>([]);
+  const [timezone, setTimezone] = useState("UTC");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ id: string | null; draft: Draft } | null>(null);
@@ -85,7 +86,9 @@ export default function SlaPoliciesPage() {
     try {
       const res = await fetch("/api/helpdesk/sla", { cache: "no-store" });
       if (!res.ok) throw new Error(`Could not load targets (${res.status})`);
-      setPolicies((await res.json()).policies ?? []);
+      const d = await res.json();
+      setPolicies(d.policies ?? []);
+      if (typeof d.timezone === "string") setTimezone(d.timezone);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load targets");
     } finally {
@@ -152,11 +155,13 @@ export default function SlaPoliciesPage() {
   const d = editing?.draft;
   const setD = (patch: Partial<Draft>) => setEditing((e) => (e ? { ...e, draft: { ...e.draft, ...patch } } : e));
 
+  const zoneName = timezone.replace(/_/g, " ");
+
   return (
     <PageContainer
       title="Response targets"
       description="Set how fast a first reply and a resolution must happen. Tickets use the default one unless you choose another."
-      tooltip="First reply = time until someone replies publicly. Resolution = time until the ticket is marked resolved. Business-hours targets only count Monday–Friday 09:00–17:00 UTC."
+      tooltip={`First reply = time until someone replies publicly. Resolution = time until the ticket is marked resolved. Business-hours targets only count Monday–Friday 09:00–17:00 in your workspace's time zone (${zoneName}).`}
       eyebrow={
         <Link
           href="/helpdesk"
@@ -264,7 +269,7 @@ export default function SlaPoliciesPage() {
             </Field>
           </div>
           <div className="flex flex-wrap gap-x-6 gap-y-2">
-            <Checkbox checked={d.business_hours_only} onChange={(e) => setD({ business_hours_only: e.target.checked })} label="Count business hours only (Mon–Fri 09:00–17:00 UTC)" labelClassName="text-xs" />
+            <Checkbox checked={d.business_hours_only} onChange={(e) => setD({ business_hours_only: e.target.checked })} label={`Count business hours only (Mon–Fri 09:00–17:00, ${zoneName} time)`} labelClassName="text-xs" />
             <Checkbox checked={d.is_default} onChange={(e) => setD({ is_default: e.target.checked })} label="Use as the default for new tickets" labelClassName="text-xs" />
           </div>
 

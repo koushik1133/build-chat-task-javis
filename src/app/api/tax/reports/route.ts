@@ -9,12 +9,12 @@ import { REGIMES, isRegime } from "@/lib/tax-compliance/regimes";
 import { loadReport } from "@/lib/tax-compliance/reports-data";
 import { reportToCsv } from "@/lib/tax-compliance/reports";
 import { getTaxProfile, prepareFiling } from "@/lib/tax-compliance/store";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const Query = z.object({ regime: z.string().optional(), from: z.string().regex(DATE), to: z.string().regex(DATE), format: z.enum(["json", "csv"]).default("json") });
+const Query = z.object({ regime: z.string().optional(), from: CalendarDate, to: CalendarDate, format: z.enum(["json", "csv"]).default("json") });
 
 /** GET /api/tax/reports?regime=&from=YYYY-MM-DD&to=&format=json|csv */
 export async function GET(req: NextRequest) {
@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
   }
 }
 
-const Prepare = z.object({ regime: z.enum(REGIMES), from: z.string().regex(DATE), to: z.string().regex(DATE), notes: z.string().max(2000).nullable().optional() }).strict();
+const Prepare = z.object({ regime: z.enum(REGIMES), from: CalendarDate, to: CalendarDate, notes: z.string().max(2000).nullable().optional() }).strict();
 
 /** POST /api/tax/reports - "Prepare filing": recompute the report and save a tax_filings row (status prepared). */
 export async function POST(req: NextRequest) {

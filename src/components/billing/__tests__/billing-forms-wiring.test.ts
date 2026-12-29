@@ -12,6 +12,26 @@ describe("billing forms", () => {
     expect(src).toContain("if (!linesLocked && linesChanged) {");
   });
 
+  it("an invoice edit that sends lines says which lines it started from; a quote edit does not", () => {
+    const src = read("src/app/(app)/billing/page.tsx");
+    expect(src).toContain("if (invoiceDoc) patch.expected_lines_version = invoiceDoc.lines_version;");
+  });
+
+  it("copying a document is offered only to people who can edit, and opens as a new one", () => {
+    const src = read("src/app/(app)/billing/page.tsx");
+    expect(src).toContain('canEdit && { label: "Copy to new quote"');
+    expect(src).toContain('canEdit && { label: "Copy to new invoice"');
+    expect(src).toContain("existing={editing}");
+    expect(src).toContain("copyFrom={copying}");
+    expect(src).toContain("(copied from ${copy.from})");
+  });
+
+  it("statements and stopping follow-ups are offered only to people who can edit", () => {
+    const src = read("src/app/(app)/billing/page.tsx");
+    expect(src).toContain('{canEdit && invoiceView === "invoices" && invoices.length > 0 && (');
+    expect(src).toContain("canEdit && waiting && (followupsOn || q.followups_stopped)");
+  });
+
   it("Enter in the customer search never picks a match for text that has since changed", () => {
     expect(read("src/components/billing/customer-picker.tsx")).toContain("if (resultsFor === q.trim() && results[active]) pick(results[active]);");
   });

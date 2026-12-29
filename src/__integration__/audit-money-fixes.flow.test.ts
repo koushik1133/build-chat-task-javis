@@ -301,4 +301,19 @@ describeDb("money and upgrade fixes", () => {
     expect((await sqlOne<{ status: string }>(`SELECT status FROM event_tickets WHERE id = $1`, [two.ticketId]))?.status).not.toBe("valid");
     expect(await seats()).toBe(0);
   });
+
+  it("time logged on a legal case at the same moment is all kept, and a typing mistake is refused", async () => {
+    const legal = await import("@/app/api/domains/legal/route");
+    const post = (json: object, status: number) => api<{ case: { id: string }; error?: string }>(legal.POST, "/api/domains/legal", { json, expect: status });
+    const { id } = (await post({ action: "create_case", case_name: "A v B", client_name: "A", case_type: "civil" }, 200)).body.case;
+    await Promise.all(Array.from({ length: 10 }, (_, i) => post({ action: "log_billing", case_id: id, hours: i + 1, rate: "150", description: `Entry ${i + 1}` }, 200)));
+    for (const bad of [{ hours: "abc" }, { hours: 0 }, { hours: "" }, { hours: 5000 }, { rate: -1 }, { rate: "x" }]) {
+      await post({ action: "log_billing", case_id: id, hours: 1, rate: 100, ...bad }, 400);
+    }
+    await post({ action: "log_billing", case_id: randomUUID(), hours: 1, rate: 100 }, 404);
+    const row = await sqlOne<{ billing_log: string }>(`SELECT billing_log FROM legal_cases WHERE id = $1`, [id]);
+    const log = JSON.parse(row!.billing_log) as Array<{ hours: number; rate: number }>;
+    expect(log.map((e) => e.hours).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(log.every((e) => e.rate === 150)).toBe(true);
+  });
 });

@@ -132,7 +132,7 @@ describe("credit note guards", () => {
     const claim = db.query.mock.calls.find(([sql]) => /refunded_minor = COALESCE\(refunded_minor, 0\) \+ \$2/.test(sql));
     expect(claim?.[0]).toMatch(/COALESCE\(refunded_minor, 0\) = \$3/);
     expect(claim?.[1]).toEqual(["p1", 200, 100]);
-    expect(db.query.mock.calls.some(([sql, p]) => /SET refund_ref = \$2/.test(sql) && JSON.stringify(p) === JSON.stringify(["p1", "re_1"]))).toBe(true);
+    expect(db.query.mock.calls.some(([sql, p]) => /SET refund_ref = \$2/.test(sql) && JSON.stringify(p) === JSON.stringify(["p1", "re_1", 300]))).toBe(true);
   });
 
   it("refund: a sender that opens no row still gets the amount recorded, after its answer", async () => {

@@ -28,6 +28,7 @@ import {
   type MaintenanceKind,
 } from "./pure";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Fixed-asset register: cost, useful life, depreciation method, location and
@@ -38,8 +39,6 @@ import { resolveCurrency } from "@/lib/money/workspace-currency";
  * writes journal entries itself.
  */
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
-
 export const AssetInputSchema = z
   .object({
     name: z.string().trim().min(1).max(200),
@@ -48,7 +47,7 @@ export const AssetInputSchema = z
     serial_number: z.string().trim().max(120).nullable().optional(),
     location_id: z.string().max(100).nullable().optional(),
     assigned_staff_id: z.string().max(100).nullable().optional(),
-    purchase_date: Ymd,
+    purchase_date: CalendarDate,
     cost_minor: z.number().int().min(0).max(1_000_000_000_000),
     currency: CurrencySchema.optional(),
     salvage_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),

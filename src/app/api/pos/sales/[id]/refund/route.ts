@@ -17,7 +17,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const body = await parseBody(req, RefundSaleSchema, 16_000);
     if (!body.ok) return body.res;
     const result = await refundSale(scope.dataId, actorOf(scope, req), await paramId(ctx), body.data);
-    return NextResponse.json(result, { status: result.duplicate ? 200 : 201 });
+    return NextResponse.json(result, { status: result.duplicate ? 200 : 201, headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return posError(err, "pos.sales.id.refund.POST");
   }

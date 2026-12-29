@@ -17,7 +17,7 @@ export interface KpiTile {
 }
 
 /** Every kind of item "Needs you" can show. Home maps each one to a label and a button, so a new kind is a type error until it has both. */
-export const NEEDS_YOU_KINDS = ["approval", "sla", "invoice", "deal", "task", "milestone", "lead", "low_stock", "bill", "booking", "shop_order"] as const;
+export const NEEDS_YOU_KINDS = ["approval", "sla", "invoice", "deal", "task", "milestone", "lead", "low_stock", "bill", "booking", "shop_order", "due_back", "quote"] as const;
 export type NeedsYouKind = (typeof NEEDS_YOU_KINDS)[number];
 
 export interface NeedsYouItem {

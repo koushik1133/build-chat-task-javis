@@ -165,6 +165,28 @@ describeDb("tax compliance flow", () => {
     expect((await api<{ filings: unknown[] }>(filings.GET, "/api/tax/filings", { expect: 200 })).body.filings).toHaveLength(1);
   });
 
+  it("exemption certificates: a mistyped expiry is refused, the last day is exempt, two days later is taxed", async () => {
+    const p = await import("@/app/api/tax/profile/route");
+    await api(p.PUT, "/api/tax/profile", { method: "PUT", json: { regime: "us_sales", country: "US", state_province: "CA", filing_frequency: "quarterly" }, expect: 200 });
+    const rates = await import("@/app/api/tax-rates/route");
+    const rate = (await api<{ rate: { id: string } }>(rates.POST, "/api/tax-rates", { json: { name: "CA sales tax", rate_bp: 725, kind: "sales", jurisdiction: "CA" }, expect: 201 })).body.rate.id;
+    const buyer = await contact("Exempt Buyer", { tax_country: "US", tax_state: "CA" });
+    const ex = await import("@/app/api/tax/exemptions/route");
+    for (const expires_at of ["soon", "infinity", "2026-02-30"]) {
+      await api(ex.POST, "/api/tax/exemptions", { json: { contact_id: buyer, jurisdiction: "CA", expires_at }, expect: 400 });
+    }
+    const made = await api<{ exemption: { id: string; expires_at: string } }>(ex.POST, "/api/tax/exemptions", { json: { contact_id: buyer, jurisdiction: "CA", certificate_ref: "C-1", expires_at: "2026-01-31" }, expect: 201 });
+    expect(made.body.exemption.expires_at).toBe("2026-01-31");
+    const listed = await api<{ exemptions: Array<{ expires_at: string }> }>(ex.GET, "/api/tax/exemptions", { query: { contact_id: buyer }, expect: 200 });
+    expect(listed.body.exemptions.map((e) => e.expires_at)).toEqual(["2026-01-31"]);
+
+    const { resolveDocumentTax } = await import("@/lib/tax-compliance/document");
+    const on = async (day: string) =>
+      (await resolveDocumentTax(org.dataId, [{ description: "Desk", qty: 1, unit_minor: 10_000, tax_rate_id: rate }], { contactId: buyer, shipTo: { state: "CA" }, docDate: new Date(day) }))?.meta.vat_category;
+    expect(await on("2026-01-31T18:00:00-08:00")).toBe("E");
+    expect(await on("2026-02-02T10:00:00-08:00")).toBe("S");
+  });
+
   it("plan gate: reports and e-invoices return 402 when the plan lacks tax_compliance", async () => {
     const plans = await import("@/app/api/plans/subscription/route");
     await api(plans.GET, "/api/plans/subscription", { expect: 200 });

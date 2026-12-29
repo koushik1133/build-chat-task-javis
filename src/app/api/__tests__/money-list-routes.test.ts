@@ -9,6 +9,7 @@ const m = vi.hoisted(() => ({ requireScope: vi.fn(), listQuotes: vi.fn(), listIn
 vi.mock("@/lib/auth/scope", async () => ({ ...(await vi.importActual<typeof import("@/lib/auth/scope")>("@/lib/auth/scope")), requireScope: m.requireScope }));
 vi.mock("@/lib/money/quotes", () => ({ listQuotes: m.listQuotes, createQuote: vi.fn() }));
 vi.mock("@/lib/money/invoices", () => ({ listInvoices: m.listInvoices, createInvoice: vi.fn() }));
+vi.mock("@/lib/dsql", () => ({ query: vi.fn(async () => []), queryOne: vi.fn(async () => null), withRetry: (fn: () => unknown) => fn(), isUndefinedColumn: () => false }));
 vi.mock("@/lib/payments/resolve", () => ({ capabilities: m.capabilities }));
 
 import { GET as quotes } from "../quotes/route";

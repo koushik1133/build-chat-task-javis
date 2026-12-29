@@ -37,6 +37,12 @@ export function invitePath(token: string): string {
   return `/invite/${token}`;
 }
 
+/** A fresh one-time invite token and the hash that is stored for it. */
+export function newInviteToken(): { token: string; tokenHash: string } {
+  const token = randomBytes(32).toString("hex");
+  return { token, tokenHash: createHash("sha256").update(token).digest("hex") };
+}
+
 /**
  * Origin for invite links. When NEXT_PUBLIC_APP_URL is configured it always
  * wins: the request origin comes from the Host header, which an attacker can
@@ -65,8 +71,7 @@ export async function createInvite(
   );
   if (existing?.status === "active") throw new AlreadyMemberError(existing.id);
 
-  const token = randomBytes(32).toString("hex");
-  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const { token, tokenHash } = newInviteToken();
   let membershipId: string;
   let reissued = false;
 

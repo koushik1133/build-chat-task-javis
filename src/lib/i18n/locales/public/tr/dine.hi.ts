@@ -134,4 +134,5 @@ export const dine_hi: Partial<PublicMessages> = {
   "public.dine.mail.cancelledSubject": "रद्द: {org} में आपकी टेबल, {when}",
   "public.dine.mail.cancelledBody": "नमस्ते {name},\n\n{org} में आपका आरक्षण ({when}, मेहमान: {party}) रद्द हो गया है।",
   "public.dine.mail.tableReady": "{name}, {org} में आपकी टेबल तैयार है। कृपया स्वागत डेस्क पर आएँ।",
+  "public.dine.tooMany": "यहाँ आपके पहले से कई आने वाले आरक्षण हैं। पहले एक रद्द करें या रेस्तराँ से संपर्क करें।",
 };

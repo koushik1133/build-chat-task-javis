@@ -109,7 +109,12 @@ export const portal2_hi: Partial<PublicMessages> = {
   "public.portal.support.authorYou": "आप",
   "public.portal.support.authorSystem": "अपडेट",
   "public.portal.support.authorSupport": "सहायता",
-  "public.portal.support.replyByEmail": "इस अनुरोध में कुछ जोड़ने के लिए, आपको मिले ईमेल का जवाब दें।",
+  "public.portal.support.reply.label": "आपका जवाब",
+  "public.portal.support.reply.send": "जवाब भेजें",
+  "public.portal.support.reply.sent": "आपका जवाब भेज दिया गया।",
+  "public.portal.support.reply.failed": "आपका जवाब नहीं भेजा जा सका। कृपया फिर से प्रयास करें।",
+  "public.portal.support.reply.reopens": "यह अनुरोध हल किया हुआ चिह्नित है। जवाब भेजने पर यह फिर से खुल जाएगा।",
+  "public.portal.support.reply.closed": "यह अनुरोध बंद है। अगर आपको अब भी सहायता चाहिए, तो नया अनुरोध खोलें।",
 
   "public.portal.privacy.loadFailed": "आपकी गोपनीयता सेटिंग लोड नहीं हो सकीं।",
   "public.portal.privacy.loading": "आपकी गोपनीयता सेटिंग लोड हो रही हैं…",

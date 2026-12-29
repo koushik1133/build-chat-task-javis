@@ -153,7 +153,12 @@ export const portal2_id: Partial<PublicMessages> = {
   "public.portal.support.authorYou": "Anda",
   "public.portal.support.authorSystem": "Pembaruan",
   "public.portal.support.authorSupport": "Dukungan",
-  "public.portal.support.replyByEmail": "Untuk menambahkan informasi pada permintaan ini, balas email yang Anda terima.",
+  "public.portal.support.reply.label": "Balasan Anda",
+  "public.portal.support.reply.send": "Kirim balasan",
+  "public.portal.support.reply.sent": "Balasan Anda telah dikirim.",
+  "public.portal.support.reply.failed": "Balasan Anda tidak dapat dikirim. Silakan coba lagi.",
+  "public.portal.support.reply.reopens": "Permintaan ini ditandai selesai. Mengirim balasan akan membukanya kembali.",
+  "public.portal.support.reply.closed": "Permintaan ini sudah ditutup. Jika masih memerlukan bantuan, buat permintaan baru.",
 
   // Privacy
   "public.portal.privacy.loadFailed": "Tidak dapat memuat pengaturan privasi Anda.",

@@ -84,8 +84,11 @@ describe("approving a queued books tool", () => {
     expect(() => assertApproverMayExecute("books.post_journal", () => true)).not.toThrow();
   });
 
-  it("leaves other tools and callers without a check alone", () => {
-    expect(() => assertApproverMayExecute("crm.create_contact", () => false)).not.toThrow();
+  it("asks for the tool's own area too, and leaves callers without a check alone", () => {
+    expect(() => assertApproverMayExecute("crm.create_contact", () => false)).toThrow(/access to Customers/);
+    expect(() => assertApproverMayExecute("crm.create_contact", (a) => a === "crm")).not.toThrow();
+    // The area is the one the tool's screen asks for: team chat goes with Messages, not Settings.
+    expect(() => assertApproverMayExecute("chat.send", (a) => a === "messaging")).not.toThrow();
     expect(() => assertApproverMayExecute("books.post_journal", undefined)).not.toThrow();
   });
 

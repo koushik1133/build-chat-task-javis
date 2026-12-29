@@ -5,6 +5,7 @@ import { createDeal, getDeal, listDeals, moveDeal } from "@/lib/sales/deals";
 import { forecastReport } from "@/lib/sales/forecast";
 import { listPipelines } from "@/lib/sales/pipelines";
 import { LOST_REASONS } from "@/lib/sales/types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Sales tools. Reads are scoped to ctx.userId (org data id). Titles and contact
@@ -90,7 +91,7 @@ const CreateInput = z.object({
   contact_id: z.string().max(100).optional(),
   value_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
   currency: z.string().regex(/^[A-Z]{3}$/).optional(),
-  expected_close: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  expected_close: CalendarDate.optional(),
   pipeline_id: z.string().max(100).optional(),
   stage_id: z.string().max(40).optional(),
   owner_user_id: z.string().max(100).optional(),

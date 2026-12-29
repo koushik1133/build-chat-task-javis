@@ -10,6 +10,7 @@ import { parseJsonArray, parseJsonObject } from "@/lib/recruiting/postings";
 import { isActiveMember, isAdmin, memberNameMap, staffUserMap, type Viewer } from "./access";
 import { CYCLE_STATUSES, DEFAULT_REVIEW_QUESTIONS, RATING_SCALES, REVIEW_KINDS, reviewAccess, type CycleDTO, type CycleStatus, type ReviewDTO, type ReviewKind, type ReviewQuestion } from "./types";
 import { partialOf } from "@/lib/validation/partial";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Performance reviews: cycles (draft → active → closed) with self, manager
@@ -54,17 +55,16 @@ function toCycle(r: CycleRow): CycleDTO {
   };
 }
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const CycleInputSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
-    period_start: Ymd.nullable().optional(),
-    period_end: Ymd.nullable().optional(),
+    period_start: CalendarDate.nullable().optional(),
+    period_end: CalendarDate.nullable().optional(),
     rating_scale: z.number().int().refine((n) => (RATING_SCALES as readonly number[]).includes(n), "rating_scale must be 3, 4, 5 or 10").default(5),
     questions: z.array(z.object({ key: z.string().trim().max(40).optional(), label: z.string().trim().min(1).max(300) }).strict()).max(20).optional(),
     include_self: z.boolean().default(true),
     include_peer: z.boolean().default(false),
-    due_on: Ymd.nullable().optional(),
+    due_on: CalendarDate.nullable().optional(),
   })
   .strict();
 export type CycleInput = z.infer<typeof CycleInputSchema>;

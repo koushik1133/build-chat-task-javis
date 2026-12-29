@@ -3,6 +3,7 @@ import { query, queryOne } from "@/lib/dsql";
 import { sendDirectEmail } from "@/lib/notifications/direct";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { optedOutOf } from "@/lib/notifications/optouts";
+import { rateLimitAsync } from "@/lib/request-limits";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -23,6 +24,9 @@ export async function POST(req: NextRequest) {
 
     if (!leadId) {
       return NextResponse.json({ error: "Missing leadId" }, { status: 400 });
+    }
+    if (!(await rateLimitAsync(`lead-send:${scope.dataId}`, 60, 60 * 60 * 1000)).allowed) {
+      return NextResponse.json({ error: "Too many emails this hour. Try again later." }, { status: 429 });
     }
 
     const lead = await queryOne<{ data: string; draft_email_subject: string; draft_email_body: string }>(

@@ -8,8 +8,10 @@ import { Checkbox } from "@/components/ui/input";
 import { Empty, ErrorState, SkeletonList } from "@/components/ui/feedback";
 import { Pill } from "@/components/ui/pill";
 import type { ProjectTaskDTO } from "@/lib/projects/pure";
+import { REPEAT_LABEL } from "@/lib/tasks/repeat.shared";
 import { cn } from "@/lib/utils";
-import { PRIORITY_TONE, cap, fmtDue, isPast, jsonFetch } from "./shared";
+import { PRIORITY_TONE, cap, fmtDue, isPast, jsonFetch, loadMemberOptions, type MemberOption } from "./shared";
+import { TaskDetails } from "./task-dialog";
 
 /**
  * "My tasks" section for /tasks: open tasks assigned to the caller across
@@ -20,6 +22,8 @@ export function MyTasksPanel({ className }: { className?: string }) {
   const [tasks, setTasks] = useState<ProjectTaskDTO[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showDone, setShowDone] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [members, setMembers] = useState<MemberOption[]>([]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -34,6 +38,10 @@ export function MyTasksPanel({ className }: { className?: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    void loadMemberOptions().then(setMembers);
+  }, []);
 
   const groups = useMemo(() => {
     const map = new Map<string, { id: string | null; name: string; color: string | null; tasks: ProjectTaskDTO[] }>();
@@ -52,6 +60,8 @@ export function MyTasksPanel({ className }: { className?: string }) {
     try {
       await jsonFetch(`/api/projects/tasks/${encodeURIComponent(t.id)}`, { method: "PATCH", body: JSON.stringify({ done: next }), fallback: "Could not update task" });
       if (!showDone && next) setTasks((cur) => (cur ?? []).filter((x) => x.id !== t.id));
+      // Finishing a repeating task adds the next one.
+      if (next && t.repeat_freq) void load();
     } catch (err) {
       setTasks((cur) => (cur ?? []).map((x) => (x.id === t.id ? { ...x, done: !next } : x)));
       setError(err instanceof Error ? err.message : "Could not update task");
@@ -108,7 +118,10 @@ export function MyTasksPanel({ className }: { className?: string }) {
                   return (
                     <li key={t.id} className="flex items-center gap-3 px-3 py-2">
                       <Checkbox label={<span className="sr-only">Mark {t.title} {t.done ? "open" : "done"}</span>} checked={t.done} onChange={() => void toggle(t)} />
-                      <span className={cn("min-w-0 flex-1 break-words text-sm", t.done && "text-muted-foreground line-through")}>{t.title}</span>
+                      <button type="button" onClick={() => setOpenId(t.id)} className={cn("min-w-0 flex-1 break-words rounded text-left text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", t.done && "text-muted-foreground line-through")}>
+                        {t.title}
+                      </button>
+                      {t.repeat_freq && <Pill tone="neutral">{REPEAT_LABEL[t.repeat_freq]}</Pill>}
                       {t.priority && <Pill tone={PRIORITY_TONE[t.priority]}>{cap(t.priority)}</Pill>}
                       <span className={cn("shrink-0 text-xs tabular-nums", late ? "font-medium text-red-600 dark:text-red-400" : "text-muted-foreground")}>{fmtDue(t.due_at)}</span>
                     </li>
@@ -118,6 +131,18 @@ export function MyTasksPanel({ className }: { className?: string }) {
             </div>
           ))}
         </div>
+      )}
+      {openId && (
+        <TaskDetails
+          key={openId}
+          taskId={openId}
+          members={members}
+          onClose={() => setOpenId(null)}
+          onSaved={() => {
+            setOpenId(null);
+            void load();
+          }}
+        />
       )}
     </section>
   );

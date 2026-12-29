@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const query = vi.fn();
-vi.mock("@/lib/dsql", () => ({ query: (...a: unknown[]) => query(...a), queryOne: vi.fn(), withRetry: (fn: () => unknown) => fn() }));
+vi.mock("@/lib/dsql", () => ({ query: (...a: unknown[]) => query(...a), queryOne: async (...a: unknown[]) => ((await query(...a)) as unknown[])?.[0] ?? null, withRetry: (fn: () => unknown) => fn() }));
 vi.mock("@/lib/table-exists", () => ({ tableExists: async () => true }));
 vi.mock("@/lib/money/workspace-currency", () => ({ getWorkspaceCurrency: async () => "GBP" }));
 
-import { coerceValue, runImport, toIsoDate } from "@/lib/import/run";
+import { coerceValue, runImport, toIsoDate, toLocalInstant } from "@/lib/import/run";
 import { IMPORT_TARGETS, type ImportTarget, type NormalisedRow } from "@/lib/import/targets";
 
 beforeEach(() => {
@@ -48,9 +48,69 @@ describe("tasks", () => {
     await IMPORT_TARGETS.tasks.insert("org", [{ title: "A" }, { title: "B", created_at: "2026-01-02T00:00:00.000Z" }]);
     expect(query).toHaveBeenCalledTimes(1);
     const params = query.mock.calls[0][1] as unknown[];
-    expect(params).toHaveLength(8);
+    expect(params).toHaveLength(14);
     expect(params[3]).toEqual(expect.stringMatching(/^\d{4}-/));
-    expect(params[7]).toBe("2026-01-02T00:00:00.000Z");
+    expect(params[10]).toBe("2026-01-02T00:00:00.000Z");
+  });
+});
+
+describe("task lists from another app", () => {
+  const TASKS = IMPORT_TARGETS.tasks;
+  const HEAD = ["Task", "Due Date", "Priority", "Assignee"];
+  const MAP = { title: "Task", due_at: "Due Date", priority: "Priority", assignee: "Assignee" };
+  type Saved = { title: string; due_at: string | null };
+  const db = (saved: Saved[] = [], timezone = "UTC") =>
+    query.mockImplementation(async (sql: string) => {
+      if (/FROM memberships/.test(sql)) return [{ user_id: "u-ana", email: "Ana@Shop.test" }];
+      if (/SELECT title, due_at FROM tasks/.test(sql)) return saved;
+      if (/FROM organizations/.test(sql)) return [{ settings: JSON.stringify({ timezone }) }];
+      return [];
+    });
+  const go = async (rows: string[][], target: ImportTarget = TASKS, dryRun = false) => {
+    const saved: NormalisedRow[] = [];
+    const res = await runImport("org", capture(target, saved), HEAD, rows, MAP, { recordJob: false, dryRun });
+    return { saved, res };
+  };
+
+  it("reads common dates, priority words and the person it belongs to", async () => {
+    db();
+    const { saved, res } = await go([
+      ["Stock check", "2026-03-05", "Medium", "ana@shop.test"],
+      ["VAT", "3/5/2026 2:30 PM", "critical", ""],
+      ["Order", "Mar 5, 2026", "P2", "nobody@else.test"],
+    ]);
+    expect(saved.map((r) => [r.due_at, r.priority, r.assignee_id])).toEqual([
+      ["2026-03-05T23:59:00.000Z", "normal", "u-ana"],
+      ["2026-03-05T14:30:00.000Z", "urgent", null],
+      ["2026-03-05T23:59:00.000Z", "high", null],
+    ]);
+    // Reported, but still imported.
+    expect(res).toMatchObject({ inserted: 3, skipped: 0 });
+    expect(res.errors).toEqual([{ row: 3, field: "assignee", message: expect.stringContaining("nobody@else.test") }]);
+  });
+
+  it("uses the workspace's own clock", async () => {
+    expect(toLocalInstant("2026-01-05", "America/New_York")).toBe("2026-01-06T04:59:00.000Z");
+    expect(toLocalInstant("2026-07-05 09:00", "America/New_York")).toBe("2026-07-05T13:00:00.000Z");
+    expect(toLocalInstant("2026-07-05T09:00:00+02:00", "America/New_York")).toBe("2026-07-05T07:00:00.000Z");
+    expect(toLocalInstant("31/02/2026", "UTC")).toBeNull();
+  });
+
+  it("keeps two tasks of one name on different days, and adds nothing the second time", async () => {
+    db();
+    const rows = [["Payroll", "2026-03-05", "", ""], ["Payroll", "2026-04-05", "", ""], ["Payroll", "2026-03-05 10:00", "", ""]];
+    const first = await go(rows);
+    expect(first.saved).toHaveLength(2);
+    expect(first.res.errors[0].message).toBe("Duplicate within the file (title and due date).");
+    db(first.saved.map((r) => ({ title: String(r.title), due_at: String(r.due_at) })));
+    expect((await go(rows)).saved).toHaveLength(0);
+    // An undated row of a name that exists is still the same task.
+    expect((await go([["payroll", "", "", ""]])).saved).toHaveLength(0);
+  });
+
+  it("matches a task imported before due dates were read", async () => {
+    db([{ title: "Payroll", due_at: null }]);
+    expect((await go([["Payroll", "2026-03-05", "", ""], ["Rent", "2026-03-05", "", ""]])).saved.map((r) => r.title)).toEqual(["Rent"]);
   });
 });
 

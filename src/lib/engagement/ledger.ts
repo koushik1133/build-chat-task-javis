@@ -1,4 +1,5 @@
 import { randomUUID } from "crypto";
+import type { PoolClient } from "pg";
 import { queryOne, transaction, withRetry } from "@/lib/dsql";
 
 /**
@@ -16,9 +17,20 @@ export interface LedgerCfg {
   accountFk: "account_id" | "gift_card_id";
   amountCol: "points" | "amount_minor";
   hasNote: boolean;
+  /** Only accounts for which this SQL condition holds can be posted to; any other counts as not found. */
+  only?: string;
 }
 export const LOYALTY_CFG: LedgerCfg = { account: "loyalty_accounts", balanceCol: "balance", ledger: "loyalty_ledger", accountFk: "account_id", amountCol: "points", hasNote: true };
 export const GIFT_CFG: LedgerCfg = { account: "gift_cards", balanceCol: "balance_minor", ledger: "gift_card_ledger", accountFk: "gift_card_id", amountCol: "amount_minor", hasNote: false };
+/** Gift cards the customer can still spend from (a used-up one works again once money is put on it). */
+export const LIVE_GIFT_CFG: LedgerCfg = { ...GIFT_CFG, only: "status IN ('active', 'redeemed') AND (expires_at IS NULL OR expires_at > NOW())" };
+
+export class AccountNotFoundError extends Error {
+  constructor() {
+    super("account not found");
+    this.name = "AccountNotFoundError";
+  }
+}
 
 export class InsufficientBalanceError extends Error {
   constructor(public readonly available: number) {
@@ -54,16 +66,23 @@ async function findExisting(cfg: LedgerCfg, dataId: string, entry: PostEntry): P
   return row ? { id: row.id, balanceAfter: Number(row.balance_after), duplicate: true } : null;
 }
 
+/**
+ * Written in the same transaction as the balance: both happen or neither. Throwing undoes both. It does not run when the
+ * ref was already posted, so a caller that needs to know compares `ledgerId` with the id of the result.
+ */
+export type AlsoWrite = (c: PoolClient, ledgerId: string) => Promise<void>;
+
 /** Apply a signed delta. Throws InsufficientBalanceError when the result would be negative. */
-export async function postDelta(cfg: LedgerCfg, dataId: string, accountId: string, delta: number, entry: PostEntry): Promise<PostResult> {
+export async function postDelta(cfg: LedgerCfg, dataId: string, accountId: string, delta: number, entry: PostEntry, also?: AlsoWrite): Promise<PostResult> {
   const amount = Math.trunc(delta);
   if (!Number.isFinite(amount)) throw new Error("amount must be a finite integer");
   const dup = await findExisting(cfg, dataId, entry);
   if (dup) return dup;
+  const only = cfg.only ? ` AND ${cfg.only}` : "";
 
   for (let attempt = 0; attempt < 6; attempt++) {
-    const cur = await queryOne<{ b: string | number }>(`SELECT ${cfg.balanceCol} AS b FROM ${cfg.account} WHERE id = $1 AND user_id = $2`, [accountId, dataId]);
-    if (!cur) throw new Error("account not found");
+    const cur = await queryOne<{ b: string | number }>(`SELECT ${cfg.balanceCol} AS b FROM ${cfg.account} WHERE id = $1 AND user_id = $2${only}`, [accountId, dataId]);
+    if (!cur) throw new AccountNotFoundError();
     const expected = Number(cur.b);
     const after = expected + amount;
     if (after < 0) throw new InsufficientBalanceError(expected);
@@ -74,13 +93,14 @@ export async function postDelta(cfg: LedgerCfg, dataId: string, accountId: strin
       await withRetry(() =>
         transaction(async (c) => {
           moved = false;
-          const updated = await c.query(`UPDATE ${cfg.account} SET ${cfg.balanceCol} = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND ${cfg.balanceCol} = $4 RETURNING id`, [accountId, dataId, after, expected]);
+          const updated = await c.query(`UPDATE ${cfg.account} SET ${cfg.balanceCol} = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND ${cfg.balanceCol} = $4${only} RETURNING id`, [accountId, dataId, after, expected]);
           if (updated.rows.length === 0) return;
           if (cfg.hasNote) {
             await c.query(`INSERT INTO ${cfg.ledger} (id, user_id, ${cfg.accountFk}, kind, ${cfg.amountCol}, balance_after, ref_kind, ref_id, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [id, dataId, accountId, entry.kind, amount, after, entry.refKind ?? null, entry.refId ?? null, entry.note?.slice(0, 500) ?? null]);
           } else {
             await c.query(`INSERT INTO ${cfg.ledger} (id, user_id, ${cfg.accountFk}, kind, ${cfg.amountCol}, balance_after, ref_kind, ref_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [id, dataId, accountId, entry.kind, amount, after, entry.refKind ?? null, entry.refId ?? null]);
           }
+          await also?.(c, id);
           moved = true;
         })
       );

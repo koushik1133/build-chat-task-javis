@@ -9036,3 +9036,90 @@ CREATE TABLE IF NOT EXISTS site_page_views (
 );
 
 CREATE INDEX ASYNC IF NOT EXISTS idx_site_page_views_site ON site_page_views (site_id, created_at, id);
+
+-- ── tasks: repeating tasks, notes and comments ──
+-- repeat_freq: daily|weekly|monthly (NULL = once). repeat_day keeps the wanted day of the month (31) through short months.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_freq TEXT;
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_until DATE;
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_day INTEGER;
+
+-- The task whose completion made this one.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS repeat_parent_id TEXT;
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS notes TEXT;
+
+CREATE TABLE IF NOT EXISTS task_comments (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  author_id TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_task_comments_task ON task_comments (user_id, task_id, created_at);
+
+-- Till voids and refunds that were cut off are finished by the 5 minute sweep. void_work is what a voided sale still has
+-- to do (JSON {actor, reason}), empty once its stock, money, order and points are all back. The tried_at and tries
+-- columns space out the attempts, so one that keeps failing never holds up the others.
+ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS void_work TEXT;
+ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS void_tried_at TIMESTAMPTZ;
+ALTER TABLE pos_sales ADD COLUMN IF NOT EXISTS void_tries INTEGER;
+CREATE INDEX ASYNC IF NOT EXISTS idx_pos_sales_void_tried ON pos_sales (void_tried_at);
+ALTER TABLE pos_refunds ADD COLUMN IF NOT EXISTS settle_tried_at TIMESTAMPTZ;
+ALTER TABLE pos_refunds ADD COLUMN IF NOT EXISTS settle_tries INTEGER;
+CREATE INDEX ASYNC IF NOT EXISTS idx_pos_refunds_created ON pos_refunds (created_at);
+
+-- Saved replies: answers the support team reuses on tickets. One shared list per workspace.
+CREATE TABLE IF NOT EXISTS ticket_saved_replies (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  created_by TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_ticket_saved_replies_user ON ticket_saved_replies (user_id);
+
+-- ── Customers who are due back ──
+-- booking_types.rebook_after_days  days after a visit when customers usually come back (1-730). NULL = not used.
+-- bookings.rebook_reminded_at      when the customer was asked to book again after this visit. Claimed with a
+--                                  conditional UPDATE (... IS NULL), so nobody is asked twice for one visit.
+ALTER TABLE booking_types ADD COLUMN IF NOT EXISTS rebook_after_days INTEGER;
+
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS rebook_reminded_at TIMESTAMPTZ;
+
+-- ── Unpaid online shop orders per visitor: orders.client_key is a hash of the visitor's network address, never the address itself ──
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_key TEXT;
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_orders_client_open ON orders (user_id, client_key, status);
+
+-- ── Quote follow-ups and emailed account statements ──
+-- quotes.last_sent_at        when the quote was last emailed by a person (sent_at keeps the first time). Follow-ups count from it.
+-- quotes.followup_count      follow-up steps used since then (NULL = 0). Claimed with a conditional UPDATE, so each goes out once.
+-- quotes.followups_stopped   TRUE = nobody is reminded about this quote automatically.
+-- crm_contacts.last_statement_sent_at  when an account statement was last emailed. Claimed the same way.
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS last_sent_at TIMESTAMPTZ;
+
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS followup_count INTEGER;
+
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS last_followup_at TIMESTAMPTZ;
+
+ALTER TABLE quotes ADD COLUMN IF NOT EXISTS followups_stopped BOOLEAN;
+
+ALTER TABLE crm_contacts ADD COLUMN IF NOT EXISTS last_statement_sent_at TIMESTAMPTZ;
+
+-- Refunds of invoice payments that were cut off after the money went back are finished by the payments sweep.
+-- followup is what is still to do (JSON: credit note, order), empty once it is done. followup_tried_at and
+-- followup_tries space out the attempts.
+ALTER TABLE payment_refunds ADD COLUMN IF NOT EXISTS followup TEXT;
+
+ALTER TABLE payment_refunds ADD COLUMN IF NOT EXISTS followup_tried_at TIMESTAMPTZ;
+
+ALTER TABLE payment_refunds ADD COLUMN IF NOT EXISTS followup_tries INTEGER;
+
+CREATE INDEX ASYNC IF NOT EXISTS idx_payment_refunds_followup ON payment_refunds (followup_tried_at);

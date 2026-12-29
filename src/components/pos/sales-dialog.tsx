@@ -12,9 +12,10 @@ import { StatusPill } from "@/components/ui/pill";
 import { useCanEdit } from "@/components/billing/use-can-edit";
 import { formatMoney } from "@/lib/money/items.shared";
 import { newClientUuid } from "@/lib/pos/offline";
+import type { ReplacementCard } from "@/lib/engagement/giftcards";
 import type { SaleDTO } from "@/lib/pos/sales";
 import { METHOD_LABEL, posFetch, PosApiError } from "./api";
-import { canRefund, canVoid, giveBack, moneyOwed, refundableQty, refundIdFor, refundPreview, voidedMoney, type MoneyOwed } from "./refund";
+import { canRefund, canVoid, giveBack, moneyOwed, refundableQty, refundIdFor, refundPreview, replacementText, voidedMoney, type MoneyOwed } from "./refund";
 import { ManagerApproval } from "./staff-pin";
 
 const TONES = { completed: "success", voided: "neutral", refunded: "warning", partially_refunded: "warning" } as const;
@@ -23,6 +24,47 @@ type Approval = { staff_id: string; pin: string };
 /** `retry` only sends money back that could not be returned earlier. */
 type Action = { kind: "refund" | "void"; refundId?: string; retry?: MoneyOwed["money"]; body: Record<string, unknown> };
 type Refund = SaleDTO["refunds"][number];
+
+/** New gift cards given for ones that no longer work. The codes exist only in this answer, so they stay until the sale is closed. */
+function NewCards({ saleId, cards }: { saleId: string; cards: ReplacementCard[] }) {
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const send = async (code: string) => {
+    if (!email.includes("@")) return setSent("Enter an email address");
+    setSending(true);
+    try {
+      const r = await posFetch<{ ok: boolean }>(`/api/pos/sales/${encodeURIComponent(saleId)}/gift-card/email`, { json: { code, to: email.trim() } });
+      setSent(r.ok ? `Gift card code sent to ${email.trim()}` : "The code could not be emailed. Write it down for the customer.");
+    } catch (e) {
+      setSent(e instanceof Error ? e.message : "Could not send");
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <section className="space-y-2 rounded-lg border border-border p-3 text-sm" aria-label="New gift card for the customer">
+      {cards.map((c) => (
+        <div key={c.card_id} role="alert">
+          <p>{replacementText(c)}</p>
+          {c.code && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="select-all break-all font-mono text-base tracking-wide">{c.code}</span>
+              <Button type="button" variant="outline" className="h-12" disabled={sending} onClick={() => void send(c.code as string)}>Email this code</Button>
+            </div>
+          )}
+        </div>
+      ))}
+      {cards.some((c) => c.code) && (
+        <>
+          <Input aria-label="Email address for the gift card code" type="email" inputMode="email" placeholder="Email address (optional)" value={email} onChange={(e) => setEmail(e.target.value)} className="h-12" />
+          <p className="text-xs text-muted-foreground">The code is shown only now. Write it down for the customer or email it before you close this sale.</p>
+        </>
+      )}
+      {sent && <p role="status">{sent}</p>}
+    </section>
+  );
+}
 
 /** Recent sales on this register, or any receipt number, with refund and void. */
 export function SalesDialog({ registerId, sessionId, staffToken, onClose, onChanged }: { registerId: string; sessionId: string; staffToken: string | null; onClose: () => void; onChanged: () => void }) {
@@ -86,6 +128,7 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: "success" | "error" | "warn"; text: string } | null>(null);
   const [approval, setApproval] = useState<Action | null>(null);
+  const [newCards, setNewCards] = useState<ReplacementCard[]>([]);
   // Set before anything is asked or sent, so a second tap can never send the same refund twice.
   const working = useRef(false);
   const lastRefund = useRef<{ key: string; id: string } | null>(null);
@@ -139,9 +182,11 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
     setBusy(true);
     setNotice(null);
     try {
-      const r = await posFetch<{ sale: SaleDTO; refund?: Refund; duplicate?: boolean }>(`/api/pos/sales/${encodeURIComponent(id)}/${action.kind}`, {
+      const r = await posFetch<{ sale: SaleDTO; refund?: Refund; duplicate?: boolean; gift_cards?: ReplacementCard[] }>(`/api/pos/sales/${encodeURIComponent(id)}/${action.kind}`, {
         json: { ...action.body, ...(action.refundId ? { refund_id: action.refundId } : {}), ...(reason.trim() ? { reason: reason.trim() } : {}), ...(staffToken ? { staff_token: staffToken } : {}), ...(approve ? { approval: approve } : {}) },
       });
+      const made = r.gift_cards ?? [];
+      if (made.length > 0) setNewCards((had) => [...had.filter((h) => !made.some((n) => n.card_id === h.card_id && n.code)), ...made.filter((n) => n.code || !had.some((h) => h.card_id === n.card_id))]);
       finish(action, r.sale, r.refund, r.duplicate);
     } catch (e) {
       if (e instanceof PosApiError && e.code === "approval_required") {
@@ -209,6 +254,7 @@ function SaleDetail({ id, registerId, sessionId, staffToken, onClose, onBack, on
               <StatusPill status={sale.status} map={TONES} />
               <Button asChild variant="outline" className="min-h-12"><a href={`/api/pos/sales/${encodeURIComponent(sale.id)}/receipt`} target="_blank" rel="noopener noreferrer">Receipt PDF</a></Button>
             </div>
+            {newCards.length > 0 && <NewCards saleId={sale.id} cards={newCards} />}
             {owed.map((o) => (
               <div key={o.refund?.id ?? "void"} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border p-3 text-sm">
                 <span className="min-w-0 flex-1 basis-40">{o.money.map((t) => `${m(t.amount_minor)} has not gone back to: ${(METHOD_LABEL[t.method] ?? t.method).toLowerCase()}.`).join(" ")}</span>

@@ -30,6 +30,7 @@ export async function PATCH(req: NextRequest, ctx: IdCtx) {
   }
 }
 
+/** Deletes the type and every record in it. Unlike a single deleted record, these cannot be restored. */
 export async function DELETE(_req: NextRequest, ctx: IdCtx) {
   try {
     const scope = await requireScope({ area: "crm", edit: true });

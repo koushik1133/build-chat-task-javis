@@ -162,11 +162,13 @@ export async function createExpense(dataId: string, input: ExpenseInput, actorId
   return e;
 }
 
+const EXPENSE_BILLED = "Amounts cannot change after the expense was invoiced";
+
 export async function updateExpense(dataId: string, id: string, patch: ExpensePatch): Promise<ExpenseDTO> {
   const existing = await getExpense(dataId, id);
   if (!existing) throw new Error("Expense not found");
   if (existing.invoice_id && (patch.amount_minor !== undefined || patch.tax_minor !== undefined || patch.currency !== undefined)) {
-    throw new Error("Amounts cannot change after the expense was invoiced");
+    throw new Error(EXPENSE_BILLED);
   }
   const sets: string[] = [];
   const params: unknown[] = [id, dataId];
@@ -174,11 +176,25 @@ export async function updateExpense(dataId: string, id: string, patch: ExpensePa
     params.push(v);
     sets.push(`${col} = $${params.length}`);
   };
-  for (const key of ["category", "vendor", "description", "amount_minor", "currency", "tax_minor", "spent_at", "receipt_url", "ref_kind", "ref_id", "billable"] as const) {
+  for (const key of ["category", "vendor", "description", "spent_at", "receipt_url", "ref_kind", "ref_id", "billable"] as const) {
     if (patch[key] !== undefined) push(key, patch[key]);
   }
+  // What the customer is charged is written only when it really changes, and then only while the expense is unbilled:
+  // a form that sends the same amount again with a new description still saves when the expense was billed meanwhile.
+  let amountChanged = false;
+  for (const key of ["amount_minor", "currency", "tax_minor"] as const) {
+    const next = patch[key];
+    if (next === undefined || String(next).toUpperCase() === String(existing[key]).toUpperCase()) continue;
+    push(key, next);
+    amountChanged = true;
+  }
   if (sets.length === 0) return existing;
-  await query(`UPDATE expenses SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2`, params);
+  const saved = await query<{ id: string }>(`UPDATE expenses SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2${amountChanged ? " AND invoice_id IS NULL" : ""} RETURNING id`, params);
+  if (saved.length === 0) {
+    // Billed or deleted between the read and the write.
+    const now = await getExpense(dataId, id);
+    throw new Error(!now ? "Expense not found" : now.invoice_id ? EXPENSE_BILLED : "This expense was being changed. Try again.");
+  }
   const out = await getExpense(dataId, id);
   if (!out) throw new Error("Expense not found");
   return out;
@@ -188,8 +204,11 @@ export async function deleteExpense(dataId: string, id: string): Promise<boolean
   const existing = await getExpense(dataId, id);
   if (!existing) return false;
   if (existing.invoice_id) throw new Error("Invoiced expenses cannot be deleted");
-  await query(`DELETE FROM expenses WHERE id = $1 AND user_id = $2`, [id, dataId]);
-  return true;
+  const gone = await query<{ id: string }>(`DELETE FROM expenses WHERE id = $1 AND user_id = $2 AND invoice_id IS NULL RETURNING id`, [id, dataId]);
+  if (gone.length > 0) return true;
+  // Billed between the read and the delete, or already deleted by someone else.
+  if (await getExpense(dataId, id)) throw new Error("Invoiced expenses cannot be deleted");
+  return false;
 }
 
 /** Mark expenses as billed on an invoice (only unbilled rows owned by this org). */

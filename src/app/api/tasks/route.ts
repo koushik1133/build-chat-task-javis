@@ -3,6 +3,8 @@ import { z } from "zod";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 import { createTask, deleteTask, listTasks, TASK_PRIORITIES, updateTask, TaskInputError } from "@/lib/tasks/store";
+import { MAX_TASK_NOTES, TASK_REPEATS } from "@/lib/tasks/repeat.shared";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 import { Timestamp } from "@/lib/validation/timestamp";
 
 export const runtime = "nodejs";
@@ -47,6 +49,9 @@ const Patch = z
     due_at: DueAt.optional(),
     assignee_id: z.string().trim().min(1).max(100).nullable().optional(),
     priority: z.enum(TASK_PRIORITIES).optional(),
+    notes: z.string().max(MAX_TASK_NOTES).nullable().optional(),
+    repeat_freq: z.enum(TASK_REPEATS).nullable().optional(),
+    repeat_until: CalendarDate.nullable().optional(),
   })
   .strict();
 
@@ -62,7 +67,7 @@ export async function PATCH(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "bad request", details: parsed.error.flatten() }, { status: 400 });
   const { id, ...patch } = parsed.data;
   try {
-    const task = await updateTask(scope.dataId, id, patch);
+    const task = await updateTask(scope.dataId, id, patch, scope.userId);
     return NextResponse.json({ ok: true, task });
   } catch (err) {
     if (err instanceof Error && err.message === "Task not found") return NextResponse.json({ error: "not found" }, { status: 404 });
@@ -93,6 +98,9 @@ const Create = z
     due_at: DueAt.optional(),
     assignee_id: z.string().trim().min(1).max(100).nullable().optional(),
     priority: z.enum(TASK_PRIORITIES).optional(),
+    notes: z.string().max(MAX_TASK_NOTES).nullable().optional(),
+    repeat_freq: z.enum(TASK_REPEATS).nullable().optional(),
+    repeat_until: CalendarDate.nullable().optional(),
   })
   .strict();
 
@@ -108,7 +116,7 @@ export async function POST(req: Request) {
   if (!parsed.success) return NextResponse.json({ error: "bad request", details: parsed.error.flatten() }, { status: 400 });
 
   try {
-    const task = await createTask(scope.dataId, parsed.data, "app");
+    const task = await createTask(scope.dataId, parsed.data, "app", scope.userId);
     return NextResponse.json({ task });
   } catch (err) {
     if (err instanceof TaskInputError) return NextResponse.json({ error: err.message }, { status: 400 });

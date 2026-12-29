@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
+import { recordAudit } from "@/lib/audit";
 import { getRecord, listActivity, listLinks, softDeleteRecord, updateRecord } from "@/lib/records/store";
 import { RecordPatchSchema, parseBody, recordsErrorResponse, resolveType, type TypeIdCtx } from "@/lib/records/http";
 
@@ -37,7 +38,7 @@ export async function PATCH(req: NextRequest, ctx: TypeIdCtx) {
   }
 }
 
-export async function DELETE(_req: NextRequest, ctx: TypeIdCtx) {
+export async function DELETE(req: NextRequest, ctx: TypeIdCtx) {
   try {
     const scope = await requireScope({ area: "crm", edit: true });
     const { type: typeParam, id } = await ctx.params;
@@ -45,6 +46,7 @@ export async function DELETE(_req: NextRequest, ctx: TypeIdCtx) {
     if (!t.ok) return t.res;
     const ok = await softDeleteRecord(scope.dataId, t.type, id);
     if (!ok) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    void recordAudit(scope, { action: "record.deleted", entity: "record", entityId: id, after: { type: t.type.slug }, req }).catch(() => undefined);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return recordsErrorResponse(err, "records.type.id.DELETE");

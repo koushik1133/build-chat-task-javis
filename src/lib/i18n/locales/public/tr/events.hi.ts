@@ -149,4 +149,5 @@ export const events_hi: Partial<PublicMessages> = {
   "public.checkin.cameraPreview": "कैमरा पूर्वावलोकन",
   "public.checkin.stopCamera": "कैमरा बंद करें",
   "public.checkin.startCamera": "कैमरे से स्कैन करें",
+  "public.events.err.freeLimit": "इस इवेंट के लिए आपकी मुफ़्त टिकटों की सीमा पूरी हो गई है। और टिकट चाहिए तो आयोजक से संपर्क करें।",
 };

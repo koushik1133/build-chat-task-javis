@@ -5,6 +5,7 @@ import { rateLimitAsync } from "@/lib/request-limits";
 import { parseBody } from "@/lib/money/http";
 import { FixInputSchema } from "@/lib/timeclock/fixes";
 import { CrewActionError, getCrewDay, resolveCrewToken, runCrewAction } from "@/lib/crew";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -52,8 +53,8 @@ const ActionBody = z.discriminatedUnion("action", [
     .object({
       action: z.literal("request_leave"),
       kind: z.enum(["vacation", "sick", "unpaid", "other"]),
-      starts_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      ends_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      starts_on: CalendarDate,
+      ends_on: CalendarDate,
       note: z.string().max(2000).nullable().optional(),
     })
     .strict(),

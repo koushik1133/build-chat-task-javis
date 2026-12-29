@@ -331,7 +331,7 @@ export async function clearDemoData(dataId: string, actorId: string | null = nul
   await del("booking", [["bookings", "id"]]);
   await del("booking_type", [["booking_types", "id"]]);
   await del("sla_policy", [["sla_policies", "id"]]);
-  await del("task", [["tasks", "id"]]);
+  await del("task", [["task_comments", "task_id"], ["tasks", "id"]]);
   await del("expense", [["expenses", "id"]]);
   await del("time_entry", [["time_entries", "id"]]);
   await del("outbox", [["notification_outbox", "id"]]);

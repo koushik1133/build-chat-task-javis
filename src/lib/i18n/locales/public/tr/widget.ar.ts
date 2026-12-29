@@ -59,4 +59,10 @@ export const widget_ar: Partial<PublicMessages> = {
   "public.widget.weUsuallyReplyQuickly": "نرد عادةً بسرعة",
   "public.widget.widgetSections": "أقسام الأداة",
   "public.widget.yourMessage": "رسالتك",
+  "public.widget.streetAddress": "عنوان الشارع",
+  "public.widget.cityOrTown": "المدينة أو البلدة",
+  "public.widget.postalCode": "الرمز البريدي",
+  "public.widget.visitAddressMissing": "يرجى إدخال عنوان الزيارة: عنوان الشارع ومدينة أو رمز بريدي.",
+  "public.widget.payTheDeposit": "ادفع العربون لتثبيت هذا الموعد",
+  "public.widget.saveACard": "احفظ بطاقة لتثبيت هذا الموعد",
 };

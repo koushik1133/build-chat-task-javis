@@ -44,11 +44,12 @@ Two separate money paths. **Platform** (plans, AI credits): `getProvider()` with
 - `accounts.ts` (connect, keys, signing secret, choose, disconnect), `resolve.ts` (binding, `capabilities(dataId, currency)`, `canSaveFor`), `stripe.ts` / `razorpay.ts` / `simulated.ts` (REST only, no SDK), `currency.ts` (our minor units to the provider's; refuses to round), `errors.ts` (`rejected` / `not_sent` / `unknown`).
 - `charges.ts`: `chargeSavedOnce` is the only way to charge a saved method (memberships, instalments, payoff, cards on file, regular gifts). One row per key; a repeat returns the stored answer; a lost answer is looked up first; `stillOwed` lets the caller drop a charge the customer paid by link meanwhile.
 - `refunds.ts`: `refundOnce` for invoices, deposits, gifts and held charges. A refund that comes back later is recorded as its own payment (`<ref>#returned:<refund id>`), so the books follow without a reversal. Dashboard refunds lower the invoice payment once.
+- `refund-followup.ts`: what an invoice refund still has to do after the money moved (credit note, status, order), kept on its `payment_refunds` row until it is done. `finishSentRefunds` (`src/lib/money/credit-notes.ts`) finishes the ones that were cut off. Money back to a gift card or a deposit is written in one transaction with the payment row.
 - `holds.ts`: money that came in twice. `checking` while a charge is unsettled, `held` once it is too much; refunded, or moved to a held deposit (the payment is lowered, the deposit is received).
 - `setups.ts`: saving a card on the provider's page for a membership, card request, payment plan or regular gift, finished by the return page, the webhook or the sweep.
 - `webhook.ts`: `processAccountWebhook`, `processPlatformWebhook`, and `processWebhook` for the simulated pages.
 - Pay links are our own `/p/pay/<token>` page; a provider checkout is opened when the customer presses Pay, so links do not expire with a checkout.
-- `cron.ts` `runPaymentsTick` (every 5 to 10 minutes) settles unknown charges and refunds, finishes card setups and interrupted decisions.
+- `cron.ts` `runPaymentsTick` (every 5 to 10 minutes) settles unknown charges and refunds, finishes refunds that were cut off after the money went, finishes card setups and interrupted decisions.
 
 Currently unsupported and reported as such: Razorpay saved cards outside INR or without a customer phone number; IQD and LYD with either provider; amounts in three decimal currencies that do not end in 0.
 

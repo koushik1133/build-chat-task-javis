@@ -71,6 +71,8 @@ export function PortalApp({ token }: { token: string }) {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("setup") && q.get("sub")) setTab("memberships");
+    // From the link in a support reply; the support tab opens that ticket.
+    if (q.get("ticket")) setTab("support");
   }, []);
 
   const tabs = useMemo<TabDef<PortalTabId>[]>(

@@ -66,6 +66,7 @@ export async function POST(req: NextRequest) {
         `UPDATE business_investors SET stage = $1 WHERE id = $2 AND user_id = $3 RETURNING *`,
         [stage, id, scope.dataId]
       );
+      if (!rows[0]) return NextResponse.json({ error: "not_found", detail: "This investor no longer exists. Refresh the page." }, { status: 404 });
       return NextResponse.json({ investor: rows[0] });
     }
 

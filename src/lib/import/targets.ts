@@ -5,6 +5,8 @@ import type { Area } from "@/lib/auth/roles";
 import { getWorkspaceCurrency } from "@/lib/money/workspace-currency";
 import { OPENING_STOCK_NOTE } from "@/lib/ledger/rules";
 import { parseOptionValues } from "@/lib/inventory/options.shared";
+import { localDay, workspaceTimezone } from "@/lib/tasks/repeat";
+import { TASK_PRIORITIES } from "@/lib/tasks/store";
 import { choiceKey, importChoiceRows, isChoiceRow, OPTION_FIELDS, rowChoices, wholeStock } from "./product-options";
 
 /**
@@ -28,6 +30,10 @@ export interface ImportField {
   /** Header names (normalised) that mean this field. */
   synonyms: string[];
   description?: string;
+  /** Other words for a value of an `enum` field (lower case → value). */
+  aliases?: Record<string, string>;
+  /** For `datetime`: a time in the file is the workspace's own clock, and a bare date means the end of that day. */
+  localTime?: boolean;
   /** Never guessed from a heading that merely resembles it. */
   exactHeaderOnly?: boolean;
 }
@@ -44,9 +50,15 @@ export interface ImportTarget {
   /** At least one of these fields must end up with a value on every row (e.g. a name, or a first and last name). */
   requireOneOf?: { fields: string[]; label: string };
   /** Fill derived values after coercion and before validation (join first and last name). */
-  prepare?(row: NormalisedRow): void;
+  prepare?(row: NormalisedRow, context?: unknown, warn?: (field: string, message: string) => void): void;
+  /** Looked up once per import and handed to `prepare` (who works here, the time zone). */
+  context?(dataId: string): Promise<unknown>;
   /** Field keys whose combined value identifies a duplicate. Blank → not de-duplicated. */
   dedupeKey: string[];
+  /** What a duplicate is judged by, in plain words. Without it the field keys are shown. */
+  dedupeLabel?: string;
+  /** More keys that count as a duplicate when they are already saved. Not compared within the file. */
+  alsoExisting?(row: NormalisedRow): string[];
   /** Used when the dedupe fields are blank, so the same file imported twice does not add the same rows again. */
   fallbackKey?: { label: string; of(row: NormalisedRow): string | null };
   /** Existing dedupe keys for the workspace (lower-cased, joined by "|"). */
@@ -80,6 +92,8 @@ export function productNameKey(name: unknown, kind: unknown, priceMinor: unknown
   return plain(name) ? `name:${plain(name)}|${plain(kind) || "product"}|${Math.max(0, Number(priceMinor) || 0)}` : null;
 }
 const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+const plainTitle = (v: unknown): string => String(v ?? "").trim().toLowerCase();
 
 /** Run a multi-row INSERT in chunks. `cols` excludes user_id, which is prepended. */
 async function insertRows(table: string, cols: string[], values: unknown[][], chunk = 100): Promise<void> {
@@ -228,29 +242,87 @@ const leads: ImportTarget = {
   },
 };
 
+/** What `prepare` needs to know about the workspace for a list of tasks. */
+export interface TaskImportContext {
+  timezone: string;
+  /** Lower-case email → user id of everyone who can be given a task. */
+  members: Map<string, string>;
+}
+
+async function loadTaskContext(dataId: string): Promise<TaskImportContext> {
+  const [timezone, people, staff] = await Promise.all([
+    workspaceTimezone(dataId),
+    query<{ user_id: string; email: string | null }>(
+      `SELECT m.user_id, m.invited_email AS email FROM memberships m JOIN organizations o ON o.id = m.org_id
+        WHERE o.owner_user_id = $1 AND m.status = 'active' AND m.user_id IS NOT NULL`,
+      [dataId]
+    ).catch(() => []),
+    // The owner was never invited, so their address is known only from the staff list.
+    query<{ user_id: string; email: string | null }>(
+      `SELECT m.user_id, s.email FROM staff_profiles s JOIN memberships m ON m.id = s.membership_id JOIN organizations o ON o.id = m.org_id
+        WHERE s.user_id = $1 AND o.owner_user_id = $1 AND m.status = 'active' AND m.user_id IS NOT NULL`,
+      [dataId]
+    ).catch(() => []),
+  ]);
+  const members = new Map<string, string>();
+  for (const p of [...people, ...staff]) {
+    const email = plain(p.email);
+    if (email && !members.has(email)) members.set(email, p.user_id);
+  }
+  return { timezone, members };
+}
+
 const tasks: ImportTarget = {
   key: "tasks",
   label: "Tasks",
   description: "To-dos for the Tasks board.",
   table: "tasks",
   area: "tasks",
-  dedupeKey: ["title"],
+  // due_day is worked out in prepare: the calendar day, so a different time of day is still the same task.
+  dedupeKey: ["title", "due_day"],
+  dedupeLabel: "title and due date",
   fields: [
     { key: "title", label: "Title", type: "string", required: true, synonyms: ["title", "task", "name", "summary", "subject", "todo", "to do", "item"] },
     { key: "done", label: "Done", type: "boolean", synonyms: ["done", "completed", "complete", "finished", "status", "checked"] },
+    { key: "due_at", label: "Due", type: "datetime", localTime: true, synonyms: ["due", "due date", "due at", "due on", "due by", "deadline"], description: "A date without a time is due at the end of that day." },
+    {
+      key: "priority",
+      label: "Priority",
+      type: "enum",
+      values: [...TASK_PRIORITIES],
+      aliases: { medium: "normal", med: "normal", standard: "normal", default: "normal", none: "normal", minor: "low", lowest: "low", major: "high", important: "high", highest: "urgent", critical: "urgent", blocker: "urgent", asap: "urgent", p0: "urgent", p1: "urgent", p2: "high", p3: "normal", p4: "low" },
+      synonyms: ["priority", "importance", "urgency"],
+    },
+    { key: "assignee", label: "Assignee email", type: "string", synonyms: ["assignee", "assignee email", "assigned to", "owner", "responsible"], description: "The email of someone in your workspace. Anyone else is left out and the task stays unassigned." },
     { key: "created_at", label: "Created at", type: "datetime", synonyms: ["created", "created at", "date", "added"] },
   ],
+  context: loadTaskContext,
+  prepare(row, context, warn) {
+    const c = context as TaskImportContext | undefined;
+    const due = s(row.due_at);
+    row.due_day = due ? localDay(new Date(due), c?.timezone ?? "UTC") : null;
+    const who = s(row.assignee);
+    row.assignee_id = who ? c?.members.get(who.toLowerCase()) ?? null : null;
+    if (who && !row.assignee_id) warn?.("assignee", `Nobody in your workspace has the email "${who.slice(0, 100)}". The task is left unassigned.`);
+  },
+  alsoExisting(row) {
+    const title = plainTitle(row.title);
+    // Tasks imported before due dates were read have none, so a dated row matches one of those too. A row without a due
+    // date matches any task of that name, as it always has.
+    return [s(row.due_day) ? `${title}|` : `${title}|*`];
+  },
   async existingKeys(dataId) {
-    const rows = await query<{ title: string }>(`SELECT title FROM tasks WHERE user_id = $1 AND deleted_at IS NULL`, [dataId]);
-    return new Set(rows.map((r) => r.title.trim().toLowerCase()));
+    const timezone = await workspaceTimezone(dataId);
+    const rows = await query<{ title: string; due_at?: string | Date | null }>(`SELECT title, due_at FROM tasks WHERE user_id = $1 AND deleted_at IS NULL`, [dataId]);
+    return new Set(rows.flatMap((r) => [`${plainTitle(r.title)}|${r.due_at ? localDay(new Date(r.due_at), timezone) : ""}`, `${plainTitle(r.title)}|*`]));
   },
   async insert(dataId, rows) {
     // One statement per batch: if a second one failed, the row-by-row retry would add the first group again.
     const now = new Date().toISOString();
     await insertRows(
       "tasks",
-      ["user_id", "title", "done", "created_at"],
-      rows.map((r) => [dataId, s(r.title) ?? "(untitled)", r.done === true, s(r.created_at) ?? now])
+      ["user_id", "title", "done", "created_at", "due_at", "priority", "assignee_id"],
+      rows.map((r) => [dataId, s(r.title) ?? "(untitled)", r.done === true, s(r.created_at) ?? now, s(r.due_at), s(r.priority) ?? "normal", s(r.assignee_id)])
     );
   },
 };

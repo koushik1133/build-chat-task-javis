@@ -114,11 +114,17 @@ export default function StrategyPage() {
   }
 
   async function updateStatus(id: string, status: Proposal["status"]) {
-    await fetch(`/api/strategy/${id}`, {
+    const res = await fetch(`/api/strategy/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
-    });
+    }).catch(() => null);
+    if (!res?.ok) {
+      const data = await res?.json().catch(() => null);
+      showToast(data?.detail ?? "Could not change the status. Try again.");
+      setMenuOpen(null);
+      return;
+    }
     setProposals(p => p.map(x => x.id === id ? { ...x, status } : x));
     if (detail?.id === id) setDetail(d => d ? { ...d, status } : d);
     showToast(`Marked as ${status}`);
@@ -138,6 +144,8 @@ export default function StrategyPage() {
       setProposals(p => p.map(x => x.id === detail.id ? { ...x, title: editTitle } : x));
       setEditing(false);
       showToast("Saved");
+    } else {
+      showToast(res?.detail ?? "Could not save the strategy. Try again.");
     }
     setSaving(false);
   }

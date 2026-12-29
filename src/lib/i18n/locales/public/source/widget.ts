@@ -63,4 +63,10 @@ export const widget = {
   "public.widget.weUsuallyReplyQuickly": "We usually reply quickly",
   "public.widget.widgetSections": "Widget sections",
   "public.widget.yourMessage": "Your message",
+  "public.widget.streetAddress": "Street address",
+  "public.widget.cityOrTown": "City or town",
+  "public.widget.postalCode": "Postal code",
+  "public.widget.visitAddressMissing": "Please enter the address for the visit: a street address and a city or postal code.",
+  "public.widget.payTheDeposit": "Pay the deposit to keep this time",
+  "public.widget.saveACard": "Save a card to keep this time",
 } as const;

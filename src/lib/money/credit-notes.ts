@@ -1,9 +1,11 @@
 import { randomUUID } from "crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { emitEvent } from "@/lib/events/bus";
+import { claimBeforeSend, endFollowUp, followUpsReady, openInternalFollowUp, refundedBefore, refundKeyFor, releaseClaim, saveFollowUp, takeClaim, type OrderFollowUp, type RefundFollowUp } from "@/lib/payments/refund-followup";
 import { refundOnce, type RefundOnceInput } from "@/lib/payments/refunds";
 import { CurrencySchema, LineItemsSchema, parseItems, type LineItem } from "./items";
 import { parseBreakdown, type TaxBreakdownRow } from "./tax";
@@ -167,8 +169,11 @@ async function totalsAsCharged(dataId: string, inv: ChargedInvoice, items: LineI
   return prices_include_tax ? shareOfCharge(inv, gross) : shareOfCharge(inv, gross, gross - entered);
 }
 
-/** `charged` is set only by refunds that have already worked the figures out from the invoice. */
-export async function createCreditNote(dataId: string, input: CreditNoteInput, charged?: DocumentTotals): Promise<CreditNoteDTO> {
+/**
+ * `charged` is set only by refunds that have already worked the figures out from the invoice. `id` only by refunds that
+ * may be finished a second time: the same id can only be written once.
+ */
+export async function createCreditNote(dataId: string, input: CreditNoteInput, charged?: DocumentTotals, id: string = randomUUID()): Promise<CreditNoteDTO> {
   let items = input.items ?? null;
   let contactId = input.contact_id ?? null;
   let currency = input.currency?.toUpperCase() ?? null;
@@ -201,7 +206,6 @@ export async function createCreditNote(dataId: string, input: CreditNoteInput, c
     if (prior + totals.total_minor > inv.total_minor) throw new Error("Credit exceeds the invoice total");
   }
   const number = await nextDocNumber(dataId, "credit_note", settings.credit_note_prefix);
-  const id = randomUUID();
   await query(
     `INSERT INTO credit_notes (id, user_id, invoice_id, contact_id, number, items, subtotal_minor, tax_minor, total_minor, tax_breakdown, currency, reason, status)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'draft')`,
@@ -341,36 +345,47 @@ async function isOrderInvoice(dataId: string, invoiceId: string): Promise<boolea
 /**
  * Credit the money that just went back, so the invoice owes nothing for it, the sale comes out of revenue and tax,
  * and the customer is not asked for it again. The credit is what the refund left owing: money handed back beyond the
- * invoice total (an overpayment) is not credited. Never throws: the refund already happened.
+ * invoice total (an overpayment) is not credited. With a `noteId` it can be run again: the note of an earlier run is
+ * found (and issued, if that is where it stopped) instead of writing another.
  */
+async function writeRefundCredit(dataId: string, invoiceId: string, amount: number, reason: string | null, returned?: LineItem[], noteId?: string): Promise<RefundOutcome["credit_note"]> {
+  const earlier = noteId ? await getCreditNote(dataId, noteId) : null;
+  if (earlier) {
+    const note = earlier.status === "draft" ? await issueCreditNote(dataId, earlier.id) : earlier;
+    return { id: note.id, number: note.number, total_minor: note.total_minor };
+  }
+  const inv = await getInvoice(dataId, invoiceId);
+  if (!inv || inv.status === "draft" || inv.status === "void") return null;
+  const net = netReceived(await listPayments(invoiceId));
+  const owed = Math.max(0, inv.total_minor - net - inv.credited_minor);
+  const gross = Math.min(amount, owed);
+  if (gross <= 0) return null;
+  const label = `Refund on invoice ${inv.number}`;
+  const whole = gross === inv.total_minor && inv.credited_minor === 0;
+  const input = { invoice_id: invoiceId, reason: reason ?? label, issue: true };
+  let note: CreditNoteDTO;
+  if (whole) note = await createCreditNote(dataId, input, undefined, noteId);
+  else {
+    const working = await chargedWorking(dataId, inv);
+    if (working) {
+      // A shop return says what came back. Otherwise the money is shared between the tax rates the invoice charged.
+      // The lines are written the way this invoice's prices were, even if that setting was switched since.
+      const items = (await creditLinesByRate(dataId, inv, gross, label, working.inclusive, returned)) ?? refundCreditLines(inv, gross, label, working.inclusive);
+      note = await createCreditNote(dataId, { ...input, items }, undefined, noteId);
+    } else {
+      const { prices_include_tax: inclusive } = await getBillingSettings(dataId);
+      const share = shareOfCharge(inv, gross);
+      const [line] = refundCreditLines(inv, gross, label, true);
+      note = await createCreditNote(dataId, { ...input, items: [{ ...line, unit_minor: inclusive ? gross : share.subtotal_minor }] }, share, noteId);
+    }
+  }
+  return { id: note.id, number: note.number, total_minor: note.total_minor };
+}
+
+/** The same for a refund nothing will come back to: never throws (the refund already happened), but tells the team. */
 async function creditRefund(dataId: string, invoiceId: string, amount: number, reason: string | null, returned?: LineItem[]): Promise<RefundOutcome["credit_note"]> {
   try {
-    const inv = await getInvoice(dataId, invoiceId);
-    if (!inv || inv.status === "draft" || inv.status === "void") return null;
-    const net = (await listPayments(invoiceId)).filter((x) => x.status === "succeeded").reduce((sum, x) => sum + Number(x.amount_minor) - Number(x.refunded_minor ?? 0), 0);
-    const owed = Math.max(0, inv.total_minor - net - inv.credited_minor);
-    const gross = Math.min(amount, owed);
-    if (gross <= 0) return null;
-    const label = `Refund on invoice ${inv.number}`;
-    const whole = gross === inv.total_minor && inv.credited_minor === 0;
-    const input = { invoice_id: invoiceId, reason: reason ?? label, issue: true };
-    let note: CreditNoteDTO;
-    if (whole) note = await createCreditNote(dataId, input);
-    else {
-      const working = await chargedWorking(dataId, inv);
-      if (working) {
-        // A shop return says what came back. Otherwise the money is shared between the tax rates the invoice charged.
-        // The lines are written the way this invoice's prices were, even if that setting was switched since.
-        const items = (await creditLinesByRate(dataId, inv, gross, label, working.inclusive, returned)) ?? refundCreditLines(inv, gross, label, working.inclusive);
-        note = await createCreditNote(dataId, { ...input, items });
-      } else {
-        const { prices_include_tax: inclusive } = await getBillingSettings(dataId);
-        const share = shareOfCharge(inv, gross);
-        const [line] = refundCreditLines(inv, gross, label, true);
-        note = await createCreditNote(dataId, { ...input, items: [{ ...line, unit_minor: inclusive ? gross : share.subtotal_minor }] }, share);
-      }
-    }
-    return { id: note.id, number: note.number, total_minor: note.total_minor };
+    return await writeRefundCredit(dataId, invoiceId, amount, reason, returned);
   } catch (err) {
     console.error(`[credit-notes] credit for the refund on ${invoiceId} failed:`, err instanceof Error ? err.message : err);
     try {
@@ -458,11 +473,15 @@ export function refundCreditLines(inv: { subtotal_minor: number; tax_minor: numb
  * What was refunded is recorded on the payment before the money can be answered for, but never before the open
  * refund row exists (the books read that row to know a refund is still in flight): for a provider payment the claim
  * is made by `afterOpen`, which `refundOnce` calls right after it writes that row and before it asks the provider.
+ * Money that goes back to a gift card or a deposit is moved in the same transaction as the claim.
+ *
+ * What is left after that (credit note, status, order) is kept on the refund row until it is done, so a refund that is
+ * cut off there is finished by `finishSentRefunds`. Cash and other payments recorded by hand have no such row.
  *
  * A refund that leaves the invoice owing is credited (a shop order always, anything else when `also_credit` is
  * true), so the customer is not asked for it again; see `creditRefund`.
  */
-export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void; /** The goods coming back, when known (a shop return): sets the tax on the credit note. */ returned?: LineItem[] } = {}): Promise<RefundOutcome> {
+export async function refundPayment(dataId: string, invoiceId: string, body: RefundBody, opts: { onSent?: () => void; /** The goods coming back, when known (a shop return): sets the tax on the credit note. */ returned?: LineItem[]; /** The order this refund completes. */ order?: OrderFollowUp } = {}): Promise<RefundOutcome> {
   // Store credit handed out before it was recorded on the payments is recorded first, so it cannot be given twice.
   await settleOldStoreCredit(dataId, invoiceId);
   const inv = await getInvoice(dataId, invoiceId);
@@ -492,22 +511,45 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
   const sold = await soldCardsOf(dataId, invoiceId);
   const cardValue = cardValueToTake(sold, netReceived(payments), body.amount_minor, p.currency);
 
+  // A card that was taken back is a sale undone, whatever was asked.
+  const alsoCredit = !cn && (cardValue > 0 || (body.also_credit ?? (await isOrderInvoice(dataId, invoiceId))));
+  const owedAfter = Math.max(0, inv.total_minor - (netReceived(payments) - body.amount_minor) - inv.credited_minor);
+  const work: RefundFollowUp = {
+    claimed: false, credit: alsoCredit, credit_minor: Math.min(body.amount_minor, owedAfter), note_id: randomUUID(), credit_note_id: cn?.id ?? null,
+    ...(opts.returned?.length ? { returned: opts.returned } : {}), ...(opts.order ? { order: opts.order } : {}),
+  };
+  const internal = p.provider === "gift_card" || p.provider === "deposit";
+  const online = !internal && isOnlineProvider(p.provider);
+  const tracked = (internal || online) && (await followUpsReady());
+  /** The refund row that carries the work, once it is there. */
+  let refundId: string | null = null;
+
   // Claim the amount on the payment row before money can move: the conditional UPDATE on the
   // previous refunded total means two concurrent refunds can never both reach the provider.
+  const mine = { paymentId: p.id, amountMinor: body.amount_minor, before: already };
+  const changed = () => new Error("Payment changed while refunding; reload and try again");
   let claimedNow = false;
-  const claim = async (): Promise<void> => {
+  const claim = async (openedAs?: string): Promise<void> => {
     if (claimedNow) return;
-    const claimed = await query<{ id: string }>(
-      `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) + $2, refunded_at = NOW()
-        WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3 RETURNING id`,
-      [p.id, body.amount_minor, already]
+    await withRetry(() =>
+      transaction(async (c) => {
+        if (!(await takeClaim(c, mine))) throw changed();
+        if (tracked && openedAs) await saveFollowUp(c, openedAs, { ...work, claimed: true });
+      })
     );
-    if (claimed.length === 0) throw new Error("Payment changed while refunding; reload and try again");
     claimedNow = true;
+    if (tracked && openedAs) refundId = openedAs;
   };
-  const online = p.provider !== "gift_card" && p.provider !== "deposit" && isOnlineProvider(p.provider);
-  // Only an online refund has an open row to wait for. Everything else is settled on the spot: claim first.
-  if (!online) await claim();
+  // Money that stays in the workspace: the claim is written with it, so there is never one without the other.
+  const internalId = randomUUID();
+  const claimWithMoney = async (c: PoolClient, ref: string): Promise<void> => {
+    if (!(await takeClaim(c, mine))) throw changed();
+    if (tracked) {
+      await openInternalFollowUp(c, { id: internalId, dataId, key: refundKeyFor(p.id, already), provider: p.provider, paymentId: p.id, invoiceId, providerRef: p.provider_ref ?? p.id, refundRef: ref, amountMinor: body.amount_minor, currency: p.currency, reason: body.reason ?? null }, { ...work, claimed: true });
+    }
+  };
+  // Only an online refund has an open row to wait for. A payment recorded by hand is settled on the spot: claim first.
+  if (!online && !internal) await claim();
 
   let result: { refundRef: string };
   let putBack: (() => Promise<void>) | null = null;
@@ -516,17 +558,19 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
     if (p.provider === "gift_card") {
       // Gift-card payments are refunded back onto the card, never through a payment provider.
       const { refundGiftCardPayment } = await import("@/lib/engagement/giftcards");
-      result = { refundRef: await refundGiftCardPayment(dataId, p.provider_ref ?? "", body.amount_minor, invoiceId) };
+      result = { refundRef: await refundGiftCardPayment(dataId, p.provider_ref ?? "", body.amount_minor, invoiceId, already, claimWithMoney) };
+      if (tracked) refundId = internalId;
     } else if (p.provider === "deposit") {
       // Paid from a deposit: the money goes back to being held for the customer, then it can be refunded or used again.
       const { returnDepositPayment } = await import("@/lib/payment-plans/deposits");
-      result = { refundRef: await returnDepositPayment(dataId, p.provider_ref ?? "", body.amount_minor, already + body.amount_minor) };
+      result = { refundRef: await returnDepositPayment(dataId, p.provider_ref ?? "", body.amount_minor, already + body.amount_minor, claimWithMoney) };
+      if (tracked) refundId = internalId;
     } else {
       // Back through the account that took it. A lost answer keeps the claim: the sweep finds out what happened.
       const input: RefundOnceInput = {
-        dataId, key: `payment:${p.id}:${already}`, source: { kind: "invoice", id: p.id }, invoiceId, accountId: p.payment_account_id ?? null, providerId: p.provider,
+        dataId, key: refundKeyFor(p.id, already), source: { kind: "invoice", id: p.id }, invoiceId, accountId: p.payment_account_id ?? null, providerId: p.provider,
         providerRef: p.provider_ref ?? p.id, amountMinor: body.amount_minor, currency: p.currency, reason: body.reason ?? null,
-        afterOpen: claim,
+        afterOpen: claim, followUp: tracked ? work : null,
       };
       result = await refundOnce(input);
       // A sender that did not call `afterOpen` (nothing was opened): the claim is made now, after the answer.
@@ -545,32 +589,123 @@ export async function refundPayment(dataId: string, invoiceId: string, body: Ref
   } catch (err) {
     // Provider refused: release the claim (only our own increment) so the amount stays refundable.
     if (claimedNow) {
-      await query(
-        `UPDATE invoice_payments SET refunded_minor = COALESCE(refunded_minor, 0) - $2, refunded_at = CASE WHEN COALESCE(refunded_minor, 0) - $2 > 0 THEN refunded_at ELSE NULL END
-          WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3`,
-        [p.id, body.amount_minor, already + body.amount_minor]
-      ).catch((e) => console.error(`[credit-notes] could not release refund claim on payment ${p.id}:`, e));
+      await releaseClaim(mine, refundId, work).catch((e) => console.error(`[credit-notes] could not release refund claim on payment ${p.id}:`, e));
     }
     await putBack?.().catch((e) => console.error(`[credit-notes] could not restore the gift card after a failed refund on ${invoiceId}:`, e));
     throw err;
   }
-  await query(`UPDATE invoice_payments SET refund_ref = $2 WHERE id = $1`, [p.id, result.refundRef]);
-  if (cn) await markRefunded(dataId, cn, inv.id, p.currency);
+  let done: FinishedRefund = { credit: null, status: null };
+  try {
+    done = await finishRefund({ refundId, dataId, invoiceId, number: inv.number, claim: mine, provider: p.provider, refundRef: result.refundRef, currency: p.currency, reason: body.reason ?? null, work }, false);
+  } catch (err) {
+    if (!refundId) throw err;
+    // The money is back with the customer, so this is not a failed refund. The sweep finishes the paperwork.
+    console.error(`[credit-notes] refund ${refundId} on ${invoiceId} was sent; the rest is finished later:`, err instanceof Error ? err.message : err);
+  }
+  const fresh = (await listPayments(invoiceId).catch((): PaymentRow[] => [])).find((x) => x.id === p.id) ?? p;
+  return { payment: fresh, refund_ref: result.refundRef, invoice_status: done.status, credit_note: done.credit };
+}
+
+const netReceived = (payments: PaymentRow[]) => payments.filter((x) => x.status === "succeeded").reduce((s, x) => s + Number(x.amount_minor) - Number(x.refunded_minor ?? 0), 0);
+
+/* ─── after the money went back ────────────────────────────────────────── */
+
+interface SentRefund {
+  /** The row that remembers this work. Null when there is none: then it only runs here and now. */
+  refundId: string | null;
+  dataId: string;
+  invoiceId: string;
+  number: string;
+  claim: { paymentId: string; amountMinor: number; before: number };
+  provider: string;
+  refundRef: string;
+  currency: string;
+  reason: string | null;
+  work: RefundFollowUp;
+}
+interface FinishedRefund {
+  credit: RefundOutcome["credit_note"];
+  status: string | null;
+}
+
+/** Everything that follows the money. Each step may have been done before, by a request that was cut off (`cutOff`). */
+async function finishRefund(r: SentRefund, cutOff: boolean): Promise<FinishedRefund> {
+  const { dataId, invoiceId, work } = r;
+  const { paymentId, amountMinor, before } = r.claim;
+  // The payment shows its latest refund: not this one, when another went out since.
+  await query(`UPDATE invoice_payments SET refund_ref = $2 WHERE id = $1 AND COALESCE(refunded_minor, 0) = $3`, [paymentId, r.refundRef, before + amountMinor]);
+  if (work.credit_note_id) {
+    const cn = await getCreditNote(dataId, work.credit_note_id);
+    if (cn && cn.status !== "refunded") await markRefunded(dataId, cn, invoiceId, r.currency);
+  }
   // The credit goes in before the status is worked out: the invoice is settled by it, not left owing for a moment.
-  // A card that was taken back is a sale undone, whatever was asked.
-  const credit = !cn && (cardValue > 0 || (body.also_credit ?? (await isOrderInvoice(dataId, invoiceId)))) ? await creditRefund(dataId, invoiceId, body.amount_minor, body.reason ?? null, opts.returned) : null;
+  let credit: RefundOutcome["credit_note"] = null;
+  if (work.credit && !r.refundId) credit = await creditRefund(dataId, invoiceId, amountMinor, r.reason, work.returned);
+  else if (work.credit) credit = await writeRefundCredit(dataId, invoiceId, cutOff ? Math.min(amountMinor, work.credit_minor) : amountMinor, r.reason, work.returned, work.note_id);
   const status = await recomputeInvoiceStatus(invoiceId);
+  if (work.order) {
+    const { finishOrderRefund } = await import("@/lib/storefront/orders");
+    await finishOrderRefund(dataId, invoiceId, work.order, cutOff);
+  }
+  // Only the one that ends the work reports the refund.
+  if (r.refundId && !(await endFollowUp(r.refundId))) return { credit, status };
   await emitEvent(dataId, {
     type: "payment.refunded",
     entity: "invoice",
     entityId: invoiceId,
-    data: { payment_id: p.id, provider: p.provider, refund_ref: result.refundRef, amount_minor: body.amount_minor, currency: p.currency, credit_note_id: cn?.id ?? credit?.id ?? null, number: inv.number, reason: body.reason ?? null },
+    data: { payment_id: paymentId, provider: r.provider, refund_ref: r.refundRef, amount_minor: amountMinor, currency: r.currency, credit_note_id: work.credit_note_id ?? credit?.id ?? null, number: r.number, reason: r.reason },
   });
-  const fresh = (await listPayments(invoiceId)).find((x) => x.id === p.id) ?? p;
-  return { payment: fresh, refund_ref: result.refundRef, invoice_status: status, credit_note: credit };
+  return { credit, status };
 }
 
-const netReceived = (payments: PaymentRow[]) => payments.filter((x) => x.status === "succeeded").reduce((s, x) => s + Number(x.amount_minor) - Number(x.refunded_minor ?? 0), 0);
+const FOLLOW_UP_TRIES = 10;
+const FOLLOW_UP_TELL_TEAM_AT = 5;
+/** Not while the request may still be at it, and longer after each failure. */
+const followUpDue = (now: string) => `followup IS NOT NULL AND status IN ('succeeded', 'pending') AND COALESCE(followup_tries, 0) < ${FOLLOW_UP_TRIES} AND followup_tried_at < ${now}::timestamptz - INTERVAL '10 minutes' * POWER(2, COALESCE(followup_tries, 0))`;
+
+/** Cron: refunds whose money went out but whose request was cut off before the invoice and the order were brought up to date. */
+export async function finishSentRefunds(limit = 50, now: Date = new Date()): Promise<{ checked: number; finished: number }> {
+  const out = { checked: 0, finished: 0 };
+  if (!(await followUpsReady())) return out;
+  const at = now.toISOString();
+  const due = await query<{ id: string }>(
+    `SELECT id FROM payment_refunds WHERE followup_tried_at < $1::timestamptz - INTERVAL '10 minutes' AND ${followUpDue("$1")} ORDER BY followup_tried_at ASC LIMIT $2`,
+    [at, Math.min(limit, 200)]
+  );
+  for (const { id } of due) {
+    const row = await withRetry(() =>
+      queryOne<{ user_id: string; source_kind: string; source_id: string; refund_key: string; invoice_id: string; provider: string; refund_ref: string | null; amount_minor: string; currency: string; reason: string | null; followup: string; followup_tries: number }>(
+        `UPDATE payment_refunds SET followup_tried_at = $2::timestamptz, followup_tries = COALESCE(followup_tries, 0) + 1 WHERE id = $1 AND ${followUpDue("$2")}
+          RETURNING user_id, source_kind, source_id, refund_key, invoice_id, provider, refund_ref, amount_minor, currency, reason, followup, followup_tries`,
+        [id, at]
+      )
+    );
+    if (!row) continue;
+    out.checked++;
+    const dataId = row.user_id;
+    const invoiceId = row.invoice_id;
+    try {
+      // Sent without the amount being on the payment cannot happen by itself; if it did, it is recorded first.
+      if (!(await claimBeforeSend({ id, ...row }))) throw new Error("the payment was refunded another way");
+      const inv = await getInvoice(dataId, invoiceId);
+      if (!inv) throw new Error("Invoice not found");
+      await finishRefund(
+        {
+          refundId: id, dataId, invoiceId, number: inv.number, claim: { paymentId: row.source_id, amountMinor: Number(row.amount_minor), before: refundedBefore(row.refund_key) },
+          provider: row.provider, refundRef: row.refund_ref ?? `pending_${id}`, currency: row.currency, reason: row.reason, work: JSON.parse(row.followup) as RefundFollowUp,
+        },
+        true
+      );
+      out.finished++;
+    } catch (err) {
+      console.error(`[credit-notes] refund ${id} on ${invoiceId} could not be finished:`, err instanceof Error ? err.message : err);
+      if (Number(row.followup_tries) !== FOLLOW_UP_TELL_TEAM_AT) continue;
+      const { notifyTeam } = await import("@/lib/payments/notify");
+      await notifyTeam(dataId, "A refund needs checking", `A refund of ${fmtMoney(Number(row.amount_minor), row.currency)} was sent, but the invoice could not be updated for it. Check the invoice: credit the refund if the customer still shows as owing it, and check the order if there is one.`, { invoice_id: invoiceId, href: `/billing?invoice=${encodeURIComponent(invoiceId)}` });
+    }
+  }
+  return out;
+}
 
 /* ─── store credit ─────────────────────────────────────────────────────── */
 

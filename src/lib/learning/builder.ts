@@ -7,6 +7,7 @@ import { upsertStorefrontProduct } from "@/lib/storefront/catalog";
 import { LearningError, notFound } from "./errors";
 import { ensureQuiz, getLessonRow, mustGetCourse, updateCourse } from "./courses";
 import { LESSON_KINDS, QUESTION_KINDS, moveInOrder, parseVideoUrl, validateQuestion } from "./pure";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Course builder operations (one discriminated union, one route). Sections and
@@ -61,7 +62,7 @@ export const BuilderOpSchema = z.discriminatedUnion("op", [
       questions: z.array(QuestionInput).max(100),
     })
     .strict(),
-  z.object({ op: z.literal("add_cohort"), name: z.string().trim().min(1).max(120), start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict(),
+  z.object({ op: z.literal("add_cohort"), name: z.string().trim().min(1).max(120), start_date: CalendarDate }).strict(),
   z.object({ op: z.literal("delete_cohort"), cohort_id: Id }).strict(),
   z.object({ op: z.literal("create_product"), amount_minor: z.number().int().min(0).max(100_000_000), currency: CurrencySchema, tax_rate_bp: z.number().int().min(0).max(10_000).default(0) }).strict(),
 ]);

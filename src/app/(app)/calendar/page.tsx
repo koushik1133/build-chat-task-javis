@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Copy, CreditCard, Loader2, MapPin, Pause, Play, Plus, Save, Trash2, X } from "lucide-react";
+import { CalendarClock, ChevronLeft, ChevronRight, Copy, CreditCard, Loader2, MapPin, Pause, Play, Plus, Save, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
@@ -11,6 +11,8 @@ import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { PageContainer } from "@/components/page-container";
 import { PaymentRuleDialog } from "@/components/payment-plans/rule-dialog";
 import { BookingPanel, sourceLabel } from "@/components/calendar/booking-panel";
+import { DueBackPanel, REBOOK_DAYS_ERROR, RebookGapDialog, parseRebookDays } from "@/components/calendar/due-back-panel";
+import type { DueBackPerson } from "@/lib/calendar/due-back-pure";
 import { cn } from "@/lib/utils";
 import { fmtMinorMoney, inputMinor, minorPlaceholder } from "@/lib/money/minor";
 import { useWorkspaceCurrency } from "@/components/i18n/use-workspace-currency";
@@ -57,6 +59,10 @@ export default function CalendarPage() {
   const [openBookingId, setOpenBookingId] = useState<string | null>(null);
   // Booking types whose public page asks where the visit takes place.
   const [homeVisit, setHomeVisit] = useState<Set<string>>(new Set());
+  // Days after which customers of a booking type usually come back; missing = not used.
+  const [rebookAfter, setRebookAfter] = useState<Record<string, number>>({});
+  const [rebookFor, setRebookFor] = useState<BookingType | null>(null);
+  const [dueBackKey, setDueBackKey] = useState(0);
 
   // Availability editor
   const [rules, setRules] = useState<Rule[]>([]);
@@ -66,14 +72,14 @@ export default function CalendarPage() {
   // Booking type editor
   const [showType, setShowType] = useState(false);
   const workspaceCurrency = useWorkspaceCurrency();
-  const blankType = useMemo(() => ({ name: "", slug: "", description: "", duration_minutes: 30, buffer_before: 0, buffer_after: 0, min_notice_minutes: 60, max_days_ahead: 30, price: "", currency: workspaceCurrency, home_visit: false }), [workspaceCurrency]);
+  const blankType = useMemo(() => ({ name: "", slug: "", description: "", duration_minutes: 30, buffer_before: 0, buffer_after: 0, min_notice_minutes: 60, max_days_ahead: 30, price: "", currency: workspaceCurrency, home_visit: false, rebook_after: "" }), [workspaceCurrency]);
   const [typeForm, setTypeForm] = useState(blankType);
   const [termsFor, setTermsFor] = useState<BookingType | null>(null);
   const [savingType, setSavingType] = useState(false);
 
   // Manual booking dialog
   const [showBooking, setShowBooking] = useState(false);
-  const blankBooking = { name: "", email: "", phone: "", date: "", time: "09:00", durationMinutes: 30, bookingTypeId: "", notes: "", addressLine1: "", addressCity: "", addressPostal: "" };
+  const blankBooking = { contactId: "", name: "", email: "", phone: "", date: "", time: "09:00", durationMinutes: 30, bookingTypeId: "", notes: "", addressLine1: "", addressCity: "", addressPostal: "" };
   const [bookingForm, setBookingForm] = useState(blankBooking);
   const [savingBooking, setSavingBooking] = useState(false);
 
@@ -82,8 +88,9 @@ export default function CalendarPage() {
   const loadStatic = useCallback(async () => {
     const [c, t, h] = await Promise.all([fetch("/api/calendar"), fetch("/api/calendar/booking-types"), fetch("/api/bookings/types").catch(() => null)]);
     if (!c.ok || !t.ok) throw new Error("Could not load the calendar.");
-    const hj = h && h.ok ? ((await h.json().catch(() => ({}))) as { home_visit?: string[] }) : {};
+    const hj = h && h.ok ? ((await h.json().catch(() => ({}))) as { home_visit?: string[]; rebook_after?: Record<string, number> }) : {};
     setHomeVisit(new Set(hj.home_visit ?? []));
+    setRebookAfter(hj.rebook_after ?? {});
     const cj = await c.json();
     const tj = await t.json();
     setCalendars(cj.calendars ?? []);
@@ -142,6 +149,8 @@ export default function CalendarPage() {
   }
 
   async function saveType() {
+    const rebookDays = parseRebookDays(typeForm.rebook_after);
+    if (rebookDays === undefined) { setError(REBOOK_DAYS_ERROR); return; }
     setSavingType(true);
     setError(null);
     try {
@@ -161,6 +170,11 @@ export default function CalendarPage() {
         const hv = await fetch(`/api/bookings/types/${j.type.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ home_visit: true }) });
         if (hv.ok) setHomeVisit((cur) => new Set(cur).add(j.type.id));
         else setError("The booking type was created, but asking for the visit address could not be turned on. Try again from the list.");
+      }
+      if (rebookDays) {
+        const rb = await fetch(`/api/bookings/types/${j.type.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rebook_after_days: rebookDays }) });
+        if (rb.ok) { setRebookAfter((cur) => ({ ...cur, [j.type.id]: rebookDays })); setDueBackKey((k) => k + 1); }
+        else setError("The booking type was created, but the time customers usually come back after could not be saved. Try again from the list.");
       }
       setShowType(false);
       setTypeForm(blankType);
@@ -193,6 +207,18 @@ export default function CalendarPage() {
     try { await navigator.clipboard.writeText(url); flash("Public link copied."); } catch { prompt("Copy this link:", url); }
   }
 
+  function bookDueBack(p: DueBackPerson) {
+    setError(null);
+    setBookingForm({ ...blankBooking, contactId: p.contact_id, name: p.name, email: p.email ?? "", phone: p.phone ?? "", bookingTypeId: types.some((t) => t.id === p.booking_type_id) ? p.booking_type_id : "" });
+    setShowBooking(true);
+  }
+
+  function closeBooking() {
+    setShowBooking(false);
+    // Details filled in for one customer must not carry over to the next booking.
+    if (bookingForm.contactId) setBookingForm(blankBooking);
+  }
+
   async function createBooking() {
     setSavingBooking(true);
     setError(null);
@@ -206,7 +232,7 @@ export default function CalendarPage() {
         body: JSON.stringify({
           name: bookingForm.name, email: bookingForm.email || undefined, phone: bookingForm.phone || undefined,
           startsAt, durationMinutes: type ? undefined : bookingForm.durationMinutes,
-          bookingTypeId: type?.id, notes: bookingForm.notes || undefined,
+          bookingTypeId: type?.id, contactId: bookingForm.contactId || undefined, notes: bookingForm.notes || undefined,
           ...(type && homeVisit.has(type.id) && bookingForm.addressLine1.trim() ? { siteAddress: { line1: bookingForm.addressLine1, city: bookingForm.addressCity || undefined, postal_code: bookingForm.addressPostal || undefined } } : {}),
         }),
       });
@@ -217,6 +243,7 @@ export default function CalendarPage() {
       setShowBooking(false);
       setBookingForm(blankBooking);
       await loadBookings();
+      setDueBackKey((k) => k + 1);
       flash("Booking created.");
     } catch (err) { setError(err instanceof Error ? err.message : "Could not create the booking."); }
     finally { setSavingBooking(false); }
@@ -281,6 +308,8 @@ export default function CalendarPage() {
             </div>
           </section>
 
+          <DueBackPanel canEdit={canEdit} timezone={timezone} refreshKey={dueBackKey} onBook={bookDueBack} />
+
           <div className="grid gap-6 lg:grid-cols-2">
             {/* ── Availability editor ── */}
             <section className="min-w-0 rounded-xl border border-border bg-card p-4">
@@ -337,11 +366,13 @@ export default function CalendarPage() {
                           {t.duration_minutes} min · /book/{orgSlug}/{t.slug}
                           {t.price_minor != null && ` · ${t.price_minor === 0 ? "Free" : fmtMinorMoney(t.price_minor, t.currency ?? workspaceCurrency)}`}
                           {homeVisit.has(t.id) && " · home visit"}
+                          {rebookAfter[t.id] ? ` · back after ${rebookAfter[t.id]} days` : ""}
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
                         <Button variant="ghost" size="icon" onClick={() => copyLink(t)} aria-label={`Copy public link for ${t.name}`} title="Copy public link"><Copy className="h-3.5 w-3.5" /></Button>
                         {canEdit && <Button variant="ghost" size="icon" onClick={() => setTermsFor(t)} aria-label={`Deposit and card terms for ${t.name}`} title="Deposit and card terms"><CreditCard className="h-3.5 w-3.5" aria-hidden /></Button>}
+                        {canEdit && <Button variant={rebookAfter[t.id] ? "secondary" : "ghost"} size="icon" onClick={() => setRebookFor(t)} aria-label={`When customers usually come back for ${t.name}`} title="When customers usually come back"><CalendarClock className="h-3.5 w-3.5" aria-hidden /></Button>}
                         {canEdit && <Button variant={homeVisit.has(t.id) ? "secondary" : "ghost"} size="icon" onClick={() => void toggleHomeVisit(t)} aria-pressed={homeVisit.has(t.id)} aria-label={`Ask for the visit address on ${t.name}`} title={homeVisit.has(t.id) ? "Home visit: asks the customer where to come" : "Turn on to ask the customer where to come"}><MapPin className="h-3.5 w-3.5" aria-hidden /></Button>}
                         {canEdit && <Button variant="ghost" size="icon" onClick={() => toggleType(t)} aria-label={`${t.active ? "Turn off" : "Turn on"} ${t.name}`} title={t.active ? "Turn off online booking" : "Turn on online booking"}>{t.active ? <Pause className="h-3.5 w-3.5" aria-hidden /> : <Play className="h-3.5 w-3.5" aria-hidden />}</Button>}
                         {canEdit && <Button variant="ghost" size="icon" onClick={() => deleteType(t.id)} aria-label={`Delete ${t.name}`} title="Delete"><Trash2 className="h-3.5 w-3.5 text-muted-foreground" /></Button>}
@@ -368,6 +399,7 @@ export default function CalendarPage() {
             <Field label="Gap before (minutes)"><Input type="number" min={0} value={typeForm.buffer_before} onChange={(e) => setTypeForm({ ...typeForm, buffer_before: Number(e.target.value) })} /></Field>
             <Field label="Gap after (minutes)"><Input type="number" min={0} value={typeForm.buffer_after} onChange={(e) => setTypeForm({ ...typeForm, buffer_after: Number(e.target.value) })} /></Field>
             <Field label="Bookable days ahead"><Input type="number" min={1} value={typeForm.max_days_ahead} onChange={(e) => setTypeForm({ ...typeForm, max_days_ahead: Number(e.target.value) })} /></Field>
+            <Field label="Customers usually come back after (days, optional)" hint="Shows people who are due in the Due back list. Nothing is sent by itself."><Input type="number" min={1} max={730} value={typeForm.rebook_after} onChange={(e) => setTypeForm({ ...typeForm, rebook_after: e.target.value })} /></Field>
             <div className="col-span-2">
               <Checkbox label="Home visit: ask the customer where to come" checked={typeForm.home_visit} onChange={(e) => setTypeForm({ ...typeForm, home_visit: e.target.checked })} />
               <p className="ms-6 text-xs text-muted-foreground">The job made from the booking gets that address.</p>
@@ -387,7 +419,21 @@ export default function CalendarPage() {
           bookingId={openBookingId}
           canEdit={canEdit}
           onClose={() => setOpenBookingId(null)}
-          onChanged={(msg) => { void loadBookings().catch(() => undefined); if (msg) flash(msg); }}
+          onChanged={(msg) => { void loadBookings().catch(() => undefined); setDueBackKey((k) => k + 1); if (msg) flash(msg); }}
+        />
+      )}
+
+      {rebookFor && (
+        <RebookGapDialog
+          type={rebookFor}
+          days={rebookAfter[rebookFor.id] ?? null}
+          onClose={() => setRebookFor(null)}
+          onSaved={(days) => {
+            setRebookAfter((cur) => { const next = { ...cur }; if (days) next[rebookFor.id] = days; else delete next[rebookFor.id]; return next; });
+            setRebookFor(null);
+            setDueBackKey((k) => k + 1);
+            flash("Saved.");
+          }}
         />
       )}
 
@@ -407,7 +453,7 @@ export default function CalendarPage() {
 
       {/* ── New booking dialog ── */}
       {showBooking && (
-        <Dialog title="New booking" onClose={() => setShowBooking(false)}>
+        <Dialog title="New booking" onClose={closeBooking}>
           <form onSubmit={(e) => { e.preventDefault(); void createBooking(); }} className="grid grid-cols-2 gap-3">
             {error && <Banner tone="error" className="col-span-2 mb-0">{error}</Banner>}
             <Field label="Customer name" required className="col-span-2"><Input value={bookingForm.name} onChange={(e) => setBookingForm({ ...bookingForm, name: e.target.value })} required /></Field>
@@ -431,7 +477,7 @@ export default function CalendarPage() {
             )}
             <Field label="Notes" className="col-span-2"><Textarea rows={2} value={bookingForm.notes} onChange={(e) => setBookingForm({ ...bookingForm, notes: e.target.value })} /></Field>
             <DialogFooter className="col-span-2">
-              <Button type="button" variant="outline" touch onClick={() => setShowBooking(false)}>Cancel</Button>
+              <Button type="button" variant="outline" touch onClick={closeBooking}>Cancel</Button>
               <Button type="submit" touch disabled={savingBooking || !bookingForm.name.trim() || !bookingForm.date}>{savingBooking && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />} Book</Button>
             </DialogFooter>
           </form>

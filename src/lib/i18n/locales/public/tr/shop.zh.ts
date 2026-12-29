@@ -199,4 +199,6 @@ export const shop_zh: Partial<PublicMessages> = {
   "public.track.history": "历史记录",
   "public.track.noScans": "暂无扫描记录。",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "您在本店已有未付款的订单。请先支付其中一个，或等它们过期后再试。",
+  "public.shop.error.busy": "您的另一个订单正在提交中。请稍后再试。",
 };

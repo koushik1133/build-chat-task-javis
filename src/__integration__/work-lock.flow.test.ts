@@ -40,6 +40,38 @@ describeDb("one at a time", () => {
     expect(await sql(`SELECT key FROM system_state WHERE key LIKE $1`, [`lock:membership:${D()}%`])).toEqual([]);
   }, 60_000);
 
+  it("never sells more places than a plan has, whoever joins at the same moment", async () => {
+    const { createPlan, PlanInputSchema } = await import("@/lib/memberships/plans");
+    const { addMember, changeSubscription, subscribe } = await import("@/lib/memberships/subscriptions");
+    const mk = (name: string, max_members: number | null) => createPlan(D(), PlanInputSchema.parse({ name, amount_minor: 5000, currency: "USD", interval: "month", interval_count: 1, max_members }));
+    const wide = await mk("Wide plan", null);
+    const join = (slug: string, who: string) => subscribe(D(), slug, { contact: { name: who, email: `${who}@example.test` }, quantity: 1, consent: { terms: true } });
+    const settled = async (planId: string, work: Array<Promise<unknown>>, label: string) => {
+      const out = await Promise.allSettled(work);
+      expect(out.filter((r) => r.status === "fulfilled"), label).toHaveLength(1);
+      for (const r of out) if (r.status === "rejected") expect(r.reason).toMatchObject({ code: "plan_full" });
+      expect(await sql(`SELECT id FROM customer_subscriptions WHERE plan_id = $1 AND status <> 'cancelled'`, [planId])).toHaveLength(1);
+    };
+    for (let n = 0; n < ROUNDS; n++) {
+      const one = await mk(`One place ${n}`, 1);
+      await settled(one.id, [0, 1, 2].map((i) => join(one.slug, `j${n}-${i}`)), `public round ${n}`);
+      const mixed = await mk(`Mixed ${n}`, 1);
+      const mover = await addMember(D(), { plan_id: wide.id, contact_id: await contact(5000 + n), quantity: 1, payment: "cash" });
+      const added = await contact(6000 + n);
+      await settled(
+        mixed.id,
+        [join(mixed.slug, `m${n}`), addMember(D(), { plan_id: mixed.id, contact_id: added, quantity: 1, payment: "cash" }), changeSubscription(D(), mover.subscription_id, { planSlug: mixed.slug })],
+        `mixed round ${n}`
+      );
+    }
+    // Someone whose own unpaid sign-up holds the last place is not told the plan is full by staff adding them.
+    const last = await mk("Last place", 1);
+    await join(last.slug, "holder");
+    const added = await addMember(D(), { plan_id: last.id, contact: { name: "Holder", email: "holder@example.test" }, quantity: 1, payment: "cash" });
+    expect(added.status).toBe("active");
+    expect(await sql(`SELECT key FROM system_state WHERE key LIKE $1`, [`lock:membership%:${D()}%`])).toEqual([]);
+  }, 120_000);
+
   it("enrols the same customer in a class once, with one seat a session, every time", async () => {
     setScope(org);
     const cal = await import("@/app/api/calendar/route");

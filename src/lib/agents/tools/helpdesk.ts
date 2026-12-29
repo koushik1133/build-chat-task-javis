@@ -5,7 +5,8 @@ import { addMessage, formatTicketNumber, getTicket, listTickets, parseTags, setS
 import { TICKET_PRIORITIES, TICKET_STATUSES } from "@/lib/helpdesk/sla";
 import { draftArticleFromTickets } from "@/lib/kb/articles";
 import { searchArticles } from "@/lib/kb/search";
-import { enqueueNotification } from "@/lib/notifications/outbox";
+import { emailTicketReply } from "@/lib/helpdesk/reply-email";
+import { businessName } from "@/lib/money/quotes";
 
 /** Helpdesk + knowledge-base tools for agents, copilots and MCP. */
 
@@ -123,16 +124,7 @@ registerTool<ReplyInputT>({
         body: input.body,
         is_internal: input.is_internal ?? false,
       });
-      let emailed = false;
-      if (!message.is_internal && ticket.requester_email) {
-        await enqueueNotification(ctx.userId, {
-          channel: "email",
-          recipient: ticket.requester_email,
-          subject: `Re: ${ticket.subject} [${formatTicketNumber(ticket.number)}]`,
-          body: message.body,
-          data: { ticketId: ticket.id, messageId: message.id, kind: "ticket.reply", by: "agent" },
-        }).then(() => { emailed = true; }).catch((err) => console.error("[helpdesk.reply] email enqueue failed:", err));
-      }
+      const emailed = await emailTicketReply(ctx.userId, ticket, message, { org: await businessName(ctx.userId), data: { by: "agent" } });
       return {
         ok: true,
         data: { messageId: message.id, ticket: summarise(ticket), emailed },

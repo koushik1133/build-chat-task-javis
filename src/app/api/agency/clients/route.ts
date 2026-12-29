@@ -67,6 +67,7 @@ export async function PATCH(req: Request) {
     `UPDATE agency_clients SET ${setClauses}, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
     values
   );
+  if (!client) return NextResponse.json({ error: "not_found", detail: "This client no longer exists. Refresh the page." }, { status: 404 });
 
   return NextResponse.json({ client });
 }

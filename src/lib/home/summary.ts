@@ -7,7 +7,7 @@ import { listFxRates } from "@/lib/money/fx";
 import { isBusinessTypeId } from "@/lib/business-type";
 import { readOrgSettingsRaw } from "@/lib/onboarding/status";
 import { foldIncome, incomeSourcesFor, loadIncome } from "./income";
-import { billsDueItems, bookingsTodayItems, loadTodayBookings, lowStockItems, newLeadItems, unpaidShopOrderItems, NEEDS_AREA, type NeedsCtx } from "./needs-you";
+import { billsDueItems, bookingsTodayItems, dueBackItems, loadTodayBookings, lowStockItems, newLeadItems, quotesWaitingItems, unpaidShopOrderItems, NEEDS_AREA, type NeedsCtx } from "./needs-you";
 import { countUnreadInApp } from "@/lib/notifications/outbox";
 import { peekBalance } from "@/lib/credits/ledger";
 import { runCashflow } from "@/lib/optimize";
@@ -250,6 +250,8 @@ async function buildNeedsYou(scope: SummaryScope, nowIso: string, currency: stri
   addKind("bill", billsDueItems);
   addKind("booking", bookingsTodayItems);
   addKind("shop_order", unpaidShopOrderItems);
+  addKind("due_back", dueBackItems);
+  addKind("quote", quotesWaitingItems);
 
   if (scope.can("agents")) {
     jobs.push(safe("approvals", async () => {

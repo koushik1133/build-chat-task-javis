@@ -74,8 +74,8 @@ describe("website widget", () => {
     expect(script).toContain("lang: c.locale");
   });
   it("stays within its size budget", () => {
-    expect(Buffer.byteLength(script)).toBeLessThanOrEqual(27_000);
-    expect(gzipSync(script).length).toBeLessThanOrEqual(9_000);
+    expect(Buffer.byteLength(script)).toBeLessThanOrEqual(28_500);
+    expect(gzipSync(script).length).toBeLessThanOrEqual(9_300);
   });
   it("sends a full map for every locale but English", () => {
     expect(widgetStrings("en")).toEqual({ locale: "en-US", dir: "ltr", strings: {} });

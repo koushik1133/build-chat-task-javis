@@ -146,4 +146,5 @@ export const events_id: Partial<PublicMessages> = {
   "public.checkin.cameraPreview": "Pratinjau kamera",
   "public.checkin.stopCamera": "Hentikan kamera",
   "public.checkin.startCamera": "Pindai dengan kamera",
+  "public.events.err.freeLimit": "Anda sudah mencapai batas tiket gratis untuk acara ini. Hubungi penyelenggara jika Anda membutuhkan lebih banyak.",
 };

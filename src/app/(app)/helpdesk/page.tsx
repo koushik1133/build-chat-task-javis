@@ -3,7 +3,7 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, BookOpen, Bot, Inbox, Loader2, Lock, Mail, Plus, RefreshCw, Send, Settings2, User } from "lucide-react";
+import { ArrowLeft, BookOpen, Bot, Inbox, Loader2, Lock, Mail, MessageSquareText, Plus, RefreshCw, Send, Settings2, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
 import { Dialog, DialogFooter } from "@/components/ui/dialog";
@@ -15,8 +15,10 @@ import { TabPanel, Tabs } from "@/components/ui/tabs";
 import { isAbortError, useAbortable, useDebouncedValue } from "@/components/ui/hooks";
 import { LoadMore } from "@/components/ui/load-more";
 import { PageContainer } from "@/components/page-container";
+import { SavedRepliesDialog } from "@/components/helpdesk/saved-replies";
 import { PRIORITY_TONE, SlaBadge, TICKET_STATUS_TONE } from "@/components/helpdesk/sla-badge";
 import { cn, timeAgo } from "@/lib/utils";
+import { TICKET_MESSAGE_MAX, insertAt } from "@/lib/helpdesk/reply-text";
 import { TICKET_PRIORITIES, TICKET_STATUSES, type TicketPriority, type TicketStatus } from "@/lib/helpdesk/sla";
 import type { SlaPolicyRow, TicketDetail, TicketMessageRow, TicketRow } from "@/lib/helpdesk/tickets";
 import { AttachmentPanel } from "@/components/attachments/attachment-panel";
@@ -32,7 +34,12 @@ const FILTERS: ReadonlyArray<{ id: StatusFilter; label: string }> = [
   { id: "all", label: "All" },
 ];
 
-const AUTHOR_LABEL: Record<TicketMessageRow["author_kind"], string> = { agent: "You", customer: "Customer", ai: "AI agent", system: "System" };
+/** Who tickets can be assigned to. `list` is null until it has loaded, or when it could not be. */
+type Team = { me: string | null; list: ReadonlyArray<{ id: string; name: string }> | null };
+
+const memberName = (team: Team, id: string) => (id === team.me ? "You" : (team.list?.find((m) => m.id === id)?.name ?? (team.list ? "Someone who has left" : "A team member")));
+
+const AUTHOR_LABEL: Record<TicketMessageRow["author_kind"], string> = { agent: "Team", customer: "Customer", ai: "AI agent", system: "System" };
 
 const num = (n: number) => `#${String(n).padStart(4, "0")}`;
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -50,6 +57,7 @@ function useNow(intervalMs = 30_000) {
 
 async function readError(res: Response, fallback: string): Promise<string> {
   const d = await res.json().catch(() => ({}));
+  if (typeof d?.detail === "string") return d.detail;
   return d && (d.detail?.formErrors?.[0] || d.detail || d.error) ? String(d.detail?.formErrors?.[0] ?? d.error ?? fallback) : `${fallback} (${res.status})`;
 }
 
@@ -80,6 +88,8 @@ function HelpdeskInner() {
   const [q, setQ] = useState("");
   const query = useDebouncedValue(q.trim(), 250);
   const [priority, setPriority] = useState<string>("");
+  const [assignee, setAssignee] = useState<string>("");
+  const [team, setTeam] = useState<Team>({ me: null, list: null });
   const [tickets, setTickets] = useState<TicketRow[]>([]);
   const [policies, setPolicies] = useState<SlaPolicyRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,8 +109,21 @@ function HelpdeskInner() {
     const params = new URLSearchParams({ status: filter, limit: "50" });
     if (query) params.set("q", query);
     if (priority) params.set("priority", priority);
+    if (assignee) params.set("assignee", assignee);
     return params;
-  }, [filter, query, priority]);
+  }, [filter, query, priority, assignee]);
+
+  // Without this list tickets still work; only the names are missing.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetch("/api/helpdesk/members", { cache: "no-store", signal: ctrl.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((d) => {
+        if (d) setTeam({ me: d.me ?? null, list: d.members ?? [] });
+      })
+      .catch(() => undefined);
+    return () => ctrl.abort();
+  }, []);
 
   const load = useCallback(async () => {
     const signal = nextSignal();
@@ -174,7 +197,7 @@ function HelpdeskInner() {
     () => tickets.filter((t) => (t.breached_first_response && !t.first_responded_at) || (t.breached_resolution && !t.resolved_at)).length,
     [tickets]
   );
-  const filtered = Boolean(q || priority);
+  const filtered = Boolean(q || priority || assignee);
 
   return (
     <PageContainer
@@ -205,9 +228,9 @@ function HelpdeskInner() {
         </Banner>
       )}
 
-      <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <Tabs id="ticket-status" label="Ticket status" tabs={FILTERS} value={filter} onChange={setFilter} />
-        <div className="flex flex-col gap-2 sm:flex-row lg:min-w-[24rem]">
+        <div className="flex flex-col gap-2 sm:flex-row xl:min-w-[36rem]">
           <SearchField value={q} onChange={setQ} label="Search tickets" placeholder="Search subject, requester or #number" className="flex-1" />
           <div className="sm:w-44">
             <label htmlFor="ticket-priority" className="sr-only">
@@ -220,6 +243,23 @@ function HelpdeskInner() {
                   {cap(p)}
                 </option>
               ))}
+            </Select>
+          </div>
+          <div className="sm:w-44">
+            <label htmlFor="ticket-assignee" className="sr-only">
+              Filter by who it is assigned to
+            </label>
+            <Select id="ticket-assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+              <option value="">Assigned to anyone</option>
+              <option value="me">Mine</option>
+              <option value="unassigned">Unassigned</option>
+              {(team.list ?? [])
+                .filter((m) => m.id !== team.me)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
             </Select>
           </div>
         </div>
@@ -249,6 +289,7 @@ function HelpdeskInner() {
                     onClick={() => {
                       setQ("");
                       setPriority("");
+                      setAssignee("");
                     }}
                   >
                     Clear filters
@@ -264,7 +305,7 @@ function HelpdeskInner() {
             <>
               <ul className="space-y-2">
                 {tickets.map((t) => (
-                  <TicketListItem key={t.id} ticket={t} active={t.id === selectedId} now={now} onSelect={select} />
+                  <TicketListItem key={t.id} ticket={t} owner={t.assigned_to ? memberName(team, t.assigned_to) : null} active={t.id === selectedId} now={now} onSelect={select} />
                 ))}
               </ul>
               <LoadMore hasMore={Boolean(cursor)} loading={loadingMore} count={tickets.length} onMore={loadMore} noun="tickets" />
@@ -274,7 +315,7 @@ function HelpdeskInner() {
 
         <section aria-label="Ticket detail" className={cn("min-w-0", !selectedId && "hidden lg:block")}>
           {selectedId ? (
-            <TicketPane key={selectedId} id={selectedId} policies={policies} now={now} onBack={() => select(null)} onChange={patchLocal} notify={notify} />
+            <TicketPane key={selectedId} id={selectedId} policies={policies} team={team} now={now} onBack={() => select(null)} onChange={patchLocal} notify={notify} />
           ) : (
             <div className="hidden h-full min-h-[280px] items-center justify-center rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground lg:flex">
               Select a ticket to read the thread and reply.
@@ -301,7 +342,7 @@ function HelpdeskInner() {
 
 /* ───────────────────────── list row ───────────────────────── */
 
-const TicketListItem = memo(function TicketListItem({ ticket: t, active, now, onSelect }: { ticket: TicketRow; active: boolean; now: Date; onSelect: (id: string) => void }) {
+const TicketListItem = memo(function TicketListItem({ ticket: t, owner, active, now, onSelect }: { ticket: TicketRow; owner: string | null; active: boolean; now: Date; onSelect: (id: string) => void }) {
   return (
     <li>
       <button
@@ -327,6 +368,19 @@ const TicketListItem = memo(function TicketListItem({ ticket: t, active, now, on
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <StatusPill status={t.status} map={TICKET_STATUS_TONE} />
+          <span className="inline-flex min-w-0 max-w-[12rem] items-center gap-1 text-xs text-muted-foreground">
+            <User className="h-3 w-3 shrink-0" aria-hidden />
+            <span className="truncate">
+              {owner ? (
+                <>
+                  <span className="sr-only">Assigned to </span>
+                  {owner}
+                </>
+              ) : (
+                "Unassigned"
+              )}
+            </span>
+          </span>
           {(t.status === "open" || t.status === "pending") && (
             <>
               <SlaBadge label="Reply" dueAt={t.first_response_due_at} satisfiedAt={t.first_responded_at} breached={t.breached_first_response} now={now} />
@@ -344,6 +398,7 @@ const TicketListItem = memo(function TicketListItem({ ticket: t, active, now, on
 function TicketPane({
   id,
   policies,
+  team,
   now,
   onBack,
   onChange,
@@ -351,6 +406,7 @@ function TicketPane({
 }: {
   id: string;
   policies: SlaPolicyRow[];
+  team: Team;
   now: Date;
   onBack: () => void;
   onChange: (t: TicketRow) => void;
@@ -365,6 +421,8 @@ function TicketPane({
   const [sending, setSending] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [drafting, setDrafting] = useState(false);
+  const [showSaved, setShowSaved] = useState(false);
+  const replyBox = useRef<HTMLTextAreaElement>(null);
   const thread = useRef<HTMLOListElement>(null);
   const nextSignal = useAbortable();
 
@@ -432,6 +490,22 @@ function TicketPane({
     } finally {
       setSending(false);
     }
+  }
+
+  function insertSaved(text: string) {
+    const next = insertAt(reply, text, replyBox.current?.selectionEnd);
+    if (next.value.length > TICKET_MESSAGE_MAX) {
+      setShowSaved(false);
+      notify("error", "That would make the reply too long. Shorten what you typed and try again.");
+      return;
+    }
+    setReply(next.value);
+    setShowSaved(false);
+    // After the dialog has closed and handed focus back.
+    requestAnimationFrame(() => {
+      replyBox.current?.focus();
+      replyBox.current?.setSelectionRange(next.cursor, next.cursor);
+    });
   }
 
   async function draftArticle() {
@@ -519,12 +593,23 @@ function TicketPane({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Status">
           <Select value={ticket.status} disabled={saving === "status"} onChange={(e) => void patch({ status: e.target.value }, "status")}>
             {TICKET_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {cap(s)}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Assigned to">
+          <Select value={ticket.assigned_to ?? ""} disabled={saving === "assignee"} onChange={(e) => void patch({ assigned_to: e.target.value || null }, "assignee")}>
+            <option value="">Nobody yet</option>
+            {ticket.assigned_to && !team.list?.some((m) => m.id === ticket.assigned_to) && <option value={ticket.assigned_to}>{memberName(team, ticket.assigned_to)}</option>}
+            {(team.list ?? []).map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id === team.me ? `${m.name} (you)` : m.name}
               </option>
             ))}
           </Select>
@@ -568,7 +653,7 @@ function TicketPane({
           >
             <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
               {m.author_kind === "ai" ? <Bot className="h-3 w-3" aria-hidden /> : m.is_internal ? <Lock className="h-3 w-3" aria-hidden /> : null}
-              <span className="font-medium text-foreground">{AUTHOR_LABEL[m.author_kind]}</span>
+              <span className="font-medium text-foreground">{m.author_kind === "agent" && m.author_id && (m.author_id === team.me || team.list?.some((x) => x.id === m.author_id)) ? memberName(team, m.author_id) : AUTHOR_LABEL[m.author_kind]}</span>
               {m.is_internal && m.author_kind !== "system" && <Pill tone="warning">Internal</Pill>}
               <span>
                 · <time dateTime={m.created_at}>{timeAgo(m.created_at)}</time>
@@ -591,7 +676,9 @@ function TicketPane({
         <Field label={internal ? "Internal note" : "Reply to customer"} hint="Press ⌘ Enter or Ctrl Enter to send.">
           <Textarea
             id="reply-body"
+            ref={replyBox}
             rows={4}
+            maxLength={TICKET_MESSAGE_MAX}
             value={reply}
             onChange={(e) => setReply(e.target.value)}
             placeholder={internal ? "Visible to your team only…" : ticket.requester_email ? `Emailed to ${ticket.requester_email}` : "The requester has no email on file, so the reply is stored on the ticket only."}
@@ -612,6 +699,9 @@ function TicketPane({
             }
           />
           <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" touch onClick={() => setShowSaved(true)}>
+              <MessageSquareText className="h-3.5 w-3.5" aria-hidden /> Saved replies
+            </Button>
             {(ticket.status === "resolved" || ticket.status === "closed") && (
               <Button type="button" variant="outline" size="sm" touch onClick={() => void draftArticle()} disabled={drafting}>
                 {drafting ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <BookOpen className="h-3.5 w-3.5" aria-hidden />} Draft help article
@@ -623,6 +713,7 @@ function TicketPane({
           </div>
         </div>
       </form>
+      {showSaved && <SavedRepliesDialog draft={reply} customerName={ticket.requester_name} ticketNumber={num(ticket.number)} onInsert={insertSaved} onClose={() => setShowSaved(false)} />}
     </div>
   );
 }

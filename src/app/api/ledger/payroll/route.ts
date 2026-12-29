@@ -5,11 +5,12 @@ import { recordAudit } from "@/lib/audit";
 import { ledgerErrorResponse } from "@/lib/ledger/http";
 import { postPayroll } from "@/lib/ledger/posting";
 import { parseBody } from "@/lib/money/http";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const Body = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
+const Body = z.object({ from: CalendarDate, to: CalendarDate }).strict();
 
 /** POST { from, to } — accrue gross pay from the payroll export (idempotent per range). */
 export async function POST(req: NextRequest) {

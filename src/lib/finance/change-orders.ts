@@ -253,7 +253,7 @@ async function billChangeOrder(dataId: string, id: string): Promise<InvoiceDTO> 
   const linked = co.invoice_id ? await getInvoice(dataId, co.invoice_id) : null;
   if (linked && linked.status === "draft") {
     if (linked.currency.toUpperCase() !== co.currency.toUpperCase()) throw new Error(`Currency mismatch: invoice ${linked.currency}, change order ${co.currency}`);
-    return updateInvoice(dataId, linked.id, { items: [...linked.items, ...items] });
+    return updateInvoice(dataId, linked.id, { items: [...linked.items, ...items], expected_lines_version: linked.lines_version });
   }
   const quote = co.quote_id ? await getQuote(dataId, co.quote_id) : null;
   const inv = await createInvoice(dataId, {

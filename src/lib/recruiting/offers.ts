@@ -15,6 +15,7 @@ import { logTimeline, requireApplication } from "./applications";
 import { orgName } from "./emails";
 import { requirePosting } from "./postings";
 import { OFFER_STATUSES, SALARY_PERIODS, staffEmploymentType, type ApplicationDTO, type OfferDTO, type OfferStatus, type PostingDTO, type SalaryPeriod } from "./types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Offers ride on documents + multi-signer e-sign. A signed offer document is
@@ -74,7 +75,7 @@ export const INVITE_ROLES = ["member", "manager", "viewer"] as const;
 export const OfferCreateSchema = z
   .object({
     title: z.string().trim().min(1).max(200).optional(),
-    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    start_date: CalendarDate.nullable().optional(),
     salary_minor: z.number().int().min(0).max(1_000_000_000_00).nullable().optional(),
     currency: z.string().trim().regex(/^[A-Za-z]{3}$/).transform((s) => s.toUpperCase()).nullable().optional(),
     salary_period: z.enum(SALARY_PERIODS).nullable().optional(),
@@ -266,7 +267,7 @@ export async function reconcileOffers(limit = 200): Promise<{ checked: number; a
 
 export const HireSchema = z
   .object({
-    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    start_date: CalendarDate.nullable().optional(),
     role_title: z.string().trim().max(80).nullable().optional(),
     manager_staff_id: z.string().trim().max(100).nullable().optional(),
     invite_role: z.enum(INVITE_ROLES).nullable().optional(),

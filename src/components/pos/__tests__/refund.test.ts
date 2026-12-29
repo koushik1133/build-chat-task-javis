@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { SaleDTO } from "@/lib/pos/sales";
-import { canRefund, canVoid, giveBack, moneyOwed, refundIdFor, refundPreview, type RefundableSale } from "../refund";
+import { canRefund, canVoid, giveBack, moneyOwed, refundIdFor, refundPreview, replacementText, type RefundableSale } from "../refund";
 
 const line = (over: Record<string, unknown> = {}) => ({ qty: 3, refunded_qty: 0, total_minor: 1000, tax_minor: 0, ...over });
 const sale = (over: Record<string, unknown> = {}) =>
@@ -64,6 +64,14 @@ describe("money that did not go back", () => {
     expect(of("refunded", [refund])).toEqual([["r1", [["gift_card", 300]]]]);
     expect(of("voided", [])).toEqual([[null, [["gift_card", 300]]]]);
     expect(of("completed", [])).toEqual([]);
+  });
+});
+
+describe("a new gift card for one that no longer works", () => {
+  it("is handed over with its code; when the code was already shown, staff are told where to make another", () => {
+    const card = { last4: "WXYZ", code: "AAAA-BBBB-CCCC-WXYZ", amount_minor: 2000, currency: "USD" };
+    expect(replacementText(card)).toBe("The original card no longer works. Give the customer this new card with $20.00 on it.");
+    expect(replacementText({ ...card, code: null })).toContain("make a new code under Engagement, gift cards");
   });
 });
 

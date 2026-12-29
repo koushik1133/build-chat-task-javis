@@ -14,14 +14,22 @@ vi.mock("@/lib/agents/tools/index", () => ({ ensureToolsLoaded: () => undefined 
 vi.mock("@/lib/agents/queue", () => ({ enqueueJob: vi.fn(async () => undefined) }));
 vi.mock("@/lib/agents/memory", () => ({ rememberCorrection: vi.fn(async () => undefined) }));
 
-const run = vi.hoisted(() => vi.fn(async () => ({ ok: true, summary: "refunded" })));
+const run = vi.hoisted(() => vi.fn<(ctx: { can?: (area: string, edit?: boolean) => boolean; everyArea?: boolean }) => Promise<{ ok: boolean; summary: string }>>(async () => ({ ok: true, summary: "refunded" })));
 vi.mock("@/lib/agents/registry", async () => {
   const { z } = await import("zod");
   const spec = { name: "billing.refund", description: "Refund", module: "billing", scope: "write", input: z.object({ id: z.string() }).strict(), parameters: {}, run };
-  return { getTool: (name: string) => (name === "billing.refund" ? spec : undefined) };
+  const apply = { ...spec, name: "snapshots.apply", description: "Apply", module: "snapshots" };
+  const AREA: Record<string, string> = { billing: "billing", snapshots: "settings" };
+  const gateArea = (s: { module: string }) => AREA[s.module];
+  return {
+    getTool: (name: string) => [spec, apply].find((t) => t.name === name),
+    gateArea,
+    mayUseTool: (s: { module: string; scope: string }, can?: (area: string, edit?: boolean) => boolean) => !can || can(gateArea(s), s.scope === "write"),
+  };
 });
 
 import { ApprovalError, assertScopesMayExecute, decideApproval } from "@/lib/approvals/decide";
+import { DEFAULT_MATRIX, type Area, type Role } from "@/lib/auth/roles";
 
 const pending = { id: "ap1", run_id: "mcp", agent_id: null, tool_name: "billing.refund", input: '{"id":"inv1"}', preview: "Refund inv1", status: "pending", decided_by: null, decided_at: null, expires_at: null, created_at: "2026-01-01T00:00:00Z" };
 
@@ -71,6 +79,35 @@ describe("approval decisions respect the caller's API-key scopes", () => {
     const out = await decideApproval("org1", "ap1", { decision: "rejected" }, "api_key:k1", { allowedScopes: ["write:agents"] });
     expect(out.approval.status).toBe("rejected");
     expect(run).not.toHaveBeenCalled();
+  });
+
+  const as = (role: Role) => (area: Area, edit = false) => DEFAULT_MATRIX[role][area][edit ? "edit" : "view"];
+  const snapshot = { ...pending, tool_name: "snapshots.apply", preview: "Apply snapshot" };
+
+  it("a manager without access to Settings cannot approve a settings tool, but can reject it", async () => {
+    db.queryOne.mockResolvedValueOnce(snapshot); // getApproval
+    await expect(decideApproval("org1", "ap1", { decision: "approved" }, "manager1", { can: as("manager") })).rejects.toMatchObject({ status: 403, message: expect.stringContaining("Settings") });
+    expect(db.queryOne.mock.calls.filter(([sql]) => /UPDATE approvals/.test(sql))).toHaveLength(0);
+    expect(run).not.toHaveBeenCalled();
+
+    db.queryOne.mockResolvedValueOnce({ ...snapshot, status: "rejected" });
+    expect((await decideApproval("org1", "ap1", { decision: "rejected" }, "manager1", { can: as("manager") })).approval.status).toBe("rejected");
+  });
+
+  it("an admin approves it, and the tool runs with the admin's own access", async () => {
+    db.queryOne.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, status: "approved" });
+    const can = as("admin");
+    expect((await decideApproval("org1", "ap1", { decision: "approved" }, "admin1", { can })).outcome).toBe("Done: refunded");
+    expect(run.mock.calls[0][0]).toMatchObject({ can, everyArea: true });
+  });
+
+  it("a tool approved by an API key touches only what the key's scopes allow", async () => {
+    db.queryOne.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ ...snapshot, status: "approved" });
+    await decideApproval("org1", "ap1", { decision: "approved" }, "api_key:k1", { allowedScopes: ["write:agents", "write:settings"] });
+    const can = run.mock.calls[0][0].can!;
+    expect(can("settings", true)).toBe(true);
+    expect(can("billing", true)).toBe(false);
+    expect(can("billing")).toBe(false);
   });
 
   it("in-app operators (no scopes passed) keep the existing behaviour", async () => {

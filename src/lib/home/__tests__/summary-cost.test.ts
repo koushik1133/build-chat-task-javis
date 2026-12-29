@@ -58,7 +58,8 @@ describe("what Home costs", () => {
     expect(writes()).toEqual([]);
     expect(sent(/FROM bookings b LEFT JOIN booking_types t ON t\.id = b\.booking_type_id\s+WHERE b\.user_id = \$1 AND b\.status = 'confirmed' AND b\.starts_at >= \$2 AND b\.starts_at < \$3/)).toHaveLength(1);
     expect(db.state.rounds).toBeLessThanOrEqual(3);
-    expect(db.state.sent.length).toBeLessThanOrEqual(31);
+    // One of these is the unanswered quotes in "Needs you", sent together with the rest.
+    expect(db.state.sent.length).toBeLessThanOrEqual(32);
   });
 
   it("asks for the setup checklist in one round, with one settings read", async () => {

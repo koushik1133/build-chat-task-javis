@@ -59,4 +59,10 @@ export const widget_zh: Partial<PublicMessages> = {
   "public.widget.weUsuallyReplyQuickly": "我们通常会很快回复",
   "public.widget.widgetSections": "小组件板块",
   "public.widget.yourMessage": "您的留言",
+  "public.widget.streetAddress": "街道地址",
+  "public.widget.cityOrTown": "城市",
+  "public.widget.postalCode": "邮政编码",
+  "public.widget.visitAddressMissing": "请填写上门地址：街道地址，以及城市或邮政编码。",
+  "public.widget.payTheDeposit": "支付押金以保留此时间",
+  "public.widget.saveACard": "保存银行卡以保留此时间",
 };

@@ -16,6 +16,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { eventName } from "@/components/settings/event-name";
 import { SearchField } from "@/components/ui/search-field";
 import { useDebouncedValue } from "@/components/ui/hooks";
+import { RunHistory, type AgentRun } from "@/components/agents/run-history";
+import { useCanEdit } from "@/components/billing/use-can-edit";
 
 
 type AgentTemplate = {
@@ -78,16 +80,6 @@ const STATUS_STYLES: Record<string, string> = {
   idle: "bg-secondary text-muted-foreground",
 };
 
-type AgentRun = {
-  id: string;
-  agent_id: string;
-  agent_name: string;
-  agent_role: string;
-  workflow_name: string | null;
-  output: string;
-  created_at: string;
-};
-
 type DeployStep = "pick" | "configure";
 
 type Correction = { id?: string; agent_id?: string };
@@ -97,7 +89,7 @@ export default function AgentsPage() {
   const [templates, setTemplates] = useState<AgentTemplate[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
   const [corrections, setCorrections] = useState<Correction[]>([]);
-  const [expandedRun, setExpandedRun] = useState<string | null>(null);
+  const canEdit = useCanEdit("agents");
   const [query, setQuery] = useState("");
   const [deploying, setDeploying] = useState(false);
   const [showDeploy, setShowDeploy] = useState(false);
@@ -131,6 +123,12 @@ export default function AgentsPage() {
   const [triggers, setTriggers] = useState<Record<string, TriggerSummary[]>>({});
   const [autonomySaving, setAutonomySaving] = useState<string | null>(null);
 
+  // A failed read keeps the list on screen: it is read again while runs are going.
+  const loadRuns = useCallback(async () => {
+    const d = await fetch("/api/agents/runs", { cache: "no-store" }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+    if (d?.runs) setRuns(d.runs);
+  }, []);
+
   const loadPlaybooks = useCallback(async () => {
     setPlaybooksLoading(true);
     setPlaybooksError(null);
@@ -148,11 +146,11 @@ export default function AgentsPage() {
 
   useEffect(() => {
     fetch("/api/agents").then(r => r.json()).then(d => setAgents(d.agents ?? [])).catch(() => {});
-    fetch("/api/agents/runs").then(r => r.json()).then(d => setRuns(d.runs ?? [])).catch(() => {});
+    void loadRuns();
     fetch("/api/agents/templates").then(r => r.json()).then(d => setTemplates(d.templates ?? [])).catch(() => {});
     fetch("/api/agents/corrections").then(r => r.json()).then(d => setCorrections(d.corrections ?? [])).catch(() => {});
     loadPlaybooks();
-  }, [loadPlaybooks]);
+  }, [loadPlaybooks, loadRuns]);
 
   // Triggers route is built separately; a 404 simply means "no summary yet".
   useEffect(() => {
@@ -234,6 +232,7 @@ export default function AgentsPage() {
       setPlaybookNotice(d.runId ? `${pb.name}: run queued.` : `${pb.name}: skipped (${d.skipped ?? "nothing to do"}).`);
       if (d.runId) {
         loadPlaybooks();
+        void loadRuns();
         fetch("/api/agents").then(r => r.json()).then(x => setAgents(x.agents ?? [])).catch(() => {});
       }
     } catch (err) {
@@ -368,8 +367,7 @@ export default function AgentsPage() {
         if (agentsRes?.agents) setAgents(agentsRes.agents);
 
         // Refresh run history
-        const runsRes = await fetch("/api/agents/runs").then(r => r.json()).catch(() => null);
-        if (runsRes?.runs) setRuns(runsRes.runs);
+        await loadRuns();
 
         // Dispatch notification refresh to bell icon
         if (data.notification) {
@@ -389,7 +387,7 @@ export default function AgentsPage() {
 
   function openCorrection(run: AgentRun) {
     setCorrectingRun(run);
-    setCorrectionText(run.output);
+    setCorrectionText(run.output ?? "");
   }
 
   async function submitCorrection() {
@@ -839,46 +837,7 @@ export default function AgentsPage() {
           )}
         </section>
 
-        {/* Run history */}
-        {runs.length > 0 && (
-          <div className="rounded-xl border border-border bg-card p-5 space-y-3">
-            <h2 className="text-sm font-semibold">Run history</h2>
-            <p className="text-xs text-muted-foreground">Output from scheduled automations and Test runs — stored here permanently.</p>
-            <div className="space-y-2 max-h-80 overflow-y-auto">
-              {runs.map(run => (
-                <div key={run.id} className="rounded-lg border border-border/60 p-3">
-                  <button
-                    type="button"
-                    className="w-full text-left"
-                    onClick={() => setExpandedRun(expandedRun === run.id ? null : run.id)}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium">{run.agent_name} — {run.workflow_name ?? "Manual"}</span>
-                      <span className="text-[10px] text-muted-foreground shrink-0">
-                        {new Date(run.created_at).toLocaleString()}
-                      </span>
-                    </div>
-                  </button>
-                  {expandedRun === run.id && (
-                    <div className="mt-2 space-y-2">
-                      <pre className="text-[11px] text-muted-foreground whitespace-pre-wrap font-sans leading-relaxed">
-                        {run.output}
-                      </pre>
-                      <Button 
-                        size="sm" 
-                        variant="secondary" 
-                        className="text-[10px] h-6 px-2"
-                        onClick={() => openCorrection(run)}
-                      >
-                        <Pencil className="h-3 w-3 mr-1" /> Teach AI / Correct Output
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        <RunHistory runs={runs} canEdit={canEdit} onReload={loadRuns} onCorrect={openCorrection} />
 
         {agents.length >= 2 && (
           <p className="text-sm text-muted-foreground">

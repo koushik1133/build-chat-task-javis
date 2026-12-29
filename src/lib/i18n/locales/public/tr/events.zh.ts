@@ -146,4 +146,5 @@ export const events_zh: Partial<PublicMessages> = {
   "public.checkin.cameraPreview": "相机预览",
   "public.checkin.stopCamera": "关闭相机",
   "public.checkin.startCamera": "使用相机扫描",
+  "public.events.err.freeLimit": "您已达到此活动免费票的数量上限。如需更多，请联系主办方。",
 };

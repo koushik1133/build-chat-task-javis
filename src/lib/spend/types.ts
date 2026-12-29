@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { REIMBURSEMENT_METHODS, VEHICLE_TYPES, DISTANCE_UNITS, MILEAGE_CATEGORY, PER_DIEM_CATEGORY } from "./types.shared";
 import { partialOf } from "@/lib/validation/partial";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 export * from "./types.shared";
 
 /**
@@ -125,12 +126,11 @@ export interface PolicyDTO {
 
 /* ─────────────────────────────── items / claims ─────────────────────────────── */
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 const Text = (max: number) => z.string().trim().max(max);
 const FxRate = z.string().trim().max(32).regex(/^\d{1,12}(\.\d{1,10})?$/, "decimal rate expected").refine((v) => Number(v) > 0, "rate must be > 0");
 
 const ItemBase = {
-  spent_on: Ymd,
+  spent_on: CalendarDate,
   notes: Text(2000).nullable().optional(),
   billable: z.boolean().default(false),
   contact_id: Text(100).nullable().optional(),
@@ -182,8 +182,8 @@ export type ItemInput = z.infer<typeof ItemInputSchema>;
 export const ClaimInputSchema = z
   .object({
     title: Text(160).min(1),
-    period_start: Ymd.nullable().optional(),
-    period_end: Ymd.nullable().optional(),
+    period_start: CalendarDate.nullable().optional(),
+    period_end: CalendarDate.nullable().optional(),
     currency: Currency.optional(),
     notes: Text(2000).nullable().optional(),
     /** Finance/admin only: file on behalf of a staff member. */

@@ -1,11 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import { query, queryOne } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
 import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { rateLimitAsync } from "@/lib/request-limits";
 import { emailMoney, recipientI18n } from "@/lib/money/email-locale";
+import { formatMoney } from "@/lib/money/items.shared";
 import { emailText, renderEmail } from "@/lib/i18n/email";
-import { GIFT_CFG, InsufficientBalanceError, postDelta, type PostResult } from "./ledger";
+import { notifyTeam } from "@/lib/payments/notify";
+import { AccountNotFoundError, GIFT_CFG, InsufficientBalanceError, LIVE_GIFT_CFG, postDelta, type AlsoWrite, type LedgerCfg, type PostResult } from "./ledger";
 import { formatGiftCode, isWellFormedGiftCode, normalizeGiftCode } from "./pure";
 
 /**
@@ -160,23 +162,39 @@ export async function redeemGiftCard(dataId: string, cardId: string, amountMinor
 }
 
 /**
- * Give a card a new code and email it. For a card whose code nobody was ever given; the old code stops working. False
- * when the card is not usable or the email was not queued.
+ * Give a card a new code, for a card whose code was lost or never reached anyone. The old code stops working. The new
+ * one is returned once and, when `email` is given, emailed there. Null when there is nothing left to spend on the card.
  */
-export async function reissueGiftCardCode(dataId: string, cardId: string, email: string): Promise<boolean> {
-  const to = email.trim().toLowerCase();
+export async function renewGiftCardCode(dataId: string, cardId: string, email: string | null): Promise<{ card: GiftCardDTO; code: string; emailed: boolean } | null> {
+  const to = email?.trim().toLowerCase() || null;
   for (let attempt = 0; ; attempt++) {
     const code = generateGiftCode();
     try {
-      const row = await queryOne<Row>(`UPDATE gift_cards SET code_hash = $3, code_last4 = $4, recipient_email = $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'active' AND balance_minor > 0 RETURNING ${COLS}`, [cardId, dataId, hashGiftCode(dataId, code), code.slice(-4), to]);
-      if (!row) return false;
+      const row = await queryOne<Row>(`UPDATE gift_cards SET code_hash = $3, code_last4 = $4, recipient_email = COALESCE($5, recipient_email), updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'active' AND balance_minor > 0 AND (expires_at IS NULL OR expires_at > NOW()) RETURNING ${COLS}`, [cardId, dataId, hashGiftCode(dataId, code), code.slice(-4), to]);
+      if (!row) return null;
       const card = toGiftCardDTO(row);
-      return await emailGiftCode(dataId, card, code, card.balance_minor);
+      // The old code is gone by now, so a failed email must not hide the new one from whoever asked for it.
+      const emailed = to ? await emailGiftCode(dataId, card, code, card.balance_minor).catch((e) => { console.error("[giftcards] email failed:", e); return false; }) : false;
+      return { card, code, emailed };
     } catch (err) {
       const c = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
       if (c !== "23505" || attempt > 3) throw err;
     }
   }
+}
+
+/** Is this the card a table deposit is held on? Its code is nobody's to spend until the deposit has been settled. */
+export async function holdsTableDeposit(dataId: string, cardId: string): Promise<boolean> {
+  const r = await queryOne<{ id: string }>(`SELECT id FROM rest_reservations WHERE user_id = $1 AND deposit_card_id = $2 AND deposit_status <> 'credit' LIMIT 1`, [dataId, cardId]).catch((err) => {
+    if ((err as { code?: string })?.code === "42P01") return null;
+    throw err;
+  });
+  return r !== null;
+}
+
+/** Give a card a new code and email it. False when the card is not usable or the email was not queued. */
+export async function reissueGiftCardCode(dataId: string, cardId: string, email: string): Promise<boolean> {
+  return (await renewGiftCardCode(dataId, cardId, email))?.emailed ?? false;
 }
 
 async function emailGiftCode(dataId: string, card: GiftCardDTO, code: string, amountMinor: number): Promise<boolean> {
@@ -197,11 +215,102 @@ async function emailGiftCode(dataId: string, card: GiftCardDTO, code: string, am
   return !id.startsWith("skipped:");
 }
 
-/** Put money back on a card (order cancelled / refunded to the card). Reactivates a fully-used card. */
-export async function refundToGiftCard(dataId: string, cardId: string, amountMinor: number, ref: { refKind: string; refId: string }): Promise<PostResult> {
-  const res = await postDelta(GIFT_CFG, dataId, cardId, Math.trunc(amountMinor), { kind: "refund", refKind: ref.refKind, refId: ref.refId });
-  await query(`UPDATE gift_cards SET status = 'active', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'redeemed' AND balance_minor > 0`, [cardId, dataId]);
+/**
+ * Put money back on this very card, whatever its state (undoing a payment that did not go through). Reactivates a
+ * fully-used card. A refund to a customer goes through `returnToCard`, which never leaves money on a dead card.
+ */
+export async function refundToGiftCard(dataId: string, cardId: string, amountMinor: number, ref: { refKind: string; refId: string }, cfg: LedgerCfg = GIFT_CFG, also?: AlsoWrite): Promise<PostResult> {
+  const reactivate = `UPDATE gift_cards SET status = 'active', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND status = 'redeemed' AND balance_minor > 0`;
+  const res = await postDelta(cfg, dataId, cardId, Math.trunc(amountMinor), { kind: "refund", refKind: ref.refKind, refId: ref.refId }, async (c, ledgerId) => {
+    // With the money: a card that got it back but stayed "used up" could not be spent.
+    await c.query(reactivate, [cardId, dataId]);
+    await also?.(c, ledgerId);
+  });
+  if (res.duplicate) await query(reactivate, [cardId, dataId]);
   return res;
+}
+
+/** A new card given instead of one that no longer works. */
+export interface ReplacementCard {
+  card_id: string;
+  last4: string;
+  /** The code, once. Null when an earlier attempt already made the card. */
+  code: string | null;
+  amount_minor: number;
+  currency: string;
+}
+export interface ReturnedToCard {
+  /** The ledger row that gave the money back. */
+  ledgerId: string;
+  replacement: ReplacementCard | null;
+}
+
+/** What an earlier attempt with this ref did, if anything. */
+async function returnedBefore(dataId: string, cardId: string, ref: { refKind: string; refId: string }): Promise<ReturnedToCard | null> {
+  const r = await queryOne<{ id: string; gift_card_id: string; amount_minor: string | number; code_last4: string | null; currency: string | null }>(
+    `SELECT l.id, l.gift_card_id, l.amount_minor, c.code_last4, c.currency FROM gift_card_ledger l LEFT JOIN gift_cards c ON c.id = l.gift_card_id AND c.user_id = l.user_id
+      WHERE l.user_id = $1 AND l.kind = 'refund' AND l.ref_kind = $2 AND l.ref_id = $3`,
+    [dataId, ref.refKind, ref.refId]
+  );
+  if (!r) return null;
+  return { ledgerId: r.id, replacement: r.gift_card_id === cardId ? null : { card_id: r.gift_card_id, last4: r.code_last4 ?? "", code: null, amount_minor: Number(r.amount_minor), currency: r.currency ?? "" } };
+}
+
+/**
+ * Refund a customer who paid with a gift card. A card that was voided or has expired cannot be spent, so the money goes
+ * on a new card instead. Both ways write a `refund` ledger row with the same ref, which is unique: however often or at
+ * once this is called, one card gets the money once. The customer is not emailed; the code is returned once and the team
+ * is told, so staff hand it over (or make a new code under Gift cards when this one got lost). `also` is written together
+ * with the money, whichever card it goes on, and not at all when an earlier attempt already gave it back.
+ */
+export async function returnToCard(dataId: string, cardId: string, amountMinor: number, ref: { refKind: string; refId: string }, to: { contactId?: string | null; orderId?: string | null } = {}, also?: AlsoWrite): Promise<ReturnedToCard> {
+  const amount = Math.trunc(amountMinor);
+  if (!Number.isFinite(amount) || amount <= 0) throw new Error("Amount must be a positive whole number of minor units");
+  const before = await returnedBefore(dataId, cardId, ref);
+  if (before) return before;
+  try {
+    const res = await refundToGiftCard(dataId, cardId, amount, ref, LIVE_GIFT_CFG, also);
+    // Another request may have answered this ref first, with a new card.
+    return res.duplicate ? ((await returnedBefore(dataId, cardId, ref)) ?? { ledgerId: res.id, replacement: null }) : { ledgerId: res.id, replacement: null };
+  } catch (err) {
+    if (!(err instanceof AccountNotFoundError)) throw err;
+  }
+  const old = await getGiftCard(dataId, cardId);
+  if (!old) throw new Error("Gift card not found");
+  for (let attempt = 0; ; attempt++) {
+    const id = randomUUID();
+    const ledgerId = randomUUID();
+    const code = generateGiftCode();
+    try {
+      // The books already owe this money through the refund itself, so the card is store credit and has no `issue` row.
+      await withRetry(() =>
+        transaction(async (c) => {
+          await c.query(
+            `INSERT INTO gift_cards (id, user_id, code_hash, code_last4, initial_minor, balance_minor, currency, status, purchaser_contact_id, recipient_email, issued_via, order_id)
+             VALUES ($1,$2,$3,$4,$5,$5,$6,'active',$7,$8,'store_credit',$9)`,
+            [id, dataId, hashGiftCode(dataId, code), code.slice(-4), amount, old.currency, to.contactId ?? old.purchaser_contact_id ?? null, old.recipient_email, to.orderId ?? null]
+          );
+          await c.query(`INSERT INTO gift_card_ledger (id, user_id, gift_card_id, kind, amount_minor, balance_after, ref_kind, ref_id) VALUES ($1,$2,$3,'refund',$4,$4,$5,$6)`, [ledgerId, dataId, id, amount, ref.refKind, ref.refId]);
+          await also?.(c, ledgerId);
+        })
+      );
+    } catch (err) {
+      const c = err && typeof err === "object" && "code" in err ? String((err as { code: unknown }).code) : "";
+      if (c !== "23505") throw err;
+      const won = await returnedBefore(dataId, cardId, ref);
+      if (won) return won;
+      if (attempt > 3) throw err;
+      continue;
+    }
+    void emitEvent(dataId, { type: "gift_card.issued", entity: "gift_card", entityId: id, data: { amount_minor: amount, currency: old.currency, issued_via: "store_credit", replaces: cardId } });
+    await notifyTeam(
+      dataId,
+      "A refund went to a new gift card",
+      `The gift card ending ${old.code_last4} no longer works, so ${formatMoney(amount, old.currency)} was put on a new card ending ${code.slice(-4)}. If the customer was not given its code, open Gift cards, choose New code on that card and pass it on.`,
+      { href: "/engagement?tab=gift-cards", gift_card_id: id }
+    );
+    return { ledgerId, replacement: { card_id: id, last4: code.slice(-4), code, amount_minor: amount, currency: old.currency } };
+  }
 }
 
 export async function adjustGiftCard(dataId: string, id: string, deltaMinor: number): Promise<PostResult> {
@@ -243,24 +352,20 @@ export async function expireGiftCards(limit = 100): Promise<number> {
 }
 
 /**
- * Return value to a customer after a refund: back onto the gift card they paid
- * with when there was one, else issue store credit as a fresh gift card.
- * Used by order cancellation and (later) returns.
+ * Called from credit-notes refundPayment for payments made with provider `gift_card`. `claim` records the refund on the
+ * payment, together with the money on the card. `alreadyMinor` is what was refunded before: a refund from the same
+ * starting point is the same refund, so it reaches a card once.
  */
-export async function creditGiftCardOrIssueStoreCredit(dataId: string, input: { orderId: string; amountMinor: number; currency: string; contactId?: string | null; email?: string | null; preferCardId?: string | null }): Promise<{ cardId: string; code: string | null }> {
-  // Money never goes back onto a voided card: the customer gets a new one.
-  if (input.preferCardId && (await getGiftCard(dataId, input.preferCardId))?.status !== "void") {
-    await refundToGiftCard(dataId, input.preferCardId, input.amountMinor, { refKind: "order_refund", refId: input.orderId });
-    return { cardId: input.preferCardId, code: null };
-  }
-  const { card, code } = await issueGiftCard(dataId, { amountMinor: input.amountMinor, currency: input.currency, purchaserContactId: input.contactId ?? null, recipientEmail: input.email ?? null, message: "Store credit", issuedVia: "manual", orderId: input.orderId, refId: `credit:${input.orderId}` });
-  return { cardId: card.id, code };
-}
-
-/** Called from credit-notes refundPayment for payments made with provider `gift_card`. */
-export async function refundGiftCardPayment(dataId: string, providerRef: string, amountMinor: number, invoiceId: string): Promise<string> {
+export async function refundGiftCardPayment(dataId: string, providerRef: string, amountMinor: number, invoiceId: string, alreadyMinor: number, claim: AlsoWrite): Promise<string> {
   const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [providerRef, dataId]);
   if (!led) throw new Error("Gift card payment not found");
-  const res = await refundToGiftCard(dataId, led.gift_card_id, amountMinor, { refKind: "invoice_refund", refId: `${invoiceId}:${providerRef}:${amountMinor}:${Date.now()}` });
-  return res.id;
+  const inv = await queryOne<{ contact_id: string | null }>(`SELECT contact_id FROM invoices WHERE id = $1 AND user_id = $2`, [invoiceId, dataId]);
+  let claimedWith: string | null = null;
+  const res = await returnToCard(dataId, led.gift_card_id, amountMinor, { refKind: "invoice_refund", refId: `${invoiceId}:${providerRef}:${alreadyMinor}` }, { contactId: inv?.contact_id ?? null }, async (c, ledgerId) => {
+    await claim(c, ledgerId);
+    claimedWith = ledgerId;
+  });
+  // Another request gave this money back; that one also recorded it.
+  if (claimedWith !== res.ledgerId) throw new Error("Payment was already refunded; reload and try again");
+  return res.ledgerId;
 }

@@ -2,9 +2,11 @@
  * SLA maths. Pure functions only — no DB, no clock reads — so the due-time
  * calculation is unit-testable and the sweep can run anywhere.
  *
- * Business hours are a fixed Mon–Fri 09:00–17:00 UTC window. Minutes are
- * consumed only inside that window when `business_hours_only` is set.
+ * Business hours are a fixed Mon–Fri 09:00–17:00 window in the workspace's own
+ * time zone (UTC when none is given). Minutes are consumed only inside that
+ * window when `business_hours_only` is set.
  */
+import { zonedParts, zonedToUtc } from "@/lib/calendar/slots";
 
 export const TICKET_PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number];
@@ -47,8 +49,8 @@ export interface DueTimes {
   resolutionMinutes: number;
 }
 
-export const BUSINESS_START_HOUR = 9; // UTC
-export const BUSINESS_END_HOUR = 17; // UTC
+export const BUSINESS_START_HOUR = 9;
+export const BUSINESS_END_HOUR = 17;
 const MS_PER_MINUTE = 60_000;
 
 function toPositiveInt(v: unknown): number | undefined {
@@ -81,53 +83,60 @@ export function parsePriorityOverrides(raw: string | PriorityOverrides | null | 
   return out;
 }
 
-function isWeekend(d: Date): boolean {
-  const day = d.getUTCDay();
-  return day === 0 || day === 6;
+interface LocalDay {
+  year: number;
+  month: number;
+  day: number;
+}
+
+const START_MINUTE = BUSINESS_START_HOUR * 60;
+const END_MINUTE = BUSINESS_END_HOUR * 60;
+
+function isWeekend(d: LocalDay): boolean {
+  const weekday = new Date(Date.UTC(d.year, d.month - 1, d.day)).getUTCDay();
+  return weekday === 0 || weekday === 6;
+}
+
+/** The first weekday after `d`. */
+function nextWeekday(d: LocalDay): LocalDay {
+  let next = d;
+  do {
+    const t = new Date(Date.UTC(next.year, next.month - 1, next.day + 1));
+    next = { year: t.getUTCFullYear(), month: t.getUTCMonth() + 1, day: t.getUTCDate() };
+  } while (isWeekend(next));
+  return next;
+}
+
+const instantOn = (d: LocalDay, minuteOfDay: number, timeZone: string) => zonedToUtc(d.year, d.month, d.day, minuteOfDay, timeZone);
+
+/** Where the business clock stands at `d`: the instant it next runs, and the local day that instant is on. */
+function openingFrom(d: Date, timeZone: string): { at: Date; day: LocalDay } {
+  const p = zonedParts(d, timeZone);
+  const minute = p.hour * 60 + p.minute;
+  if (isWeekend(p) || minute >= END_MINUTE) {
+    const day = nextWeekday(p);
+    return { at: instantOn(day, START_MINUTE, timeZone), day };
+  }
+  return { at: minute < START_MINUTE ? instantOn(p, START_MINUTE, timeZone) : new Date(d.getTime()), day: p };
 }
 
 /** Move `d` forward to the next instant inside business hours (no-op if already inside). */
-export function nextBusinessInstant(d: Date): Date {
-  const out = new Date(d.getTime());
-  for (let guard = 0; guard < 14; guard++) {
-    if (isWeekend(out)) {
-      out.setUTCDate(out.getUTCDate() + 1);
-      out.setUTCHours(BUSINESS_START_HOUR, 0, 0, 0);
-      continue;
-    }
-    const hour = out.getUTCHours() + out.getUTCMinutes() / 60 + out.getUTCSeconds() / 3600;
-    if (hour < BUSINESS_START_HOUR) {
-      out.setUTCHours(BUSINESS_START_HOUR, 0, 0, 0);
-      return out;
-    }
-    if (hour >= BUSINESS_END_HOUR) {
-      out.setUTCDate(out.getUTCDate() + 1);
-      out.setUTCHours(BUSINESS_START_HOUR, 0, 0, 0);
-      continue;
-    }
-    return out;
-  }
-  return out;
+export function nextBusinessInstant(d: Date, timeZone = "UTC"): Date {
+  return openingFrom(d, timeZone).at;
 }
 
-/** Add `minutes` of business time (Mon–Fri 09:00–17:00 UTC) to `start`. */
-export function addBusinessMinutes(start: Date, minutes: number): Date {
-  let cursor = nextBusinessInstant(start);
+/** Add `minutes` of business time (Mon–Fri 09:00–17:00 in `timeZone`) to `start`. */
+export function addBusinessMinutes(start: Date, minutes: number, timeZone = "UTC"): Date {
+  let { at, day } = openingFrom(start, timeZone);
   let remaining = Math.max(0, minutes);
   for (let guard = 0; guard < 10_000 && remaining > 0; guard++) {
-    const endOfDay = new Date(cursor.getTime());
-    endOfDay.setUTCHours(BUSINESS_END_HOUR, 0, 0, 0);
-    const available = (endOfDay.getTime() - cursor.getTime()) / MS_PER_MINUTE;
-    if (remaining <= available) {
-      return new Date(cursor.getTime() + remaining * MS_PER_MINUTE);
-    }
+    const available = (instantOn(day, END_MINUTE, timeZone).getTime() - at.getTime()) / MS_PER_MINUTE;
+    if (remaining <= available) return new Date(at.getTime() + remaining * MS_PER_MINUTE);
     remaining -= available;
-    const next = new Date(endOfDay.getTime());
-    next.setUTCDate(next.getUTCDate() + 1);
-    next.setUTCHours(BUSINESS_START_HOUR, 0, 0, 0);
-    cursor = nextBusinessInstant(next);
+    day = nextWeekday(day);
+    at = instantOn(day, START_MINUTE, timeZone);
   }
-  return cursor;
+  return at;
 }
 
 /** Effective targets for a priority after overrides. */
@@ -142,14 +151,14 @@ export function effectiveMinutes(policy: SlaPolicyLike, priority: TicketPriority
 
 /**
  * Due timestamps for a ticket created at `createdAt` under `policy`.
- * `business_hours_only` skips weekends and counts only 09:00–17:00 UTC.
+ * `business_hours_only` skips weekends and counts only 09:00–17:00 in `timeZone`.
  */
-export function computeDueTimes(policy: SlaPolicyLike, priority: TicketPriority, createdAt: Date | string): DueTimes {
+export function computeDueTimes(policy: SlaPolicyLike, priority: TicketPriority, createdAt: Date | string, timeZone = "UTC"): DueTimes {
   const start = typeof createdAt === "string" ? new Date(createdAt) : new Date(createdAt.getTime());
   if (Number.isNaN(start.getTime())) throw new Error("computeDueTimes: invalid createdAt");
   const { first, resolution } = effectiveMinutes(policy, priority);
   const add = policy.business_hours_only
-    ? (m: number) => addBusinessMinutes(start, m)
+    ? (m: number) => addBusinessMinutes(start, m, timeZone)
     : (m: number) => new Date(start.getTime() + m * MS_PER_MINUTE);
   return {
     firstResponseDueAt: add(first),

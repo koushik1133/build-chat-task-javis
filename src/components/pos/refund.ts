@@ -66,6 +66,14 @@ export function moneyOwed(sale: Pick<SaleDTO, "status" | "payments" | "refunds">
   return all.map((o) => ({ ...o, money: o.money.filter((t) => t.returned === false && t.amount_minor > 0) })).filter((o) => o.money.length > 0);
 }
 
+/** What the cashier is told about a new gift card that stands in for one that no longer works. */
+export function replacementText(card: { last4: string; code: string | null; amount_minor: number; currency: string }): string {
+  const amount = formatMoney(card.amount_minor, card.currency);
+  return card.code
+    ? `The original card no longer works. Give the customer this new card with ${amount} on it.`
+    : `The original card no longer works. ${amount} is on a new card ending ${card.last4}, whose code was already shown. If the customer does not have it, make a new code under Engagement, gift cards.`;
+}
+
 /** The id of the refund being sent. It stays the same while the same items are sent again, so a lost answer cannot refund twice. */
 export function refundIdFor(last: { key: string; id: string } | null, lines: RefundPreview["lines"], newId: () => string): { key: string; id: string } {
   const key = JSON.stringify(lines);

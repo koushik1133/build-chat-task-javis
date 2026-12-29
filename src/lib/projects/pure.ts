@@ -3,6 +3,8 @@ import { CurrencySchema } from "@/lib/money/items";
 import { PROJECT_STATUSES, PROJECT_MEMBER_ROLES, TASK_PRIORITIES, addDays, daysBetween } from "./pure.shared";
 import { partialOf } from "@/lib/validation/partial";
 import { Timestamp } from "@/lib/validation/timestamp";
+import { MAX_TASK_NOTES, TASK_REPEATS, type TaskRepeat } from "@/lib/tasks/repeat.shared";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 export * from "./pure.shared";
 
 /**
@@ -92,6 +94,10 @@ export interface ProjectTaskDTO {
   estimate_minutes: number | null;
   sort: number | null;
   depends_on: string[];
+  notes: string | null;
+  repeat_freq: TaskRepeat | null;
+  /** YYYY-MM-DD */
+  repeat_until: string | null;
   created_at: string;
   /** Joined for "my tasks" views. */
   project_name?: string | null;
@@ -153,7 +159,6 @@ export interface TimelineData {
 
 /* ─── Schemas ────────────────────────────────────────────────────────────── */
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD expected");
 const Color = z.string().regex(/^#[0-9a-fA-F]{6}$/, "hex colour expected");
 
 export const ProjectInputSchema = z
@@ -164,8 +169,8 @@ export const ProjectInputSchema = z
     contact_id: z.string().trim().max(100).nullable().optional(),
     quote_id: z.string().trim().max(100).nullable().optional(),
     status: z.enum(PROJECT_STATUSES).default("planning"),
-    starts_on: Ymd.nullable().optional(),
-    due_on: Ymd.nullable().optional(),
+    starts_on: CalendarDate.nullable().optional(),
+    due_on: CalendarDate.nullable().optional(),
     budget_minor: z.number().int().min(0).max(1_000_000_000_000).default(0),
     currency: CurrencySchema.optional(),
     billing_mode: z.enum(BILLING_MODES).default("none"),
@@ -181,7 +186,7 @@ export type ProjectPatch = z.infer<typeof ProjectPatchSchema>;
 export const MilestoneInputSchema = z
   .object({
     name: z.string().trim().min(1).max(200),
-    due_on: Ymd.nullable().optional(),
+    due_on: CalendarDate.nullable().optional(),
     sort: z.number().int().min(0).max(100_000).optional(),
   })
   .strict();
@@ -209,11 +214,27 @@ export const ProjectTaskInputSchema = z
     estimate_minutes: z.number().int().min(0).max(100_000).nullable().optional(),
     sort: z.number().int().min(0).max(1_000_000).nullable().optional(),
     depends_on: z.array(z.string().max(100)).max(50).optional(),
+    notes: z.string().max(MAX_TASK_NOTES).nullable().optional(),
+    repeat_freq: z.enum(TASK_REPEATS).nullable().optional(),
+    repeat_until: CalendarDate.nullable().optional(),
   })
   .strict();
 export type ProjectTaskInput = z.infer<typeof ProjectTaskInputSchema>;
 export const ProjectTaskPatchSchema = partialOf(ProjectTaskInputSchema).extend({ done: z.boolean().optional(), project_id: z.string().trim().max(100).nullable().optional() }).strict();
 export type ProjectTaskPatch = z.infer<typeof ProjectTaskPatchSchema>;
+
+/** Start a new project from an existing one. */
+export const DuplicateProjectSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200),
+    /** Every date moves by the days between the old start and this one. */
+    starts_on: CalendarDate,
+    contact_id: z.string().trim().min(1).max(100).nullable().optional(),
+    /** Keep the owner, the people on the project and who each task belongs to. */
+    keep_assignees: z.boolean().default(true),
+  })
+  .strict();
+export type DuplicateProjectInput = z.infer<typeof DuplicateProjectSchema>;
 
 export const FromQuoteSchema = z
   .object({
@@ -221,8 +242,8 @@ export const FromQuoteSchema = z
     name: z.string().trim().min(1).max(200).optional(),
     /** Create one milestone per quote line item (default true). */
     milestonesFromItems: z.boolean().default(true),
-    starts_on: Ymd.nullable().optional(),
-    due_on: Ymd.nullable().optional(),
+    starts_on: CalendarDate.nullable().optional(),
+    due_on: CalendarDate.nullable().optional(),
   })
   .strict();
 export type FromQuoteInput = z.infer<typeof FromQuoteSchema>;

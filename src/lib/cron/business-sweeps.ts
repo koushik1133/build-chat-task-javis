@@ -8,6 +8,7 @@ import { processLedgerEvents } from "@/lib/ledger/posting";
 import { catchUpRefunds } from "@/lib/money/credit-notes";
 import { runPaymentPlansTick } from "@/lib/payment-plans/cron";
 import { runPaymentsTick } from "@/lib/payments/cron";
+import { recoverStaleVoids, settleOpenRefunds } from "@/lib/pos/sales";
 import { runPropertySweep } from "@/lib/property/cron";
 import { syncInterviewBookings } from "@/lib/recruiting/interviews";
 import { reconcileOffers } from "@/lib/recruiting/offers";
@@ -52,6 +53,8 @@ export function businessSteps(): SweepStep[] {
     { name: "reputation", run: () => runReputationTick(100), everyMs: 10 * MINUTE_MS },
     { name: "sales", run: () => runSalesTick() },
     { name: "bank_feeds", run: () => syncDueBankFeeds(20), everyMs: 15 * MINUTE_MS },
+    { name: "pos_voids", run: () => recoverStaleVoids(), everyMs: 5 * MINUTE_MS },
+    { name: "pos_refunds", run: () => settleOpenRefunds(), everyMs: 5 * MINUTE_MS },
     { name: "refund_catch_up", run: () => catchUpRefunds(), everyMs: HOUR_MS },
     // Last of the per-tick steps so entries include events emitted above.
     { name: "ledger", run: () => processLedgerEvents(200) },

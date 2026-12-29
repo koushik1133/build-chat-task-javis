@@ -3,6 +3,7 @@ import {
   EU_STANDARD_RATES, LEGENDS, addressFromRaw, normalizeCountry,
   type Address, type ContactTaxInfo, type TaxProfile,
 } from "./regimes";
+import { exemptionCounts } from "./exemption-expiry";
 import { indiaPlaceOfSupply, type IndiaSupplyKind } from "./place-of-supply";
 import { EU_MEMBER_STATES, US_STATES, countryForVatPrefix, validateEuVat, validateGstin, vatPrefixForCountry } from "./validators";
 
@@ -308,8 +309,8 @@ async function resolveUs<L extends TaxableLine>(i: ResolveInput<L>): Promise<Res
     meta.vat_category = "O";
     return zeroAll(items, rates, meta);
   }
-  const when = (i.docDate ?? new Date()).getTime();
-  const ex = (i.exemptions ?? []).find((e) => (e.jurisdiction.toUpperCase() === state || e.jurisdiction.toUpperCase() === "ALL" || e.jurisdiction.toUpperCase() === "US-" + state) && (!e.expires_at || new Date(e.expires_at).getTime() >= when));
+  const when = i.docDate ?? new Date();
+  const ex = (i.exemptions ?? []).find((e) => (e.jurisdiction.toUpperCase() === state || e.jurisdiction.toUpperCase() === "ALL" || e.jurisdiction.toUpperCase() === "US-" + state) && exemptionCounts(e.expires_at, when));
   if (ex || c.tax_registration_type === "exempt") {
     meta.legends.push(LEGENDS.us_exempt + (ex?.certificate_ref ? ` (${ex.certificate_ref})` : ""));
     meta.vat_category = "E";

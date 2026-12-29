@@ -230,4 +230,6 @@ export const shop = {
   "public.track.history": "History",
   "public.track.noScans": "No scans yet.",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "You already have unpaid orders waiting at this shop. Pay for one of them first, or try again later when they have expired.",
+  "public.shop.error.busy": "Another order from you is being placed right now. Please try again in a moment.",
 } as const;

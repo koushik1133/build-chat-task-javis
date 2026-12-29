@@ -59,4 +59,10 @@ export const widget_ja: Partial<PublicMessages> = {
   "public.widget.weUsuallyReplyQuickly": "通常はすぐに返信します",
   "public.widget.widgetSections": "ウィジェットのセクション",
   "public.widget.yourMessage": "メッセージ",
+  "public.widget.streetAddress": "番地・町名",
+  "public.widget.cityOrTown": "市区町村",
+  "public.widget.postalCode": "郵便番号",
+  "public.widget.visitAddressMissing": "訪問先の住所を入力してください。番地・町名と、市区町村または郵便番号が必要です。",
+  "public.widget.payTheDeposit": "デポジットを支払って時間を確保する",
+  "public.widget.saveACard": "カードを保存して時間を確保する",
 };

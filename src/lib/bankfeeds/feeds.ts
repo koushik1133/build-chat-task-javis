@@ -8,6 +8,7 @@ import { LedgerError, addDaysYmd, isYmd, toYmd } from "@/lib/ledger/types";
 import { decryptSecret, encryptSecret, isEncryptionConfigured, redactSecrets } from "@/lib/secure-store";
 import { simulatedProvider } from "./simulated";
 import { FeedError, type BankFeedProvider, type FeedInstitution, type FeedTransaction } from "./types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Bank feeds: a connected bank writes ordinary bank_lines into ordinary
@@ -130,7 +131,7 @@ export async function connectBank(dataId: string, input: z.infer<typeof ConnectS
 }
 
 export const MapSchema = z
-  .object({ account_id: z.string().min(1).max(100).nullable().optional(), start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), auto_match: z.boolean().optional(), paused: z.boolean().optional() })
+  .object({ account_id: z.string().min(1).max(100).nullable().optional(), start_date: CalendarDate.optional(), auto_match: z.boolean().optional(), paused: z.boolean().optional() })
   .strict();
 
 async function getFeedAccount(dataId: string, id: string): Promise<AccRow> {

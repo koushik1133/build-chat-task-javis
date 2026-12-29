@@ -23,6 +23,8 @@ vi.mock("@/lib/money/invoices", () => invoices);
 vi.mock("@/lib/money/credit-notes", () => ({ refundPayment: vi.fn() }));
 const stock = vi.hoisted(() => ({ consumeForOrder: vi.fn(async () => []), releaseForOrder: vi.fn(async () => [{ product_id: "p1", qty: 1 }]) }));
 vi.mock("@/lib/inventory/stock", () => stock);
+const cards = vi.hoisted(() => ({ returnToCard: vi.fn(async (..._a: unknown[]) => ({ ledgerId: "led2", replacement: null })) }));
+vi.mock("@/lib/engagement/giftcards", () => cards);
 
 import { finishUnpaidCancel, markOrderPaidForInvoice } from "@/lib/storefront/orders";
 
@@ -80,5 +82,13 @@ describe("payment that lands during a cancellation", () => {
     const released = await finishUnpaidCancel("org1", { id: "o1", invoice_id: "inv1", contact_id: null });
     expect(released).toBe(1);
     expect(invoices.voidInvoice).toHaveBeenCalledWith("org1", "inv1");
+  });
+
+  it("puts back on the gift card only what an earlier refund did not", async () => {
+    invoices.getInvoice.mockResolvedValue({ status: "sent" });
+    db.query.mockImplementation(async (sql) => (/FROM invoice_payments/.test(sql) ? [{ provider_ref: "led1", amount_minor: "500", refunded_minor: "200" }, { provider_ref: "led0", amount_minor: "100", refunded_minor: "100" }] : []));
+    db.queryOne.mockImplementation(async (sql) => (/FROM gift_card_ledger/.test(sql) ? { gift_card_id: "card1" } : /FROM orders/.test(sql) ? row() : null));
+    await finishUnpaidCancel("org1", { id: "o1", invoice_id: "inv1", contact_id: null });
+    expect(cards.returnToCard.mock.calls.map((c) => c.slice(1, 3))).toEqual([["card1", 300]]);
   });
 });

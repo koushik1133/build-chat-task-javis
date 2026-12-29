@@ -170,6 +170,32 @@ describeDb("phase 14 money findings", () => {
     expect((await bal("other_income")) - income).toBe(-800);
   });
 
+  it("an invoice refund to a voided gift card goes on a new card, owed once and never a promotion", async () => {
+    const gc = await import("@/lib/engagement/giftcards");
+    const { card } = await gc.issueGiftCard(org.dataId, { amountMinor: 3000, currency: "USD", issuedVia: "storefront", sendEmail: false });
+    const { createInvoice, listPayments } = await import("@/lib/money/invoices");
+    const { applyGiftCardToInvoice } = await import("@/lib/engagement/discounts");
+    const { refundPayment } = await import("@/lib/money/credit-notes");
+    await sweep();
+    const liability = await bal("gift_card_liability");
+    const promo = await bal("promotions");
+    const inv = await createInvoice(org.dataId, { currency: "USD", items: [{ description: "Work", qty: 1, unit_minor: 3000, tax_rate_bp: 0 }], terms_days: 0 });
+    await sql(`UPDATE invoices SET status = 'sent', sent_at = NOW() WHERE id = $1`, [inv.id]);
+    await applyGiftCardToInvoice(org.dataId, inv.id, card);
+    await gc.voidGiftCard(org.dataId, card.id);
+    await sweep();
+    expect((await bal("gift_card_liability")) - liability).toBe(3000);
+    const [payment] = await listPayments(inv.id);
+    await refundPayment(org.dataId, inv.id, { paymentId: payment.id, amount_minor: 3000, reason: null, also_credit: false } as never);
+    await sweep();
+    await sweep();
+    expect(await gc.getGiftCard(org.dataId, card.id)).toMatchObject({ status: "void", balance_minor: 0 });
+    const made = await sql<{ balance_minor: string; status: string }>(`SELECT c.balance_minor, c.status FROM gift_cards c JOIN gift_card_ledger l ON l.gift_card_id = c.id WHERE c.user_id = $1 AND l.kind = 'refund' AND l.ref_kind = 'invoice_refund' AND l.ref_id LIKE $2`, [org.dataId, `${inv.id}:%`]);
+    expect(made.map((c) => [Number(c.balance_minor), c.status])).toEqual([[3000, "active"]]);
+    expect(await bal("gift_card_liability")).toBe(liability);
+    expect(await bal("promotions")).toBe(promo);
+  });
+
   it("claims: expenses credit the employee liability and the reimbursement clears it exactly once", async () => {
     const store = await import("@/lib/spend/store");
     const { createBatch, markBatchPaid } = await import("@/lib/spend/reimburse");

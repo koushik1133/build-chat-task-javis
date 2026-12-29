@@ -114,7 +114,7 @@ export interface RecordItem {
   updated_at: string;
 }
 
-export const ACTIVITY_KINDS = ["created", "moved", "updated", "comment", "linked"] as const;
+export const ACTIVITY_KINDS = ["created", "moved", "updated", "comment", "linked", "restored"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 export interface ActivityRow {

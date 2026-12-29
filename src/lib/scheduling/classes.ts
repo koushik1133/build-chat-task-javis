@@ -19,6 +19,7 @@ import type { ClassPaymentStart, RosterPayment, SeatMoney } from "./class-paymen
 import { seatTerms, type AccessRule } from "./class-access-pure";
 import { WAITLIST_OFFER_MINUTES, planPromotions, type SeatStatus, type SessionStatus, type WaitlistStatus } from "./pure";
 import { RECURRENCE_FREQS, generateOccurrences, validateRule, type RecurrenceRule } from "./recurrence";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Classes & events: sessions with a fixed capacity, seat bookings, waitlists with timed offers,
@@ -127,10 +128,10 @@ export const RecurringSessionsSchema = z
     booking_type_id: z.string().min(1).max(100),
     freq: z.enum(RECURRENCE_FREQS),
     weekdays: z.array(z.number().int().min(0).max(6)).max(7).optional(),
-    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    start_date: CalendarDate,
     start_minute: z.number().int().min(0).max(1439),
     duration_minutes: z.number().int().min(5).max(1440).optional(),
-    until_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    until_date: CalendarDate.nullable().optional(),
     count: z.number().int().min(1).max(366).nullable().optional(),
     staff_id: z.string().max(100).nullable().optional(),
     resource_id: z.string().max(100).nullable().optional(),

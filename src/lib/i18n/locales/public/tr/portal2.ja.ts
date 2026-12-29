@@ -112,7 +112,12 @@ export const portal2_ja: Partial<PublicMessages> = {
   "public.portal.support.authorYou": "お客様",
   "public.portal.support.authorSystem": "更新",
   "public.portal.support.authorSupport": "サポート",
-  "public.portal.support.replyByEmail": "このリクエストに追記するには、受信したメールに返信してください。",
+  "public.portal.support.reply.label": "返信内容",
+  "public.portal.support.reply.send": "返信を送信",
+  "public.portal.support.reply.sent": "返信を送信しました。",
+  "public.portal.support.reply.failed": "返信を送信できませんでした。もう一度お試しください。",
+  "public.portal.support.reply.reopens": "このリクエストは解決済みです。返信すると再開されます。",
+  "public.portal.support.reply.closed": "このリクエストは終了しています。引き続きサポートが必要な場合は、新しいリクエストを作成してください。",
 
   // Privacy
   "public.portal.privacy.loadFailed": "プライバシー設定を読み込めませんでした。",

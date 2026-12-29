@@ -146,4 +146,5 @@ export const events_ja: Partial<PublicMessages> = {
   "public.checkin.cameraPreview": "カメラのプレビュー",
   "public.checkin.stopCamera": "カメラを停止",
   "public.checkin.startCamera": "カメラでスキャン",
+  "public.events.err.freeLimit": "このイベントの無料チケットの上限に達しました。さらに必要な場合は主催者にお問い合わせください。",
 };

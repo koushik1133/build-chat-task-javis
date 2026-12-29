@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, LifeBuoy, Loader2, Plus } from "lucide-react";
+import { ArrowLeft, LifeBuoy, Loader2, Plus, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
@@ -9,10 +9,11 @@ import { Banner, Loading } from "@/components/ui/feedback";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { useT } from "@/components/i18n/provider";
 import type { MessageKey } from "@/lib/i18n";
+import { PORTAL_REPLY_MAX } from "@/lib/helpdesk/reply-text";
 import { cn } from "@/lib/utils";
 import { usePortalFormat } from "./portal-ui";
 
-/** Client-portal "Support" tab: list the contact's tickets and open new ones via /api/p/tickets/[token]. */
+/** Client-portal "Support" tab: list the contact's tickets, answer them and open new ones via /api/p/tickets/[token]. */
 
 type PortalTicket = {
   id: string;
@@ -71,6 +72,20 @@ export function SupportTab({ token }: { token: string }) {
     void load();
   }, [load]);
 
+  // The link in a reply email names its ticket. Taken out of the address once used, so going back shows the list.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const linked = url.searchParams.get("ticket");
+    if (!linked) return;
+    setOpenId(linked);
+    url.searchParams.delete("ticket");
+    window.history.replaceState(window.history.state, "", url);
+  }, []);
+
+  const patchTicket = useCallback((ticket: PortalTicket) => {
+    setTickets((prev) => prev?.map((x) => (x.id === ticket.id ? ticket : x)) ?? prev);
+  }, []);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -99,7 +114,7 @@ export function SupportTab({ token }: { token: string }) {
     }
   }
 
-  if (openId) return <TicketThread token={token} id={openId} onBack={() => setOpenId(null)} />;
+  if (openId) return <TicketThread token={token} id={openId} onBack={() => setOpenId(null)} onChange={patchTicket} />;
 
   return (
     <section className="rounded-xl border border-border bg-card p-5" aria-labelledby="support-heading">
@@ -183,7 +198,7 @@ export function SupportTab({ token }: { token: string }) {
   );
 }
 
-function TicketThread({ token, id, onBack }: { token: string; id: string; onBack: () => void }) {
+function TicketThread({ token, id, onBack, onChange }: { token: string; id: string; onBack: () => void; onChange: (t: PortalTicket) => void }) {
   const t = useT();
   const f = usePortalFormat();
   const [data, setData] = useState<{ ticket: PortalTicket; messages: PortalMessage[] } | null>(null);
@@ -248,9 +263,110 @@ function TicketThread({ token, id, onBack }: { token: string; id: string; onBack
               </li>
             ))}
           </ol>
-          <p className="mt-4 text-xs text-muted-foreground">{t("public.portal.support.replyByEmail")}</p>
+          <ReplyBox
+            key={id}
+            token={token}
+            ticket={data.ticket}
+            onSent={(ticket, message) => {
+              setData((d) => (d ? { ticket, messages: [...d.messages, message] } : d));
+              onChange(ticket);
+            }}
+            onClosed={() => {
+              const ticket = { ...data.ticket, status: "closed" as const };
+              setData((d) => (d ? { ...d, ticket } : d));
+              onChange(ticket);
+            }}
+          />
         </>
       )}
     </section>
+  );
+}
+
+function ReplyBox({
+  token,
+  ticket,
+  onSent,
+  onClosed,
+}: {
+  token: string;
+  ticket: PortalTicket;
+  onSent: (ticket: PortalTicket, message: PortalMessage) => void;
+  onClosed: () => void;
+}) {
+  const t = useT();
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy || !body.trim()) return;
+    setBusy(true);
+    setError(null);
+    setSent(false);
+    try {
+      const res = await fetch(`/api/p/tickets/${token}/${encodeURIComponent(ticket.id)}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ body: body.trim() }),
+      });
+      if (res.status === 409) {
+        onClosed();
+        return;
+      }
+      if (!res.ok) {
+        setError(t(res.status === 429 ? "public.common.tooManyRequests" : "public.portal.support.reply.failed"));
+        return;
+      }
+      const d = (await res.json()) as { ticket: PortalTicket; message: PortalMessage };
+      setBody("");
+      setSent(true);
+      onSent(d.ticket, d.message);
+    } catch {
+      setError(t("public.portal.support.reply.failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (ticket.status === "closed") {
+    return (
+      <p role="status" className="mt-4 text-sm text-muted-foreground">
+        {t("public.portal.support.reply.closed")}
+      </p>
+    );
+  }
+  return (
+    <form onSubmit={send} className="mt-4 space-y-3 border-t border-border pt-4">
+      <Field label={t("public.portal.support.reply.label")} hint={ticket.status === "resolved" ? t("public.portal.support.reply.reopens") : undefined}>
+        <Textarea
+          required
+          dir="auto"
+          rows={4}
+          maxLength={PORTAL_REPLY_MAX}
+          value={body}
+          onChange={(e) => {
+            setBody(e.target.value);
+            setSent(false);
+          }}
+        />
+      </Field>
+      {error && (
+        <Banner tone="error" onDismiss={() => setError(null)} className="mb-0">
+          {error}
+        </Banner>
+      )}
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <p role="status" className="text-xs text-muted-foreground">
+          {sent ? t("public.portal.support.reply.sent") : ""}
+        </p>
+        <Button type="submit" size="sm" touch disabled={busy || !body.trim()}>
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <Send className="h-3.5 w-3.5 rtl:-scale-x-100" aria-hidden />}{" "}
+          {t("public.portal.support.reply.send")}
+        </Button>
+      </div>
+    </form>
   );
 }

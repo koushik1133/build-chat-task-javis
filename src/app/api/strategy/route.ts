@@ -9,6 +9,8 @@ import {
   defaultTitle,
   type BusinessContext,
 } from "@/lib/strategy";
+import { editStrategyResponse, strategyNotFound } from "@/lib/strategy-edit";
+import { isUuid } from "@/lib/uuid";
 
 export const maxDuration = 120;
 export const runtime = "nodejs";
@@ -105,25 +107,8 @@ export async function PATCH(req: Request) {
 
   const rawBody = await req.json().catch(() => null);
   if (!rawBody || typeof rawBody !== "object") return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
-  const { id, status, content, title } = rawBody;
-  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
-
-  if (title?.trim()) {
-    await query("UPDATE strategies SET title = $1 WHERE id = $2 AND user_id = $3", [title.trim(), id, scope.dataId]);
-  }
-  if (status) {
-    await query("UPDATE strategies SET status = $1 WHERE id = $2 AND user_id = $3", [status, id, scope.dataId]);
-  }
-  if (content !== undefined) {
-    await query("UPDATE strategies SET content = $1 WHERE id = $2 AND user_id = $3", [content, id, scope.dataId]);
-    await query(
-      "INSERT INTO strategy_versions (strategy_id, user_id, content) VALUES ($1, $2, $3)",
-      [id, scope.dataId, content]
-    ).catch(() => {});
-  }
-
-  const proposal = await queryOne("SELECT * FROM strategies WHERE id = $1 AND user_id = $2", [id, scope.dataId]);
-  return NextResponse.json({ ok: true, proposal });
+  if (!rawBody.id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  return editStrategyResponse(scope.dataId, rawBody.id, rawBody);
 }
 
 export async function DELETE(req: Request) {
@@ -135,6 +120,7 @@ export async function DELETE(req: Request) {
   if (!rawBody || typeof rawBody !== "object") return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   const { id } = rawBody;
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  if (!isUuid(id)) return strategyNotFound();
 
   await query("DELETE FROM strategy_versions WHERE strategy_id = $1 AND user_id = $2", [id, scope.dataId]).catch(() => {});
   await query("DELETE FROM strategies WHERE id = $1 AND user_id = $2", [id, scope.dataId]);

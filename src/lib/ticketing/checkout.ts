@@ -9,8 +9,9 @@ import { emailText } from "@/lib/i18n/email";
 import { getRecipientI18n } from "@/lib/i18n/public-server";
 import { recordConsent, type ConsentEvidence } from "@/lib/privacy/consent";
 import { deleteUnfinishedOrder, getOrder, insertOrder, linkOrderInvoice, type OrderDTO } from "@/lib/storefront/orders";
-import { claimHoldForOrder, convertHold, getHoldByToken, getHoldForOrder, releaseHold, retakeLapsedHold, unclaimHold } from "./holds";
+import { claimFreeHold, claimHoldForOrder, convertHold, getHoldByToken, getHoldForOrder, releaseHold, retakeLapsedHold, unclaimHold } from "./holds";
 import { attendeeTag, missingAnswers, PAYMENT_HOLD_MINUTES, seatHolders, type EventDTO, type TicketCheckoutInput } from "./pure";
+import { freeOrderMailAllowed } from "./mail-limits";
 import { ticketMail } from "./messages";
 import { TicketingError } from "./store";
 import { issueOrderTicketsLink, issueTicketsForOrder, tagContact } from "./tickets";
@@ -84,6 +85,10 @@ export async function checkoutHold(dataId: string, event: EventDTO, input: Ticke
 
   if (totals.total_minor > 0 && !(await canTakePayments(dataId, event.currency))) throw new TicketingError("payments_unavailable", "Online payment is not available right now. Please contact the organiser.", 503);
 
+  const free = totals.total_minor === 0;
+  // A free order emails whatever address was typed, at once: refused before anything is made when that inbox had enough.
+  if (free && !(await freeOrderMailAllowed(dataId, input.email))) throw new TicketingError("rate_limited", "Too many ticket orders for this email address. Please try again in an hour.", 429);
+
   const contact = await matchOrCreateContact(dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
   const consent = input.consent?.marketing === true;
   const order = await insertOrder(dataId, {
@@ -106,7 +111,14 @@ export async function checkoutHold(dataId: string, event: EventDTO, input: Ticke
   await query(`UPDATE orders SET channel = $3, updated_at = NOW() WHERE id = $1 AND user_id = $2`, [order.id, dataId, EVENTS_CHANNEL]);
 
   // Claim the hold before anything else: a second checkout with the same token sees the claim and stops.
-  if (!(await claimHoldForOrder(dataId, hold.id, order.id, input.email, PAYMENT_HOLD_MINUTES))) {
+  let claimed: boolean;
+  try {
+    claimed = free ? await claimFreeHold(dataId, event.id, hold.id, order.id, input.email, PAYMENT_HOLD_MINUTES) : await claimHoldForOrder(dataId, hold.id, order.id, input.email, PAYMENT_HOLD_MINUTES);
+  } catch (err) {
+    await deleteUnfinishedOrder(dataId, order.id).catch(() => undefined);
+    throw err;
+  }
+  if (!claimed) {
     await deleteUnfinishedOrder(dataId, order.id).catch(() => undefined);
     throw new TicketingError("hold_expired", "Your reservation expired or was already used. Please choose tickets again.", 410);
   }

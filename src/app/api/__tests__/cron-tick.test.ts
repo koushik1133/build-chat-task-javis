@@ -26,6 +26,7 @@ vi.mock("@/lib/social/publish-due", () => ({ publishDuePosts: mocks.publishDuePo
 vi.mock("@/lib/helpdesk/tickets", () => ({ runSlaSweep: mocks.runSlaSweep }));
 vi.mock("@/lib/webhooks/dispatch", () => ({ fanOutNewEvents: vi.fn(async () => ({ scanned: 0, created: 0 })), deliverPending: vi.fn(async () => ({ claimed: 0, delivered: 0, failed: 0, dead: 0 })) }));
 vi.mock("@/lib/money/quotes", () => ({ expireQuotes: vi.fn(async () => ({ scanned: 0, expired: 0, released: 0 })) }));
+vi.mock("@/lib/money/quote-followups", () => ({ sendQuoteFollowups: vi.fn(async () => ({ scanned: 0, sent: 0, skipped: 0 })) }));
 vi.mock("@/lib/mail/sync", () => ({ syncDueAccounts: vi.fn(async () => ({ claimed: 0 })) }));
 vi.mock("@/lib/voice/dialer", () => ({ dialNext: vi.fn(async () => ({ dialed: 0 })) }));
 vi.mock("@/lib/request-limits", async (orig) => ({ ...(await orig<Record<string, unknown>>()), pruneRateLimits: vi.fn(async () => 0) }));

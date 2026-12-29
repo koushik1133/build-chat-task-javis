@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { actorOf, paramId, parseBody, posError, posScope, posWriteLimit } from "@/lib/pos/http";
-import { VoidSaleSchema, voidSale } from "@/lib/pos/sales";
+import { VoidSaleSchema, voidSaleWithCards } from "@/lib/pos/sales";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,7 +13,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (limited) return limited;
     const body = await parseBody(req, VoidSaleSchema, 4_000);
     if (!body.ok) return body.res;
-    return NextResponse.json({ sale: await voidSale(scope.dataId, actorOf(scope, req), await paramId(ctx), body.data) });
+    return NextResponse.json(await voidSaleWithCards(scope.dataId, actorOf(scope, req), await paramId(ctx), body.data), { headers: { "Cache-Control": "no-store" } });
   } catch (err) {
     return posError(err, "pos.sales.id.void.POST");
   }

@@ -14,7 +14,8 @@ import { cartToLineItems, claimCartForOrder, releaseCartClaim, setCartEmail, typ
 import { visibleProductsByIds } from "./catalog";
 import { deleteUnfinishedOrder, getOrder, insertOrder, issueOrderLink, linkOrderInvoice, type OrderDTO } from "./orders";
 import { combineOrderTotals, parseCartItems, shippingCharge, ShippingAddressSchema } from "./pure";
-import type { PublicStorefront } from "./settings";
+import { ORDER_HOLD, type PublicStorefront } from "./settings";
+import { withUnpaidCap } from "./visitor-cap";
 import { quoteShipping, toOrderQuote, type ShippingOption } from "@/lib/shipping/quote";
 import { setOrderShipping } from "@/lib/shipping/shipments";
 
@@ -52,7 +53,7 @@ export const CheckoutSchema = z
 export type CheckoutInput = z.infer<typeof CheckoutSchema>;
 
 export class CheckoutError extends Error {
-  constructor(public readonly code: "empty_cart" | "unavailable" | "insufficient_stock" | "shipping_required" | "pickup_disabled" | "already_ordered" | "no_shipping_option" | "discount_invalid" | "payments_unavailable", message: string, public readonly detail: Record<string, unknown> = {}) {
+  constructor(public readonly code: "empty_cart" | "unavailable" | "insufficient_stock" | "shipping_required" | "pickup_disabled" | "already_ordered" | "no_shipping_option" | "discount_invalid" | "payments_unavailable" | "too_many_unpaid" | "busy", message: string, public readonly detail: Record<string, unknown> = {}) {
     super(message);
     this.name = "CheckoutError";
   }
@@ -146,25 +147,38 @@ export async function createOrderFromCart(pub: PublicStorefront, cart: CartRow, 
   // Nothing is reserved for an order that could never be paid.
   if (totals.total_minor > 0 && !(await canTakePayments(pub.dataId, sf.currency))) throw new CheckoutError("payments_unavailable", "Online payment is not available right now. Please contact the shop.");
 
-  const contact = portalContactId ? { id: portalContactId, created: false } : await matchOrCreateContact(pub.dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
-  // New contact, or an existing one without a language yet: remember how this shopper reads (order emails follow it).
-  if (contact && input.language) await captureContactLanguage(pub.dataId, contact.id, input.language);
-  const consent = input.consent?.marketing === true;
-
-  const order = await insertOrder(pub.dataId, {
-    customer_name: input.name,
-    customer_email: input.email,
-    customer_phone: input.phone ?? null,
-    shipping_address: input.shipping ?? null,
-    items: orderLines,
-    ...totals,
-    currency: sf.currency,
-    tax_breakdown: goods.breakdown,
-    contact_id: contact?.id ?? null,
-    cart_id: cart.id,
-    consent_marketing: consent,
-    notes: input.notes ?? null,
-  });
+  // Counted and written together, before any stock is set aside: one visitor cannot hold the shop's stock with unpaid orders.
+  const { order, contact, consent } = await withUnpaidCap(
+    pub.dataId,
+    { ip: evidence.ip, email: input.email },
+    goodsLines,
+    { holdMinutes: sf.settings.order_hold_minutes ?? ORDER_HOLD.default, maxQty: sf.settings.max_qty_per_line },
+    (why) =>
+      why === "busy"
+        ? new CheckoutError("busy", "Another order from you is being placed right now. Please try again in a moment.")
+        : new CheckoutError("too_many_unpaid", "You already have unpaid orders waiting at this shop. Pay for one of them first, or try again later when they have expired."),
+    async () => {
+      const contact = portalContactId ? { id: portalContactId, created: false } : await matchOrCreateContact(pub.dataId, { name: input.name, email: input.email, phone: input.phone ?? null });
+      // New contact, or an existing one without a language yet: remember how this shopper reads (order emails follow it).
+      if (contact && input.language) await captureContactLanguage(pub.dataId, contact.id, input.language);
+      const consent = input.consent?.marketing === true;
+      const order = await insertOrder(pub.dataId, {
+        customer_name: input.name,
+        customer_email: input.email,
+        customer_phone: input.phone ?? null,
+        shipping_address: input.shipping ?? null,
+        items: orderLines,
+        ...totals,
+        currency: sf.currency,
+        tax_breakdown: goods.breakdown,
+        contact_id: contact?.id ?? null,
+        cart_id: cart.id,
+        consent_marketing: consent,
+        notes: input.notes ?? null,
+      });
+      return { order, contact, consent };
+    }
+  );
 
   if (option) await setOrderShipping(pub.dataId, order.id, option.label, toOrderQuote(option)).catch((e) => console.error("[checkout] shipping method not stored:", e));
 

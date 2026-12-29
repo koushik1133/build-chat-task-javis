@@ -1,5 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { recordAudit } from "@/lib/audit";
 import { requireScope } from "@/lib/auth/scope";
+import { sendStatement, STATEMENT_SKIP_TEXT } from "@/lib/money/statement-send";
+import { isUuid } from "@/lib/uuid";
 import { buildStatement } from "@/lib/money/statements";
 import { errorResponse, paramId } from "@/lib/money/http";
 import { buildStatementPdf, pdfResponse } from "@/lib/pdf/documents";
@@ -36,5 +39,24 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     return NextResponse.json({ statement });
   } catch (err) {
     return errorResponse(err, "crm.contacts.id.statement.GET");
+  }
+}
+
+/**
+ * POST /api/crm/contacts/[id]/statement — email the customer what they still have to pay, to the address on their record.
+ * The link in the email acts as the customer, so it needs billing edit and customers, like a portal link.
+ */
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  try {
+    const scope = await requireScope({ area: "billing", edit: true });
+    if (!scope.can("crm")) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    const id = await paramId(ctx);
+    if (!isUuid(id)) return NextResponse.json({ error: "not_found" }, { status: 404 });
+    const r = await sendStatement(scope.dataId, id);
+    if (!r.ok) return NextResponse.json({ error: r.reason, detail: STATEMENT_SKIP_TEXT[r.reason] }, { status: r.reason === "not_found" ? 404 : 409 });
+    await recordAudit(scope, { action: "send", entity: "statement", entityId: id, after: { to: r.to }, req });
+    return NextResponse.json({ ok: true, to: r.to });
+  } catch (err) {
+    return errorResponse(err, "crm.contacts.id.statement.POST");
   }
 }

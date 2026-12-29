@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
       const entity = { kind: "invoice", id: inv.id };
       await commitDiscounts(scope.dataId, r, entity, inv.contact_id);
       try {
-        await updateInvoice(scope.dataId, inv.id, { items: [...inv.items, ...r.lines] });
+        await updateInvoice(scope.dataId, inv.id, { items: [...inv.items, ...r.lines], expected_lines_version: inv.lines_version });
       } catch (err) {
         await rollbackDiscounts(scope.dataId, entity, inv.contact_id, r.points?.points ?? 0);
         throw err;

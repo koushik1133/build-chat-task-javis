@@ -204,4 +204,6 @@ export const shop_es: Partial<PublicMessages> = {
   "public.track.history": "Historial",
   "public.track.noScans": "Aún no hay escaneos.",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "Ya tienes pedidos sin pagar en esta tienda. Paga uno primero o vuelve a intentarlo más tarde, cuando hayan caducado.",
+  "public.shop.error.busy": "Se está realizando otro pedido tuyo en este momento. Vuelve a intentarlo en un momento.",
 };

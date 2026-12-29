@@ -204,4 +204,6 @@ export const shop_hi: Partial<PublicMessages> = {
   "public.track.history": "इतिहास",
   "public.track.noScans": "अभी कोई स्कैन नहीं हुआ।",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "इस दुकान में आपके कुछ ऑर्डर का भुगतान अभी बाकी है। पहले उनमें से एक का भुगतान करें, या उनकी समय-सीमा खत्म होने पर बाद में फिर कोशिश करें।",
+  "public.shop.error.busy": "आपका एक और ऑर्डर अभी दर्ज हो रहा है। कृपया थोड़ी देर में फिर कोशिश करें।",
 };

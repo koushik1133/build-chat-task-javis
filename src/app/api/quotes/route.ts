@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { createQuote, listQuotes } from "@/lib/money/quotes";
+import { withFollowups } from "@/lib/money/quote-followups";
+import { getBillingSettings } from "@/lib/money/settings";
 import { QuoteBodySchema, errorResponse, parseBody } from "@/lib/money/http";
 import { normaliseCursor, page, parseListParams } from "@/lib/public-api/pagination";
 
@@ -25,7 +27,8 @@ export async function GET(req: NextRequest) {
       const list = parseListParams(req.nextUrl, { limit: 50 });
       if (list.badCursor) return NextResponse.json({ error: "invalid cursor" }, { status: 400 });
       const pg = page(await listQuotes(scope.dataId, { status, cursor: list.cursor, limit: list.limit + 1 }), list.limit, (r) => normaliseCursor(r));
-      return NextResponse.json({ quotes: pg.data, next_cursor: pg.next_cursor });
+      const [quotes, settings] = await Promise.all([withFollowups(scope.dataId, pg.data), getBillingSettings(scope.dataId)]);
+      return NextResponse.json({ quotes, next_cursor: pg.next_cursor, followups_enabled: settings.quote_followups_enabled });
     }
     const quotes = await listQuotes(scope.dataId, { status });
     return NextResponse.json({ quotes });

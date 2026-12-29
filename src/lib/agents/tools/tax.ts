@@ -6,16 +6,16 @@ import { REGIMES, isRegime } from "@/lib/tax-compliance/regimes";
 import { loadReport } from "@/lib/tax-compliance/reports-data";
 import { getTaxProfile } from "@/lib/tax-compliance/store";
 import { lookupVies, validatePan, validateTaxId } from "@/lib/tax-compliance/validators";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /** Tax tools (read-only): filing-ready report summary and tax-id validation. */
 
 const fail = (error: string): ToolResult => ({ ok: false, summary: error, error });
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const ReportInput = z.object({
   regime: z.enum(REGIMES).optional(),
-  from: z.string().regex(DATE),
-  to: z.string().regex(DATE),
+  from: CalendarDate,
+  to: CalendarDate,
 });
 type ReportInputT = z.infer<typeof ReportInput>;
 

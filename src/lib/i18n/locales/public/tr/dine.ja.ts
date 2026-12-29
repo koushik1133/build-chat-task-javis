@@ -134,4 +134,5 @@ export const dine_ja: Partial<PublicMessages> = {
   "public.dine.mail.cancelledSubject": "キャンセル: {org} のご予約、{when}",
   "public.dine.mail.cancelledBody": "{name} 様\n\n{org} のご予約（{when}、人数: {party}）はキャンセルされました。",
   "public.dine.mail.tableReady": "{name} 様、{org} のお席の用意ができました。受付までお越しください。",
+  "public.dine.tooMany": "こちらではすでに複数のご予約があります。先にいずれかをキャンセルするか、レストランにお問い合わせください。",
 };
