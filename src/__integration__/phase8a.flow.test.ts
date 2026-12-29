@@ -121,7 +121,19 @@ describeDb("phase 8 flow", () => {
     big.set("file", new File([new Uint8Array(21 * 1024 * 1024).fill(0x61)], "huge.csv", { type: "text/csv" }));
     big.set("entity_kind", "contact");
     big.set("entity_id", contactId);
-    const tooBig = await call<{ error: string }>(route.POST, new NextRequest(`http://localhost:3001/api/attachments`, { method: "POST", body: big }), {}, 413);
+    // Sent in pieces, as a server receives it. Node 24 throws outside the request when a body made straight from FormData is cut off.
+    const form = new Response(big);
+    const raw = new Uint8Array(await form.arrayBuffer());
+    let sent = 0;
+    const pieces = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent >= raw.length) return c.close();
+        c.enqueue(raw.slice(sent, (sent += 65_536)));
+      },
+    });
+    const bigReq = new NextRequest(`http://localhost:3001/api/attachments`, { method: "POST", headers: { "content-type": form.headers.get("content-type")! }, body: pieces, duplex: "half" });
+    const tooBig = await call<{ error: string }>(route.POST, bigReq, {}, 413);
+    expect(sent).toBeLessThan(raw.length);
     expect(tooBig.body.error).toBe("payload_too_large");
 
     // Purge sweep: soft-deleted 31 days ago → storage object and row removed; a fresh soft delete is kept.

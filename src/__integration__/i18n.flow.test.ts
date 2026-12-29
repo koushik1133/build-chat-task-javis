@@ -100,8 +100,9 @@ describeDb("languages flow", () => {
     // First words of each template, up to the first placeholder.
     const lead = (s: string) => s.split("{")[0].trim();
     expect(lead(fr.body).length).toBeGreaterThan(2);
-    expect(mail?.body).toContain(lead(fr.body));
-    expect(mail?.body).not.toContain(lead(en.body));
+    // Only how it starts: the random cancel link can contain any short word, "Hi" included.
+    expect(mail?.body.startsWith(lead(fr.body))).toBe(true);
+    expect(mail?.body.startsWith(lead(en.body))).toBe(false);
     expect(mail?.subject).not.toContain(lead(en.subject) || "Booking confirmed");
     expect(mail?.body).toContain(booked.body.cancelPath);
 
