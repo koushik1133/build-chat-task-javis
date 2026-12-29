@@ -57,6 +57,8 @@ const NEEDS: Record<NeedsYouKind, { label: string; cta: string; tone: Tone }> = 
   bill: { label: "Bill to pay", cta: "Open bills", tone: "warning" },
   booking: { label: "Today", cta: "Open calendar", tone: "accent" },
   shop_order: { label: "Unpaid order", cta: "View orders", tone: "warning" },
+  quote: { label: "Quote", cta: "Follow up", tone: "info" },
+  due_back: { label: "Due back", cta: "See who", tone: "info" },
 };
 
 const AGENT_TONES: Record<string, Tone> = { done: "success", running: "info", queued: "neutral", awaiting_approval: "warning", failed: "danger", cancelled: "neutral" };

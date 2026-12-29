@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { rentPeriods, type RentPeriod } from "@/lib/property/pure";
 import { LATE_FEE_KINDS } from "@/lib/property/pure.shared";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const TUITION_FREQUENCIES = ["monthly", "weekly"] as const;
 export type TuitionFrequency = (typeof TUITION_FREQUENCIES)[number];
@@ -17,7 +18,7 @@ export const TuitionInputSchema = z
     amount_minor: z.number().int().min(1).max(100_000_000_000),
     frequency: z.enum(TUITION_FREQUENCIES),
     bill_day: z.number().int().min(1).max(28).default(1),
-    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    start_date: CalendarDate,
     late_fee_kind: z.enum(LATE_FEE_KINDS).default("none"),
     late_fee_minor: z.number().int().min(0).max(100_000_000_000).default(0),
     late_fee_bp: z.number().int().min(0).max(5_000).default(0),

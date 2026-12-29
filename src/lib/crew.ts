@@ -1,7 +1,8 @@
 import { randomUUID } from "crypto";
-import { query, queryOne } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne } from "@/lib/dsql";
 import { resolveShareToken, type ShareTokenRow } from "@/lib/share-tokens";
 import { tableExists } from "@/lib/table-exists";
+import { setTaskDone } from "@/lib/tasks/repeat";
 import { minutesBetween } from "@/lib/finance/time";
 import { openAttendance } from "@/lib/workforce/attendance";
 import { clockPolicy, clockState, punch, type PunchInput } from "@/lib/timeclock/clock";
@@ -189,6 +190,30 @@ export async function resolveCrewToken(token: string): Promise<CrewToken | null>
   return { ...row, label: extra?.label ?? null, staff_id: extra?.staff_id ?? null };
 }
 
+/**
+ * The login of the person a crew link belongs to: tasks are given to a login, not to a staff profile. Null for someone
+ * without a login, and when it cannot be read; they then see only what nobody is assigned to.
+ */
+async function crewLogin(dataId: string, staffId: string): Promise<string | null> {
+  const row = await queryOne<{ user_id: string | null }>(`SELECT m.user_id FROM staff_profiles s JOIN memberships m ON m.id = s.membership_id WHERE s.user_id = $1 AND s.id = $2`, [dataId, staffId]).catch(() => null);
+  return row?.user_id ?? null;
+}
+
+/**
+ * Tasks or bookings a link may see and change: for one person's link their own and unassigned ones, for a shared link all.
+ * `run` gets the extra condition and its value. Before the column exists nothing can be assigned to anyone, so every row
+ * counts as unassigned.
+ */
+async function onlyTheirs<T>(column: "assignee_id" | "staff_id", linked: boolean, who: string | null, at: number, run: (and: string, value: unknown[]) => Promise<T[]>): Promise<T[]> {
+  if (!linked) return run("", []);
+  try {
+    return await run(` AND (${column} IS NULL OR ${column} = $${at}::text)`, [who]);
+  } catch (err) {
+    if (!isUndefinedColumn(err)) throw err;
+    return run("", []);
+  }
+}
+
 async function defaultTimezone(dataId: string): Promise<string> {
   const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE user_id = $1 ORDER BY created_at ASC LIMIT 1`, [dataId]).catch(() => null);
   return isValidTimeZone(cal?.timezone) ? cal.timezone : "UTC";
@@ -199,17 +224,23 @@ export async function getCrewDay(t: CrewToken, tzParam?: string | null): Promise
   const timezone = isValidTimeZone(tzParam) ? tzParam : await defaultTimezone(dataId);
   const { date, start, end } = dayRangeInTz(timezone);
 
+  const linked = Boolean(t.staff_id);
+  const login = t.staff_id ? await crewLogin(dataId, t.staff_id) : null;
   const [org, tasks, bookings, hasTickets, hasTime] = await Promise.all([
     queryOne<{ name: string }>(`SELECT name FROM organizations WHERE id = $1`, [t.entity_id]).catch(() => null),
-    query<CrewTask>(
-      `SELECT id, title, done, created_at FROM tasks WHERE user_id = $1 AND deleted_at IS NULL AND (done = FALSE OR created_at >= $2)
-        ORDER BY done ASC, created_at DESC LIMIT 100`,
-      [dataId, start.toISOString()]
+    onlyTheirs<CrewTask>("assignee_id", linked, login, 3, (and, value) =>
+      query<CrewTask>(
+        `SELECT id, title, done, created_at FROM tasks WHERE user_id = $1 AND deleted_at IS NULL AND (done = FALSE OR created_at >= $2)${and}
+          ORDER BY done ASC, created_at DESC LIMIT 100`,
+        [dataId, start.toISOString(), ...value]
+      )
     ).catch(() => [] as CrewTask[]),
-    query<CrewBooking>(
-      `SELECT id, name, phone, starts_at, ends_at, status, notes FROM bookings
-        WHERE user_id = $1 AND starts_at >= $2 AND starts_at < $3 AND status <> 'cancelled' ORDER BY starts_at ASC LIMIT 100`,
-      [dataId, start.toISOString(), end.toISOString()]
+    onlyTheirs<CrewBooking>("staff_id", linked, t.staff_id, 4, (and, value) =>
+      query<CrewBooking>(
+        `SELECT id, name, phone, starts_at, ends_at, status, notes FROM bookings
+          WHERE user_id = $1 AND starts_at >= $2 AND starts_at < $3 AND status <> 'cancelled'${and} ORDER BY starts_at ASC LIMIT 100`,
+        [dataId, start.toISOString(), end.toISOString(), ...value]
+      )
     ).catch(() => [] as CrewBooking[]),
     tableExists("tickets"),
     tableExists("time_entries"),
@@ -407,9 +438,9 @@ export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record
       }
     }
     case "complete_task": {
-      const rows = await query<{ id: string; done: boolean }>(
-        `UPDATE tasks SET done = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id, done`,
-        [a.taskId, dataId, a.done ?? true]
+      const login = t.staff_id ? await crewLogin(dataId, t.staff_id) : null;
+      const rows = await onlyTheirs<{ id: string; done: boolean }>("assignee_id", Boolean(t.staff_id), login, 4, (and, value) =>
+        setTaskDone(dataId, a.taskId, a.done ?? true, { and, value }).then((r) => (r ? [{ id: r.task.id, done: r.task.done }] : []))
       );
       if (!rows[0]) throw new CrewActionError(404, "Task not found.");
       return { task: rows[0] };
@@ -419,10 +450,13 @@ export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record
       if (!note) throw new CrewActionError(400, "Note is empty.");
       const stamp = new Date().toISOString().slice(0, 16).replace("T", " ");
       if (a.bookingId) {
-        const rows = await query<{ id: string }>(
-          `UPDATE bookings SET notes = CONCAT(COALESCE(notes, ''), CASE WHEN notes IS NULL OR notes = '' THEN '' ELSE E'\n' END, $3), updated_at = NOW()
-            WHERE id = $1 AND user_id = $2 RETURNING id`,
-          [a.bookingId, dataId, `[${stamp} ${who}] ${note}`]
+        const line = `[${stamp} ${who}] ${note}`;
+        const rows = await onlyTheirs<{ id: string }>("staff_id", Boolean(t.staff_id), t.staff_id, 4, (and, value) =>
+          query<{ id: string }>(
+            `UPDATE bookings SET notes = CONCAT(COALESCE(notes, ''), CASE WHEN notes IS NULL OR notes = '' THEN '' ELSE E'\n' END, $3::text), updated_at = NOW()
+              WHERE id = $1 AND user_id = $2${and} RETURNING id`,
+            [a.bookingId, dataId, line, ...value]
+          )
         );
         if (!rows[0]) throw new CrewActionError(404, "Booking not found.");
       }

@@ -78,6 +78,8 @@ export const notify = {
   /* helpdesk — `{message}` is the agent's reply (content, never translated) */
   "email.ticketReply.subject": "Re: {subject} [{number}]",
   "email.ticketReply.body": "{message}\n\n—\n{org}",
+  /** Added under the reply when the customer can answer in their portal. */
+  "email.ticketReply.portal": "To reply, open this request in your customer portal:\n{url}\n\nThis link is private to you, so please do not forward this email.",
 
   /* surveys */
   "email.surveyInvite.subject": "How did we do? {org}",
@@ -103,7 +105,7 @@ type NotifyTranslations = Partial<Record<keyof typeof notify, string>>;
 
 /*
  * Translations, spread into `../<locale>.ts`. Placeholders must match English.
- * `email.ticketReply.*` is left untranslated on purpose ("Re:" threads in every
+ * `email.ticketReply.subject` and `.body` are left untranslated on purpose ("Re:" threads in every
  * mail client; the body is the agent's own words). SMS keeps the STOP keyword.
  */
 

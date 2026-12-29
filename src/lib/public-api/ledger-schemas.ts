@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { Id, ListQuery } from "./schemas";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /** API v1 schemas for the built-in books (Phase 12). Amounts are minor units; report figures are in the books' base currency. */
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const AccountType = z.enum(["asset", "liability", "equity", "income", "expense"]);
 
 export const LedgerAccountListQuery = ListQuery.extend({
-  as_of: Ymd.optional().describe("Balances as of this date (YYYY-MM-DD)"),
+  as_of: CalendarDate.optional().describe("Balances as of this date (YYYY-MM-DD)"),
   archived: z.enum(["true", "false"]).optional(),
 });
 export const LedgerAccount = z.object({
@@ -28,8 +28,8 @@ export const JournalEntryListQuery = ListQuery.extend({
   status: z.enum(["draft", "posted", "reversed"]).optional(),
   source_kind: z.string().max(40).optional(),
   account_id: Id.optional(),
-  from: Ymd.optional(),
-  to: Ymd.optional(),
+  from: CalendarDate.optional(),
+  to: CalendarDate.optional(),
 });
 export const JournalLine = z.object({
   id: Id,
@@ -49,7 +49,7 @@ export const JournalLine = z.object({
 export const JournalEntry = z.object({
   id: Id,
   number: z.number().int(),
-  entry_date: Ymd,
+  entry_date: CalendarDate,
   memo: z.string().nullable(),
   source_kind: z.string(),
   source_id: z.string(),
@@ -64,11 +64,11 @@ export const JournalEntry = z.object({
   lines: z.array(JournalLine).optional(),
 });
 
-export const AsOfQuery = z.object({ as_of: Ymd.optional().describe("YYYY-MM-DD (default today)") });
-export const RangeQuery = z.object({ from: Ymd.optional().describe("YYYY-MM-DD (default first day of this month)"), to: Ymd.optional().describe("YYYY-MM-DD (default today)") });
+export const AsOfQuery = z.object({ as_of: CalendarDate.optional().describe("YYYY-MM-DD (default today)") });
+export const RangeQuery = z.object({ from: CalendarDate.optional().describe("YYYY-MM-DD (default first day of this month)"), to: CalendarDate.optional().describe("YYYY-MM-DD (default today)") });
 
 export const TrialBalance = z.object({
-  as_of: Ymd,
+  as_of: CalendarDate,
   currency: z.string(),
   rows: z.array(z.object({ account_id: z.string(), code: z.string(), name: z.string(), type: AccountType, balance_debit: z.number().int(), balance_credit: z.number().int() })),
   total_debit: z.number().int(),
@@ -79,9 +79,9 @@ export const TrialBalance = z.object({
 const PnlLine = z.object({ account_id: z.string(), code: z.string(), name: z.string(), amount_minor: z.number().int(), previous_minor: z.number().int(), budget_minor: z.number().int().nullable() });
 const PnlTotals = z.object({ income: z.number().int(), cogs: z.number().int(), gross_profit: z.number().int(), expenses: z.number().int(), net_profit: z.number().int() });
 export const ProfitAndLoss = z.object({
-  from: Ymd,
-  to: Ymd,
-  previous_range: z.object({ from: Ymd, to: Ymd }),
+  from: CalendarDate,
+  to: CalendarDate,
+  previous_range: z.object({ from: CalendarDate, to: CalendarDate }),
   currency: z.string(),
   income: z.array(PnlLine),
   cogs: z.array(PnlLine),
@@ -93,7 +93,7 @@ export const ProfitAndLoss = z.object({
 
 const SheetLine = z.object({ account_id: z.string().nullable(), code: z.string(), name: z.string(), amount_minor: z.number().int() });
 export const BalanceSheet = z.object({
-  as_of: Ymd,
+  as_of: CalendarDate,
   currency: z.string(),
   assets: z.array(SheetLine),
   liabilities: z.array(SheetLine),

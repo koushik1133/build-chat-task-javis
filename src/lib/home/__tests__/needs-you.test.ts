@@ -4,7 +4,7 @@ const q = vi.hoisted(() => ({ query: vi.fn(), queryOne: vi.fn(), tableExists: vi
 vi.mock("@/lib/dsql", () => ({ query: q.query, queryOne: q.queryOne }));
 vi.mock("@/lib/table-exists", () => ({ tableExists: q.tableExists }));
 
-import { billsDueItems, bookingsTodayItems, lowStockItems, newLeadItems, unpaidShopOrderItems, NEEDS_AREA, type NeedsCtx } from "../needs-you";
+import { billsDueItems, bookingsTodayItems, dueBackItems, lowStockItems, newLeadItems, quotesWaitingItems, unpaidShopOrderItems, NEEDS_AREA, type NeedsCtx } from "../needs-you";
 import { NEEDS_YOU_KINDS, type NeedsYouItem } from "../kpis";
 
 const NOW = "2026-12-21T09:00:00.000Z";
@@ -133,8 +133,43 @@ describe("needs you: unpaid shop orders", () => {
   });
 });
 
+describe("needs you: customers due back", () => {
+  const row = (id: string, contact: string, name: string, starts: string) => ({ id, contact_id: contact, booking_type_id: "t1", starts_at: starts, rebook_reminded_at: null, full_name: name, email: null, phone: null, service: "Haircut", slug: "haircut", active: true, rebook_after_days: 42, timezone: "UTC" });
+  it("is one item counting each customer once and linking to the list", async () => {
+    q.query.mockResolvedValueOnce([row("b1", "c1", "Ana", "2026-11-01T10:00:00Z"), row("b2", "c1", "Ana", "2026-11-02T10:00:00Z"), row("b3", "c2", "Ben", "2026-11-03T10:00:00Z")]);
+    const items = await dueBackItems(ctx);
+    typed(items, "due_back");
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe("2 customers due back");
+    expect(items[0].href).toBe("/calendar#due-back");
+    expect(q.query.mock.calls[0][0]).toContain("rebook_reminded_at IS NULL");
+  });
+  it("is empty when nobody is due", async () => {
+    q.query.mockResolvedValueOnce([]);
+    expect(await dueBackItems(ctx)).toEqual([]);
+  });
+});
+
+describe("needs you: quotes waiting for an answer", () => {
+  const row = { id: "q1", number: "Q-7", total_minor: "12500", currency: "GBP", valid_until: "2026-12-23T10:00:00Z", sent: "2026-12-16T09:00:00Z", contact_name: "Ana" };
+  it("names the customer, the amount, how long it has waited and when it runs out", async () => {
+    q.query.mockResolvedValueOnce([row]);
+    const items = await quotesWaitingItems(ctx);
+    typed(items, "quote");
+    expect(items[0]).toMatchObject({ title: "Quote Q-7 waiting for an answer", href: "/billing?quote=q1" });
+    expect(items[0].detail).toBe("Ana · £125.00 · sent 5 days ago · runs out in 2 days");
+    // One that was invoiced without a recorded answer is not waiting for one.
+    expect(String(q.query.mock.calls[0][0])).toMatch(/NOT EXISTS \(SELECT 1 FROM invoices qi WHERE qi\.quote_id = q\.id/);
+  });
+  it("still works before the last-sent column exists", async () => {
+    q.query.mockRejectedValueOnce(new Error('column "last_sent_at" does not exist')).mockResolvedValueOnce([row]);
+    expect(await quotesWaitingItems(ctx)).toHaveLength(1);
+    expect(String(q.query.mock.calls[1][0])).not.toContain("last_sent_at");
+  });
+});
+
 describe("needs you: permissions", () => {
   it("each new kind is tied to the area that opens its screen", () => {
-    expect(NEEDS_AREA).toEqual({ lead: "leads", low_stock: "billing", bill: "billing", booking: "calendar", shop_order: "billing" });
+    expect(NEEDS_AREA).toEqual({ lead: "leads", low_stock: "billing", bill: "billing", booking: "calendar", shop_order: "billing", due_back: "calendar", quote: "billing" });
   });
 });

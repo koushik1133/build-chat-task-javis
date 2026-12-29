@@ -4,7 +4,7 @@ import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Archive, FolderKanban, Pencil } from "lucide-react";
+import { ArrowLeft, Archive, Copy, FolderKanban, Pencil } from "lucide-react";
 import { PageContainer } from "@/components/page-container";
 import { AttachmentPanel } from "@/components/attachments/attachment-panel";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import { Gantt } from "@/components/projects/gantt";
 import { OverviewTab } from "@/components/projects/overview-tab";
 import { TasksTab } from "@/components/projects/tasks-tab";
 import { CostsTab } from "@/components/projects/costs-tab";
+import { CopyProjectDialog } from "@/components/projects/copy-project-dialog";
 import { EditProjectDialog } from "@/components/projects/edit-project-dialog";
 import type { Notice, ProjectDetail } from "@/components/projects/types";
 import { PROJECT_STATUS_LABEL } from "@/lib/projects/pure.shared";
@@ -59,6 +60,7 @@ function ProjectInner() {
   const [timeline, setTimeline] = useState<TimelineData | null>(null);
   const [timelineErr, setTimelineErr] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [copying, setCopying] = useState(false);
 
   const notify = useCallback((tone: Notice["tone"], text: string) => {
     setNotice({ tone, text });
@@ -129,6 +131,9 @@ function ProjectInner() {
             <Button variant="outline" touch onClick={() => setEditing(true)}>
               <Pencil className="h-4 w-4" aria-hidden /> Edit project
             </Button>
+            <Button variant="outline" touch data-creates="" onClick={() => setCopying(true)}>
+              <Copy className="h-4 w-4" aria-hidden /> Copy project
+            </Button>
             {!p.archived_at && (
               <Button variant="ghost" touch onClick={archive}>
                 <Archive className="h-4 w-4" aria-hidden /> Archive
@@ -173,6 +178,16 @@ function ProjectInner() {
           <TabPanel id="project" value="files">
             {tab === "files" && <AttachmentPanel entityKind="project" entityId={detail.project.id} canEdit={!detail.project.archived_at} />}
           </TabPanel>
+          {copying && (
+            <CopyProjectDialog
+              project={detail.project}
+              onClose={() => setCopying(false)}
+              onCopied={(copy) => {
+                setCopying(false);
+                router.push(`/projects/${encodeURIComponent(copy.id)}?tab=tasks`);
+              }}
+            />
+          )}
           {editing && (
             <EditProjectDialog
               project={detail.project}

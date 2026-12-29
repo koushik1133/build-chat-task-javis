@@ -266,7 +266,7 @@ export interface CreateBookingInput {
   staffId?: string | null;
   /** Recurring appointment series this booking belongs to (`recurrences.id`). */
   seriesId?: string | null;
-  /** Suppress the per-booking customer email (a series sends one summary instead). */
+  /** Suppress the per-booking customer email and team notice (a series sends one summary of each instead). */
   quiet?: boolean;
   /** Booker's language (BCP-47) — stored on the CRM contact when it has none yet. */
   language?: string | null;
@@ -540,7 +540,7 @@ export async function createBooking(dataId: string, input: CreateBookingInput): 
         data: { bookingId: id, kind: "booking.confirmation", locale: i18n.locale },
       });
     }
-    await enqueueNotification(dataId, {
+    if (!input.quiet) await enqueueNotification(dataId, {
       channel: "in_app",
       recipient: dataId,
       subject: `New booking: ${booking.name}`,
@@ -616,6 +616,23 @@ export async function setTypeHomeVisit(dataId: string, typeId: string, on: boole
   return rows.length > 0;
 }
 
+/** How many days after a visit customers usually come back, per booking type that has one set (`booking_types.rebook_after_days`). */
+export async function rebookIntervals(dataId: string): Promise<Record<string, number>> {
+  try {
+    const rows = await query<{ id: string; rebook_after_days: number }>(`SELECT id, rebook_after_days FROM booking_types WHERE user_id = $1 AND rebook_after_days > 0`, [dataId]);
+    return Object.fromEntries(rows.map((r) => [r.id, Number(r.rebook_after_days)]));
+  } catch (err) {
+    if (!isUndefinedColumn(err)) throw err;
+    return {};
+  }
+}
+
+/** Set or clear (null) the usual gap between visits. False when the type is not in this workspace. */
+export async function setTypeRebookAfter(dataId: string, typeId: string, days: number | null): Promise<boolean> {
+  const rows = await query<{ id: string }>(`UPDATE booking_types SET rebook_after_days = $3 WHERE user_id = $1 AND id = $2 RETURNING id`, [dataId, typeId, days]);
+  return rows.length > 0;
+}
+
 export interface ListBookingsOptions {
   /** Bookings starting at/after this instant. */
   from?: Date | null;
@@ -682,7 +699,8 @@ async function handOverGroup(dataId: string, b: Pick<BookingRow, "id" | "booking
   return true;
 }
 
-export async function cancelBooking(dataId: string, id: string, reason?: string): Promise<BookingRow | null> {
+/** `quiet` leaves out the customer email and the team notice: cancelling a series sends one summary of each instead. */
+export async function cancelBooking(dataId: string, id: string, reason?: string, opts: { quiet?: boolean } = {}): Promise<BookingRow | null> {
   const existing = await getBooking(dataId, id);
   if (!existing) return null;
   if (existing.status === "cancelled") return existing;
@@ -692,7 +710,7 @@ export async function cancelBooking(dataId: string, id: string, reason?: string)
   const cal = await queryOne<{ timezone: string }>(`SELECT timezone FROM calendars WHERE id = $1`, [existing.calendar_id]);
   const when = fmtWhen(existing.starts_at, cal?.timezone ?? "UTC");
   try {
-    if (existing.email) {
+    if (existing.email && !opts.quiet) {
       const i18n = await getRecipientI18n(dataId, { contactId: existing.contact_id, email: existing.email });
       const reasonText = reason === CUSTOMER_CANCEL_REASON ? emailText("email.bookingCancelled.byCustomer", i18n.locale) : reason;
       const msg = renderEmail("bookingCancelled", i18n.locale, {
@@ -708,7 +726,7 @@ export async function cancelBooking(dataId: string, id: string, reason?: string)
         data: { bookingId: id, kind: "booking.cancelled", locale: i18n.locale },
       });
     }
-    await enqueueNotification(dataId, {
+    if (!opts.quiet) await enqueueNotification(dataId, {
       channel: "in_app",
       recipient: dataId,
       subject: `Booking cancelled: ${existing.name}`,
@@ -840,7 +858,7 @@ export async function rescheduleBooking(
   bookingId: string,
   startsAt: string | Date,
   by: RescheduleBy = "staff",
-  opts: { windowHours?: number; now?: Date; force?: boolean; moveJob?: boolean; actor?: string | null; notify?: boolean } = {}
+  opts: { windowHours?: number; now?: Date; force?: boolean; moveJob?: boolean; actor?: string | null; notify?: boolean; /** No customer email and no team notice (a series move sends one summary of each). */ quiet?: boolean } = {}
 ): Promise<BookingRow & { job_move?: JobMove | null }> {
   const existing = await getBooking(dataId, bookingId);
   if (!existing) throw new BookingValidationError("booking not found");
@@ -981,7 +999,7 @@ export async function rescheduleBooking(
   const when = fmtWhen(updated.starts_at, cal.timezone);
   const label = type?.name ?? "appointment";
   try {
-    if (existing.email && opts.notify !== false) {
+    if (existing.email && opts.notify !== false && !opts.quiet) {
       const i18n = await getRecipientI18n(dataId, { contactId: existing.contact_id, email: existing.email });
       const msg = renderEmail("bookingRescheduled", i18n.locale, {
         label: type?.name ?? emailText("email.bookingRescheduled.defaultLabel", i18n.locale),
@@ -996,7 +1014,7 @@ export async function rescheduleBooking(
         data: { bookingId: existing.id, kind: "booking.rescheduled", locale: i18n.locale },
       });
     }
-    await enqueueNotification(dataId, {
+    if (!opts.quiet) await enqueueNotification(dataId, {
       channel: "in_app",
       recipient: dataId,
       subject: `Booking rescheduled: ${existing.name}`,

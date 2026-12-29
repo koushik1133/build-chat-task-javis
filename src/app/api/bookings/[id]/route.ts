@@ -5,6 +5,7 @@ import { BookingConflictError, BookingMoveWarning, BookingValidationError, cance
 import { getBookingBilling } from "@/lib/calendar/booking-invoice";
 import { query, queryOne } from "@/lib/dsql";
 import { formatAddress } from "@/lib/scheduling/pure";
+import { getBookingSeries } from "@/lib/scheduling/series";
 import { recordAudit } from "@/lib/audit";
 import { Timestamp } from "@/lib/validation/timestamp";
 
@@ -23,12 +24,14 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const { id } = await ctx.params;
     const booking = await getBooking(scope.dataId, id);
     if (!booking) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    const [type, extras, contact, job, timezone] = await Promise.all([
+    const [type, extras, contact, job, timezone, series] = await Promise.all([
       booking.booking_type_id ? getBookingType(scope.dataId, booking.booking_type_id) : Promise.resolve(null),
       getBookingExtras(scope.dataId, [booking.id]),
       booking.contact_id ? queryOne<{ id: string; full_name: string; email: string | null; phone: string | null }>(`SELECT id, full_name, email, phone FROM crm_contacts WHERE user_id = $1 AND id = $2`, [scope.dataId, booking.contact_id]) : Promise.resolve(null),
       query<{ id: string; number: string; status: string }>(`SELECT id, number, status FROM service_jobs WHERE user_id = $1 AND booking_id = $2 AND status <> 'cancelled' ORDER BY created_at DESC LIMIT 1`, [scope.dataId, booking.id]).then((r) => r[0] ?? null).catch(() => null),
       orgTimezone(scope.dataId),
+      // Newer columns: a database without them still shows the booking, just without the repeat actions.
+      getBookingSeries(scope.dataId, booking.id).catch(() => null),
     ]);
     const site = extras.get(booking.id)?.site_address ?? null;
     const billing = scope.can("billing") ? await getBookingBilling(scope.dataId, booking.id).catch(() => null) : null;
@@ -43,6 +46,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
         site_address: site,
         address_text: formatAddress(site),
         job,
+        series,
         billing,
         can_invoice: scope.can("billing", true),
       },

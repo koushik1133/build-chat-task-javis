@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { rateLimit } from "@/lib/request-limits";
-import { readCappedText } from "@/lib/request-limits";
+import { rateLimitAsync, readCappedText } from "@/lib/request-limits";
 import { authenticateScim, scimBaseUrl, scimErrorResponse, scimJson, type ScimContext } from "./auth";
 import { ScimRequestError } from "./users";
 
@@ -17,7 +16,7 @@ export async function withScim(
 ): Promise<NextResponse> {
   const auth = await authenticateScim(req);
   if (!auth.ok) return auth.res;
-  const limit = rateLimit(`scim:${auth.ctx.tokenId}`, 600, 60_000);
+  const limit = await rateLimitAsync(`scim:${auth.ctx.tokenId}`, 600, 60_000);
   if (!limit.allowed) return scimErrorResponse(429, "Too many requests.");
   try {
     return await fn(auth.ctx, scimBaseUrl(req));

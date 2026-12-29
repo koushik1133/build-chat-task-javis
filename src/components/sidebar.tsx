@@ -13,7 +13,7 @@ import {
   Building2,
   ChevronsUpDown,
 } from "lucide-react";
-import { cn, timeAgo } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { createClient } from "@/lib/supabase/client";
 import { APP_NAV, APP_NAV_TOP, NAV_GROUPS } from "@/lib/app-nav";
@@ -26,6 +26,7 @@ import { KERNELHUB_NAME, KERNELHUB_TAGLINE } from "@/lib/brand";
 import { NavGroup, NavLinks } from "@/components/nav-group";
 import { activeNavHref } from "@/lib/nav/active";
 import { NavLink } from "@/components/nav-link";
+import { SidebarChats } from "@/components/sidebar-chats";
 import { useShell } from "@/lib/nav/use-shell";
 import { chatMissing, getShell, refreshChats } from "@/lib/nav/shell-store";
 import type { ShellOrg as OrgOption } from "@/lib/nav/shell-types";
@@ -327,29 +328,7 @@ export function Sidebar({
         </div>
 
         <div className="px-2 pb-2" data-edit-area="knowledge">
-          {chats.length === 0 ? (
-            <p className="px-2 text-xs text-muted-foreground">No chats yet.</p>
-          ) : (
-            chats.map((c) => {
-              const active = pathname === `/chat/${c.id}`;
-              return (
-                <NavLink
-                  key={c.id}
-                  href={`/chat/${c.id}`}
-                  onClick={onNavigate}
-                  className={cn(
-                    "group block rounded-lg px-2.5 py-2 text-xs transition-colors duration-150",
-                    active
-                      ? "bg-secondary text-foreground"
-                      : "text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
-                  )}
-                >
-                  <div className="truncate font-medium">{c.title}</div>
-                  <div className="mt-0.5 text-[10px] opacity-60">{timeAgo(c.updated_at)}</div>
-                </NavLink>
-              );
-            })
-          )}
+          <SidebarChats chats={chats} canEdit={menuInfo?.edit?.knowledge !== false} onNavigate={onNavigate} />
         </div>
       </div>
 

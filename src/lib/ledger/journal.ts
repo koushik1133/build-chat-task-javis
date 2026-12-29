@@ -11,6 +11,7 @@ import {
   LedgerError, PeriodClosedError, isYmd, periodKeyOf, toYmd,
   type EntryStatus, type JournalEntry, type JournalLine, type RuleEntry, type SourceKind,
 } from "./types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Journal: the only writer of `journal_entries` / `journal_lines`.
@@ -328,7 +329,7 @@ export const JournalLineSchema = z
 
 export const JournalInputSchema = z
   .object({
-    entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    entry_date: CalendarDate,
     memo: z.string().trim().max(1000).nullable().optional(),
     currency: CurrencySchema.optional(),
     lines: z.array(JournalLineSchema).min(2).max(200),
@@ -435,7 +436,7 @@ export async function postDraft(dataId: string, id: string): Promise<JournalEntr
 }
 
 export const ReverseSchema = z
-  .object({ entry_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), memo: z.string().trim().max(500).optional() })
+  .object({ entry_date: CalendarDate.optional(), memo: z.string().trim().max(500).optional() })
   .strict();
 
 /**

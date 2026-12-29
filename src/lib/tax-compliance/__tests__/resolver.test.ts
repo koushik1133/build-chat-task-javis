@@ -182,6 +182,14 @@ describe("US sales tax", () => {
     expect(b.totals.tax_minor).toBe(1450);
   });
 
+  it("an exemption certificate covers its whole last day", async () => {
+    const taxOn = async (docDate: string) =>
+      (await run({ profile: us, rates: [], items, shipTo: { state: "CA" }, jurisdictionRates: [SALES], exemptions: [{ jurisdiction: "CA", certificate_ref: null, expires_at: "2026-01-31T00:00:00.000Z" }], docDate: new Date(docDate) })).totals.tax_minor;
+    expect(await taxOn("2026-01-30T20:00:00-08:00")).toBe(0);
+    expect(await taxOn("2026-01-31T18:00:00-08:00")).toBe(0);
+    expect(await taxOn("2026-02-02T10:00:00-08:00")).toBe(1450);
+  });
+
   it("estimates are opt-in and flagged", async () => {
     const off = await run({ profile: us, rates: [], items, shipTo: { state: "NY", postal_code: "10001" } });
     expect(off.totals.tax_minor).toBe(0);

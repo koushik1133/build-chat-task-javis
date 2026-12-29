@@ -199,4 +199,6 @@ export const shop_id: Partial<PublicMessages> = {
   "public.track.history": "Riwayat",
   "public.track.noScans": "Belum ada pemindaian.",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "Anda masih memiliki pesanan yang belum dibayar di toko ini. Bayar salah satunya terlebih dahulu, atau coba lagi nanti setelah pesanan itu kedaluwarsa.",
+  "public.shop.error.busy": "Pesanan Anda yang lain sedang diproses. Silakan coba lagi sebentar lagi.",
 };

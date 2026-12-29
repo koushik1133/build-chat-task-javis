@@ -23,7 +23,18 @@ const db = vi.hoisted(() => ({
   }),
 }));
 vi.mock("@/lib/dsql", () => db);
-vi.mock("@/lib/system/work-lock", () => ({ WorkLockedError: class extends Error {}, withWorkLock: (_name: string, work: () => Promise<unknown>) => work() }));
+const lock = vi.hoisted(() => {
+  class WorkLockedError extends Error {}
+  return { names: [] as string[], busy: null as string | null, WorkLockedError };
+});
+vi.mock("@/lib/system/work-lock", () => ({
+  WorkLockedError: lock.WorkLockedError,
+  withWorkLock: async (name: string, work: () => Promise<unknown>) => {
+    if (lock.busy && name.startsWith(lock.busy)) throw new lock.WorkLockedError();
+    lock.names.push(name);
+    return work();
+  },
+}));
 vi.mock("@/lib/events/bus", () => ({ emitEvent: vi.fn(async () => undefined) }));
 const inv = vi.hoisted(() => ({
   createPayLink: vi.fn(async () => ({ url: "https://pay.test/x" })),
@@ -47,8 +58,9 @@ vi.mock("../billing", () => billing);
 const notify = vi.hoisted(() => ({ notifyMember: vi.fn(async () => true), payUrlFor: vi.fn(async () => (st.checkout ? "https://pay.test/x" : null)) }));
 vi.mock("../notify", () => notify);
 const plan = vi.hoisted(() => ({
-  id: "p1", slug: "gold", name: "Gold", active: true, amount_minor: 5000, setup_fee_minor: 0, currency: "USD", interval: "month", interval_count: 1, trial_days: 14, max_members: null, allow_quantity: false, user_id: "org",
+  id: "p1", slug: "gold", name: "Gold", active: true, amount_minor: 5000, setup_fee_minor: 0, currency: "USD", interval: "month", interval_count: 1, trial_days: 14, max_members: null as number | null, allow_quantity: false, user_id: "org",
 }));
+const seatsUsed = vi.hoisted(() => vi.fn<(planId: string, except?: string | null) => Promise<number>>(async () => 0));
 vi.mock("../plans", () => ({
   MembershipError: class MembershipError extends Error {
     constructor(public readonly code: string, message: string, public readonly status = 400) {
@@ -57,7 +69,7 @@ vi.mock("../plans", () => ({
   },
   getPlanBySlug: vi.fn(async () => plan),
   getPlanRowById: vi.fn(async (id: string) => (id === "p1" ? plan : null)),
-  seatsUsed: vi.fn(async () => 0),
+  seatsUsed,
 }));
 vi.mock("../store", () => ({
   SUB_COLS: "id",
@@ -65,7 +77,7 @@ vi.mock("../store", () => ({
   getSubscription: vi.fn(async () => null),
 }));
 
-import { AddMemberSchema, addMember, parseStartDate } from "../subscriptions";
+import { AddMemberSchema, addMember, parseStartDate, subscribe } from "../subscriptions";
 
 const now = new Date("2026-06-10T12:00:00Z");
 const base = { plan_id: "p1", contact_id: "c1", quantity: 1 } as const;
@@ -82,6 +94,10 @@ beforeEach(() => {
   inv.createPayLink.mockClear();
   notify.notifyMember.mockClear();
   billing.issueChargeInvoice.mockClear();
+  lock.names = [];
+  lock.busy = null;
+  plan.max_members = null;
+  seatsUsed.mockReset().mockResolvedValue(0);
 });
 
 describe("AddMemberSchema", () => {
@@ -188,5 +204,43 @@ describe("addMember", () => {
     expect(out.status).toBe("active");
     expect(inv.recordPayment).not.toHaveBeenCalled();
     expect(notify.notifyMember).not.toHaveBeenCalled();
+  });
+});
+
+describe("a plan with a limited number of members", () => {
+  const join = () => subscribe("org", "gold", { contact: { name: "Ann", email: "ann@x.test" }, quantity: 1, consent: { terms: true } }, {}, now);
+  const created = () => sqls().some((q) => q.startsWith("INSERT INTO customer_subscriptions"));
+
+  it("counts again under the plan's lock, so the last place taken a moment ago is refused", async () => {
+    plan.max_members = 1;
+    seatsUsed.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    await expect(join()).rejects.toMatchObject({ code: "plan_full", status: 409 });
+    expect(lock.names).toEqual(["membership-seats:org:p1"]);
+    seatsUsed.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    await expect(addMember("org", { ...base, payment: "cash" }, now)).rejects.toMatchObject({ code: "plan_full" });
+    expect(created()).toBe(false);
+  });
+
+  it("takes the plan's lock before the customer's, and leaves the customer's own unpaid sign-up out of the count", async () => {
+    plan.max_members = 1;
+    await addMember("org", { ...base, payment: "cash" }, now);
+    expect(lock.names).toEqual(["membership-seats:org:p1", "membership:org:p1:c1"]);
+    expect(seatsUsed.mock.calls).toEqual([["p1", "c1"], ["p1", "c1"]]);
+  });
+
+  it("answers busy, not an error, when others hold the lock too long", async () => {
+    plan.max_members = 5;
+    lock.busy = "membership-seats:";
+    await expect(join()).rejects.toMatchObject({ code: "busy", status: 409 });
+    await expect(addMember("org", { ...base, payment: "cash" }, now)).rejects.toMatchObject({ code: "busy", status: 409 });
+    lock.busy = "membership:";
+    await expect(addMember("org", { ...base, payment: "cash" }, now)).rejects.toMatchObject({ code: "already_member" });
+    expect(created()).toBe(false);
+  });
+
+  it("a plan without a limit takes no seat lock", async () => {
+    await join();
+    expect(lock.names).toEqual([]);
+    expect(seatsUsed).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,7 @@
 
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, Boxes, ChevronDown, Loader2,Package, Pencil, Plus, RefreshCw, Trash2, Undo2, Wrench } from "lucide-react";
+import { AlertTriangle, Boxes, ChevronDown, Loader2,Package, Pencil, Plus, RefreshCw, Tags, Trash2, Undo2, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { confirmDialog } from "@/components/ui/confirm-dialog";
 import { Checkbox, Input, Select, Textarea } from "@/components/ui/input";
@@ -17,6 +17,8 @@ import { fmtDate, fmtMoney } from "@/lib/money/format";
 import { LocationsTab } from "@/components/inventory/locations-tab";
 import { TransfersTab } from "@/components/inventory/transfers-tab";
 import { CountsTab } from "@/components/inventory/counts-tab";
+import { LabelsDialog } from "@/components/inventory/labels-dialog";
+import { ProductSalesTab } from "@/components/inventory/product-sales-tab";
 import { ProductTaxFields } from "@/components/tax/product-tax-fields";
 import { StockBreakdown } from "@/components/inventory/stock-breakdown";
 import type { LocationItem } from "@/components/inventory/types";
@@ -50,8 +52,8 @@ interface Checkout {
   due_back_at: string | null; returned_at: string | null; created_at: string; overdue: boolean;
 }
 
-type Tab = "products" | "equipment" | "locations" | "transfers" | "counts";
-const TABS: readonly Tab[] = ["products", "equipment", "locations", "transfers", "counts"];
+type Tab = "products" | "sales" | "equipment" | "locations" | "transfers" | "counts";
+const TABS: readonly Tab[] = ["products", "sales", "equipment", "locations", "transfers", "counts"];
 /** True once the org has at least one location (per-location breakdown + location pickers appear). */
 const LocationsOn = createContext(false);
 const KIND_TONE: Record<Product["kind"], Tone> = { product: "neutral", service: "info", rental: "violet" };
@@ -74,6 +76,7 @@ export default function InventoryPage() {
   const [editing, setEditing] = useState<Product | "new" | null>(null);
   const [adjusting, setAdjusting] = useState<Product | null>(null);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [labelling, setLabelling] = useState(false);
   const nextSignal = useAbortable();
 
   const load = useCallback(async () => {
@@ -185,9 +188,14 @@ export default function InventoryPage() {
             {loading ? spinner : <RefreshCw className="h-4 w-4" aria-hidden />}
           </Button>
           {tab === "products" ? (
-            <Button touch onClick={() => setEditing("new")}>
-              <Plus className="h-4 w-4" aria-hidden /> New product
-            </Button>
+            <>
+              <Button variant="outline" touch onClick={() => setLabelling(true)}>
+                <Tags className="h-4 w-4" aria-hidden /> Print labels
+              </Button>
+              <Button touch onClick={() => setEditing("new")}>
+                <Plus className="h-4 w-4" aria-hidden /> New product
+              </Button>
+            </>
           ) : tab === "equipment" ? (
             <Button touch onClick={() => setCheckingOut(true)}>
               <Plus className="h-4 w-4" aria-hidden /> Check out
@@ -205,6 +213,7 @@ export default function InventoryPage() {
           tabs={[
             // Only a full, unfiltered list gives a true total.
             { id: "products", label: "Products", count: cursor || filtered ? undefined : products.length },
+            { id: "sales", label: "Sales" },
             { id: "equipment", label: "Equipment out", count: openCheckouts.length },
             { id: "locations", label: "Locations", count: locations.length },
             { id: "transfers", label: "Transfers" },
@@ -279,6 +288,10 @@ export default function InventoryPage() {
             </>
           )}
         </TabPanel>
+      ) : tab === "sales" ? (
+        <TabPanel id="inventory" value="sales">
+          <ProductSalesTab />
+        </TabPanel>
       ) : tab === "equipment" ? (
         <TabPanel id="inventory" value="equipment">
           {loading && checkouts.length === 0 ? (
@@ -325,6 +338,7 @@ export default function InventoryPage() {
           }}
         />
       )}
+      {labelling && <LabelsDialog onClose={() => setLabelling(false)} onCoded={() => void load()} />}
       {checkingOut && (
         <CheckoutDialog
           products={stocked.filter((p) => p.active)}

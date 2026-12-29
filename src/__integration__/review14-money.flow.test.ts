@@ -499,6 +499,55 @@ describeDb("money review 14", () => {
     }
   });
 
+  /* ── refunds back to a gift card or a deposit ─────────────────────── */
+
+  it("money back to a gift card or a deposit is written with the payment: both or neither, and once", async () => {
+    const gc = await import("@/lib/engagement/giftcards");
+    const { applyGiftCardToInvoice } = await import("@/lib/engagement/discounts");
+    const { requestDeposit, markDepositPaid, applyDepositsToInvoice, returnDepositPayment } = await import("@/lib/payment-plans/deposits");
+    const { refundPayment } = await import("@/lib/money/credit-notes");
+    const paymentOf = async (invoiceId: string) => (await sqlOne<{ id: string; provider_ref: string; refunded_minor: string | null }>(`SELECT id, provider_ref, refunded_minor FROM invoice_payments WHERE invoice_id = $1`, [invoiceId]))!;
+    const refundedOf = async (invoiceId: string) => Number((await paymentOf(invoiceId)).refunded_minor ?? 0);
+    const refuse = async () => { throw new Error("claim refused"); };
+
+    const { card } = await gc.issueGiftCard(A.dataId, { amountMinor: 3000, currency: "USD", issuedVia: "storefront", sendEmail: false });
+    const byCard = await invoice(3000);
+    await applyGiftCardToInvoice(A.dataId, byCard, card);
+    const dep = (await requestDeposit(A.dataId, { dedupeKey: `t:${randomUUID()}`, sourceKind: "manual", contactId: contact, label: "Deposit", terms: { amount_minor: 3000, currency: "USD", refundable: true, cutoff_hours: 0, hold_minutes: 60 }, notify: false })).deposit;
+    await markDepositPaid(A.dataId, dep.id, { provider: "stripe", providerRef: `pi_g${++seq}`, accountId: acc1 });
+    const byDeposit = await invoice(3000);
+    await sql(`UPDATE deposits SET invoice_id = $2 WHERE id = $1`, [dep.id, byDeposit]);
+    await applyDepositsToInvoice(A.dataId, byDeposit);
+    const balance = async () => (await gc.getGiftCard(A.dataId, card.id))?.balance_minor;
+    const applied = async () => Number((await sqlOne<{ applied_minor: string }>(`SELECT applied_minor FROM deposits WHERE id = $1`, [dep.id]))?.applied_minor);
+    expect([await balance(), await applied()]).toEqual([0, 3000]);
+
+    // The payment cannot be claimed: nothing moves.
+    const cardPay = await paymentOf(byCard);
+    const depPay = await paymentOf(byDeposit);
+    await expect(gc.refundGiftCardPayment(A.dataId, cardPay.provider_ref, 1000, byCard, 0, refuse)).rejects.toThrow("claim refused");
+    await expect(returnDepositPayment(A.dataId, depPay.provider_ref, 1000, 1000, refuse)).rejects.toThrow("claim refused");
+    expect([await balance(), await applied()]).toEqual([0, 3000]);
+
+    // The money cannot be moved (its ledger row is taken): the payment is not marked as refunded.
+    const blocker = randomUUID();
+    await sql(`INSERT INTO gift_card_ledger (id, user_id, gift_card_id, kind, amount_minor, balance_after, ref_kind, ref_id) VALUES ($1,$2,$3,'refund',0,0,'invoice_refund',$4)`, [blocker, A.dataId, card.id, `${byCard}:${cardPay.provider_ref}:0`]);
+    await expect(refundPayment(A.dataId, byCard, { paymentId: cardPay.id, amount_minor: 1000 })).rejects.toThrow(/already refunded/);
+    expect([await balance(), await refundedOf(byCard)]).toEqual([0, 0]);
+    await sql(`DELETE FROM gift_card_ledger WHERE id = $1`, [blocker]);
+
+    // At the same moment: whatever was accepted is on the card and on the payment, the same amount on both.
+    for (const [invoiceId, pay, back] of [[byCard, cardPay, balance], [byDeposit, depPay, async () => 3000 - (await applied())]] as const) {
+      const out = await Promise.allSettled([1, 2].map(() => refundPayment(A.dataId, invoiceId, { paymentId: pay.id, amount_minor: 2000 })));
+      expect(out.filter((o) => o.status === "fulfilled")).toHaveLength(1);
+      expect([await back(), await refundedOf(invoiceId)]).toEqual([2000, 2000]);
+      await refundPayment(A.dataId, invoiceId, { paymentId: pay.id, amount_minor: 1000 });
+      expect([await back(), await refundedOf(invoiceId)]).toEqual([3000, 3000]);
+      // The rows that carried the rest of the work are gone.
+      expect(await sql(`SELECT id FROM payment_refunds WHERE invoice_id = $1`, [invoiceId])).toEqual([]);
+    }
+  });
+
   /* ── refunds settled by a person ──────────────────────────────────── */
 
   it("a deposit refund settled by a person is never sent again by the sweep", async () => {

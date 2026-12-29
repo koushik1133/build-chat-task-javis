@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { queryOne } from "@/lib/dsql";
-import { createTicket, formatTicketNumber, listMessages, listTickets, type TicketRow } from "@/lib/helpdesk/tickets";
+import { createTicket, listMessages, listTickets } from "@/lib/helpdesk/tickets";
+import { notifyNewTicket } from "@/lib/helpdesk/notices";
+import { toPortalMessage, toPortalTicket } from "@/lib/helpdesk/portal";
 import { PortalTicketSchema } from "@/lib/helpdesk/http";
 import { parseBody, publicRateLimit } from "@/lib/money/http";
 import { rateLimitAsync } from "@/lib/request-limits";
@@ -10,20 +12,6 @@ export const runtime = "nodejs";
 
 type Ctx = { params: Promise<{ token: string }> };
 
-/** Whitelisted ticket view for the client portal: no assignee, no internal notes, no SLA internals. */
-function toPortalTicket(t: TicketRow) {
-  return {
-    id: t.id,
-    number: formatTicketNumber(t.number),
-    subject: t.subject,
-    status: t.status,
-    priority: t.priority,
-    created_at: t.created_at,
-    updated_at: t.updated_at,
-    resolved_at: t.resolved_at,
-  };
-}
-
 async function resolve(req: NextRequest, ctx: Ctx) {
   const limited = await publicRateLimit(req, "tickets");
   if (limited) return { res: limited };
@@ -31,7 +19,7 @@ async function resolve(req: NextRequest, ctx: Ctx) {
   const t = await resolveShareToken("portal", token);
   if (!t) return { res: NextResponse.json({ error: "not_found" }, { status: 404 }) };
   const contact = await queryOne<{ id: string; full_name: string; email: string | null }>(
-    `SELECT id, full_name, email FROM crm_contacts WHERE user_id = $1 AND id = $2`,
+    `SELECT id, full_name, email FROM crm_contacts WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`,
     [t.user_id, t.entity_id]
   );
   if (!contact) return { res: NextResponse.json({ error: "not_found" }, { status: 404 }) };
@@ -47,12 +35,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
     if (id) {
       const ticket = (await listTickets(r.dataId, { contact_id: r.contact.id, status: "all", limit: 200 })).find((t) => t.id === id);
       if (!ticket) return NextResponse.json({ error: "not_found" }, { status: 404 });
-      const messages = (await listMessages(r.dataId, ticket.id, { includeInternal: false })).map((m) => ({
-        id: m.id,
-        author_kind: m.author_kind === "customer" ? "you" : m.author_kind === "system" ? "system" : "support",
-        body: m.body,
-        created_at: m.created_at,
-      }));
+      const messages = (await listMessages(r.dataId, ticket.id, { includeInternal: false })).map(toPortalMessage);
       return NextResponse.json({ ticket: toPortalTicket(ticket), messages });
     }
     const tickets = await listTickets(r.dataId, { contact_id: r.contact.id, status: "all", limit: 100 });
@@ -86,6 +69,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
       author_kind: "customer",
       author_id: r.contact.id,
     });
+    await notifyNewTicket(r.dataId, ticket);
     return NextResponse.json({ ticket: toPortalTicket(ticket) }, { status: 201 });
   } catch (err) {
     console.error("[portal.tickets] POST failed:", err);

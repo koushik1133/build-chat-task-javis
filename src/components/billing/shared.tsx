@@ -21,7 +21,12 @@ export interface LineItem {
   unit_minor: number;
   tax_rate_bp: number;
   tax_rate_id?: string | null;
+  /** Several catalogue rates on one line; wins over `tax_rate_id`. */
+  tax_rate_ids?: string[];
   product_id?: string;
+  hsn_sac?: string;
+  /** Not income: money held for the customer, or owed to an authority. */
+  ledger?: "deposit" | "levy";
 }
 
 export interface TaxRateOption extends TaxRateLike {
@@ -173,7 +178,8 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
   const hasCatalogue = rates.length > 0;
   // What a catalogue pick could not fill in, by line: shown under that line.
   const [fillNotes, setFillNotes] = useState<Record<number, string>>({});
-  const setItem = (i: number, patch: Partial<LineItem>) => onChange(items.map((it, idx) => (idx === i ? { ...it, ...patch } : it)));
+  // A newly chosen tax rate replaces all the rates the line had, because several rates win over a single one.
+  const setItem = (i: number, patch: Partial<LineItem>) => onChange(items.map((it, idx) => (idx === i ? { ...it, ...patch, ...("tax_rate_id" in patch ? { tax_rate_ids: undefined } : {}) } : it)));
   return (
     <fieldset className="min-w-0">
       <legend className="mb-2 text-xs font-medium">Line items</legend>
@@ -183,6 +189,7 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
           // Labels stay visible on phones (fields stack); from `sm` up only the first row shows them as column headers.
           const srOnly = i > 0 ? "sm:[&>label]:sr-only" : "";
           const net = Math.floor(it.qty * it.unit_minor + 0.5);
+          const several = (it.tax_rate_ids?.length ?? 0) > 1;
           return (
             <li key={i} className="rounded-lg border border-border p-3 sm:border-0 sm:p-0">
               <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_5rem_7rem_8rem_2.75rem]">
@@ -215,7 +222,8 @@ export function LineItemsEditor({ items, onChange, rates, max = 100, currency, u
                 </Field>
                 {hasCatalogue ? (
                   <Field label="Tax rate" className={srOnly}>
-                    <Select value={it.tax_rate_id ?? ""} onChange={(e) => setItem(i, { tax_rate_id: e.target.value || null, tax_rate_bp: 0 })}>
+                    <Select value={several ? "several" : (it.tax_rate_ids?.[0] ?? it.tax_rate_id ?? "")} onChange={(e) => setItem(i, { tax_rate_id: e.target.value || null, tax_rate_bp: 0 })}>
+                      {several && <option value="several">Several rates</option>}
                       <option value="">No tax</option>
                       {rates.map((r) => (
                         <option key={r.id} value={r.id}>{rateLabel(r)}{r.compound ? " (compound)" : ""}</option>

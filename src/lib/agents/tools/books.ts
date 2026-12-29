@@ -7,6 +7,7 @@ import { categoriseLine } from "@/lib/ledger/reconcile";
 import { getBalanceSheet, getProfitAndLoss } from "@/lib/ledger/reports";
 import { isYmd, toYmd } from "@/lib/ledger/types";
 import { formatMoney } from "@/lib/money/items";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /** Bookkeeping tools (built-in general ledger). Scoped to ctx.userId (org data id). Write tools need approval. */
 
@@ -15,7 +16,6 @@ function fail(error: string): ToolResult {
 }
 const errMsg = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const actor = (ctx: { agentId: string | null; runId: string }) => (ctx.agentId ? `agent:${ctx.agentId}` : ctx.runId);
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 async function enabledOrFail(dataId: string): Promise<{ currency: string } | ToolResult> {
   const s = await getLedgerSettings(dataId);
@@ -25,7 +25,7 @@ async function enabledOrFail(dataId: string): Promise<{ currency: string } | Too
 const isFail = (v: { currency: string } | ToolResult): v is ToolResult => "ok" in v;
 
 /* ---------- books.pnl ---------- */
-const PnlInput = z.object({ from: Ymd.optional(), to: Ymd.optional() });
+const PnlInput = z.object({ from: CalendarDate.optional(), to: CalendarDate.optional() });
 registerTool<z.infer<typeof PnlInput>>({
   name: "books.pnl",
   module: "books",
@@ -53,7 +53,7 @@ registerTool<z.infer<typeof PnlInput>>({
 });
 
 /* ---------- books.balance_sheet ---------- */
-const BsInput = z.object({ as_of: Ymd.optional() });
+const BsInput = z.object({ as_of: CalendarDate.optional() });
 registerTool<z.infer<typeof BsInput>>({
   name: "books.balance_sheet",
   module: "books",
@@ -80,7 +80,7 @@ registerTool<z.infer<typeof BsInput>>({
 });
 
 /* ---------- books.account_balance ---------- */
-const BalInput = z.object({ account: z.string().min(1).max(120).describe("Account id, code or name"), as_of: Ymd.optional() });
+const BalInput = z.object({ account: z.string().min(1).max(120).describe("Account id, code or name"), as_of: CalendarDate.optional() });
 registerTool<z.infer<typeof BalInput>>({
   name: "books.account_balance",
   module: "books",
@@ -141,7 +141,7 @@ registerTool<z.infer<typeof CatInput>>({
 
 /* ---------- books.post_journal ---------- */
 const JournalInput = z.object({
-  entry_date: Ymd,
+  entry_date: CalendarDate,
   memo: z.string().max(1000).optional(),
   lines: z
     .array(z.object({ account: z.string().min(1).max(100), debit_minor: z.number().int().min(0).optional(), credit_minor: z.number().int().min(0).optional(), memo: z.string().max(500).optional() }))

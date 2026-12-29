@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { query, queryOne, transaction, withRetry, isUndefinedColumn } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { hashToken, issueShareToken } from "@/lib/share-tokens";
@@ -86,6 +86,8 @@ export interface InvoiceDTO {
   last_reminder_at: string | null;
   schedule_id: string | null;
   items: LineItem[];
+  /** Changes whenever the stored lines do. Sent back with an edit, so lines someone else added are never overwritten. */
+  lines_version: string;
   tax_breakdown: TaxBreakdownRow[];
   notes: string | null;
   created_at: string;
@@ -121,6 +123,11 @@ const SELECT_JOINED = `
   SELECT i.*, ${creditedSql("i")} AS credited_minor, ${refundedSql("i")} AS refunded_minor, c.full_name AS contact_name, c.email AS contact_email
     FROM invoices i LEFT JOIN crm_contacts c ON c.id = i.contact_id`;
 
+/** A short fingerprint of the stored lines. Payments, reminders and notes do not change it. */
+function linesVersion(rawItems: string | null): string {
+  return createHash("sha256").update(rawItems ?? "").digest("hex").slice(0, 16);
+}
+
 function toDTO(r: JoinedRow): InvoiceDTO {
   const money = { status: r.status, total_minor: Number(r.total_minor), paid_minor: Number(r.paid_minor), credited_minor: Number(r.credited_minor ?? 0) };
   return {
@@ -146,6 +153,7 @@ function toDTO(r: JoinedRow): InvoiceDTO {
     last_reminder_at: r.last_reminder_at ?? null,
     schedule_id: r.schedule_id ?? null,
     items: parseItems(r.items),
+    lines_version: linesVersion(r.items),
     tax_breakdown: parseBreakdown(r.tax_breakdown),
     notes: r.notes,
     created_at: r.created_at,
@@ -263,11 +271,14 @@ export interface UpdateInvoiceInput {
   due_at?: string | null;
   terms_days?: number | null;
   notes?: string | null;
+  /** `lines_version` of the invoice the new `items` were made from. When the lines have changed since, the edit is refused. */
+  expected_lines_version?: string;
 }
 
 export async function updateInvoice(dataId: string, id: string, input: UpdateInvoiceInput): Promise<InvoiceDTO> {
-  const inv = await getInvoice(dataId, id);
-  if (!inv) throw new Error("Invoice not found");
+  const row = await queryOne<JoinedRow & { place_of_supply?: string | null; reverse_charge?: boolean | null }>(`${SELECT_JOINED} WHERE i.id = $1 AND i.user_id = $2`, [id, dataId]);
+  if (!row) throw new Error("Invoice not found");
+  const inv = toDTO(row);
   if (inv.status === "void" || inv.status === "paid") throw new Error(`Invoice is ${inv.status} and cannot be edited`);
   // A customer from another workspace can never be attached by a made-up id.
   if (input.contact_id) {
@@ -294,10 +305,13 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
   if (input.terms_days !== undefined) push("terms_days", input.terms_days);
   if (input.notes !== undefined) push("notes", input.notes);
   if (input.items) {
+    // First of all the checks on the lines: the others would describe a total made from lines that are out of date.
+    if (input.expected_lines_version !== undefined && input.expected_lines_version !== inv.lines_version) {
+      throw new Error("Someone else changed the lines of this invoice while you were editing. Reload it and check the lines before saving.");
+    }
     // Keep the document's original regime inputs: reverse-charge and (for 2-letter US state / EU country) the place of supply.
-    const saved = await queryOne<{ place_of_supply: string | null; reverse_charge: boolean | null }>(`SELECT place_of_supply, reverse_charge FROM invoices WHERE id = $1 AND user_id = $2`, [id, dataId]).catch(() => null);
-    const pos = saved?.place_of_supply && /^[A-Z]{2}$/.test(saved.place_of_supply) ? saved.place_of_supply : null;
-    const t = await resolveDocumentTotals(dataId, input.items, { contactId: input.contact_id !== undefined ? input.contact_id : inv.contact_id, shipTo: pos ? { state: pos, country: pos } : null, reverseCharge: saved?.reverse_charge === true });
+    const pos = row.place_of_supply && /^[A-Z]{2}$/.test(row.place_of_supply) ? row.place_of_supply : null;
+    const t = await resolveDocumentTotals(dataId, input.items, { contactId: input.contact_id !== undefined ? input.contact_id : inv.contact_id, shipTo: pos ? { state: pos, country: pos } : null, reverseCharge: row.reverse_charge === true });
     assertNonNegativeTotal(t);
     // An edit never takes the invoice below what the customer has already paid: that money would be owed back.
     if (inv.paid_minor > 0 && t.total_minor < inv.paid_minor) {
@@ -313,12 +327,14 @@ export async function updateInvoice(dataId: string, id: string, input: UpdateInv
   }
   let guard = "";
   if (floor !== null) {
-    // The same statement refuses when a payment recorded since the read is more than the new total.
+    // The same statement refuses when the lines changed since the read, or a payment recorded since is more than the new total.
+    params.push(row.items);
+    guard = ` AND items IS NOT DISTINCT FROM $${params.length}::text`;
     params.push(floor);
-    guard = ` AND COALESCE(paid_minor, 0) <= $${params.length} AND status NOT IN ('void', 'paid')`;
+    guard += ` AND COALESCE(paid_minor, 0) <= $${params.length} AND status NOT IN ('void', 'paid')`;
   }
   const done = await query<{ id: string }>(`UPDATE invoices SET ${sets.join(", ")} WHERE id = $1 AND user_id = $2${guard} RETURNING id`, params);
-  if (done.length === 0) throw new Error("This invoice changed while you were editing it (a payment may have come in). Reload it and try again.");
+  if (done.length === 0) throw new Error("This invoice changed while you were editing it (its lines were changed, or a payment came in). Reload it and try again.");
   if (complianceTotals) await saveComplianceMeta("invoices", dataId, id, complianceTotals);
   await recomputeInvoiceStatus(id);
   // Changed lines on a sent invoice move stock with them. Never undoes the edit.

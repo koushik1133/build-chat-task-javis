@@ -6,6 +6,7 @@ import { parseListParams, type ListParams } from "./pagination";
 import type { RouteDef } from "./registry";
 import { captureError } from "@/lib/errors/capture";
 import { recordApiCallSampled } from "@/lib/plans/usage";
+import { readCappedText } from "@/lib/request-limits";
 import { withRequestContext } from "@/lib/log/context";
 
 /**
@@ -132,10 +133,8 @@ function parseOrThrow<T extends ZodTypeAny>(schema: T, value: unknown, where: "p
 }
 
 async function readBody(req: Request): Promise<string> {
-  const declared = Number(req.headers.get("content-length") ?? "");
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) throw new ApiError(413, "bad_request", "Request body too large");
-  const text = await req.text();
-  if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) throw new ApiError(413, "bad_request", "Request body too large");
+  const text = await readCappedText(req, MAX_BODY_BYTES);
+  if (text === null) throw new ApiError(413, "bad_request", "Request body too large");
   return text;
 }
 

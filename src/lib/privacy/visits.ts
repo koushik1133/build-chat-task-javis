@@ -1,4 +1,4 @@
-import { query } from "@/lib/dsql";
+import { isUndefinedColumn, query } from "@/lib/dsql";
 import { runBatchedStatement } from "@/lib/db/batch";
 import { tableExists } from "@/lib/table-exists";
 
@@ -40,6 +40,10 @@ export async function eraseVisitsSubject(dataId: string, contactId: string | nul
   await run("waitlist_entries", `DELETE FROM waitlist_entries WHERE ${match()}`, p);
   await run("event_tickets", `UPDATE event_tickets SET holder_name = $4, holder_email = '', answers = NULL, contact_id = NULL, updated_at = NOW() WHERE ${match("holder_email")}`, [...p, label]);
   if (await tableExists("shipments")) await run("shipments", `UPDATE shipments SET to_address = NULL, updated_at = NOW() WHERE user_id = $1 AND order_id IN (SELECT id FROM orders WHERE ${match("customer_email")})`, p);
+  // The hashed network address goes first, while the order can still be matched. Before that column exists there is none.
+  await run("orders", `UPDATE orders SET client_key = NULL WHERE ${match("customer_email")}`, p, "orders_client_key").catch((err) => {
+    if (!isUndefinedColumn(err)) throw err;
+  });
   await run("orders", `UPDATE orders SET customer_name = $4, customer_email = '', customer_phone = NULL, shipping_address = NULL, notes = NULL, updated_at = NOW() WHERE ${match("customer_email")}`, [...p, label]);
   if (email) {
     await run("class_confirmations", `DELETE FROM class_confirmations WHERE user_id = $1 AND lower(email) = $2`, [dataId, email]);

@@ -5,9 +5,13 @@
  * unthrottled caller turns directly into third-party spend.
  */
 
+import { byteCapTransform, isBodyTooLarge } from "@/lib/attachments/body-limit";
 import { recordRateLimitBlock } from "@/lib/metrics/registry";
 
-/** Read a request body with a hard byte ceiling. Returns null if too large. */
+/**
+ * Read a request body with a hard byte ceiling. Returns null if too large. The bytes are counted as they arrive and
+ * reading stops at the ceiling, so an upload that hides its size (no content-length) is never held in memory whole.
+ */
 export async function readCappedText(
   req: Request,
   maxBytes = 16_384
@@ -15,8 +19,15 @@ export async function readCappedText(
   const declared = Number(req.headers.get("content-length") ?? "");
   if (Number.isFinite(declared) && declared > maxBytes) return null;
 
+  if (req.body) {
+    try {
+      return await new Response(req.body.pipeThrough(byteCapTransform(maxBytes))).text();
+    } catch (err) {
+      if (isBodyTooLarge(err)) return null;
+      throw err;
+    }
+  }
   const text = await req.text();
-  // content-length can be absent or wrong, so check the real size too.
   if (Buffer.byteLength(text, "utf8") > maxBytes) return null;
   return text;
 }
@@ -292,6 +303,16 @@ export function clientIp(req: Request, hops: number = trustedProxyHops()): strin
     }
   }
   return req.headers.get("x-real-ip")?.trim() || "unknown";
+}
+
+/** One IPv6 customer controls a whole /64, so a cap per visitor follows the network, not the single address. */
+export function clientNetwork(ip: string): string {
+  if (!ip.includes(":") || ip.includes(".")) return ip;
+  const [head, tail] = ip.toLowerCase().split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const full = ip.includes("::") ? [...left, ...Array<string>(Math.max(8 - left.length - right.length, 0)).fill("0"), ...right] : left;
+  return full.slice(0, 4).map((h) => h.replace(/^0+(?=.)/, "")).join(":");
 }
 
 /** Standard auth-endpoint limits: 5/hour and 20/day per IP. */

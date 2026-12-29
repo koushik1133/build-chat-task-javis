@@ -1,11 +1,12 @@
 import { queryOne } from "@/lib/dsql";
 import { enqueueJob } from "@/lib/agents/queue";
-import { getTool } from "@/lib/agents/registry";
+import { gateArea, getTool, mayUseTool } from "@/lib/agents/registry";
 import { rememberCorrection } from "@/lib/agents/memory";
 import { addAgentAuthor } from "@/lib/agents/authority";
-import { areaForTool, keyMayUseTool, scopeForTool } from "@/lib/agents/tool-scopes";
+import { canFromStored, principalFromApiScopes } from "@/lib/agents/principal";
+import { keyMayUseTool, scopeForTool } from "@/lib/agents/tool-scopes";
 import type { ToolContext } from "@/lib/agents/types";
-import type { Area } from "@/lib/auth/roles";
+import { AREA_INFO, type Area } from "@/lib/auth/roles";
 import { APPROVAL_RUN_PREFIX } from "@/lib/automations/types";
 
 /**
@@ -61,7 +62,8 @@ export interface DecideOptions {
   allowedScopes?: readonly string[];
   /**
    * The signed-in approver's `can` check. Approving runs the queued tool with the workspace's authority, so a person
-   * who cannot open Books and bank must not be able to approve a books tool (journal posting, bank categorising).
+   * who could not do the same on screen must not be able to approve it (applying a snapshot without access to
+   * Settings, posting a journal without Books and bank). A tool that runs here keeps to these permissions as well.
    */
   can?: (area: Area, edit?: boolean) => boolean;
 }
@@ -76,12 +78,13 @@ export function assertScopesMayExecute(toolName: string, scopes: readonly string
   }
 }
 
-/** Throws ApprovalError 403 when a books tool is approved by someone who cannot use Books and bank. */
+/** Throws ApprovalError 403 when a tool is approved by someone who could not do the same on screen. */
 export function assertApproverMayExecute(toolName: string, can: DecideOptions["can"]): void {
   if (!can) return;
   const spec = getTool(toolName);
-  if (!spec || areaForTool(spec) !== "books") return;
-  if (!can("books", spec.scope === "write")) throw new ApprovalError("Approving this needs access to Books and bank.", 403);
+  if (!spec || mayUseTool(spec, can)) return;
+  const area = gateArea(spec);
+  throw new ApprovalError(area === "books" ? "Approving this needs access to Books and bank." : `Approving this needs access to ${AREA_INFO[area].label}, which your role does not have.`, 403);
 }
 
 export interface DecideResult {
@@ -109,8 +112,16 @@ async function approvalStepId(userId: string, runId: string | null, toolName: st
   return row?.id ?? null;
 }
 
+/** What the approver may do, for the tool that runs in their name: a person's own access, or what the key's scopes allow. */
+function approverAccess(opts: DecideOptions): Pick<ToolContext, "can" | "everyArea"> {
+  if (opts.can) return { can: opts.can, everyArea: true };
+  // Which tools a key may call is settled by its scopes (assertScopesMayExecute); `can` limits what the tool itself touches.
+  if (opts.allowedScopes) return { can: canFromStored(JSON.stringify(principalFromApiScopes(opts.allowedScopes).permissions)) };
+  return {};
+}
+
 /** Copilot/MCP approvals have no run to resume: execute the tool here. */
-async function executeDirectly(userId: string, row: ApprovalRow): Promise<string> {
+async function executeDirectly(userId: string, row: ApprovalRow, opts: DecideOptions): Promise<string> {
   const { ensureToolsLoaded } = await import("@/lib/agents/tools/index");
   ensureToolsLoaded();
   const spec = getTool(row.tool_name);
@@ -125,7 +136,7 @@ async function executeDirectly(userId: string, row: ApprovalRow): Promise<string
   const parsed = spec.input.safeParse(input);
   if (!parsed.success) return `Invalid input: ${parsed.error.issues.map((i) => i.message).join("; ").slice(0, 300)}`;
 
-  const ctx: ToolContext = { userId, runId: row.run_id ?? "copilot", agentId: null, autonomy: "auto", approvedBy: row.decided_by, authors: row.decided_by ? [row.decided_by] : undefined };
+  const ctx: ToolContext = { userId, runId: row.run_id ?? "copilot", agentId: null, autonomy: "auto", approvedBy: row.decided_by, authors: row.decided_by ? [row.decided_by] : undefined, ...approverAccess(opts) };
   try {
     const result = await spec.run(ctx, parsed.data);
     return result.ok ? `Done: ${result.summary}` : `Failed: ${result.error ?? result.summary}`;
@@ -244,7 +255,7 @@ export async function decideApproval(dataId: string, id: string, input: DecideIn
   } else if (row.run_id && row.run_id !== "mcp") {
     await enqueueJob(dataId, { kind: "resume", runId: row.run_id, approvalId: row.id }).catch((err) => console.error("[approvals] failed to enqueue resume", err));
   } else if (decision === "approved") {
-    outcome = await executeDirectly(dataId, row);
+    outcome = await executeDirectly(dataId, row, opts);
     const preview = `${row.preview ?? row.tool_name} — ${outcome}`.slice(0, 1000);
     updated =
       (await queryOne<ApprovalRow>(`UPDATE approvals SET preview = $1 WHERE id = $2 AND user_id = $3 RETURNING ${APPROVAL_COLUMNS}`, [preview, row.id, dataId]).catch(

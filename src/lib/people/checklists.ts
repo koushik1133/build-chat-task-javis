@@ -21,6 +21,7 @@ import {
   type TemplateTask,
 } from "./types";
 import { partialOf } from "@/lib/validation/partial";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Onboarding / offboarding checklists: reusable templates whose tasks carry
@@ -172,7 +173,7 @@ export const ChecklistCreateSchema = z
     staff_id: z.string().trim().min(1).max(100),
     kind: z.enum(CHECKLIST_KINDS).default("onboarding"),
     template_id: z.string().trim().max(100).nullable().optional(),
-    anchor_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    anchor_date: CalendarDate.optional(),
     title: z.string().trim().max(160).optional(),
   })
   .strict();

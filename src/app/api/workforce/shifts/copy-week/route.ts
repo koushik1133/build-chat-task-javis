@@ -4,12 +4,12 @@ import { recordAudit } from "@/lib/audit";
 import { parseBody } from "@/lib/money/http";
 import { workforceError, workforceScope } from "@/lib/workforce/http";
 import { copyWeek } from "@/lib/workforce/shifts";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const Body = z.object({ source_week: Ymd, target_week: Ymd.optional() }).strict();
+const Body = z.object({ source_week: CalendarDate, target_week: CalendarDate.optional() }).strict();
 
 /** POST /api/workforce/shifts/copy-week {source_week, target_week?} — copies a week's shifts forward as drafts. */
 export async function POST(req: NextRequest) {

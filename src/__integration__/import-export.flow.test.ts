@@ -129,7 +129,7 @@ describeDb("import/export flow", () => {
     expect(Number(none.res.headers.get("x-row-count"))).toBe(0);
     // Pure helper: every dangerous prefix is escaped
     const { csvCell } = await import("@/lib/export/csv");
-    for (const v of ["=1+1", "+1", "-1", "@cmd", "\tx"]) expect(csvCell(v).startsWith("'")).toBe(true);
+    for (const v of ["=1+1", "+1", "-1+1", "@cmd", "\tx"]) expect(csvCell(v).startsWith("'")).toBe(true);
     expect(csvCell("plain")).toBe("plain");
     expect(csvCell('a"b,c')).toBe('"a""b,c"');
   });

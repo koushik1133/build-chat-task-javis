@@ -20,7 +20,9 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       }
     >
       {mine && <MyTasksPanel className="mb-6" />}
-      <TaskList />
+      <Suspense fallback={null}>
+        <TaskList />
+      </Suspense>
     </PageContainer>
   );
 }

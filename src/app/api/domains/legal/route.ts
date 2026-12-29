@@ -1,9 +1,27 @@
 import { NextResponse } from "next/server";
-import { query } from "@/lib/dsql";
+import { query, transaction, withRetry } from "@/lib/dsql";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { complete } from "@/lib/llm";
 import { llmNotConfiguredResponse } from "@/lib/llm-response";
 import { parseModelJson } from "@/lib/model-json";
+
+/** One entry may cover a week or a month of work, but not more hours than a month has. */
+const MAX_ENTRY_HOURS = 744;
+
+/** A number typed in a form or sent as one; anything else is NaN (Number() reads a blank as 0). */
+function numberFrom(v: unknown): number {
+  if (typeof v === "number") return v;
+  return typeof v === "string" && v.trim() ? Number(v) : Number.NaN;
+}
+
+function billingEntries(raw: unknown): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(typeof raw === "string" && raw ? raw : "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
 
 export async function GET(req: Request) {
   let scope;
@@ -90,38 +108,31 @@ export async function POST(req: Request) {
     }
 
     if (action === "log_billing") {
-      const { case_id, hours, rate, description } = body;
-      
-      const currentCaseResult = await query(
-        `SELECT billing_log FROM legal_cases WHERE id = $1 AND user_id = $2`,
-        [case_id, scope.dataId]
-      );
-      
-      if (!currentCaseResult.length) {
-        return NextResponse.json({ error: "Case not found" }, { status: 404 });
+      const { case_id, description } = body;
+      const hours = numberFrom(body.hours);
+      const rate = numberFrom(body.rate);
+      if (!(hours > 0 && hours <= MAX_ENTRY_HOURS)) {
+        return NextResponse.json({ error: `Enter the hours as a number above 0 and up to ${MAX_ENTRY_HOURS}.` }, { status: 400 });
       }
-      
-      let billingLog = [];
-      try {
-        billingLog = JSON.parse(currentCaseResult[0].billing_log || '[]');
-      } catch {
-        billingLog = [];
+      if (!(Number.isFinite(rate) && rate >= 0)) {
+        return NextResponse.json({ error: "Enter the rate as a number, 0 or more." }, { status: 400 });
       }
-      
-      billingLog.push({
-        id: crypto.randomUUID(),
-        hours: Number(hours),
-        rate: Number(rate),
-        description,
-        date: new Date().toISOString()
-      });
-      
-      const updatedCaseResult = await query(
-        `UPDATE legal_cases SET billing_log = $1 WHERE id = $2 AND user_id = $3 RETURNING *`,
-        [JSON.stringify(billingLog), case_id, scope.dataId]
+      const entry = { id: crypto.randomUUID(), hours, rate, description, date: new Date().toISOString() };
+
+      // The case is locked while its list is read and written back, so two people logging at once keep both entries.
+      const out: { saved: Record<string, unknown> | null } = { saved: null };
+      await withRetry(() =>
+        transaction(async (c) => {
+          out.saved = null;
+          const current = await c.query(`SELECT billing_log FROM legal_cases WHERE id = $1 AND user_id = $2 FOR UPDATE`, [case_id, scope.dataId]);
+          if (current.rows.length === 0) return;
+          const log = [...billingEntries(current.rows[0].billing_log), entry];
+          const saved = await c.query(`UPDATE legal_cases SET billing_log = $1 WHERE id = $2 AND user_id = $3 RETURNING *`, [JSON.stringify(log), case_id, scope.dataId]);
+          out.saved = saved.rows[0] ?? null;
+        })
       );
-      
-      return NextResponse.json({ updated_case: updatedCaseResult[0] });
+      if (!out.saved) return NextResponse.json({ error: "Case not found" }, { status: 404 });
+      return NextResponse.json({ updated_case: out.saved });
     }
 
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });

@@ -274,6 +274,6 @@ export async function entityExists(dataId: string, kind: AttachmentEntityKind, i
   const t = table[kind];
   if (!t) return false;
   if (!(await tableExists(t[0]))) return false;
-  const row = await queryOne<{ ok: number }>(`SELECT 1 AS ok FROM ${t[0]} WHERE user_id = $1 AND ${t[1]} = $2 LIMIT 1`, [dataId, id]).catch(() => null);
+  const row = await queryOne<{ ok: number }>(`SELECT 1 AS ok FROM ${t[0]} WHERE user_id = $1 AND ${t[1]} = $2${kind === "record" ? " AND deleted_at IS NULL" : ""} LIMIT 1`, [dataId, id]).catch(() => null);
   return Boolean(row);
 }

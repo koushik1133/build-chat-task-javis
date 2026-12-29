@@ -20,6 +20,8 @@ interface BillingSettings {
   tax_rounding: "per_line" | "per_total";
   default_terms_days: number;
   dunning_schedule: number[];
+  quote_followups_enabled: boolean;
+  quote_followup_days: number[];
   quote_prefix: string;
   invoice_prefix: string;
   credit_note_prefix: string;
@@ -197,6 +199,8 @@ function PreferencesCard({ settings, canEdit, onSaved }: { settings: BillingSett
     tax_rounding: settings.tax_rounding,
     default_terms_days: String(settings.default_terms_days),
     dunning_schedule: settings.dunning_schedule.join(", "),
+    quote_followups_enabled: settings.quote_followups_enabled,
+    quote_followup_days: settings.quote_followup_days.join(", "),
     quote_prefix: settings.quote_prefix,
     invoice_prefix: settings.invoice_prefix,
     credit_note_prefix: settings.credit_note_prefix,
@@ -213,6 +217,9 @@ function PreferencesCard({ settings, canEdit, onSaved }: { settings: BillingSett
     try {
       const sched = form.dunning_schedule.split(/[,\s]+/).filter(Boolean).map(Number);
       if (sched.some((n) => !Number.isInteger(n))) throw new Error("Reminder days must be whole numbers, e.g. -3, 0, 7, 14, 30");
+      const followups = form.quote_followup_days.split(/[,\s]+/).filter(Boolean).map(Number);
+      if (followups.length > 5 || followups.some((n) => !Number.isInteger(n) || n < 1 || n > 60)) throw new Error("Quote follow-up days must be up to five whole numbers from 1 to 60, e.g. 3, 7");
+      if (form.quote_followups_enabled && followups.length === 0) throw new Error("Choose at least one day for quote follow-ups, e.g. 3, 7");
       const body = {
         tax_id_label: form.tax_id_label.trim() || null,
         tax_number: form.tax_number.trim() || null,
@@ -220,6 +227,8 @@ function PreferencesCard({ settings, canEdit, onSaved }: { settings: BillingSett
         tax_rounding: form.tax_rounding,
         default_terms_days: Number(form.default_terms_days) || 0,
         dunning_schedule: sched.length ? sched : undefined,
+        quote_followups_enabled: form.quote_followups_enabled,
+        quote_followup_days: followups.length ? followups : undefined,
         quote_prefix: form.quote_prefix.trim().toUpperCase(),
         invoice_prefix: form.invoice_prefix.trim().toUpperCase(),
         credit_note_prefix: form.credit_note_prefix.trim().toUpperCase(),
@@ -260,6 +269,12 @@ function PreferencesCard({ settings, canEdit, onSaved }: { settings: BillingSett
           <Field label="Reporting currency" hint="Leave blank to use your main currency"><Input maxLength={3} autoCapitalize="characters" value={form.reporting_currency} disabled={!canEdit} onChange={(e) => set("reporting_currency", e.target.value.toUpperCase())} /></Field>
         </div>
         <Checkbox label="Prices include tax (tax is backed out of unit prices)" checked={form.prices_include_tax} disabled={!canEdit} onChange={(e) => set("prices_include_tax", e.target.checked)} />
+        <fieldset className="space-y-2 rounded-lg border border-border p-3">
+          <legend className="px-1 text-xs font-medium">Quotes nobody has answered</legend>
+          <Checkbox label="Email customers a reminder about a quote they have not answered" checked={form.quote_followups_enabled} disabled={!canEdit} onChange={(e) => set("quote_followups_enabled", e.target.checked)} />
+          <Field label="Days after sending" hint="Comma separated, e.g. 3, 7"><Input value={form.quote_followup_days} disabled={!canEdit || !form.quote_followups_enabled} onChange={(e) => set("quote_followup_days", e.target.value)} /></Field>
+          <p className="text-xs text-muted-foreground">Reminders stop when the quote is accepted, declined or runs out. You can also stop them for one quote from its menu.</p>
+        </fieldset>
         {canEdit && (
           <div className="flex justify-end">
             <Button type="submit" size="sm" touch disabled={saving}>{saving && spinner} Save settings</Button>

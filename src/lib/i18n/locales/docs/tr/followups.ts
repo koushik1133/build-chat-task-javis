@@ -1,0 +1,77 @@
+import type { followupMail } from "../source/followups";
+
+/** The same strings in the other languages. */
+export const followupMailTr = {
+  ar: {
+    "email.quoteFollowUp.subject": "عرض السعر {number} من {from}",
+    "email.quoteFollowUp.body": "{greeting}\n\nنود التأكد من وصول عرض السعر {number} بقيمة {amount} إليك.\n\nيمكنك قراءته أو قبوله أو رفضه من هنا: {url}\n\n{validLine}إذا كانت لديك أي أسئلة، فلا تتردد في سؤالنا.\n\n{from}",
+    "email.accountStatement.subject": "حسابك لدى {from}",
+    "email.accountStatement.body": "{greeting}\n\nفيما يلي المبالغ المتبقية للدفع في حسابك لدى {from}:\n\n{balances}\n\n{overdueLine}اعرض فواتيرك وادفعها من هنا: {url}\n\nهذا الرابط خاص بك، لذا يُرجى عدم إعادة توجيهه. إذا كنت قد دفعت بالفعل، فشكرًا لك، ويُرجى تجاهل هذه الرسالة.\n\n{from}",
+    "email.accountStatement.line": "{amount} (الفواتير المفتوحة: {count})",
+    "email.accountStatement.overdueLine": "الفواتير المتأخرة عن موعد استحقاقها: {count}\n\n",
+  },
+  de: {
+    "email.quoteFollowUp.subject": "Ihr Angebot {number} von {from}",
+    "email.quoteFollowUp.body": "{greeting}\n\nwir möchten sichergehen, dass Sie das Angebot {number} über {amount} erhalten haben.\n\nHier können Sie es lesen, annehmen oder ablehnen: {url}\n\n{validLine}Wenn Sie Fragen haben, melden Sie sich gern bei uns.\n\n{from}",
+    "email.accountStatement.subject": "Ihr Konto bei {from}",
+    "email.accountStatement.body": "{greeting}\n\ndiese Beträge sind auf Ihrem Konto bei {from} noch offen:\n\n{balances}\n\n{overdueLine}Hier können Sie Ihre Rechnungen ansehen und bezahlen: {url}\n\nDieser Link ist nur für Sie bestimmt. Bitte leiten Sie ihn nicht weiter. Falls Sie bereits bezahlt haben, vielen Dank; bitte ignorieren Sie dann diese Nachricht.\n\n{from}",
+    "email.accountStatement.line": "{amount} (offene Rechnungen: {count})",
+    "email.accountStatement.overdueLine": "Überfällige Rechnungen: {count}\n\n",
+  },
+  es: {
+    "email.quoteFollowUp.subject": "Tu presupuesto {number} de {from}",
+    "email.quoteFollowUp.body": "{greeting}\n\nQueríamos comprobar que has recibido el presupuesto {number} por {amount}.\n\nPuedes leerlo, aceptarlo o rechazarlo aquí: {url}\n\n{validLine}Si tienes alguna pregunta, escríbenos.\n\n{from}",
+    "email.accountStatement.subject": "Tu cuenta con {from}",
+    "email.accountStatement.body": "{greeting}\n\nEsto es lo que queda por pagar en tu cuenta con {from}:\n\n{balances}\n\n{overdueLine}Consulta tus facturas y págalas aquí: {url}\n\nEste enlace es personal, así que no lo reenvíes. Si ya has pagado, gracias; ignora este mensaje.\n\n{from}",
+    "email.accountStatement.line": "{amount} (facturas pendientes: {count})",
+    "email.accountStatement.overdueLine": "Facturas vencidas: {count}\n\n",
+  },
+  fr: {
+    "email.quoteFollowUp.subject": "Votre devis {number} de {from}",
+    "email.quoteFollowUp.body": "{greeting}\n\nNous voulions nous assurer que vous avez bien reçu le devis {number} d'un montant de {amount}.\n\nVous pouvez le lire, l'accepter ou le refuser ici : {url}\n\n{validLine}Si vous avez des questions, n'hésitez pas à nous les poser.\n\n{from}",
+    "email.accountStatement.subject": "Votre compte chez {from}",
+    "email.accountStatement.body": "{greeting}\n\nVoici ce qu'il reste à payer sur votre compte chez {from} :\n\n{balances}\n\n{overdueLine}Consultez vos factures et réglez-les ici : {url}\n\nCe lien vous est personnel, merci de ne pas le transférer. Si vous avez déjà payé, merci ; veuillez ignorer ce message.\n\n{from}",
+    "email.accountStatement.line": "{amount} (factures en attente : {count})",
+    "email.accountStatement.overdueLine": "Factures en retard : {count}\n\n",
+  },
+  hi: {
+    "email.quoteFollowUp.subject": "{from} की ओर से आपका कोटेशन {number}",
+    "email.quoteFollowUp.body": "{greeting}\n\nहम जानना चाहते थे कि आपको {amount} का कोटेशन {number} मिल गया है या नहीं।\n\nइसे यहाँ पढ़ें, स्वीकार करें या अस्वीकार करें: {url}\n\n{validLine}कोई सवाल हो तो हमसे ज़रूर पूछें।\n\n{from}",
+    "email.accountStatement.subject": "{from} के साथ आपका खाता",
+    "email.accountStatement.body": "{greeting}\n\n{from} के साथ आपके खाते में अभी इतना भुगतान बाकी है:\n\n{balances}\n\n{overdueLine}अपने इनवॉइस यहाँ देखें और भुगतान करें: {url}\n\nयह लिंक केवल आपके लिए है, कृपया इसे आगे न भेजें। यदि आप भुगतान कर चुके हैं, तो धन्यवाद, कृपया इस संदेश को अनदेखा करें।\n\n{from}",
+    "email.accountStatement.line": "{amount} (बाकी इनवॉइस: {count})",
+    "email.accountStatement.overdueLine": "देय तिथि पार कर चुके इनवॉइस: {count}\n\n",
+  },
+  id: {
+    "email.quoteFollowUp.subject": "Penawaran {number} Anda dari {from}",
+    "email.quoteFollowUp.body": "{greeting}\n\nKami ingin memastikan Anda sudah menerima penawaran {number} senilai {amount}.\n\nAnda dapat membaca, menerima, atau menolaknya di sini: {url}\n\n{validLine}Jika ada pertanyaan, silakan hubungi kami.\n\n{from}",
+    "email.accountStatement.subject": "Akun Anda di {from}",
+    "email.accountStatement.body": "{greeting}\n\nBerikut yang masih harus dibayar pada akun Anda di {from}:\n\n{balances}\n\n{overdueLine}Lihat dan bayar faktur Anda di sini: {url}\n\nTautan ini khusus untuk Anda, mohon jangan diteruskan. Jika Anda sudah membayar, terima kasih, dan abaikan pesan ini.\n\n{from}",
+    "email.accountStatement.line": "{amount} (faktur terbuka: {count})",
+    "email.accountStatement.overdueLine": "Faktur yang lewat jatuh tempo: {count}\n\n",
+  },
+  ja: {
+    "email.quoteFollowUp.subject": "{from} からの見積書 {number} について",
+    "email.quoteFollowUp.body": "{greeting}\n\n見積書 {number}（{amount}）がお手元に届いているか確認のためご連絡しました。\n\nこちらから内容の確認、承認、辞退ができます: {url}\n\n{validLine}ご不明な点がございましたら、お気軽にお問い合わせください。\n\n{from}",
+    "email.accountStatement.subject": "{from} でのお支払い状況",
+    "email.accountStatement.body": "{greeting}\n\n{from} でのお支払いが済んでいない金額は次のとおりです。\n\n{balances}\n\n{overdueLine}請求書の確認とお支払いはこちら: {url}\n\nこのリンクはお客様専用です。転送しないでください。すでにお支払い済みの場合は、ありがとうございます。このメッセージは無視してください。\n\n{from}",
+    "email.accountStatement.line": "{amount}（未払いの請求書: {count}）",
+    "email.accountStatement.overdueLine": "支払期限を過ぎた請求書: {count}\n\n",
+  },
+  pt: {
+    "email.quoteFollowUp.subject": "Seu orçamento {number} de {from}",
+    "email.quoteFollowUp.body": "{greeting}\n\nQueríamos confirmar se você recebeu o orçamento {number} no valor de {amount}.\n\nVocê pode ler, aceitar ou recusar aqui: {url}\n\n{validLine}Se tiver alguma dúvida, fale conosco.\n\n{from}",
+    "email.accountStatement.subject": "Sua conta com {from}",
+    "email.accountStatement.body": "{greeting}\n\nVeja o que ainda falta pagar na sua conta com {from}:\n\n{balances}\n\n{overdueLine}Veja suas faturas e pague aqui: {url}\n\nEste link é pessoal, por isso não o encaminhe. Se você já pagou, obrigado; ignore esta mensagem.\n\n{from}",
+    "email.accountStatement.line": "{amount} (faturas em aberto: {count})",
+    "email.accountStatement.overdueLine": "Faturas vencidas: {count}\n\n",
+  },
+  zh: {
+    "email.quoteFollowUp.subject": "来自 {from} 的报价单 {number}",
+    "email.quoteFollowUp.body": "{greeting}\n\n我们想确认您是否已收到报价单 {number}，金额为 {amount}。\n\n您可以在此查看、接受或拒绝：{url}\n\n{validLine}如有任何问题，请随时联系我们。\n\n{from}",
+    "email.accountStatement.subject": "您在 {from} 的账户",
+    "email.accountStatement.body": "{greeting}\n\n您在 {from} 的账户仍有以下款项待付：\n\n{balances}\n\n{overdueLine}请在此查看并支付您的发票：{url}\n\n此链接仅供您本人使用，请勿转发。如果您已付款，谢谢您，请忽略此消息。\n\n{from}",
+    "email.accountStatement.line": "{amount}（未付发票：{count}）",
+    "email.accountStatement.overdueLine": "已过期的发票：{count}\n\n",
+  },
+} satisfies Record<string, Record<keyof typeof followupMail, string>>;

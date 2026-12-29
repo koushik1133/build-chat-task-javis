@@ -5,13 +5,14 @@ import { ledgerErrorResponse } from "@/lib/ledger/http";
 import { backfillLedger } from "@/lib/ledger/posting";
 import { parseBody } from "@/lib/money/http";
 import { rateLimitAsync } from "@/lib/request-limits";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const Body = z
   .object({
-    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    from: CalendarDate,
     cursor: z.string().max(200).nullable().optional(),
     limit: z.number().int().min(1).max(500).optional(),
   })

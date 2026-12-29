@@ -34,6 +34,10 @@ describe("runBusinessSweeps", () => {
     expect(new Set(steps.map((s) => s.name)).size).toBe(steps.length);
   });
 
+  it("finishes cut-off till voids and refunds every five minutes", () => {
+    for (const name of ["pos_voids", "pos_refunds"]) expect(businessSteps().find((s) => s.name === name)?.everyMs).toBe(5 * 60 * 1000);
+  });
+
   it("seats class enrolments once a day", () => {
     const step = businessSteps().find((s) => s.name === "class_enrolments");
     expect(step?.everyMs).toBe(24 * 60 * 60 * 1000);

@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { deleteDraftQuote, getQuote, updateQuote } from "@/lib/money/quotes";
+import { withFollowups } from "@/lib/money/quote-followups";
 import { QuoteBodySchema, errorResponse, paramId, parseBody } from "@/lib/money/http";
 
 export const runtime = "nodejs";
@@ -11,7 +12,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
     const scope = await requireScope({ area: "billing" });
     const quote = await getQuote(scope.dataId, await paramId(ctx));
     if (!quote) return NextResponse.json({ error: "not_found" }, { status: 404 });
-    return NextResponse.json({ quote });
+    return NextResponse.json({ quote: (await withFollowups(scope.dataId, [quote]))[0] });
   } catch (err) {
     return errorResponse(err, "quotes.id.GET");
   }

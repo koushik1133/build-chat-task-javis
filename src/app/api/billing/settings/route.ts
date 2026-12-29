@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { requireScope } from "@/lib/auth/scope";
-import { getBillingSettings, updateBillingSettings } from "@/lib/money/settings";
+import { getBillingSettings, MAX_FOLLOWUP_DAY, MAX_FOLLOWUPS, updateBillingSettings } from "@/lib/money/settings";
 import { CurrencySchema } from "@/lib/money/items";
 import { errorResponse, parseBody } from "@/lib/money/http";
 
@@ -18,6 +18,8 @@ const Patch = z
     tax_rounding: z.enum(["per_line", "per_total"]).optional(),
     default_terms_days: z.number().int().min(0).max(365).optional(),
     dunning_schedule: z.array(z.number().int().min(-60).max(365)).min(1).max(12).optional(),
+    quote_followups_enabled: z.boolean().optional(),
+    quote_followup_days: z.array(z.number().int().min(1).max(MAX_FOLLOWUP_DAY)).min(1).max(MAX_FOLLOWUPS).optional(),
     quote_prefix: Prefix.optional(),
     invoice_prefix: Prefix.optional(),
     credit_note_prefix: Prefix.optional(),

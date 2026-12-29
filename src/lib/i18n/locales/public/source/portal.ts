@@ -313,7 +313,12 @@ export const portal = {
   "public.portal.support.authorYou": "You",
   "public.portal.support.authorSystem": "Update",
   "public.portal.support.authorSupport": "Support",
-  "public.portal.support.replyByEmail": "To add to this request, reply to the email you received.",
+  "public.portal.support.reply.label": "Your reply",
+  "public.portal.support.reply.send": "Send reply",
+  "public.portal.support.reply.sent": "Your reply was sent.",
+  "public.portal.support.reply.failed": "Could not send your reply. Please try again.",
+  "public.portal.support.reply.reopens": "This request is marked as resolved. Sending a reply opens it again.",
+  "public.portal.support.reply.closed": "This request is closed. If you still need help, open a new request.",
 
   // Privacy
   "public.portal.privacy.loadFailed": "Could not load your privacy settings.",

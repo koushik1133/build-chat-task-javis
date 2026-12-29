@@ -3,17 +3,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { LayoutGrid, List, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogFooter } from "@/components/ui/dialog";
 import { Empty, ErrorState, SkeletonList } from "@/components/ui/feedback";
-import { Field } from "@/components/ui/field";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { Pill } from "@/components/ui/pill";
 import { TableScroller, TH, THEAD } from "@/components/ui/table-scroller";
-import { TASK_PRIORITIES } from "@/lib/projects/pure.shared";
-import type { MilestoneDTO, ProjectDTO, ProjectTaskDTO, TaskPriority } from "@/lib/projects/pure";
+import type { MilestoneDTO, ProjectDTO, ProjectTaskDTO } from "@/lib/projects/pure";
+import { REPEAT_LABEL } from "@/lib/tasks/repeat.shared";
 import { cn } from "@/lib/utils";
 import type { Notice } from "./types";
-import { PRIORITY_TONE, cap, fmtDue, hours, isPast, isoToLocal, jsonFetch, localToIso, memberLabel, type MemberOption } from "./shared";
+import { PRIORITY_TONE, cap, fmtDue, hours, isPast, jsonFetch, memberLabel, type MemberOption } from "./shared";
+import { TaskDialog } from "./task-dialog";
 
 type View = "board" | "list";
 type Column = "todo" | "overdue" | "done";
@@ -57,17 +56,23 @@ export function TasksTab({ project, milestones, members, reloadProject, notify }
   );
   const milestoneName = (id: string | null) => (id ? milestones.find((m) => m.id === id)?.name ?? "—" : "—");
 
-  async function patch(t: ProjectTaskDTO, body: Record<string, unknown>, okText?: string) {
+  /** Null when saved, otherwise what went wrong. The task window shows that itself, so its text is not lost. */
+  async function patch(t: ProjectTaskDTO, body: Record<string, unknown>, okText?: string): Promise<string | null> {
     const prev = tasks;
     setTasks((cur) => (cur ?? []).map((x) => (x.id === t.id ? { ...x, ...(body as Partial<ProjectTaskDTO>) } : x)));
     try {
       const d = await jsonFetch<{ task: ProjectTaskDTO }>(`/api/projects/tasks/${encodeURIComponent(t.id)}`, { method: "PATCH", body: JSON.stringify(body), fallback: "Could not update task" });
       setTasks((cur) => (cur ?? []).map((x) => (x.id === t.id ? d.task : x)));
       if (okText) notify("success", okText);
+      // Finishing a repeating task adds the next one.
+      if (body.done === true && t.repeat_freq) void load();
       void reloadProject();
+      return null;
     } catch (err) {
       setTasks(prev);
-      notify("error", err instanceof Error ? err.message : "Could not update task");
+      const text = err instanceof Error ? err.message : "Could not update task";
+      if (!okText) notify("error", text);
+      return text;
     }
   }
 
@@ -179,6 +184,7 @@ export function TasksTab({ project, milestones, members, reloadProject, notify }
                         <span className={cn(!t.done && isPast(t.due_at) && "font-medium text-red-600 dark:text-red-400")}>{fmtDue(t.due_at)}</span>
                         <span>· {memberLabel(members, t.assignee_id)}</span>
                         {t.estimate_minutes ? <span>· {hours(t.estimate_minutes)}</span> : null}
+                        {t.repeat_freq ? <Pill tone="neutral">{REPEAT_LABEL[t.repeat_freq]}</Pill> : null}
                       </div>
                       {!readOnly && (
                         <label className="mt-2 block text-xs text-muted-foreground">
@@ -226,6 +232,7 @@ export function TasksTab({ project, milestones, members, reloadProject, notify }
                     <button type="button" onClick={() => setEditing(t)} className={cn("rounded text-left hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", t.done && "text-muted-foreground line-through")}>
                       {t.title}
                     </button>
+                    {t.repeat_freq ? <Pill tone="neutral" className="ms-2">{REPEAT_LABEL[t.repeat_freq]}</Pill> : null}
                   </td>
                   <td className="px-3 py-2">{memberLabel(members, t.assignee_id)}</td>
                   <td className={cn("px-3 py-2 tabular-nums", !t.done && isPast(t.due_at) && "font-medium text-red-600 dark:text-red-400")}>{fmtDue(t.due_at)}</td>
@@ -248,117 +255,12 @@ export function TasksTab({ project, milestones, members, reloadProject, notify }
           readOnly={readOnly}
           onClose={() => setEditing(null)}
           onSave={async (body) => {
-            await patch(editing, body, "Task updated.");
-            setEditing(null);
+            const problem = await patch(editing, body, "Task updated.");
+            if (!problem) setEditing(null);
+            return problem;
           }}
         />
       )}
     </div>
-  );
-}
-
-function TaskDialog({ task, milestones, members, tasks, readOnly, onClose, onSave }: { task: ProjectTaskDTO; milestones: MilestoneDTO[]; members: MemberOption[]; tasks: ProjectTaskDTO[]; readOnly: boolean; onClose: () => void; onSave: (body: Record<string, unknown>) => Promise<void> }) {
-  const [title, setTitle] = useState(task.title);
-  const [assignee, setAssignee] = useState(task.assignee_id ?? "");
-  const [due, setDue] = useState(isoToLocal(task.due_at));
-  const [priority, setPriority] = useState<TaskPriority | "">(task.priority ?? "");
-  const [milestone, setMilestone] = useState(task.milestone_id ?? "");
-  const [estimate, setEstimate] = useState(task.estimate_minutes ? String(task.estimate_minutes / 60) : "");
-  const [dependsOn, setDependsOn] = useState<string[]>(task.depends_on);
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await onSave({
-        title: title.trim(),
-        assignee_id: assignee || null,
-        due_at: localToIso(due),
-        priority: priority || null,
-        milestone_id: milestone || null,
-        estimate_minutes: estimate ? Math.round(Number(estimate) * 60) : null,
-        depends_on: dependsOn,
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog title={readOnly ? "Task" : "Edit task"} onClose={onClose}>
-      <form onSubmit={submit} className="space-y-3">
-        <Field label="Title" required>
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} disabled={readOnly} />
-        </Field>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Assignee">
-            <Select value={assignee} onChange={(e) => setAssignee(e.target.value)} disabled={readOnly}>
-              <option value="">Unassigned</option>
-              {members.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-              {assignee && !members.some((m) => m.id === assignee) && <option value={assignee}>A teammate</option>}
-            </Select>
-          </Field>
-          <Field label="Due">
-            <Input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} disabled={readOnly} />
-          </Field>
-          <Field label="Priority">
-            <Select value={priority} onChange={(e) => setPriority(e.target.value as TaskPriority | "")} disabled={readOnly}>
-              <option value="">None</option>
-              {TASK_PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {cap(p)}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Milestone">
-            <Select value={milestone} onChange={(e) => setMilestone(e.target.value)} disabled={readOnly}>
-              <option value="">None</option>
-              {milestones.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        <Field label="Estimate (hours)">
-          <Input type="number" min={0} step="any" inputMode="decimal" value={estimate} onChange={(e) => setEstimate(e.target.value)} disabled={readOnly} />
-        </Field>
-        {tasks.length > 1 && (
-          <fieldset className="rounded-lg border border-border p-3">
-            <legend className="px-1 text-xs font-medium text-muted-foreground">Depends on</legend>
-            <div className="max-h-32 space-y-1 overflow-y-auto">
-              {tasks
-                .filter((t) => t.id !== task.id)
-                .map((t) => (
-                  <Checkbox
-                    key={t.id}
-                    label={<span className={cn("text-sm", t.done && "text-muted-foreground line-through")}>{t.title}</span>}
-                    checked={dependsOn.includes(t.id)}
-                    onChange={(e) => setDependsOn((cur) => (e.target.checked ? [...cur, t.id] : cur.filter((x) => x !== t.id)))}
-                    disabled={readOnly}
-                  />
-                ))}
-            </div>
-          </fieldset>
-        )}
-        <DialogFooter>
-          <Button type="button" variant="outline" touch onClick={onClose} disabled={busy}>
-            {readOnly ? "Close" : "Cancel"}
-          </Button>
-          {!readOnly && (
-            <Button type="submit" touch disabled={busy || !title.trim()}>
-              {busy ? "Saving…" : "Save"}
-            </Button>
-          )}
-        </DialogFooter>
-      </form>
-    </Dialog>
   );
 }

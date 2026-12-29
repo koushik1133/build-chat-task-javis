@@ -330,7 +330,7 @@ async function recordsContext(userId: string, typeSlug?: string | null, recordId
     for (const r of recent) lines.push(`  - ${s(r.title, 60)} — ${r.stage} [id ${r.id}]`);
   }
   if (recordId) {
-    const r = await queryOne<Row>(`SELECT id, title, stage, summary, data, due_at, amount_minor, currency FROM records WHERE id = $1 AND user_id = $2`, [recordId, userId]).catch(() => null);
+    const r = await queryOne<Row>(`SELECT id, title, stage, summary, data, due_at, amount_minor, currency FROM records WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, [recordId, userId]).catch(() => null);
     if (r) lines.push(`- Focused record "${s(r.title, 80)}" (${r.stage})${r.amount_minor ? `, ${r.amount_minor} ${r.currency ?? ""}` : ""}${r.due_at ? `, due ${day(r.due_at)}` : ""}: ${s(r.summary ?? r.data, 400)}`);
   }
   return lines.join("\n");

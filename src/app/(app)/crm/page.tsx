@@ -230,7 +230,8 @@ export default function CrmPage() {
     setActionError(null);
     try {
       const res = await fetch(`/api/crm/contacts?id=${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error();
+      // 404: somebody else deleted them already, which is what was asked for.
+      if (!res.ok && res.status !== 404) throw new Error();
       setContacts(c => c.filter(x => x.id !== id));
     } catch {
       setActionError(`Could not delete ${name}. Please try again.`);

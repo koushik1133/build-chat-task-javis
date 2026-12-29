@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { query, queryOne } from "@/lib/dsql";
+import { query } from "@/lib/dsql";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { createTask, TASK_PRIORITIES } from "@/lib/tasks/store";
+import { setTaskDone } from "@/lib/tasks/repeat";
 
 /** Personal to-do list tools (the `tasks` table). */
 
@@ -106,12 +107,9 @@ registerTool<CompleteInputT>({
   preview: (i) => `Complete task ${i.id}`,
   async run(ctx, input) {
     try {
-      const row = await queryOne<TaskRow>(
-        `UPDATE tasks SET done = TRUE WHERE id = $1 AND user_id = $2 RETURNING id, title, done, created_at`,
-        [input.id, ctx.userId]
-      );
-      if (!row) return fail("Task not found");
-      return { ok: true, data: row, summary: `Completed "${row.title}"` };
+      const r = await setTaskDone(ctx.userId, input.id, true);
+      if (!r) return fail("Task not found");
+      return { ok: true, data: r.next ? { ...r.task, next: r.next } : r.task, summary: `Completed "${r.task.title}"${r.next ? `. The next one is due ${r.next.due_at.slice(0, 10)}` : ""}` };
     } catch (err) {
       return fail(`Update failed: ${errMsg(err)}`);
     }

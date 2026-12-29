@@ -2,14 +2,16 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireScope } from "@/lib/auth/scope";
 import { createPolicy, deletePolicy, getPolicy, listPolicies, updatePolicy } from "@/lib/helpdesk/tickets";
 import { PolicyPatchSchema, PolicySchema, errorResponse, parseBody } from "@/lib/helpdesk/http";
+import { getOrgSettings } from "@/lib/org-settings";
 
 export const runtime = "nodejs";
 
-/** GET /api/helpdesk/sla — all policies for the org. */
+/** GET /api/helpdesk/sla — all policies for the org, and the time zone its office hours are kept in. */
 export async function GET() {
   try {
     const scope = await requireScope({ area: "helpdesk" });
-    return NextResponse.json({ policies: await listPolicies(scope.dataId) });
+    const [policies, settings] = await Promise.all([listPolicies(scope.dataId), getOrgSettings(scope.dataId).catch(() => null)]);
+    return NextResponse.json({ policies, timezone: settings?.timezone ?? "UTC" });
   } catch (err) {
     return errorResponse(err, "helpdesk.sla.GET");
   }

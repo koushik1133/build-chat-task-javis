@@ -4,6 +4,7 @@ import { logger } from "@/lib/log/logger";
 import { tableExists } from "@/lib/table-exists";
 import { PaymentProviderError, outcomeOf } from "./errors";
 import { notifyTeam } from "./notify";
+import { claimBeforeSend, followUpsReady, type RefundFollowUp } from "./refund-followup";
 import { isOnlineProvider, providerForAccount } from "./resolve";
 
 /**
@@ -55,7 +56,9 @@ export interface RefundOnceInput {
    * books read it to know a refund is in flight), never only after the money has gone. If it throws, nothing is
    * sent: a new or previously refused row is marked failed, a row an earlier try may have sent is left for the sweep.
    */
-  afterOpen?: () => Promise<void>;
+  afterOpen?: (refundId: string) => Promise<void>;
+  /** What is left to do after the money went, stored with a new row so the sweep can finish it. */
+  followUp?: RefundFollowUp | null;
 }
 
 /** `unknown`: keep the claim. The sweep or the webhook finishes it. */
@@ -74,11 +77,12 @@ export async function refundOnce(input: RefundOnceInput): Promise<RefundOnceResu
 
   const now = new Date();
   const id = randomUUID();
+  const work = input.followUp && (await followUpsReady()) ? JSON.stringify(input.followUp) : null;
   const inserted = await withRetry(() =>
     query<RefundRow>(
-      `INSERT INTO payment_refunds (id, user_id, refund_key, payment_account_id, provider, source_kind, source_id, invoice_id, provider_ref, amount_minor, currency, reason, origin, status, attempts, claimed_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'app','open',1,$13) ON CONFLICT (user_id, refund_key) DO NOTHING RETURNING ${COLS}`,
-      [id, input.dataId, input.key, bound.accountId, bound.provider.id, input.source.kind, input.source.id, input.invoiceId ?? null, input.providerRef, input.amountMinor, input.currency.toUpperCase(), input.reason?.slice(0, 300) ?? null, now.toISOString()]
+      `INSERT INTO payment_refunds (id, user_id, refund_key, payment_account_id, provider, source_kind, source_id, invoice_id, provider_ref, amount_minor, currency, reason, origin, status, attempts, claimed_at${work ? ", followup, followup_tried_at, followup_tries" : ""})
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'app','open',1,$13${work ? ",$14,$13,0" : ""}) ON CONFLICT (user_id, refund_key) DO NOTHING RETURNING ${COLS}`,
+      [id, input.dataId, input.key, bound.accountId, bound.provider.id, input.source.kind, input.source.id, input.invoiceId ?? null, input.providerRef, input.amountMinor, input.currency.toUpperCase(), input.reason?.slice(0, 300) ?? null, now.toISOString(), ...(work ? [work] : [])]
     )
   );
   let row = inserted[0];
@@ -102,7 +106,7 @@ export async function refundOnce(input: RefundOnceInput): Promise<RefundOnceResu
   }
   if (input.afterOpen) {
     try {
-      await input.afterOpen();
+      await input.afterOpen(row.id);
     } catch (err) {
       if (resume) {
         // An earlier try may already have gone out: only the provider can say. Release the row for the sweep to settle.
@@ -141,7 +145,10 @@ async function send(row: RefundRow, resume: boolean): Promise<RefundOnceResult> 
   } catch (err) {
     const outcome = outcomeOf(err);
     if (outcome === "unknown") {
-      await query(`UPDATE payment_refunds SET status = 'unknown', claimed_at = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('open', 'unknown')`, [row.id]);
+      // It may have gone out: failing to note that must not look like a refusal either. The row is still open for the sweep.
+      await query(`UPDATE payment_refunds SET status = 'unknown', claimed_at = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('open', 'unknown')`, [row.id]).catch((e: unknown) =>
+        logger.error("refund answer could not be stored", { refund_id: row.id, err: e instanceof Error ? e.message : String(e) })
+      );
       logger.warn("refund outcome unknown", { refund_id: row.id, code: err instanceof PaymentProviderError ? err.code : "error" });
       return { outcome: "unknown", refundRef: `pending_${row.id}` };
     }
@@ -288,6 +295,18 @@ export async function settleUnknownRefunds(limit = 50, now: Date = new Date()): 
     );
     if (!mine) continue;
     out.checked++;
+    try {
+      if (!(await claimBeforeSend(mine))) {
+        await query(`UPDATE payment_refunds SET status = 'failed', error = $2, claimed_at = NULL, updated_at = NOW() WHERE id = $1 AND status IN ('open', 'unknown')`, [mine.id, `refused:${refusals(mine) + 1} claim`]);
+        await notifyTeam(mine.user_id, "A refund was not sent", "A refund was interrupted before it was sent, and the payment was refunded another way since. Check the payment, and refund it again if the customer is still owed money.", { refund_id: mine.id, ...(mine.invoice_id ? { invoice_id: mine.invoice_id, href: `/billing?invoice=${encodeURIComponent(mine.invoice_id)}` } : {}) });
+        out.settled++;
+        continue;
+      }
+    } catch (err) {
+      // Nothing is sent before the amount is recorded; the next run tries again.
+      logger.error("refund could not be recorded before sending", { refund_id: mine.id, err: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
     try {
       // `send` stores the new status itself; only what hangs off it is left to do.
       const res = await send(mine, true);

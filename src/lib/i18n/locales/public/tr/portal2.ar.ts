@@ -181,7 +181,12 @@ export const portal2_ar: Partial<PublicMessages> = {
   "public.portal.support.authorYou": "أنت",
   "public.portal.support.authorSystem": "تحديث",
   "public.portal.support.authorSupport": "الدعم",
-  "public.portal.support.replyByEmail": "للإضافة إلى هذا الطلب، رُدّ على رسالة البريد الإلكتروني التي وصلتك.",
+  "public.portal.support.reply.label": "ردّك",
+  "public.portal.support.reply.send": "إرسال الرد",
+  "public.portal.support.reply.sent": "تم إرسال ردّك.",
+  "public.portal.support.reply.failed": "تعذّر إرسال ردّك. يُرجى المحاولة مرة أخرى.",
+  "public.portal.support.reply.reopens": "تم وضع علامة «تم الحل» على هذا الطلب. إرسال ردّ سيعيد فتحه.",
+  "public.portal.support.reply.closed": "هذا الطلب مغلق. إذا كنت لا تزال بحاجة إلى مساعدة، فافتح طلبًا جديدًا.",
 
   "public.portal.privacy.loadFailed": "تعذّر تحميل إعدادات الخصوصية الخاصة بك.",
   "public.portal.privacy.loading": "جارٍ تحميل إعدادات الخصوصية الخاصة بك…",

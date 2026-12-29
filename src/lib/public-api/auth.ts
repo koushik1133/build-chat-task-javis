@@ -1,5 +1,6 @@
 import { verifyApiKey } from "@/lib/api-keys";
-import { rateLimit } from "@/lib/request-limits";
+import { getEntitlements, plansEnforced } from "@/lib/plans/entitlements";
+import { rateLimitAsync } from "@/lib/request-limits";
 import { ApiError } from "./envelope";
 import { hasScope, type ApiScope } from "./scopes";
 
@@ -12,6 +13,42 @@ import { hasScope, type ApiScope } from "./scopes";
 
 export const RATE_LIMIT_PER_MIN = 600;
 const WINDOW_MS = 60_000;
+
+/**
+ * Hold each workspace to the "API requests / minute" of its plan (src/lib/plans/catalog.ts) instead of 600 per key.
+ * Off until the owner decides: it takes existing workspaces on the smallest plans from 600 a minute to 30 or 60. When
+ * switching it on, also change the number on Settings > Developers and in docs/API.md. It needs PLANS_ENFORCED too.
+ */
+export const PLAN_RATE_LIMITS = false;
+
+const PLAN_LIMIT_TTL_MS = 60_000;
+const planLimits = new Map<string, { limit: number | null; until: number }>();
+
+/** The plan's requests a minute, remembered for a minute per workspace. Null when plans are not enforced, set no limit or cannot be read. */
+async function planLimitPerMin(dataId: string): Promise<number | null> {
+  if (!plansEnforced()) return null;
+  const now = Date.now();
+  const known = planLimits.get(dataId);
+  if (known && known.until > now) return known.limit;
+  const limit = await getEntitlements(dataId).then((e) => e.limits.api_rate_limit_per_min, (err) => {
+    console.error("[api] plan lookup failed; using the default rate limit:", err);
+    return null;
+  });
+  if (planLimits.size > 5_000) planLimits.clear();
+  planLimits.set(dataId, { limit, until: now + PLAN_LIMIT_TTL_MS });
+  return limit;
+}
+
+/** What to count a call against. A plan sells its limit per workspace, so all its keys share one count; the default is per key. */
+export async function rateLimitFor(key: { keyId: string; dataId: string }, usePlan: boolean = PLAN_RATE_LIMITS): Promise<{ bucket: string; limit: number }> {
+  const planned = usePlan ? await planLimitPerMin(key.dataId) : null;
+  return planned ? { bucket: `api:v1:org:${key.dataId}`, limit: planned } : { bucket: `api:v1:${key.keyId}`, limit: RATE_LIMIT_PER_MIN };
+}
+
+/** Test hook: forget remembered plan limits. */
+export function resetPlanLimits(): void {
+  planLimits.clear();
+}
 
 export interface ApiPrincipal {
   userId: string;
@@ -46,11 +83,12 @@ export async function requireApiKey(req: Request, scope: ApiScope | null): Promi
   const verified = await verifyApiKey(token);
   if (!verified) throw ApiError.unauthorized();
 
-  const r = rateLimit(`api:v1:${verified.keyId}`, RATE_LIMIT_PER_MIN, WINDOW_MS);
-  const rate = { limit: RATE_LIMIT_PER_MIN, remaining: r.remaining, resetAt: r.resetAt };
+  const { bucket, limit } = await rateLimitFor({ keyId: verified.keyId, dataId: verified.userId });
+  const r = await rateLimitAsync(bucket, limit, WINDOW_MS);
+  const rate = { limit, remaining: r.remaining, resetAt: r.resetAt };
   if (!r.allowed) {
     const retry = Math.max(1, Math.ceil((r.resetAt - Date.now()) / 1000));
-    throw new ApiError(429, "rate_limited", `Rate limit of ${RATE_LIMIT_PER_MIN} requests per minute exceeded`, undefined, {
+    throw new ApiError(429, "rate_limited", `Rate limit of ${limit} requests per minute exceeded`, undefined, {
       "Retry-After": String(retry),
       ...rateLimitHeaders(rate),
     });

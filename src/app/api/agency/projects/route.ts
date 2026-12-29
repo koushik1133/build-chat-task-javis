@@ -124,6 +124,7 @@ export async function PATCH(req: Request) {
     `UPDATE agency_projects SET ${setClauses}, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
     values
   );
+  if (!project) return NextResponse.json({ error: "not_found", detail: "This project no longer exists. Refresh the page." }, { status: 404 });
 
   return NextResponse.json({ project });
 }

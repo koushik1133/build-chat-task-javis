@@ -1,9 +1,11 @@
 /**
  * Till refunds that go wrong: the same refund sent twice (one after the other and at once), money that cannot be put
- * back on a gift card, and trying that again, for refunds and voids.
+ * back on a gift card, and trying that again, for refunds and voids. Also what the sweep finishes when a request died,
+ * and refunds to a gift card that no longer works.
  */
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import type { ReplacementCard } from "@/lib/engagement/giftcards";
 import type { RefundResult, SaleDTO } from "@/lib/pos/sales";
 import { api, cleanupDataIds, createTestOrg, describeDb, setScope, sql, sqlOne, waitForRows, type TestOrg } from "./setup";
 
@@ -48,6 +50,7 @@ describeDb("till refunds that go wrong", () => {
     await api(s.POST, "/api/pos/sessions", { json: { register_id: registerId, opening_float_minor: 10_000 }, expect: 201 });
   });
   beforeEach(async () => {
+    (await import("@/lib/request-limits")).resetRateLimits();
     const { issueGiftCard } = await import("@/lib/engagement/giftcards");
     const c = await issueGiftCard(org.dataId, { amountMinor: 2000, currency: "USD", issuedVia: "manual" });
     card = { id: c.card.id, code: c.code as string };
@@ -174,5 +177,172 @@ describeDb("till refunds that go wrong", () => {
     await voidIt();
     expect(await balance()).toBe(2000);
     expect(await stock()).toBe(before + 3);
+  });
+
+  /** A customer with 30 points from this sale, and the sale as it stands right after a void claimed it. */
+  async function cutOffVoid(sale: SaleDTO): Promise<() => Promise<number>> {
+    const contact = `v-${sale.id}`;
+    await sql(`INSERT INTO loyalty_accounts (id, user_id, contact_id, balance, lifetime_points) VALUES ($1, $2, $3, 50, 50)`, [`va-${sale.id}`, org.dataId, contact]);
+    await sql(
+      `UPDATE pos_sales SET contact_id = $2, discounts = $3, status = 'voided', voided_at = NOW(), void_work = $4, void_tried_at = NOW() - INTERVAL '10 minutes', void_tries = 0 WHERE id = $1`,
+      [sale.id, contact, JSON.stringify({ ...sale.discounts, earned_points: 30 }), JSON.stringify({ actor: org.dataId, reason: "Wrong items" })]
+    );
+    return async () => Number((await sqlOne<{ b: string }>(`SELECT balance AS b FROM loyalty_accounts WHERE id = $1`, [`va-${sale.id}`]))?.b);
+  }
+  const voidAgain = async (saleId: string) => {
+    const v = await import("@/app/api/pos/sales/[id]/void/route");
+    return api<{ sale: SaleDTO; gift_cards?: ReplacementCard[] }>(v.POST, `/api/pos/sales/${saleId}/void`, { json: {}, params: { id: saleId }, expect: 200 });
+  };
+  const orderStatus = async (sale: SaleDTO) => (await sqlOne<{ s: string }>(`SELECT status AS s FROM orders WHERE id = $1`, [sale.order_id]))?.s;
+  const voidLeft = async (saleId: string) => (await sqlOne<{ w: string | null }>(`SELECT void_work AS w FROM pos_sales WHERE id = $1`, [saleId]))?.w;
+
+  it("a void cut off right after it was claimed is finished by the sweep, each part once", async () => {
+    const { recoverStaleVoids } = await import("@/lib/pos/sales");
+    const sale = await sell();
+    const before = await stock();
+    const points = await cutOffVoid(sale);
+    await recoverStaleVoids();
+    await recoverStaleVoids();
+    await Promise.all([voidAgain(sale.id), voidAgain(sale.id)]);
+    expect(await stock()).toBe(before + 3);
+    expect(await balance()).toBe(2000);
+    expect(await points()).toBe(20);
+    expect(await orderStatus(sale)).toBe("cancelled");
+    expect(await voidLeft(sale.id)).toBeNull();
+    await waitForRows(`SELECT id FROM events WHERE type = 'order.cancelled' AND entity_id = $1`, [sale.order_id]);
+    expect(await sql(`SELECT id FROM events WHERE type = 'order.cancelled' AND entity_id = $1`, [sale.order_id])).toHaveLength(1);
+  });
+
+  it("the sweep and two people voiding again at the same moment restore everything once", async () => {
+    const { recoverStaleVoids } = await import("@/lib/pos/sales");
+    const sale = await sell();
+    const before = await stock();
+    const points = await cutOffVoid(sale);
+    await Promise.all([recoverStaleVoids(), voidAgain(sale.id), voidAgain(sale.id)]);
+    expect(await stock()).toBe(before + 3);
+    expect(await balance()).toBe(2000);
+    expect(await points()).toBe(20);
+  });
+
+  it("points that were already spent do not keep a void open, and what is left is taken", async () => {
+    const { recoverStaleVoids } = await import("@/lib/pos/sales");
+    const sale = await sell();
+    const points = await cutOffVoid(sale);
+    await sql(`UPDATE loyalty_accounts SET balance = 12 WHERE id = $1`, [`va-${sale.id}`]);
+    await recoverStaleVoids();
+    expect(await points()).toBe(0);
+    expect(await voidLeft(sale.id)).toBeNull();
+  });
+
+  it("a step that fails keeps the void open; the next try finishes only that", async () => {
+    const { recoverStaleVoids } = await import("@/lib/pos/sales");
+    const sale = await sell();
+    const before = await stock();
+    await cutOffVoid(sale);
+    await breakCard();
+    await recoverStaleVoids();
+    expect(await voidLeft(sale.id)).not.toBeNull();
+    expect(await stock()).toBe(before + 3);
+    await mendCard();
+    await recoverStaleVoids(); // too soon: the next try waits
+    expect(await balance()).toBe(0);
+    await sql(`UPDATE pos_sales SET void_tried_at = NOW() - INTERVAL '1 hour' WHERE id = $1`, [sale.id]);
+    await recoverStaleVoids();
+    expect(await balance()).toBe(2000);
+    expect(await stock()).toBe(before + 3);
+    expect(await voidLeft(sale.id)).toBeNull();
+  });
+
+  const age = (refundId: string) => sql(`UPDATE pos_refunds SET created_at = NOW() - INTERVAL '1 day', settle_tried_at = NOW() - INTERVAL '1 day' WHERE id = $1`, [refundId]);
+
+  it("a restock that failed stays on the refund and the sweep does it once", async () => {
+    const { settleOpenRefunds } = await import("@/lib/pos/sales");
+    const sale = await sell();
+    const before = await stock();
+    const body = { refund_id: randomUUID(), lines: [{ line: 0, qty: 2 }], restock: true };
+    // The database refuses this refund's stock movement, and with it the stock change.
+    const name = `nostock_${body.refund_id.replace(/-/g, "")}`;
+    await sql(`CREATE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'connection lost'; END $$`);
+    try {
+      await sql(`CREATE TRIGGER ${name} BEFORE INSERT ON stock_movements FOR EACH ROW WHEN (NEW.ref_id = '${body.refund_id}') EXECUTE FUNCTION ${name}()`);
+      expect((await refund(sale.id, body, 201)).body.refund.items[0].restocked).toBe(0);
+    } finally {
+      await sql(`DROP FUNCTION ${name}() CASCADE`);
+    }
+    expect(await stock()).toBe(before);
+    await age(body.refund_id);
+    await Promise.all([settleOpenRefunds(), refund(sale.id, body, 200)]);
+    await age(body.refund_id);
+    await settleOpenRefunds();
+    expect(await stock()).toBe(before + 2);
+    expect((await refund(sale.id, body, 200)).body.refund.items[0].restocked).toBe(2);
+    expect(await stock()).toBe(before + 2);
+  });
+
+  it("an abandoned gift card refund is completed by the sweep, once; finished cash refunds are left alone", async () => {
+    const { settleOpenRefunds } = await import("@/lib/pos/sales");
+    const sale = await sell();
+    const body = { refund_id: randomUUID() };
+    await breakCard();
+    await refund(sale.id, body, 201);
+    await mendCard();
+    await age(body.refund_id);
+    await Promise.all([settleOpenRefunds(), refund(sale.id, body, 200)]);
+    expect(await balance()).toBe(2000);
+    const tries = async () => Number((await sqlOne<{ n: string | null }>(`SELECT settle_tries AS n FROM pos_refunds WHERE id = $1`, [body.refund_id]))?.n ?? 0);
+    await age(body.refund_id);
+    const had = await tries();
+    await settleOpenRefunds();
+    expect(await tries()).toBe(had);
+    expect(await balance()).toBe(2000);
+  });
+
+  const newCardsOf = (sale: SaleDTO) => sql<{ id: string; balance_minor: string; status: string; issued_via: string }>(`SELECT id, balance_minor, status, issued_via FROM gift_cards WHERE user_id = $1 AND order_id = $2`, [org.dataId, sale.order_id]);
+
+  it.each([
+    ["voided", async () => void (await (await import("@/lib/engagement/giftcards")).voidGiftCard(org.dataId, card.id))],
+    ["past its date", async () => void (await sql(`UPDATE gift_cards SET expires_at = NOW() - INTERVAL '1 day' WHERE id = $1`, [card.id]))],
+  ])("a refund to a card that is %s goes on one new card, whose code works", async (_what, kill) => {
+    const { findUsableCard } = await import("@/lib/engagement/giftcards");
+    const sale = await sell();
+    await kill();
+    const body = { refund_id: randomUUID() };
+    const first = await refund(sale.id, body, 201);
+    expect(first.body.refund.tenders.every((t) => t.returned)).toBe(true);
+    expect(first.body.gift_cards).toEqual([expect.objectContaining({ amount_minor: 2000, currency: "USD", code: expect.stringMatching(/^[A-Z0-9]{4}(-[A-Z0-9]{4}){3}$/) })]);
+    const again = await refund(sale.id, body, 200);
+    expect(again.body).not.toHaveProperty("gift_cards");
+    expect(await balance()).toBe(0);
+    const made = await newCardsOf(sale);
+    expect(made.map((c) => [Number(c.balance_minor), c.status, c.issued_via])).toEqual([[2000, "active", "store_credit"]]);
+    expect(await findUsableCard(org.dataId, first.body.gift_cards?.[0].code as string)).toMatchObject({ id: made[0].id, balance_minor: 2000 });
+    // Nobody outside the team was written to; the team was.
+    const notes = await waitForRows<{ channel: string }>(`SELECT channel FROM notification_outbox WHERE user_id = $1 AND data LIKE $2`, [org.dataId, `%${made[0].id}%`]);
+    expect(notes.map((n) => n.channel)).toEqual(["in_app"]);
+  });
+
+  it("asked for at once, a refund to a dead card makes one new card, and a voided sale does the same", async () => {
+    const { returnToCard, voidGiftCard } = await import("@/lib/engagement/giftcards");
+    const sale = await sell();
+    await voidGiftCard(org.dataId, card.id);
+    const ref = { refKind: "pos_refund", refId: `${sale.id}:race` };
+    const all = await Promise.all([1, 2, 3, 4].map(() => returnToCard(org.dataId, card.id, 500, ref, { orderId: sale.order_id })));
+    expect(new Set(all.map((r) => r.ledgerId)).size).toBe(1);
+    expect(all.filter((r) => r.replacement?.code)).toHaveLength(1);
+    expect(await newCardsOf(sale)).toHaveLength(1);
+
+    const done = await voidAgain(sale.id);
+    expect(done.body.gift_cards).toHaveLength(1);
+    expect(done.body.sale.payments.every((p) => p.status === "voided")).toBe(true);
+    expect((await newCardsOf(sale)).reduce((s, c) => s + Number(c.balance_minor), 0)).toBe(2500);
+  });
+
+  it("staff can make a new code for a card whose code was lost; the old one stops working", async () => {
+    const { findUsableCard } = await import("@/lib/engagement/giftcards");
+    const r = await import("@/app/api/engagement/gift-cards/[id]/code/route");
+    const res = await api<{ code: string; emailed: boolean }>(r.POST, `/api/engagement/gift-cards/${card.id}/code`, { json: {}, params: { id: card.id }, expect: 201 });
+    expect(res.body.emailed).toBe(false);
+    expect(await findUsableCard(org.dataId, card.code)).toBeNull();
+    expect(await findUsableCard(org.dataId, res.body.code)).toMatchObject({ id: card.id, balance_minor: 2000 });
   });
 });

@@ -22,6 +22,8 @@ export const InvoiceBodySchema = z.object({
   quote_id: z.string().max(100).nullable().optional(),
   currency: CurrencySchema.optional(),
   items: LineItemsSchema.optional(),
+  /** Edits only: the `lines_version` the new lines were made from. */
+  expected_lines_version: z.string().max(64).optional(),
   due_at: Timestamp.nullable().optional(),
   terms_days: z.number().int().min(0).max(365).nullable().optional(),
   notes: z.string().max(4000).nullable().optional(),

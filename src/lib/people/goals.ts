@@ -5,6 +5,7 @@ import { RecruitingError } from "@/lib/recruiting/errors";
 import { staffIdForUser } from "./access";
 import { GOAL_KINDS, GOAL_STATUSES, goalProgress, rollupProgress, type GoalDTO, type GoalKind, type GoalStatus } from "./types";
 import { partialOf } from "@/lib/validation/partial";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Goals and OKRs. Readable by every member of the org (alignment is the
@@ -59,7 +60,6 @@ function toDto(r: Row): GoalDTO {
   return { ...base, progress: goalProgress(base) };
 }
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const GoalInputSchema = z
   .object({
     staff_id: z.string().trim().max(100).nullable().optional(),
@@ -74,7 +74,7 @@ export const GoalInputSchema = z
     unit: z.string().trim().max(20).nullable().optional(),
     progress: z.number().int().min(0).max(100).default(0),
     status: z.enum(GOAL_STATUSES).default("on_track"),
-    due_on: Ymd.nullable().optional(),
+    due_on: CalendarDate.nullable().optional(),
   })
   .strict();
 export type GoalInput = z.infer<typeof GoalInputSchema>;

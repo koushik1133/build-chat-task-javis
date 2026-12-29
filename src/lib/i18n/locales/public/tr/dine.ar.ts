@@ -134,4 +134,5 @@ export const dine_ar: Partial<PublicMessages> = {
   "public.dine.mail.cancelledSubject": "أُلغي الحجز: طاولتك في {org}، {when}",
   "public.dine.mail.cancelledBody": "مرحبًا {name}،\n\nتم إلغاء حجزك في {org} ({when}، الضيوف: {party}).",
   "public.dine.mail.tableReady": "{name}، طاولتك في {org} جاهزة. يرجى التوجه إلى مكتب الاستقبال.",
+  "public.dine.tooMany": "لديك بالفعل عدة حجوزات قادمة هنا. ألغِ أحدها أولًا، أو تواصل مع المطعم.",
 };

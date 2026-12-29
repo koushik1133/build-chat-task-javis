@@ -219,4 +219,6 @@ export const shop_ar: Partial<PublicMessages> = {
   "public.track.history": "السجل",
   "public.track.noScans": "لا توجد عمليات مسح بعد.",
   "public.track.utc": "{time} بالتوقيت العالمي المنسق",
+  "public.shop.error.too_many_unpaid": "لديك بالفعل طلبات غير مدفوعة في هذا المتجر. ادفع أحدها أولًا، أو حاول مرة أخرى لاحقًا بعد انتهاء صلاحيتها.",
+  "public.shop.error.busy": "يجري الآن تسجيل طلب آخر لك. يرجى المحاولة مرة أخرى بعد لحظات.",
 };

@@ -14,12 +14,14 @@ import { fmtMinorMoney } from "@/lib/money/minor";
 import { instantToZonedWall, zonedWallToInstant } from "@/lib/calendar/zoned";
 import { canMoveJob, moveNotice, requestMove } from "@/lib/calendar/move-request";
 import type { BookingBilling } from "@/lib/calendar/booking-invoice";
+import { cancelLaterBody, moveLaterBody, type BookingSeriesDetail } from "@/lib/calendar/repeat-request";
 import { BookingInvoiceDialog } from "./booking-invoice-dialog";
+import { RepeatBookingDialog, SeriesSection, SkippedDates } from "./repeat-booking-dialog";
 
 const STATUS_TONE: Record<string, Tone> = { confirmed: "info", completed: "success", cancelled: "neutral", no_show: "warning" };
 
 interface Detail {
-  booking: { id: string; name: string; email: string | null; phone: string | null; starts_at: string; ends_at: string; status: string; notes: string | null; source: string };
+  booking: { id: string; booking_type_id: string | null; name: string; email: string | null; phone: string | null; starts_at: string; ends_at: string; status: string; notes: string | null; source: string };
   detail: {
     service: string;
     price_minor: number | null;
@@ -29,6 +31,8 @@ interface Detail {
     site_address: unknown;
     address_text: string;
     job: { id: string; number: string; status: string } | null;
+    /** The repeat this visit belongs to, if any; null on a database without series. */
+    series: BookingSeriesDetail | null;
     billing: BookingBilling | null;
     can_invoice: boolean;
   };
@@ -55,6 +59,11 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
   const [moveTime, setMoveTime] = useState("");
   const [moveJob, setMoveJob] = useState(true);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [repeatOpen, setRepeatOpen] = useState(false);
+  // Moving "this and later visits" uses the same form as moving one.
+  const [moveLater, setMoveLater] = useState(false);
+  const [forceLater, setForceLater] = useState(false);
+  const [notMoved, setNotMoved] = useState<Array<{ starts_at: string; reason: string }>>([]);
 
   const load = useCallback(async () => {
     setError(null);
@@ -116,8 +125,55 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
     onChanged("Booking cancelled.");
   }
 
-  function startMove() {
+  async function cancelLater() {
+    if (!b || !x?.series?.id) return;
+    const n = x.series.later + 1;
+    if (!(await confirm({ title: "Cancel this and later visits?", body: `${n} visits are cancelled and the times are freed. Earlier visits stay as they are.${email ? ` ${b.name} gets one email with the dates.` : ""}`, confirmLabel: `Cancel ${n} visits`, cancelLabel: "Keep them", tone: "danger" }))) return;
+    setBusy("cancel_later");
+    setNotice(null);
+    try {
+      const r = await api<{ cancelled: string[] }>(`/api/scheduling/series/${x.series.id}`, { method: "POST", body: JSON.stringify(cancelLaterBody(b.id)) });
+      await load();
+      onChanged(`${r.cancelled.length} ${r.cancelled.length === 1 ? "visit" : "visits"} cancelled.`);
+    } catch (e) {
+      setNotice({ tone: "error", text: e instanceof Error ? e.message : "The visits could not be cancelled" });
+      // Some may have been cancelled before it stopped: show what is true now.
+      await load();
+      onChanged();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitMoveLater(startsAt: string) {
+    if (!b || !x?.series?.id) return;
+    setBusy("move");
+    setNotice(null);
+    setNotMoved([]);
+    try {
+      const r = await api<{ moved: string[]; skipped: Array<{ starts_at: string; reason: string }> }>(`/api/scheduling/series/${x.series.id}`, { method: "POST", body: JSON.stringify(moveLaterBody(b.id, startsAt, forceLater)) });
+      const n = r.moved.length;
+      setNotMoved(r.skipped);
+      setNotice(
+        n === 0
+          ? { tone: "error", text: "No visits were moved. See why below." }
+          : { tone: r.skipped.length > 0 ? "warn" : "success", text: `${n} ${n === 1 ? "visit" : "visits"} moved.${r.skipped.length > 0 ? ` ${r.skipped.length} kept the old time.` : ""}${email ? " The customer gets one email with the new times." : " This customer has no email, so you will need to tell them."}` }
+      );
+      if (n > 0) setMoving(false);
+      await load();
+      if (n > 0) onChanged(`${n} ${n === 1 ? "visit" : "visits"} moved.`);
+    } catch (e) {
+      setNotice({ tone: "error", text: e instanceof Error ? e.message : "The visits could not be moved" });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  function startMove(later = false) {
     if (!b) return;
+    setMoveLater(later);
+    setForceLater(false);
+    setNotMoved([]);
     const w = instantToZonedWall(b.starts_at, tz);
     setMoveDate(w.date);
     setMoveTime(w.time);
@@ -133,6 +189,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
       setNotice({ tone: "error", text: "Pick a date and a time." });
       return;
     }
+    if (moveLater) return submitMoveLater(at.toISOString());
     setBusy("move");
     setNotice(null);
     let result;
@@ -206,7 +263,7 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
             <div className="flex w-full flex-wrap gap-2">
               {open && (
                 <>
-                  <Button type="button" size="sm" touch variant="outline" disabled={busy !== null} onClick={startMove}>
+                  <Button type="button" size="sm" touch variant="outline" disabled={busy !== null} onClick={() => startMove()}>
                     <ArrowRightLeft className="h-4 w-4" aria-hidden />
                     Move
                   </Button>
@@ -303,16 +360,26 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
             </dl>
 
             {moving && (
-              <form onSubmit={(e) => void submitMove(e)} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2" aria-label="Move this booking">
-                <p className="text-xs font-medium sm:col-span-2">Move to another time ({tz})</p>
+              <form onSubmit={(e) => void submitMove(e)} className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2" aria-label={moveLater ? "Move this and later visits" : "Move this booking"}>
+                <p className="text-xs font-medium sm:col-span-2">{moveLater ? "Move this and later visits" : "Move to another time"} ({tz})</p>
                 <Field label="New date">
                   <Input type="date" value={moveDate} onChange={(e) => setMoveDate(e.target.value)} required />
                 </Field>
                 <Field label="New time">
                   <Input type="time" value={moveTime} onChange={(e) => setMoveTime(e.target.value)} required />
                 </Field>
+                {moveLater ? (
+                  <>
+                    <p className="text-xs text-muted-foreground sm:col-span-2">Give the new time for this visit. Later visits move by the same number of days and hours. A visit whose new time is taken keeps its old time and is listed for you. Field jobs made from these visits are not moved.</p>
+                    <label className="flex min-h-11 items-center gap-2 sm:col-span-2 sm:min-h-0">
+                      <input type="checkbox" className="h-4 w-4" checked={forceLater} onChange={(e) => setForceLater(e.target.checked)} />
+                      <span>Also move onto blocked time, leave or off hours</span>
+                    </label>
+                  </>
+                ) : (
                 <p className="text-xs text-muted-foreground sm:col-span-2">{email ? "The customer is emailed the new time. " : "This customer has no email, so you will need to tell them. "}A time already taken by another booking or visit is refused; blocked time, leave or off hours ask you first.</p>
-                {x.job && canMoveJob(x.job) && (
+                )}
+                {!moveLater && x.job && canMoveJob(x.job) && (
                   <label className="flex min-h-11 items-center gap-2 sm:col-span-2 sm:min-h-0">
                     <input type="checkbox" className="h-4 w-4" checked={moveJob} onChange={(e) => setMoveJob(e.target.checked)} />
                     <span>Move job {x.job.number} too, so its reminders follow</span>
@@ -320,13 +387,19 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
                 )}
                 <div className="flex gap-2 sm:col-span-2">
                   <Button type="submit" size="sm" touch disabled={busy !== null}>
-                    {busy === "move" ? "Moving…" : "Move booking"}
+                    {busy === "move" ? "Moving…" : moveLater ? "Move the visits" : "Move booking"}
                   </Button>
                   <Button type="button" variant="ghost" size="sm" touch onClick={() => setMoving(false)}>
                     Never mind
                   </Button>
                 </div>
               </form>
+            )}
+
+            <SkippedDates title="Visits that kept their old time" skipped={notMoved} timezone={tz} />
+
+            {x.series && (
+              <SeriesSection booking={b} series={x.series} canEdit={canEdit} busy={busy !== null} onRepeat={() => setRepeatOpen(true)} onMoveLater={() => startMove(true)} onCancelLater={() => void cancelLater()} />
             )}
 
             {canEdit && b.status !== "cancelled" && (
@@ -350,6 +423,19 @@ export function BookingPanel({ bookingId, canEdit, onClose, onChanged }: { booki
           </div>
         )}
       </Drawer>
+      {repeatOpen && b && x?.series && (
+        <RepeatBookingDialog
+          booking={{ id: b.id, booking_type_id: b.booking_type_id, name: b.name, email, phone, notes: b.notes, starts_at: b.starts_at }}
+          series={x.series}
+          service={x.service}
+          displayTimezone={tz}
+          onClose={() => {
+            setRepeatOpen(false);
+            void load();
+          }}
+          onBooked={(n) => onChanged(`${n} more ${n === 1 ? "visit" : "visits"} booked.`)}
+        />
+      )}
       {invoiceOpen && b && (
         <BookingInvoiceDialog
           bookingId={b.id}

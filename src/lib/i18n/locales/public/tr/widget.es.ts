@@ -59,4 +59,10 @@ export const widget_es: Partial<PublicMessages> = {
   "public.widget.weUsuallyReplyQuickly": "Normalmente respondemos enseguida",
   "public.widget.widgetSections": "Secciones del widget",
   "public.widget.yourMessage": "Su mensaje",
+  "public.widget.streetAddress": "Dirección",
+  "public.widget.cityOrTown": "Ciudad o localidad",
+  "public.widget.postalCode": "Código postal",
+  "public.widget.visitAddressMissing": "Indique la dirección de la visita: calle y número, y una ciudad o un código postal.",
+  "public.widget.payTheDeposit": "Paga el depósito para mantener esta hora",
+  "public.widget.saveACard": "Guarda una tarjeta para mantener esta hora",
 };

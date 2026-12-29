@@ -22,6 +22,10 @@ import {
 } from "./pure";
 import { updateInBatches } from "@/lib/db/batch";
 import { resolveCurrency } from "@/lib/money/workspace-currency";
+import { notifyAssigned } from "@/lib/notifications/assigned";
+import { TASK_UPGRADE_MESSAGE, withTaskColumns } from "@/lib/tasks/columns";
+import { continueRepeat, repeatProblem, workspaceTimezone } from "@/lib/tasks/repeat";
+import { isTaskRepeat } from "@/lib/tasks/repeat.shared";
 
 /**
  * Projects data layer: projects, milestones, members and the project view of
@@ -87,6 +91,9 @@ interface TaskRow {
   sort: number | string | null;
   depends_on: string | null;
   created_at: string | Date;
+  notes?: string | null;
+  repeat_freq?: string | null;
+  repeat_until?: string | null;
   project_name?: string | null;
   project_color?: string | null;
 }
@@ -99,6 +106,7 @@ export const PROJECT_COLS = `p.id, p.name, p.code, p.description_md, p.contact_i
 export const PROJECT_FROM = `FROM projects p LEFT JOIN crm_contacts c ON c.id = p.contact_id AND c.user_id = p.user_id`;
 
 export const TASK_COLS = `t.id::text AS id, t.title, t.done, t.project_id, t.milestone_id, t.assignee_id, t.due_at, t.priority, t.estimate_minutes, t.sort, t.depends_on, t.created_at`;
+const taskCols = (ready: boolean) => (ready ? `${TASK_COLS}, t.notes, t.repeat_freq, t.repeat_until::text AS repeat_until` : TASK_COLS);
 
 export function toProjectDTO(r: ProjectRow): ProjectDTO {
   return {
@@ -145,6 +153,9 @@ export function toProjectTaskDTO(r: TaskRow): ProjectTaskDTO {
     estimate_minutes: r.estimate_minutes == null ? null : Number(r.estimate_minutes),
     sort: r.sort == null ? null : Number(r.sort),
     depends_on: parseDependsOn(r.depends_on),
+    notes: r.notes ?? null,
+    repeat_freq: isTaskRepeat(r.repeat_freq) ? r.repeat_freq : null,
+    repeat_until: r.repeat_until ?? null,
     created_at: iso(r.created_at) as string,
     ...(r.project_name !== undefined ? { project_name: r.project_name } : {}),
     ...(r.project_color !== undefined ? { project_color: r.project_color } : {}),
@@ -194,12 +205,12 @@ export async function requireProject(dataId: string, id: string): Promise<Projec
   return p;
 }
 
-async function nextCode(dataId: string): Promise<string> {
+export async function nextCode(dataId: string): Promise<string> {
   const r = await queryOne<{ n: string | number }>(`SELECT COUNT(*) AS n FROM projects WHERE user_id = $1`, [dataId]);
   return `PRJ-${String(num(r?.n) + 1).padStart(3, "0")}`;
 }
 
-async function assertContact(dataId: string, contactId: string | null | undefined): Promise<void> {
+export async function assertContact(dataId: string, contactId: string | null | undefined): Promise<void> {
   if (!contactId) return;
   const c = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE id = $1 AND user_id = $2`, [contactId, dataId]);
   if (!c) throw new ProjectError("contact_id does not exist");
@@ -375,7 +386,7 @@ export interface ListProjectTasksOpts {
 
 export async function listProjectTasks(dataId: string, projectId: string, opts: ListProjectTasksOpts = {}): Promise<ProjectTaskDTO[]> {
   const params: unknown[] = [dataId, projectId];
-  let sql = `SELECT ${TASK_COLS} FROM tasks t WHERE t.user_id = $1 AND t.project_id = $2 AND t.deleted_at IS NULL`;
+  let sql = ` FROM tasks t WHERE t.user_id = $1 AND t.project_id = $2 AND t.deleted_at IS NULL`;
   if (opts.done === true || opts.done === false) {
     params.push(opts.done);
     sql += ` AND t.done = $${params.length}`;
@@ -390,11 +401,11 @@ export async function listProjectTasks(dataId: string, projectId: string, opts: 
   }
   params.push(Math.min(Math.max(opts.limit ?? 500, 1), 1000));
   sql += ` ORDER BY t.done ASC, t.sort ASC NULLS LAST, t.due_at ASC NULLS LAST, t.created_at ASC LIMIT $${params.length}`;
-  return (await query<TaskRow>(sql, params)).map(toProjectTaskDTO);
+  return (await withTaskColumns((ready) => query<TaskRow>(`SELECT ${taskCols(ready)}${sql}`, params))).map(toProjectTaskDTO);
 }
 
 export async function getProjectTask(dataId: string, id: string): Promise<ProjectTaskDTO | null> {
-  const row = await queryOne<TaskRow>(`SELECT ${TASK_COLS} FROM tasks t WHERE t.id::text = $1 AND t.user_id = $2 AND t.deleted_at IS NULL`, [id, dataId]);
+  const row = await withTaskColumns((ready) => queryOne<TaskRow>(`SELECT ${taskCols(ready)} FROM tasks t WHERE t.id::text = $1 AND t.user_id = $2 AND t.deleted_at IS NULL`, [id, dataId]));
   return row ? toProjectTaskDTO(row) : null;
 }
 
@@ -404,29 +415,58 @@ async function assertMilestone(dataId: string, projectId: string, milestoneId: s
   if (!m || m.project_id !== projectId) throw new ProjectError("milestone_id does not belong to this project");
 }
 
-export async function createProjectTask(dataId: string, projectId: string, input: ProjectTaskInput, opts: { source?: string } = {}): Promise<ProjectTaskDTO> {
+export async function createProjectTask(dataId: string, projectId: string, input: ProjectTaskInput, opts: { source?: string; actorId?: string | null } = {}): Promise<ProjectTaskDTO> {
   await requireProject(dataId, projectId);
   await assertMilestone(dataId, projectId, input.milestone_id);
   await assertWorkspaceMember(dataId, input.assignee_id);
-  const row = await queryOne<TaskRow>(
-    `INSERT INTO tasks (user_id, title, project_id, milestone_id, assignee_id, due_at, priority, estimate_minutes, sort, depends_on)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-     RETURNING id::text AS id, title, done, project_id, milestone_id, assignee_id, due_at, priority, estimate_minutes, sort, depends_on, created_at`,
-    [dataId, input.title, projectId, input.milestone_id ?? null, input.assignee_id ?? null, input.due_at ?? null, input.priority ?? null, input.estimate_minutes ?? null, input.sort ?? null, input.depends_on ? JSON.stringify(input.depends_on) : null]
-  );
+  const repeat = input.repeat_freq ? { due_at: input.due_at ?? null, repeat_freq: input.repeat_freq, repeat_until: input.repeat_until ?? null } : null;
+  if (repeat) await assertRepeat(dataId, repeat);
+  const cols = ["user_id", "title", "project_id", "milestone_id", "assignee_id", "due_at", "priority", "estimate_minutes", "sort", "depends_on"];
+  const params: unknown[] = [dataId, input.title, projectId, input.milestone_id ?? null, input.assignee_id ?? null, input.due_at ?? null, input.priority ?? null, input.estimate_minutes ?? null, input.sort ?? null, input.depends_on ? JSON.stringify(input.depends_on) : null];
+  const add = (col: string, v: unknown) => {
+    cols.push(col);
+    params.push(v);
+  };
+  if (input.notes?.trim()) add("notes", input.notes.trim());
+  if (repeat) {
+    add("repeat_freq", repeat.repeat_freq);
+    add("repeat_until", repeat.repeat_until);
+  }
+  const row = await withTaskColumns((ready) => {
+    if (!ready && cols.length > 10) throw new ProjectError(TASK_UPGRADE_MESSAGE);
+    return queryOne<TaskRow>(`INSERT INTO tasks AS t (${cols.join(", ")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING ${taskCols(ready)}`, params);
+  });
   if (!row) throw new Error("Insert returned no row");
   void emitEvent(dataId, { type: "task.created", entity: "task", entityId: row.id, data: { title: row.title, project_id: projectId, assignee_id: row.assignee_id, due_at: iso(row.due_at), source: opts.source ?? "project" } });
+  if (row.assignee_id) await notifyAssigned(dataId, { kind: "task", title: row.title, href: projectTasksHref(projectId), assigneeId: row.assignee_id, actorId: opts.actorId ?? opts.source ?? "project" });
   return toProjectTaskDTO(row);
 }
 
-export async function updateProjectTask(dataId: string, id: string, patch: ProjectTaskPatch): Promise<ProjectTaskDTO> {
+const dueTime = (v: string | null) => (v ? new Date(v).getTime() : null);
+const projectTasksHref = (projectId: string) => `/projects/${encodeURIComponent(projectId)}?tab=tasks`;
+
+async function assertRepeat(dataId: string, t: { due_at: string | null; repeat_freq: string | null; repeat_until: string | null }): Promise<void> {
+  const problem = repeatProblem(t, t.due_at && t.repeat_until ? await workspaceTimezone(dataId) : "UTC");
+  if (problem) throw new ProjectError(problem);
+}
+
+export async function updateProjectTask(dataId: string, id: string, patch: ProjectTaskPatch, opts: { actorId?: string | null } = {}): Promise<ProjectTaskDTO> {
   const before = await getProjectTask(dataId, id);
   if (!before) throw new ProjectError("Task not found", 404);
   const projectId = patch.project_id === undefined ? before.project_id : patch.project_id;
   // Moving a task into a project: the target must belong to this org.
   if (patch.project_id && patch.project_id !== before.project_id) await requireProject(dataId, patch.project_id);
   if (patch.milestone_id && projectId) await assertMilestone(dataId, projectId, patch.milestone_id);
-  await assertWorkspaceMember(dataId, patch.assignee_id);
+  // The edit form sends every field: someone who has since left may stay on the task, but cannot be newly given it.
+  if (patch.assignee_id !== before.assignee_id) await assertWorkspaceMember(dataId, patch.assignee_id);
+  const touchesRepeat = patch.repeat_freq !== undefined || patch.repeat_until !== undefined;
+  const freq = patch.repeat_freq === undefined ? before.repeat_freq : patch.repeat_freq;
+  const until = !freq ? null : patch.repeat_until === undefined ? before.repeat_until : patch.repeat_until;
+  if (freq && (touchesRepeat || patch.due_at === null)) await assertRepeat(dataId, { due_at: patch.due_at === undefined ? before.due_at : patch.due_at, repeat_freq: freq, repeat_until: touchesRepeat ? until : null });
+  // The edit form sends every field, so only a real change counts as using the newer columns.
+  const notes = patch.notes === undefined ? undefined : patch.notes?.trim() || null;
+  const notesChanged = notes !== undefined && notes !== before.notes;
+  const repeatChanged = touchesRepeat && (freq !== before.repeat_freq || until !== before.repeat_until);
   const sets: string[] = [];
   const params: unknown[] = [id, dataId];
   const set = (col: string, v: unknown) => {
@@ -440,26 +480,43 @@ export async function updateProjectTask(dataId: string, id: string, patch: Proje
   if (patch.assignee_id !== undefined) set("assignee_id", patch.assignee_id);
   if (patch.due_at !== undefined) {
     set("due_at", patch.due_at);
-    // A new deadline gets a fresh overdue notice.
-    sets.push(`overdue_notified_at = NULL`);
+    // A new deadline gets a fresh overdue notice. The edit form sends the old one back, which must not.
+    if (dueTime(patch.due_at) !== dueTime(before.due_at)) sets.push(`overdue_notified_at = NULL`);
   }
   if (patch.priority !== undefined) set("priority", patch.priority);
   if (patch.estimate_minutes !== undefined) set("estimate_minutes", patch.estimate_minutes);
   if (patch.sort !== undefined) set("sort", patch.sort);
   if (patch.depends_on !== undefined) set("depends_on", JSON.stringify(patch.depends_on));
+  if (notesChanged) set("notes", notes);
+  if (repeatChanged) {
+    set("repeat_freq", freq);
+    set("repeat_until", until);
+  }
   if (sets.length === 0) return before;
-  await query(`UPDATE tasks SET ${sets.join(", ")} WHERE id::text = $1 AND user_id = $2`, params);
-  return (await getProjectTask(dataId, id)) as ProjectTaskDTO;
+  const save = (where = "") =>
+    withTaskColumns((ready) => {
+      if (!ready && (notesChanged || repeatChanged)) throw new ProjectError(TASK_UPGRADE_MESSAGE);
+      return query<{ id: string }>(`UPDATE tasks SET ${sets.join(", ")} WHERE id::text = $1 AND user_id = $2${where} RETURNING id::text AS id`, params);
+    });
+  // Only the request that really moves it from open to done brings up the next one of a repeating task.
+  const finished = patch.done === true ? (await save(" AND done = FALSE")).length > 0 : false;
+  if (finished) await continueRepeat(dataId, id);
+  else await save();
+  const after = await getProjectTask(dataId, id);
+  if (!after) throw new ProjectError("Task not found", 404);
+  if (after.assignee_id && after.assignee_id !== before.assignee_id && !after.done)
+    await notifyAssigned(dataId, { kind: "task", title: after.title, href: after.project_id ? projectTasksHref(after.project_id) : `/tasks?task=${encodeURIComponent(id)}`, assigneeId: after.assignee_id, actorId: opts.actorId ?? "api" });
+  return after;
 }
 
 /** Default "my tasks" view: open tasks assigned to a member across projects, soonest due first. */
 export async function tasksForMember(dataId: string, memberUserId: string, opts: { includeDone?: boolean; limit?: number } = {}): Promise<ProjectTaskDTO[]> {
   const params: unknown[] = [dataId, memberUserId];
-  let sql = `SELECT ${TASK_COLS}, p.name AS project_name, p.color AS project_color
+  let sql = `, p.name AS project_name, p.color AS project_color
       FROM tasks t LEFT JOIN projects p ON p.id = t.project_id AND p.user_id = t.user_id
      WHERE t.user_id = $1 AND t.assignee_id = $2 AND t.deleted_at IS NULL`;
   if (!opts.includeDone) sql += ` AND t.done = FALSE`;
   params.push(Math.min(Math.max(opts.limit ?? 200, 1), 500));
   sql += ` ORDER BY t.done ASC, t.due_at ASC NULLS LAST, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'normal' THEN 2 ELSE 3 END, t.created_at ASC LIMIT $${params.length}`;
-  return (await query<TaskRow>(sql, params)).map(toProjectTaskDTO);
+  return (await withTaskColumns((ready) => query<TaskRow>(`SELECT ${taskCols(ready)}${sql}`, params))).map(toProjectTaskDTO);
 }

@@ -71,6 +71,40 @@ describeDb("plans flow", () => {
     expect(gated.body).toMatchObject({ error: "plan_limit", kind: "feature" });
   });
 
+  it("company sign-in follows the plan's seats, and can always remove people", async () => {
+    const { createScimToken } = await import("@/lib/scim/auth");
+    const users = await import("@/app/api/scim/v2/Users/route");
+    const one = await import("@/app/api/scim/v2/Users/[id]/route");
+    const { token } = await createScimToken(org.dataId, "test");
+    const headers = { authorization: `Bearer ${token}` };
+    const post = (json: object, status: number) => call<{ id: string; detail?: string }>(users.POST, req("/api/scim/v2/Users", { method: "POST", json, headers }), {}, status);
+    const patch = (id: string, active: boolean, status: number) =>
+      call<{ detail?: string }>(one.PATCH, req(`/api/scim/v2/Users/${id}`, { method: "PATCH", json: { Operations: [{ op: "replace", path: "active", value: active }] }, headers }), { id }, status);
+    const allow = (entitlements: object) => sql(`UPDATE plan_overrides SET entitlements = $2 WHERE user_id = $1`, [org.dataId, JSON.stringify(entitlements)]);
+
+    // The plan does not include company sign-in: a token made earlier adds nobody.
+    expect((await post({ userName: "scim-a@example.test" }, 403)).body.detail).toMatch(/not included in your plan/);
+
+    await sql(`INSERT INTO plan_overrides (user_id, entitlements) VALUES ($1, '{}')`, [org.dataId]);
+    await allow({ features: { sso_scim: true }, limits: { seats: 3 } });
+    try {
+      const a = await post({ userName: "scim-a@example.test" }, 201); // owner + one@ + this = 3
+      expect((await post({ userName: "scim-b@example.test" }, 403)).body.detail).toMatch(/plan allows 3/);
+      // A pending address already has its seat; someone added as inactive takes none.
+      expect((await post({ userName: "scim-a@example.test" }, 201)).body.id).toBe(a.body.id);
+      const staged = await post({ userName: "scim-c@example.test", active: false }, 201);
+      expect((await patch(staged.body.id, true, 403)).body.detail).toMatch(/plan allows 3/);
+
+      await allow({ features: { sso_scim: false }, limits: { seats: 1 } });
+      await patch(a.body.id, false, 200);
+      await allow({ features: { sso_scim: true }, limits: { seats: 3 } });
+      await patch(staged.body.id, true, 200);
+    } finally {
+      await sql(`DELETE FROM plan_overrides WHERE user_id = $1`, [org.dataId]);
+      await sql(`DELETE FROM memberships WHERE org_id = $1 AND invited_email LIKE 'scim-%'`, [org.orgId]);
+    }
+  });
+
   it("non-admins cannot manage the plan", async () => {
     const checkout = await import("@/app/api/plans/checkout/route");
     setScope(org, { role: "member" });

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Banner, ErrorState, Skeleton } from "@/components/ui/feedback";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { BookDialog, type BookChoice } from "@/components/crm/book-dialog";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { fmtMoney } from "@/lib/money/format";
 import { dialable } from "@/lib/leads/parse";
 import type { HistoryItem, HistoryKind, HistoryTotals } from "@/lib/crm/history";
@@ -36,7 +37,7 @@ interface Payload {
   contact: Contact;
   history: HistoryItem[];
   totals: HistoryTotals;
-  can: { quote: boolean; booking: boolean; edit: boolean };
+  can: { quote: boolean; booking: boolean; edit: boolean; statement?: boolean };
 }
 
 const KIND: Record<HistoryKind, { label: string; icon: LucideIcon; tone: Tone }> = {
@@ -66,9 +67,11 @@ export default function CustomerRecordPage() {
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string; href?: string; label?: string } | null>(null);
-  const [busy, setBusy] = useState<"quote" | "booking" | null>(null);
+  const [busy, setBusy] = useState<"quote" | "booking" | "statement" | null>(null);
   const [booking, setBooking] = useState(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
+
+  const confirm = useConfirm();
 
   const load = useCallback(async () => {
     try {
@@ -111,6 +114,22 @@ export default function CustomerRecordPage() {
       const text = "Could not do that. Check your connection and try again.";
       if (to === "booking") setBookingError(text);
       else setNotice({ tone: "error", text });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function emailStatement(to: string) {
+    if (!(await confirm({ title: "Email a statement?", body: `${to} gets what they still have to pay on their open invoices and a link to pay online.`, confirmLabel: "Email statement" }))) return;
+    setBusy("statement");
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/crm/contacts/${encodeURIComponent(id)}/statement`, { method: "POST" });
+      const d = (await res.json().catch(() => null)) as { detail?: string; error?: string; to?: string } | null;
+      if (!res.ok) setNotice({ tone: "error", text: d?.detail ?? (d?.error === "forbidden" ? "Your role cannot do that." : "Could not send the statement. Try again.") });
+      else setNotice({ tone: "success", text: `Statement emailed to ${d?.to ?? to}.` });
+    } catch {
+      setNotice({ tone: "error", text: "Could not send the statement. Check your connection and try again." });
     } finally {
       setBusy(null);
     }
@@ -200,6 +219,11 @@ export default function CustomerRecordPage() {
           <a href={`/api/crm/contacts/${encodeURIComponent(c.id)}/statement?format=pdf`} target="_blank" rel="noopener" className={btn}>
             <FileText className="h-4 w-4" aria-hidden /> Statement (PDF)
           </a>
+          {data.can.statement && c.email && (
+            <Button variant="outline" touch disabled={busy !== null} className="ms-2" onClick={() => void emailStatement(c.email ?? "")}>
+              {busy === "statement" ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <Mail className="h-4 w-4" aria-hidden />} Email statement
+            </Button>
+          )}
         </section>
 
         <section aria-labelledby="history-heading" className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5 lg:col-span-2">

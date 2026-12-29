@@ -205,10 +205,12 @@ export async function listPlans(dataId: string, opts: { includeInactive?: boolea
   return rows.map((r) => ({ ...toPlanDTO(r), members: Number(r.members) }));
 }
 
-export async function seatsUsed(planId: string): Promise<number> {
+/** Places taken on a plan. `exceptUnpaidOf` leaves out that customer's own unpaid sign-up: resuming or replacing it takes no new place. */
+export async function seatsUsed(planId: string, exceptUnpaidOf: string | null = null): Promise<number> {
   const r = await queryOne<{ n: string | number }>(
-    `SELECT COUNT(*) AS n FROM customer_subscriptions WHERE plan_id = $1 AND status IN (${SEAT_STATUSES.map((s) => `'${s}'`).join(",")})`,
-    [planId]
+    `SELECT COUNT(*) AS n FROM customer_subscriptions WHERE plan_id = $1 AND status IN (${SEAT_STATUSES.map((s) => `'${s}'`).join(",")})
+        ${exceptUnpaidOf ? "AND NOT (status = 'incomplete' AND contact_id = $2)" : ""}`,
+    exceptUnpaidOf ? [planId, exceptUnpaidOf] : [planId]
   );
   return Number(r?.n ?? 0);
 }

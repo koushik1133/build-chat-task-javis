@@ -133,4 +133,5 @@ export const dine = {
   "public.dine.mail.cancelledSubject": "Cancelled: your table at {org}, {when}",
   "public.dine.mail.cancelledBody": "Hi {name},\n\nYour reservation at {org} ({when}, guests: {party}) is cancelled.",
   "public.dine.mail.tableReady": "{name}, your table at {org} is ready. Please come to the host stand.",
+  "public.dine.tooMany": "You already have several upcoming reservations here. Cancel one first, or contact the restaurant.",
 } as const;

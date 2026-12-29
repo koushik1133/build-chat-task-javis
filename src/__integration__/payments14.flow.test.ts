@@ -195,7 +195,8 @@ describeDb("workspace payment accounts", () => {
     const { setBookkeeping } = await import("@/lib/ledger/accounts");
     await setBookkeeping(A.dataId, { enabled: true, base_currency: "USD", start_date: "2020-01-01" });
   });
-  beforeEach(() => {
+  beforeEach(async () => {
+    (await import("@/lib/request-limits")).resetRateLimits();
     calls = [];
     next = {};
     sessionSecurity.lastAuthAt = Date.now();
@@ -471,6 +472,65 @@ describeDb("workspace payment accounts", () => {
     await tick(11 * 60_000);
     await tick(12 * 60_000);
     expect(fa().refunds.filter((x) => x.target === `pi_of_${never.session}`)).toHaveLength(1);
+  });
+
+  /** A shop order paid through account A. */
+  const paidShopOrder = async (total: number) => {
+    const paid = await payInvoice(total);
+    const { insertOrder, linkOrderInvoice, markOrderPaidForInvoice, getOrder } = await import("@/lib/storefront/orders");
+    const order = await insertOrder(A.dataId, { customer_name: "Dana", customer_email: "dana@example.test", contact_id: contact, items: [{ description: "Work", qty: 1, unit_minor: total, tax_rate_bp: 0 }], subtotal_minor: total, tax_minor: 0, shipping_minor: 0, total_minor: total, currency: "USD", tax_breakdown: [], consent_marketing: false });
+    await linkOrderInvoice(A.dataId, order.id, paid.id);
+    await markOrderPaidForInvoice(A.dataId, paid.id);
+    return { ...paid, order: (await getOrder(A.dataId, order.id))! };
+  };
+
+  it("refund: a request cut off after the money went is finished once: credit note, status, order, one event", async () => {
+    const { refundOrder } = await import("@/lib/storefront/orders");
+    const shop = await paidShopOrder(4000);
+    const invoices = await import("@/lib/money/invoices");
+    const spy = vi.spyOn(invoices, "recomputeInvoiceStatus").mockRejectedValue(new Error("process stopped"));
+    // Cut off between the credit note and the invoice status. The order cannot be closed by the request either.
+    await sql(`UPDATE orders SET status = 'pending_payment' WHERE id = $1`, [shop.order.id]);
+    await refundOrder(A.dataId, shop.order, {}).finally(() => spy.mockRestore());
+    await sql(`UPDATE orders SET status = 'paid' WHERE id = $1`, [shop.order.id]);
+    const events = async () => (await eventsFor(A.dataId, "payment.refunded", shop.id)).length;
+    expect(await events()).toBe(0);
+    expect(await sqlOne(`SELECT status, followup IS NOT NULL AS left FROM payment_refunds WHERE invoice_id = $1`, [shop.id])).toEqual({ status: "succeeded", left: true });
+
+    await tick(5 * 60_000);
+    expect((await inv(shop.id))?.paid_minor).toBe("4000");
+    await Promise.all([tick(11 * 60_000), tick(11 * 60_000)]);
+    await tick(60 * 60_000);
+    expect(await sql(`SELECT total_minor, status FROM credit_notes WHERE invoice_id = $1`, [shop.id])).toEqual([{ total_minor: "4000", status: "applied" }]);
+    expect((await inv(shop.id))?.paid_minor).toBe("0");
+    expect((await sqlOne<{ status: string }>(`SELECT status FROM orders WHERE id = $1`, [shop.order.id]))?.status).toBe("refunded");
+    expect(await events()).toBe(1);
+    expect(fa().refunds.filter((x) => x.target === `pi_of_${shop.session}`)).toHaveLength(1);
+    expect((await payments(shop.id))[0].refund_ref).toMatch(/^re_/);
+    expect(await sqlOne(`SELECT followup, followup_tried_at FROM payment_refunds WHERE invoice_id = $1`, [shop.id])).toEqual({ followup: null, followup_tried_at: null });
+  });
+
+  it("refund: a request cut off before the amount was recorded is recorded, then sent, once; not when it was refunded another way", async () => {
+    const followup = (over: Record<string, unknown> = {}) => JSON.stringify({ claimed: false, credit: true, credit_minor: 1000, note_id: randomUUID(), credit_note_id: null, ...over });
+    const open = async (p: { id: string; session: string; paymentId: string }) =>
+      sql(
+        `INSERT INTO payment_refunds (id, user_id, refund_key, payment_account_id, provider, source_kind, source_id, invoice_id, provider_ref, amount_minor, currency, origin, status, attempts, claimed_at, followup, followup_tried_at, followup_tries)
+         VALUES ($1,$2,$3,$4,'stripe','invoice',$5,$6,$7,1000,'USD','app','open',1,NOW(),$8,NOW(),0)`,
+        [randomUUID(), A.dataId, `payment:${p.paymentId}:0`, accA, p.paymentId, p.id, `pi_of_${p.session}`, followup()]
+      );
+    const cut = await payInvoice(1000);
+    await open(cut);
+    const other = await payInvoice(1000);
+    await open(other);
+    await sql(`UPDATE invoice_payments SET refunded_minor = 300 WHERE id = $1`, [other.paymentId]);
+    await tick(11 * 60_000);
+    await tick(40 * 60_000);
+    expect((await payments(cut.id))[0]).toMatchObject({ refunded_minor: "1000" });
+    expect(fa().refunds.filter((x) => x.target === `pi_of_${cut.session}`)).toHaveLength(1);
+    expect(await n(`SELECT COUNT(*) AS n FROM credit_notes WHERE invoice_id = $1`, [cut.id])).toBe(1);
+    expect((await payments(other.id))[0]).toMatchObject({ refunded_minor: "300" });
+    expect(fa().refunds.filter((x) => x.target === `pi_of_${other.session}`)).toHaveLength(0);
+    expect((await sqlOne<{ status: string }>(`SELECT status FROM payment_refunds WHERE invoice_id = $1`, [other.id]))?.status).toBe("failed");
   });
 
   it("refund: returned later by the bank, made in the provider's dashboard, and disputes are recorded once", async () => {

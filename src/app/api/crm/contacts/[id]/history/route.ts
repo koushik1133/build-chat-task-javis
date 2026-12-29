@@ -29,7 +29,7 @@ export async function GET(_req: Request, { params }: Ctx) {
     return true;
   });
   return NextResponse.json(
-    { contact, history: items, totals: totalsOf(items), can: { quote: scope.can("crm", true) && scope.can("billing", true), booking: scope.can("crm", true) && scope.can("calendar", true), edit: scope.can("crm", true) } },
+    { contact, history: items, totals: totalsOf(items), can: { quote: scope.can("crm", true) && scope.can("billing", true), booking: scope.can("crm", true) && scope.can("calendar", true), edit: scope.can("crm", true), statement: scope.can("billing", true) } },
     { headers: { "Cache-Control": "private, no-store" } }
   );
 }

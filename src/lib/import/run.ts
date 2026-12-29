@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { query } from "@/lib/dsql";
 import { tableExists } from "@/lib/table-exists";
+import { zonedParts, zonedToUtc } from "@/lib/calendar/slots";
 import type { Mapping } from "./mapping";
 import type { ImportField, ImportTarget, NormalisedRow } from "./targets";
 import { minorDigitsFor } from "@/lib/money/minor";
@@ -157,6 +158,24 @@ export function toIsoDate(raw: string, withTime: boolean): string | null {
   return withTime ? d.toISOString() : d.toISOString().slice(0, 10);
 }
 
+/**
+ * A date or time read as the workspace's own clock. A bare date is the end of that day, so work due "5 March" is not
+ * late when the 5th begins. A time that names its zone is taken as it is.
+ */
+export function toLocalInstant(raw: string, timezone: string): string | null {
+  let v = raw.trim();
+  if (/\d:\d{2}.*(?:z|gmt|utc|[+-]\d{2}:?\d{2})$/i.test(v)) return toIsoDate(v, true);
+  // Spreadsheets write 2:30 PM.
+  v = v.replace(/(\d{1,2}):(\d{2})(:\d{2})?\s*([ap])\.?m\.?$/i, (_all, h: string, m: string, sec: string | undefined, half: string) => `${String((Number(h) % 12) + (half.toLowerCase() === "p" ? 12 : 0)).padStart(2, "0")}:${m}${sec ?? ""}`);
+  const hasTime = /\d:\d{2}/.test(v);
+  // "5 March 2026" is otherwise read in the server's zone.
+  const wall = toIsoDate(/^\d{1,4}[/.-]\d/.test(v) ? v : `${v} UTC`, true);
+  if (!wall) return null;
+  const d = new Date(wall);
+  const minute = hasTime ? d.getUTCHours() * 60 + d.getUTCMinutes() : 23 * 60 + 59;
+  return zonedToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), minute, timezone).toISOString();
+}
+
 export function toTags(raw: string): string[] {
   return Array.from(
     new Set(
@@ -168,7 +187,7 @@ export function toTags(raw: string): string[] {
   ).slice(0, 50);
 }
 
-export function coerceValue(raw: string, field: ImportField, currency = "USD"): { value: NormalisedRow[string]; error?: string } {
+export function coerceValue(raw: string, field: ImportField, currency = "USD", timezone = "UTC"): { value: NormalisedRow[string]; error?: string } {
   // Our own CSV export puts an apostrophe before = + - @ so a spreadsheet will not run the cell; take it off again.
   const v = (raw ?? "").trim().replace(/^'(?=[=+\-@])/, "");
   if (v === "") return { value: null };
@@ -201,12 +220,14 @@ export function coerceValue(raw: string, field: ImportField, currency = "USD"): 
     }
     case "date":
     case "datetime": {
-      const isoDate = toIsoDate(v, field.type === "datetime");
+      const isoDate = field.localTime ? toLocalInstant(v, timezone) : toIsoDate(v, field.type === "datetime");
       return isoDate === null ? { value: null, error: `"${v}" is not a date` } : { value: isoDate };
     }
     case "enum": {
       const match = field.values?.find((o) => o.toLowerCase() === v.toLowerCase());
       if (match) return { value: match };
+      const alias = field.aliases?.[v.toLowerCase()];
+      if (alias) return { value: alias };
       // Loose match: "Customer (active)" → customer
       const loose = field.values?.find((o) => v.toLowerCase().includes(o.toLowerCase()));
       return loose ? { value: loose } : { value: null, error: `"${v}" is not one of ${field.values?.join(", ")}` };
@@ -243,12 +264,16 @@ export function cleanDefaults(target: ImportTarget, defaults: Record<string, str
 }
 
 /** A value the way the owner will see it after the import. */
-function displayValue(v: NormalisedRow[string] | undefined, field: ImportField, currency: string): string {
+function displayValue(v: NormalisedRow[string] | undefined, field: ImportField, currency: string, timezone: string): string {
   if (v === null || v === undefined || v === "") return "";
   if (field.type === "money" && typeof v === "number") return `${(v / 10 ** minorDigitsFor(currency)).toFixed(minorDigitsFor(currency))} ${currency}`;
   if (field.type === "percent" && typeof v === "number") return `${v / 100}%`;
   if (Array.isArray(v)) return v.join(", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
+  if (field.localTime && typeof v === "string") {
+    const p = zonedParts(new Date(v), timezone);
+    return `${p.year}-${[p.month, p.day].map((x) => String(x).padStart(2, "0")).join("-")} ${[p.hour, p.minute].map((x) => String(x).padStart(2, "0")).join(":")}`;
+  }
   if (field.type === "datetime" && typeof v === "string") return v.slice(0, 16).replace("T", " ");
   return String(v).slice(0, 80);
 }
@@ -335,6 +360,10 @@ export async function runImport(
   const hasCurrencyField = target.fields.some((f) => f.key === "currency");
   const workspaceCurrency = hasCurrencyField || target.fields.some((f) => f.type === "money") ? await getWorkspaceCurrency(dataId) : DEFAULT_CURRENCY;
 
+  const context = await target.context?.(dataId);
+  const zone = (context as { timezone?: unknown } | undefined)?.timezone;
+  const timezone = typeof zone === "string" ? zone : "UTC";
+
   const defaults = cleanDefaults(target, opts.defaults);
   const previewLimit = dryRun ? Math.max(0, Math.min(25, opts.previewRows ?? 8)) : 0;
   const preview: PreviewRow[] = [];
@@ -357,7 +386,7 @@ export async function runImport(
       problems.push(e.message);
     };
     for (const { field, index } of fieldToIndex) {
-      const { value, error } = coerceValue(raw[index] ?? "", field, currency);
+      const { value, error } = coerceValue(raw[index] ?? "", field, currency, timezone);
       if (error) {
         report({ row: rowNo, field: field.key, message: error });
         if (field.required) bad = true;
@@ -366,7 +395,7 @@ export async function runImport(
       row[field.key] = value;
     }
     if (hasCurrencyField) row.currency = currency;
-    target.prepare?.(row);
+    target.prepare?.(row, context, (field, message) => report({ row: rowNo, field, message }));
     // A file that says nothing about a field gets the owner's choice (e.g. "these are existing customers").
     for (const [k, v] of Object.entries(defaults)) if (row[k] === null || row[k] === undefined) row[k] = v;
     for (const field of target.fields) {
@@ -385,8 +414,8 @@ export async function runImport(
       status = "skipped";
     } else {
       const key = dedupeKeyFor(row, target);
-      const by = target.fallbackKey && key === target.fallbackKey.of(row) ? target.fallbackKey.label : target.dedupeKey.join("+");
-      if (key && existing.has(key)) {
+      const by = target.fallbackKey && key === target.fallbackKey.of(row) ? target.fallbackKey.label : target.dedupeLabel ?? target.dedupeKey.join("+");
+      if ((key && existing.has(key)) || target.alsoExisting?.(row).some((k) => existing.has(k))) {
         skipped++;
         report({ row: rowNo, message: `Duplicate of an existing record (${by}).` });
         status = "skipped";
@@ -402,7 +431,7 @@ export async function runImport(
     if (preview.length < previewLimit) {
       const values: Record<string, string> = {};
       for (const f of target.fields) {
-        const shown = displayValue(row[f.key], f, currency);
+        const shown = displayValue(row[f.key], f, currency, timezone);
         // Joined or defaulted values show too; a column the file never had is left out to keep the table narrow.
         if (shown && (mapping[f.key] || row[f.key] !== undefined)) values[f.label] = shown;
       }

@@ -100,7 +100,7 @@ export function JoinClient({ businessName }: { businessName?: string | null }) {
       const data = await res.json().catch(() => null);
       if (!res.ok) {
         const code = typeof data?.error === "string" ? data.error : "";
-        if (code === "rate_limited" || res.status === 429) throw new ShownError(t("public.common.tooManyRequests"));
+        if (code === "rate_limited" || code === "busy" || res.status === 429) throw new ShownError(t("public.common.tooManyRequests"));
         if (code === "invalid_body") throw new ShownError(t("public.join.invalidBody"));
         if (code === "plan_full") throw new ShownError(t("public.join.planFull"));
         if (code === "plan_unavailable" || code === "not_found") throw new ShownError(t("public.join.notAvailable"));

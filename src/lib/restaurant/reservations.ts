@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { z } from "zod";
 import { Timestamp } from "@/lib/validation/timestamp";
 import { query, queryOne, withRetry } from "@/lib/dsql";
@@ -13,6 +13,7 @@ import { allOwned, getContext, inTx, iso, parseList, RestaurantError, type Resta
 import { canTakePayments } from "@/lib/payments/resolve";
 import { depositPayUrl, dropUnpaidDeposit, forfeitDeposit, matchOrCreateContact, notifyOwner, openDeposit, refundDeposit } from "./deposits";
 import { bucketsBetween, daySlots, depositFor, fitSeatings, LIVE_RESERVATION, localMoment, refundable, turnMinutes, type ReservationStatus } from "./pure";
+import { WorkLockedError, withWorkLock } from "@/lib/system/work-lock";
 import { claimedMap, claimTables, listSeatings, releaseClaims, TableTakenError } from "./tables";
 
 /** Reservations: availability, booking under concurrency, deposits, guest links, reminders and no shows. */
@@ -151,7 +152,55 @@ const SEATING_GONE = "That time has just been taken. Please choose another.";
  * transaction: claiming every 15 minutes of the stay, counting the guests
  * against the pacing limit and writing the reservation commit together or not at all.
  */
-export async function book(dataId: string, input: BookInput, opts: { source: "online" | "staff"; actorId?: string | null; now?: Date }): Promise<BookResult> {
+export async function book(dataId: string, input: BookInput, opts: BookOpts): Promise<BookResult> {
+  return opts.source === "online" ? withGuestCap(dataId, input, opts.now ?? new Date(), () => bookTable(dataId, input, opts)) : bookTable(dataId, input, opts);
+}
+
+interface BookOpts {
+  source: "online" | "staff";
+  actorId?: string | null;
+  now?: Date;
+}
+
+/** Upcoming online reservations one guest may have. Staff can always add more. */
+export const MAX_UPCOMING_PER_GUEST = 3;
+const GUEST_WAIT_MS = 10_000;
+
+/** True when this request was already booked: a repeat after a lost answer is not a new booking and meets no limit. */
+export async function isRepeatBooking(dataId: string, clientUuid: string): Promise<boolean> {
+  return Boolean(await queryOne<{ id: string }>(`SELECT id FROM rest_reservations WHERE user_id = $1 AND client_uuid = $2`, [dataId, clientUuid]));
+}
+
+/**
+ * Refuse a guest (same email or same phone number) who already has several upcoming online reservations, so one caller
+ * cannot fill the evening. Counted while no one else can book for that guest: requests sent together cannot all pass.
+ */
+async function withGuestCap(dataId: string, input: BookInput, now: Date, work: () => Promise<BookResult>): Promise<BookResult> {
+  const email = input.email?.trim().toLowerCase() || null;
+  const digits = (input.phone ?? "").replace(/\D/g, "");
+  // Shorter than any real number: not enough to say it is the same person.
+  const phone = digits.length >= 7 ? digits : null;
+  const check = async () => {
+    if (await isRepeatBooking(dataId, input.client_uuid)) return work();
+    const r = await queryOne<{ n: string | number }>(
+      `SELECT COUNT(*) AS n FROM rest_reservations WHERE user_id = $1 AND source = 'online' AND starts_at > $2 AND status = ANY($3::text[])
+          AND (lower(email) = $4::text OR regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = $5::text)`,
+      [dataId, now.toISOString(), [...LIVE_RESERVATION], email, phone]
+    );
+    if (Number(r?.n ?? 0) >= MAX_UPCOMING_PER_GUEST) throw new RestaurantError(409, "too_many_reservations", "You already have several upcoming reservations here. Cancel one first, or contact the restaurant.");
+    return work();
+  };
+  // The names hold a hash, not the address or number. Always the email first, so two callers cannot wait for each other.
+  const names = [email && `email:${email}`, phone && `phone:${phone}`].filter((v): v is string => Boolean(v)).map((v) => `dine-guest:${createHash("sha256").update(`${dataId}:${v}`, "utf8").digest("hex")}`);
+  try {
+    return await names.reduceRight<() => Promise<BookResult>>((inner, name) => () => withWorkLock(name, inner, GUEST_WAIT_MS), check)();
+  } catch (err) {
+    if (err instanceof WorkLockedError) throw new RestaurantError(409, "busy", "Another booking for you is being made right now. Please try again in a moment.");
+    throw err;
+  }
+}
+
+async function bookTable(dataId: string, input: BookInput, opts: BookOpts): Promise<BookResult> {
   const prior = await queryOne<ReservationRow>(`SELECT ${RESERVATION_COLS} FROM rest_reservations WHERE user_id = $1 AND client_uuid = $2`, [dataId, input.client_uuid]);
   if (prior) return { reservation: toReservationDTO(prior), pay_url: prior.status === "pending_deposit" && prior.deposit_invoice_id ? await depositPayUrl(dataId, prior.deposit_invoice_id) : null, manage_url: null, duplicate: true };
 
@@ -203,7 +252,7 @@ export async function book(dataId: string, input: BookInput, opts: { source: "on
     } catch (err) {
       if (err instanceof TableTakenError) continue;
       // The same request twice at once: the first one wrote the row.
-      if (err && typeof err === "object" && (err as { code?: string }).code === "23505") return book(dataId, input, opts);
+      if (err && typeof err === "object" && (err as { code?: string }).code === "23505") return bookTable(dataId, input, opts);
       throw err;
     }
   }

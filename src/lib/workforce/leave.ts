@@ -5,6 +5,7 @@ import { emitEvent } from "@/lib/events/bus";
 import { enqueueNotification } from "@/lib/notifications/outbox";
 import { getStaff, staffNames, WorkforceError } from "./staff";
 import { defaultLeaveHours, isValidYmd, LEAVE_KINDS, LEAVE_STATUSES, PAID_LEAVE_KINDS, remainingHours, type BalanceDTO, type LeaveDTO, type LeaveKind } from "./pure";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Leave requests and balances. A request for a kind that has a balance row
@@ -49,14 +50,12 @@ export function toLeaveDTO(r: LeaveRow, names?: Map<string, string>): LeaveDTO {
   };
 }
 
-const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
-
 export const LeaveRequestSchema = z
   .object({
     staff_id: z.string().trim().min(1).max(100),
     kind: z.enum(LEAVE_KINDS).default("vacation"),
-    starts_on: Ymd,
-    ends_on: Ymd,
+    starts_on: CalendarDate,
+    ends_on: CalendarDate,
     /** Defaults to weekdays × daily hours from the staff profile. */
     hours: z.number().int().min(0).max(2000).optional(),
     note: z.string().trim().max(2000).nullable().optional(),

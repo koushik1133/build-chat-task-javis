@@ -29,7 +29,7 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
     setBusy(true);
     setError(null);
     try {
-      await api("/api/tax/exemptions", { method: "POST", body: JSON.stringify({ contact_id: f.contact_id, jurisdiction: f.jurisdiction, certificate_ref: f.certificate_ref || null, expires_at: f.expires_at ? new Date(f.expires_at).toISOString() : null }) });
+      await api("/api/tax/exemptions", { method: "POST", body: JSON.stringify({ contact_id: f.contact_id, jurisdiction: f.jurisdiction, certificate_ref: f.certificate_ref || null, expires_at: f.expires_at || null }) });
       setF((p) => ({ ...p, certificate_ref: "", expires_at: "" }));
       onChanged();
     } catch (err) {
@@ -50,7 +50,7 @@ export function ExemptionsTab({ rows, onChanged }: { rows: Exemption[]; onChange
 
   return (
     <div className="space-y-4">
-      <p className="text-sm text-muted-foreground">US exemption certificates: sales to a contact in the listed state are not taxed while the certificate is unexpired.</p>
+      <p className="text-sm text-muted-foreground">US exemption certificates: sales to a contact in the listed state are not taxed up to and including the day the certificate expires.</p>
       {canEdit && <form onSubmit={add} className="grid gap-3 sm:grid-cols-5 sm:items-end">
         <Field label="Contact" required>
           <Select required value={f.contact_id} onChange={(e) => setF({ ...f, contact_id: e.target.value })}>

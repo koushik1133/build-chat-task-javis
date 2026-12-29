@@ -33,6 +33,12 @@ export async function GET() {
 
 /** POST /api/import/preview {csv, target} → headers, sample rows, suggested mapping. */
 export async function POST(req: NextRequest) {
+  // Signed in first: the file can be 5 MB, and nobody else gets to have it read. The area depends on the target inside it.
+  try {
+    await requireScope();
+  } catch (err) {
+    return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
   const parsed = await parseBody(req, Body, CSV_MAX_BYTES + 1024);
   if (!parsed.ok) return parsed.res;
   const target = getImportTarget(parsed.data.target);

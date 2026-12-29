@@ -86,6 +86,7 @@ export async function PATCH(req: Request) {
     `UPDATE social_brands SET ${setClauses}, updated_at = NOW() WHERE user_id = $1 AND id = $2 RETURNING *`,
     values
   );
+  if (!brand) return NextResponse.json({ error: "not_found", detail: "This brand no longer exists. Refresh the page." }, { status: 404 });
 
   return NextResponse.json({ brand });
 }

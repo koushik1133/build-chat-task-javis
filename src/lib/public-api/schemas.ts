@@ -15,6 +15,8 @@ import { ShiftInputSchema } from "@/lib/workforce/shifts";
 import { LeaveRequestSchema } from "@/lib/workforce/leave";
 import { EMPLOYMENT_TYPES, LEAVE_KINDS, LEAVE_STATUSES, SHIFT_STATUSES } from "@/lib/workforce/pure";
 import { MilestoneInputSchema, ProjectInputSchema, ProjectPatchSchema, ProjectTaskInputSchema, PROJECT_STATUSES } from "@/lib/projects/pure";
+import { MAX_TASK_NOTES, TASK_REPEATS } from "@/lib/tasks/repeat.shared";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Zod schemas for every /api/v1 request and response. The route registry
@@ -89,12 +91,18 @@ export const Task = z.object({
   assignee_id: z.string().nullable().describe("Member user id the task is assigned to"),
   priority: TaskPriority,
   overdue: z.boolean().describe("Open and past due_at"),
+  notes: z.string().nullable(),
+  repeat_freq: z.enum(TASK_REPEATS).nullable().describe("How often it comes back once done; null for a one-off"),
+  repeat_until: z.string().nullable().describe("Last day (YYYY-MM-DD) a repeat may fall on"),
   created_at: Iso,
 });
 const TaskFields = {
   due_at: Timestamp.nullable().optional(),
   assignee_id: z.string().trim().min(1).max(100).nullable().optional(),
   priority: TaskPriority.optional(),
+  notes: z.string().max(MAX_TASK_NOTES).nullable().optional(),
+  repeat_freq: z.enum(TASK_REPEATS).nullable().optional().describe("daily, weekly or monthly. Needs due_at. Marking the task done creates the next one."),
+  repeat_until: CalendarDate.nullable().optional(),
 };
 export const TaskCreate = z.object({ title: z.string().trim().min(1).max(200), ...TaskFields }).strict();
 export const TaskPatch = z.object({ title: z.string().trim().min(1).max(200).optional(), done: z.boolean().optional(), ...TaskFields }).strict();
@@ -1521,6 +1529,9 @@ export const ProjectTask = z.object({
   estimate_minutes: z.number().int().nullable(),
   sort: z.number().int().nullable(),
   depends_on: z.array(z.string()),
+  notes: z.string().nullable(),
+  repeat_freq: z.enum(TASK_REPEATS).nullable(),
+  repeat_until: z.string().nullable(),
   created_at: MaybeIso,
 });
 export const ProjectTaskCreate = ProjectTaskInputSchema;

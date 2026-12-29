@@ -46,15 +46,14 @@ export interface SubscribeResult {
   join_token: string;
 }
 
+const CONTACT_BY_EMAIL = `SELECT id FROM crm_contacts WHERE user_id = $1 AND lower(email) = $2 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`;
+
 /**
  * Find a contact by email or create one tagged "membership". An existing contact is reused for the
  * subscription but its consent ledger is never touched: an unverified email address proves nothing.
  */
 async function matchOrCreateContact(dataId: string, c: { name: string; email: string; phone?: string | null }): Promise<{ id: string; created: boolean }> {
-  const existing = await queryOne<{ id: string }>(
-    `SELECT id FROM crm_contacts WHERE user_id = $1 AND lower(email) = $2 AND deleted_at IS NULL ORDER BY created_at ASC LIMIT 1`,
-    [dataId, c.email]
-  );
+  const existing = await queryOne<{ id: string }>(CONTACT_BY_EMAIL, [dataId, c.email]);
   if (existing) return { id: existing.id, created: false };
   const id = randomUUID();
   await query(
@@ -64,6 +63,34 @@ async function matchOrCreateContact(dataId: string, c: { name: string; email: st
   );
   void emitEvent(dataId, { type: "crm.contact.created", entity: "contact", entityId: id, data: { source: "membership" } });
   return { id, created: true };
+}
+
+/** How long a sign-up waits for another one on the same limited plan. */
+const SEAT_WAIT_MS = 10_000;
+
+/**
+ * Do `work`, which takes a place on a plan, while no one else can take one: counted and saved under one lock per plan,
+ * so two people joining at once cannot both get the last place. A plan without a limit needs no lock.
+ */
+async function withPlanSeat<T>(plan: Pick<PlanDTO, "id" | "max_members">, dataId: string, contactId: string | null, work: () => Promise<T>): Promise<T> {
+  const max = plan.max_members;
+  if (max === null) return work();
+  // Told apart from a lock that `work` itself could not get.
+  let inside = false;
+  try {
+    return await withWorkLock(
+      `membership-seats:${dataId}:${plan.id}`,
+      async () => {
+        inside = true;
+        if ((await seatsUsed(plan.id, contactId)) >= max) throw new MembershipError("plan_full", "This plan is full", 409);
+        return work();
+      },
+      SEAT_WAIT_MS
+    );
+  } catch (err) {
+    if (!inside && err instanceof WorkLockedError) throw new MembershipError("busy", "Several people are joining this plan right now. Please try again in a moment.", 409);
+    throw err;
+  }
 }
 
 /**
@@ -98,7 +125,7 @@ export async function subscribe(dataId: string, planSlug: string, input: Subscri
   if (contact.created && input.consent.marketing !== undefined) {
     void recordConsent(dataId, { kind: "contact", id: contact.id }, "marketing_email", input.consent.marketing ? "granted" : "withdrawn", "form", { ...evidence, text: "Membership sign-up" }).catch(() => undefined);
   }
-  const res = await startSubscription(dataId, plan, contact.id, input.quantity, pay.provider, { kind: "public" }, now);
+  const res = await withPlanSeat(plan, dataId, contact.id, () => startSubscription(dataId, plan, contact.id, input.quantity, pay.provider, { kind: "public" }, now));
   await emailNextStep(dataId, plan.name, res);
   return res;
 }
@@ -165,7 +192,9 @@ export async function addMember(dataId: string, input: AddMemberInput, now: Date
   const plan = await getPlanBySlug(dataId, planRow.slug);
   if (!plan || !plan.active) throw new MembershipError("plan_unavailable", "That plan is archived. Restore it before adding members.", 409);
   if (input.quantity > 1 && !plan.allow_quantity) throw new MembershipError("quantity_not_allowed", "This plan is sold one at a time");
-  if (plan.max_members !== null && (await seatsUsed(plan.id)) >= plan.max_members) throw new MembershipError("plan_full", "This plan is full", 409);
+  // Someone whose own unpaid sign-up holds the last place can still be added: it is replaced, not doubled.
+  const known = input.contact_id ?? (input.contact ? (await queryOne<{ id: string }>(CONTACT_BY_EMAIL, [dataId, input.contact.email]))?.id : null) ?? null;
+  if (plan.max_members !== null && (await seatsUsed(plan.id, known)) >= plan.max_members) throw new MembershipError("plan_full", "This plan is full", 409);
   const startAt = input.start_date ? parseStartDate(input.start_date, now) : now;
   if (!startAt) throw new MembershipError("invalid_date", "Pick a start date within a year of today");
 
@@ -183,8 +212,11 @@ export async function addMember(dataId: string, input: AddMemberInput, now: Date
   }
   // Held until the payment is recorded: a second person adding the same customer now must not see a half-made
   // sign-up, which looks like an old unpaid one and would be replaced and billed again.
-  const res = await withWorkLock(`membership:${dataId}:${plan.id}:${contactId}`, () =>
-    startSubscription(dataId, plan, contactId, input.quantity, pay.provider, { kind: "staff", payment: input.payment, reference: input.reference ?? null, startAt }, now)
+  // The plan's lock is always taken before the customer's, so two callers can never wait for each other.
+  const res = await withPlanSeat(plan, dataId, contactId, () =>
+    withWorkLock(`membership:${dataId}:${plan.id}:${contactId}`, () =>
+      startSubscription(dataId, plan, contactId, input.quantity, pay.provider, { kind: "staff", payment: input.payment, reference: input.reference ?? null, startAt }, now)
+    )
   ).catch((err) => {
     throw err instanceof WorkLockedError ? new MembershipError("already_member", "Someone is adding this customer to this plan right now. Refresh the page in a moment.", 409) : err;
   });
@@ -419,10 +451,12 @@ export async function changeSubscription(dataId: string, id: string, input: Chan
     net = newPeriod ? -share.creditMinor : share.netMinor;
   }
   // Only from the plan the figures above were worked out on: a change sent twice must not credit the unused time twice.
-  const changed = await query(
-    `UPDATE customer_subscriptions SET plan_id = $3, quantity = $4, pending_adjustment_minor = pending_adjustment_minor + $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND plan_id = $6 AND quantity = $7 RETURNING id`,
-    [id, dataId, newPlan.id, newQty, net, sub.plan_id, Number(sub.quantity)]
-  );
+  const save = () =>
+    query(
+      `UPDATE customer_subscriptions SET plan_id = $3, quantity = $4, pending_adjustment_minor = pending_adjustment_minor + $5, updated_at = NOW() WHERE id = $1 AND user_id = $2 AND plan_id = $6 AND quantity = $7 RETURNING id`,
+      [id, dataId, newPlan.id, newQty, net, sub.plan_id, Number(sub.quantity)]
+    );
+  const changed = newPlan.id === sub.plan_id ? await save() : await withPlanSeat({ id: newPlan.id, max_members: newPlan.max_members === null ? null : Number(newPlan.max_members) }, dataId, null, save);
   if (changed.length === 0) throw new MembershipError("cannot_change", "This membership was just changed. Refresh and try again.", 409);
   if (newPeriod) {
     await query(

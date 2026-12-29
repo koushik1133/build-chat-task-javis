@@ -12,6 +12,7 @@ import {
   ACCOUNT_KEYS, ACCOUNT_SUBTYPES, ACCOUNT_TYPES, LedgerError, toYmd,
   type AccountKey, type AccountSubtype, type AccountType, type LedgerAccount, type LedgerSettings,
 } from "./types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /** Chart of accounts + the per-org bookkeeping switch (`ledger_settings`). */
 
@@ -39,7 +40,7 @@ export const EnableSchema = z
     enabled: z.boolean().default(true),
     base_currency: CurrencySchema.optional(),
     /** Post sources dated on/after this day (default: today). Earlier history comes in through the backfill. */
-    start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    start_date: CalendarDate.optional(),
   })
   .strict();
 export type EnableInput = z.infer<typeof EnableSchema>;

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 import type { PoolClient } from "pg";
 import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
+import { clientNetwork } from "@/lib/request-limits";
 import { hashToken } from "@/lib/share-tokens";
 import { priceSelection, resolveAvailability, type EventDTO, type HoldRequest, type HoldStatus, type PricedLine } from "./pure";
 import { accessCodeHash, eventRemaining, holdMinutes, listTicketTypes, publicType, TicketingError, type TicketTypeRecord } from "./store";
@@ -130,19 +131,17 @@ export const MAX_CLIENT_HOLDS = 6;
 /** Requests whose address is unknown share one bucket, so that bucket is wider. */
 export const MAX_UNKNOWN_CLIENT_HOLDS = 100;
 
-/** One IPv6 customer controls a whole /64, so the cap follows the network, not the single address. */
-function clientNetwork(ip: string): string {
-  if (!ip.includes(":") || ip.includes(".")) return ip;
-  const [head, tail] = ip.toLowerCase().split("::");
-  const left = head ? head.split(":") : [];
-  const right = tail ? tail.split(":") : [];
-  const full = ip.includes("::") ? [...left, ...Array<string>(Math.max(8 - left.length - right.length, 0)).fill("0"), ...right] : left;
-  return full.slice(0, 4).map((h) => h.replace(/^0+(?=.)/, "")).join(":");
-}
-
 /** Stable, non-reversible key for a client at one event. `ip` must come from the trusted client address. */
 export function holdClientKey(dataId: string, eventId: string, ip: string): string {
   return createHash("sha256").update(`ticket-hold:${dataId}:${eventId}:${clientNetwork(ip)}`, "utf8").digest("hex");
+}
+
+/** Write (and so lock) the row that stands for one client, or one free-ticket email address, at one event. */
+async function lockClientRow(client: PoolClient, dataId: string, eventId: string, key: string): Promise<void> {
+  await client.query(
+    `INSERT INTO ticket_hold_clients (id, user_id, event_id, touched_at) VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT (id) DO UPDATE SET touched_at = clock_timestamp()`,
+    [key, dataId, eventId]
+  );
 }
 
 /**
@@ -151,10 +150,7 @@ export function holdClientKey(dataId: string, eventId: string, ip: string): stri
  * second conflicts and is retried. Either way two requests can never both see room for the last hold.
  */
 async function claimClientSlot(client: PoolClient, dataId: string, eventId: string, key: string, max: number): Promise<void> {
-  await client.query(
-    `INSERT INTO ticket_hold_clients (id, user_id, event_id, touched_at) VALUES ($1, $2, $3, clock_timestamp()) ON CONFLICT (id) DO UPDATE SET touched_at = clock_timestamp()`,
-    [key, dataId, eventId]
-  );
+  await lockClientRow(client, dataId, eventId, key);
   const r = await client.query<{ n: string }>(`SELECT COUNT(*) AS n FROM ticket_holds WHERE client_key = $1 AND user_id = $2 AND status IN ('active', 'ordered') AND expires_at > clock_timestamp()`, [key, dataId]);
   if (Number(r.rows[0]?.n ?? 0) >= max) throw new TicketingError("too_many_holds", "You already have several reservations open for this event. Finish or release one first.", 429);
 }
@@ -220,6 +216,59 @@ export async function claimHoldForOrder(dataId: string, holdId: string, orderId:
     )
   );
   return rows.length > 0;
+}
+
+/** Free tickets one email address may take for one event over several orders. */
+export const MAX_FREE_TICKETS_PER_EMAIL = 10;
+/** Free tickets one network may take for one event in a day. Wide, because a school or an office shares one address. */
+export const MAX_FREE_TICKETS_PER_CLIENT = 60;
+/** The bucket shared by everyone whose address is unknown. */
+export const MAX_FREE_TICKETS_UNKNOWN_CLIENT = 600;
+
+const LIVE_FREE_ORDER = `h.user_id = $1 AND h.event_id = $2 AND h.status IN ('ordered', 'converted') AND o.total_minor = 0 AND o.status IN ('pending_payment', 'paid', 'fulfilled')`;
+
+/** Pure rule: a first free order is limited only by the event's own per-order maximum, later ones by the cap. */
+export function overFreeCap(held: number, seats: number, max: number): boolean {
+  return held > 0 && held + seats > max;
+}
+
+/**
+ * The claim for an order with nothing to pay. Such an order is settled at once, so nothing else stops one visitor from
+ * taking every seat of a free event: count what this email address and this network already took, and refuse above the
+ * caps. The rows written first make two orders at once wait for each other, so both cannot pass.
+ */
+export async function claimFreeHold(dataId: string, eventId: string, holdId: string, orderId: string, buyerEmail: string, minutes: number): Promise<boolean> {
+  const email = buyerEmail.trim().toLowerCase();
+  const emailKey = createHash("sha256").update(`ticket-free-email:${dataId}:${eventId}:${email}`, "utf8").digest("hex");
+  let claimed = false;
+  await withRetry(() =>
+    transaction(async (client) => {
+      claimed = false;
+      const hold = (await client.query<{ seats: number; client_key: string | null }>(`SELECT seats, client_key FROM ticket_holds WHERE id = $1 AND user_id = $2 AND event_id = $3`, [holdId, dataId, eventId])).rows[0];
+      if (!hold) return;
+      const seats = Number(hold.seats);
+      // Fixed order, so two orders that share both rows cannot deadlock.
+      for (const key of [emailKey, ...(hold.client_key ? [hold.client_key] : [])].sort()) await lockClientRow(client, dataId, eventId, key);
+      const taken = async (where: string, value: string) =>
+        Number((await client.query<{ n: string }>(`SELECT COALESCE(SUM(h.seats), 0) AS n FROM ticket_holds h JOIN orders o ON o.id = h.order_id AND o.user_id = h.user_id WHERE ${LIVE_FREE_ORDER} AND ${where}`, [dataId, eventId, value])).rows[0]?.n ?? 0);
+      if (overFreeCap(await taken("lower(h.buyer_email) = $3", email), seats, MAX_FREE_TICKETS_PER_EMAIL)) {
+        throw new TicketingError("free_ticket_limit", "This email address already has free tickets for this event, and more would go over the limit for one person. Please contact the organiser.", 409);
+      }
+      if (hold.client_key) {
+        const max = hold.client_key === holdClientKey(dataId, eventId, "unknown") ? MAX_FREE_TICKETS_UNKNOWN_CLIENT : MAX_FREE_TICKETS_PER_CLIENT;
+        if (overFreeCap(await taken("h.client_key = $3 AND o.created_at > clock_timestamp() - INTERVAL '24 hours'", hold.client_key), seats, max)) {
+          throw new TicketingError("free_ticket_limit", "Too many free tickets were taken from your network today. Please contact the organiser.", 409);
+        }
+      }
+      const r = await client.query(
+        `UPDATE ticket_holds SET status = 'ordered', order_id = $3, buyer_email = $4, expires_at = $5, updated_at = NOW()
+          WHERE id = $1 AND user_id = $2 AND status = 'active' AND expires_at > NOW() RETURNING id`,
+        [holdId, dataId, orderId, buyerEmail, new Date(Date.now() + minutes * 60_000).toISOString()]
+      );
+      claimed = (r.rowCount ?? 0) > 0;
+    })
+  );
+  return claimed;
 }
 
 /** Undo a claim when checkout fails after it (the hold goes back to active with its old expiry window). */

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TICKET_PRIORITIES, TICKET_SOURCES, TICKET_STATUSES } from "./sla";
+import { PORTAL_REPLY_MAX, SAVED_REPLY_BODY_MAX, SAVED_REPLY_TITLE_MAX, TICKET_MESSAGE_MAX } from "./reply-text";
 import { partialOf } from "@/lib/validation/partial";
 
 /** Zod schemas shared by the helpdesk routes and agent tools. */
@@ -40,7 +41,7 @@ export const UpdateTicketSchema = z
 
 export const MessageSchema = z
   .object({
-    body: z.string().min(1).max(20_000),
+    body: z.string().min(1).max(TICKET_MESSAGE_MAX),
     is_internal: z.boolean().optional(),
   })
   .strict();
@@ -81,6 +82,17 @@ export const PortalTicketSchema = z
     priority: z.enum(["low", "normal", "high"]).optional(),
   })
   .strict();
+
+/** A customer adding to one of their own tickets. */
+export const PortalReplySchema = z.object({ body: z.string().trim().min(1).max(PORTAL_REPLY_MAX) }).strict();
+
+export const SavedReplySchema = z
+  .object({
+    title: z.string().trim().min(1).max(SAVED_REPLY_TITLE_MAX),
+    body: z.string().trim().min(1).max(SAVED_REPLY_BODY_MAX),
+  })
+  .strict();
+export const SavedReplyPatchSchema = partialOf(SavedReplySchema);
 
 export const WidgetTicketSchema = z
   .object({

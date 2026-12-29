@@ -14,9 +14,15 @@ describe("unbilled work for an invoice", () => {
     expect(otherCurrency).toBe(1);
   });
 
-  it("sends each kind under its own name, only what is chosen, never text that does not fit a line", () => {
+  it("sends each kind under its own name, only what is chosen, long text included (the server shortens it)", () => {
     const { rows } = billableRows([t({}), t({ id: "t2" }), t({ id: "long", description: "x".repeat(600) })], [e({})], [], "USD");
-    expect(billablesBody(rows, new Set(["time:t2", "time:long", "expense:e1"]))).toEqual({ timeEntryIds: ["t2"], expenseIds: ["e1"] });
+    expect(billablesBody(rows, new Set(["time:t2", "time:long", "expense:e1"]))).toEqual({ timeEntryIds: ["t2", "long"], expenseIds: ["e1"] });
+  });
+
+  it("marks long text as shortened, and Choose all includes it", () => {
+    const { rows } = billableRows([t({ id: "long", description: "x".repeat(2000) }), t({ id: "fits", description: "x".repeat(400) })], [e({ description: "y".repeat(600) })], [], "USD");
+    expect(rows.filter((r) => r.shortened).map((r) => r.key)).toEqual(["expense:e1", "time:long"]);
+    expect(chooseAll(rows, 0)).toEqual(["expense:e1", "time:long", "time:fits"]);
   });
 
   it("Choose all skips work without a price and stops at the invoice's line limit", () => {

@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { isUndefinedColumn, query, queryOne, withRetry } from "@/lib/dsql";
 import { nextDocNumber } from "@/lib/docs/numbering";
 import { issueShareToken } from "@/lib/share-tokens";
 import { enqueueNotification } from "@/lib/notifications/outbox";
@@ -284,11 +284,18 @@ export async function sendQuote(
   // Bind the link to the recipient: only this address can request/verify an acceptance OTP.
   const link = await issueShareToken(dataId, "quote", id, 60, { recipient: to });
   const from = await businessName(dataId);
-  await query(
-    `UPDATE quotes SET status = CASE WHEN status = 'draft' THEN 'sent' ELSE status END, sent_at = COALESCE(sent_at, NOW()), updated_at = NOW()
-      WHERE id = $1 AND user_id = $2`,
-    [id, dataId]
-  );
+  // A quote that ran out and was given a new date (or none) is open again. Sending starts the follow-ups from the beginning.
+  const markSent = (extra: string) =>
+    query(
+      `UPDATE quotes SET status = CASE WHEN status = 'draft' OR (status = 'expired' AND (valid_until IS NULL OR valid_until > NOW())) THEN 'sent' ELSE status END,
+              sent_at = COALESCE(sent_at, NOW()), updated_at = NOW()${extra}
+        WHERE id = $1 AND user_id = $2`,
+      [id, dataId]
+    );
+  await markSent(", last_sent_at = NOW(), followup_count = 0, last_followup_at = NULL").catch((err: unknown) => {
+    if (!isUndefinedColumn(err)) throw err;
+    return markSent(""); // the follow-up columns are not in this database yet
+  });
   const toContact = to.toLowerCase() === (q.contact_email ?? "").trim().toLowerCase();
   const i18n = await recipientI18n(dataId, toContact ? { contactId: q.contact_id } : { email: to });
   const mail = renderEmail("quoteSent", i18n.locale, {

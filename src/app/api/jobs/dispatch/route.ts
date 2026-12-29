@@ -5,6 +5,7 @@ import { parseBody } from "@/lib/money/http";
 import { NO_STORE, schedulingError } from "@/lib/scheduling/http";
 import { dispatchDay, orderRoute } from "@/lib/scheduling/jobs";
 import { isValidYmd } from "@/lib/workforce/pure";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
 
 const Body = z
   .object({
-    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    date: CalendarDate,
     staff_id: z.string().max(100).nullable().optional(),
     /** Manual order (job ids). Omit to order by nearest neighbour over coordinates. */
     order: z.array(z.string().min(1).max(100)).max(500).nullable().optional(),

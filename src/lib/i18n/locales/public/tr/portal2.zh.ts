@@ -112,7 +112,12 @@ export const portal2_zh: Partial<PublicMessages> = {
   "public.portal.support.authorYou": "您",
   "public.portal.support.authorSystem": "更新",
   "public.portal.support.authorSupport": "支持团队",
-  "public.portal.support.replyByEmail": "如需补充此请求，请回复您收到的电子邮件。",
+  "public.portal.support.reply.label": "您的回复",
+  "public.portal.support.reply.send": "发送回复",
+  "public.portal.support.reply.sent": "您的回复已发送。",
+  "public.portal.support.reply.failed": "无法发送您的回复。请重试。",
+  "public.portal.support.reply.reopens": "此请求已标记为已解决。发送回复会重新打开它。",
+  "public.portal.support.reply.closed": "此请求已关闭。如果您仍需要帮助，请新建请求。",
 
   // Privacy
   "public.portal.privacy.loadFailed": "无法加载您的隐私设置。",

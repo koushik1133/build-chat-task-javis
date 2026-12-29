@@ -13,8 +13,17 @@ describe("csvCell", () => {
   it("neutralises spreadsheet formula injection", () => {
     expect(csvCell("=SUM(A1)")).toBe("'=SUM(A1)");
     expect(csvCell("+1")).toBe("'+1");
-    expect(csvCell("-5")).toBe("'-5");
+    expect(csvCell("-1+2")).toBe("'-1+2");
+    expect(csvCell("-1+cmd|' /C calc'!A0")).toBe("'-1+cmd|' /C calc'!A0");
+    expect(csvCell("-foo")).toBe("'-foo");
     expect(csvCell("@cmd")).toBe("'@cmd");
+    expect(csvCell("\t=1")).toBe("'\t=1");
+  });
+
+  it("keeps negative amounts as numbers, so a spreadsheet adds them up", () => {
+    expect(csvCell("-5")).toBe("-5");
+    expect(csvCell("-12.50")).toBe("-12.50");
+    expect(csvCell(-12.5)).toBe("-12.5");
   });
 
   it("serialises null, dates, numbers, booleans and objects", () => {

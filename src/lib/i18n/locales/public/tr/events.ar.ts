@@ -158,4 +158,5 @@ export const events_ar: Partial<PublicMessages> = {
   "public.checkin.cameraPreview": "معاينة الكاميرا",
   "public.checkin.stopCamera": "إيقاف الكاميرا",
   "public.checkin.startCamera": "المسح بالكاميرا",
+  "public.events.err.freeLimit": "لقد بلغت الحد الأقصى للتذاكر المجانية لهذه الفعالية. يرجى التواصل مع المنظّم إذا كنت بحاجة إلى المزيد.",
 };

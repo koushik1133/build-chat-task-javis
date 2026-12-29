@@ -132,8 +132,8 @@ async function addMovement(client: PoolClient, d: { id: string; user_id: string 
   );
 }
 
-/** Conditional UPDATE + its movement row in one transaction. Null when the condition did not hold. */
-async function moveDeposit(sql: string, params: unknown[], movement: (row: DepositRow) => Movement): Promise<DepositRow | null> {
+/** Conditional UPDATE + its movement row (and whatever `also` writes) in one transaction. Null when the condition did not hold. */
+async function moveDeposit(sql: string, params: unknown[], movement: (row: DepositRow) => Movement, also?: (c: PoolClient) => Promise<void>): Promise<DepositRow | null> {
   let out: DepositRow | null = null;
   await withRetry(() =>
     transaction(async (client) => {
@@ -141,6 +141,7 @@ async function moveDeposit(sql: string, params: unknown[], movement: (row: Depos
       const res = await client.query<DepositRow>(`${sql} RETURNING ${COLS}`, params);
       const row = res.rows[0];
       if (!row) return;
+      await also?.(client);
       await addMovement(client, row, movement(row));
       out = row;
     })
@@ -367,15 +368,19 @@ export async function applyDepositTo(dataId: string, id: string, invoiceId: stri
   return (await getDeposit(dataId, id)) as DepositDTO;
 }
 
-/** An invoice payment made from a deposit was reversed: the money goes back to being held. Returns a reference. */
-export async function returnDepositPayment(dataId: string, providerRef: string, amountMinor: number, cumulativeMinor: number): Promise<string> {
+/**
+ * An invoice payment made from a deposit was reversed: the money goes back to being held. Returns a reference. `claim`
+ * records the refund on the payment in the same transaction; when it throws, the deposit is left as it was.
+ */
+export async function returnDepositPayment(dataId: string, providerRef: string, amountMinor: number, cumulativeMinor: number, claim: (c: PoolClient, ref: string) => Promise<void>): Promise<string> {
   const m = await queryOne<{ deposit_id: string }>(`SELECT deposit_id FROM deposit_movements WHERE user_id = $1 AND kind = 'applied' AND provider_ref = $2`, [dataId, providerRef]);
   if (!m) throw new Error("Deposit payment not found");
   const ref = `returned:${providerRef}:${cumulativeMinor}`;
   const row = await moveDeposit(
     `UPDATE deposits SET applied_minor = applied_minor - $3, status = 'held', updated_at = NOW() WHERE id = $1 AND user_id = $2 AND applied_minor >= $3 AND status IN ('held', 'applied', 'refunded', 'forfeited')`,
     [m.deposit_id, dataId, amountMinor],
-    (r) => ({ kind: "returned", refKey: ref, amount: amountMinor, currency: r.currency, provider: DEPOSIT_PROVIDER, providerRef })
+    (r) => ({ kind: "returned", refKey: ref, amount: amountMinor, currency: r.currency, provider: DEPOSIT_PROVIDER, providerRef }),
+    (c) => claim(c, ref)
   );
   if (!row) throw new Error("The deposit is busy; try again in a moment");
   return ref;

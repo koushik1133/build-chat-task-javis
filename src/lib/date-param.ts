@@ -6,3 +6,12 @@ export function dateOrNull(raw: string | null | undefined): string | null {
   day.setUTCDate(Number(m[3]));
   return day.getUTCMonth() + 1 === Number(m[2]) ? raw! : null;
 }
+
+export const DAY_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** YYYY-MM-DD for a day that is on the calendar. The database refuses the others (30 February, year 0) with an error. */
+export function isCalendarDate(v: unknown): v is string {
+  if (typeof v !== "string" || !DAY_SHAPE.test(v) || v.startsWith("0000")) return false;
+  const day = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === v;
+}

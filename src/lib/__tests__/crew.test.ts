@@ -6,6 +6,7 @@ vi.mock("@/lib/dsql", () => ({
   query: (...args: unknown[]) => query(...args),
   queryOne: (...args: unknown[]) => queryOne(...args),
   withRetry: (fn: () => unknown) => fn(),
+  isUndefinedColumn: (err: unknown) => (err as { code?: string })?.code === "42703",
 }));
 vi.mock("@/lib/share-tokens", () => ({ resolveShareToken: vi.fn() }));
 vi.mock("@/lib/table-exists", () => ({ tableExists: async () => true }));
@@ -70,5 +71,55 @@ describe("crew clock in / out", () => {
     const spy = vi.spyOn(console, "warn").mockImplementation(() => {});
     await expect(runCrewAction(token, { action: "clock_in" })).rejects.toMatchObject({ status: 501 });
     spy.mockRestore();
+  });
+});
+
+describe("a crew link made for one person", () => {
+  const mine = { ...token, staff_id: "staff1" } as typeof token;
+  const taskSaves = () => (queryOne.mock.calls as Array<[string, unknown[]]>).filter(([sql]) => sql.startsWith("UPDATE tasks"));
+  const missing = Object.assign(new Error("no column"), { code: "42703" });
+
+  it("only completes tasks given to that person's login or to nobody", async () => {
+    queryOne.mockImplementation(async (sql: string) => (sql.includes("FROM staff_profiles") ? { user_id: "login1" } : null));
+    await expect(runCrewAction(mine, { action: "complete_task", taskId: "t9" })).rejects.toMatchObject({ status: 404 });
+    const saves = taskSaves();
+    expect(saves.length).toBeGreaterThan(0);
+    for (const [sql, params] of saves) {
+      expect(sql).toContain("(assignee_id IS NULL OR assignee_id = $4::text)");
+      expect(params).toEqual(["t9", "org", true, "login1"]);
+    }
+  });
+
+  it("someone without a login matches unassigned tasks only", async () => {
+    queryOne.mockResolvedValue(null);
+    await expect(runCrewAction(mine, { action: "complete_task", taskId: "t9" })).rejects.toMatchObject({ status: 404 });
+    for (const [, params] of taskSaves()) expect(params[3]).toBeNull();
+  });
+
+  it("only writes notes on that person's or unassigned bookings, and tells nobody about a refused note", async () => {
+    query.mockResolvedValue([]);
+    await expect(runCrewAction(mine, { action: "add_note", note: "hi", bookingId: "b9" })).rejects.toMatchObject({ status: 404 });
+    expect(query).toHaveBeenCalledTimes(1);
+    const [sql, params] = query.mock.calls[0] as [string, unknown[]];
+    expect(sql).toContain("(staff_id IS NULL OR staff_id = $4::text)");
+    expect(params[3]).toBe("staff1");
+  });
+
+  it("works on a database without the column, where nothing is assigned", async () => {
+    query.mockImplementation(async (sql: string) => {
+      if (sql.includes("staff_id")) throw missing;
+      return [{ id: "b9" }];
+    });
+    await expect(runCrewAction(mine, { action: "add_note", note: "hi", bookingId: "b9" })).resolves.toEqual({ ok: true });
+  });
+
+  it("a shared link still reaches everything", async () => {
+    query.mockResolvedValue([{ id: "x" }]);
+    queryOne.mockImplementation(async (sql: string) => (sql.startsWith("UPDATE tasks") ? { id: "t9", title: "T", done: true, created_at: "" } : null));
+    await runCrewAction(token, { action: "complete_task", taskId: "t9" });
+    await runCrewAction(token, { action: "add_note", note: "hi", bookingId: "b9" });
+    const updates = [...taskSaves(), ...query.mock.calls].map(([sql]) => String(sql)).filter((q) => /^\s*UPDATE (tasks|bookings)/.test(q));
+    expect(updates.length).toBeGreaterThanOrEqual(2);
+    for (const q of updates) expect(q).not.toMatch(/assignee_id|staff_id/);
   });
 });

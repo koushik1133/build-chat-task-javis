@@ -61,7 +61,7 @@ export function sniffType(values: string[], type: ImportField["type"], field?: I
         if (DATE_RE.test(v) || (/[a-z]{3}/i.test(v) && !Number.isNaN(Date.parse(v)))) hits++;
         break;
       case "enum":
-        if (field?.values?.some((o) => o.toLowerCase() === lower)) hits++;
+        if (field?.values?.some((o) => o.toLowerCase() === lower) || field?.aliases?.[lower]) hits++;
         break;
       case "tags":
         if (/[,;|]/.test(v) || /^[a-z0-9 _-]+$/i.test(v)) hits++;

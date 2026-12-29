@@ -1,13 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { CalendarClock, Pencil, Plus, Trash2, UserRound } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { CalendarClock, Pencil, Plus, Repeat, StickyNote, Trash2, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Input, Select } from "@/components/ui/input";
 import { LoadMore } from "@/components/ui/load-more";
 import { Pill, type Tone } from "@/components/ui/pill";
 import { ErrorState, Loading } from "@/components/ui/feedback";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { memberLabel as nameOf, loadMemberOptions, type MemberOption } from "@/components/projects/shared";
+import { TaskDetails } from "@/components/projects/task-dialog";
+import { REPEAT_LABEL, REPEAT_OPTION, TASK_REPEATS, type TaskRepeat } from "@/lib/tasks/repeat.shared";
 import { cn, timeAgo } from "@/lib/utils";
 
 /** Mirrors TASK_PRIORITIES in src/lib/tasks/store.ts (client-safe copy: the store imports the DB). */
@@ -23,9 +27,10 @@ type Task = {
   assignee_id: string | null;
   priority: Priority;
   overdue: boolean;
+  notes: string | null;
+  repeat_freq: TaskRepeat | null;
   created_at: string;
 };
-type Member = { userId: string | null; email: string | null; isSelf: boolean };
 
 /** `datetime-local` value (local wall time) → ISO with offset, or null. */
 function localToIso(v: string): string | null {
@@ -47,7 +52,12 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   const [due, setDue] = useState("");
   const [assignee, setAssignee] = useState("");
   const [priority, setPriority] = useState<Priority>("normal");
-  const [members, setMembers] = useState<Member[]>([]);
+  const [repeat, setRepeat] = useState<TaskRepeat | "">("");
+  const [until, setUntil] = useState("");
+  const [members, setMembers] = useState<MemberOption[]>([]);
+  const [picked, setPicked] = useState<string | null>(null);
+  const params = useSearchParams();
+  const openId = picked ?? params.get("task");
   const [overdueOnly, setOverdueOnly] = useState(initialOverdueOnly);
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -90,45 +100,60 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
     void refresh();
   }, [refresh]);
 
-  // Deep link: /tasks?new=task focuses the quick-add field.
+  // Deep links: /tasks?new=task focuses the quick-add field, /tasks?task=<id> opens that task.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("new") === "task") document.getElementById("kh-new-task")?.focus();
-  }, []);
+    if (params.get("new") === "task") document.getElementById("kh-new-task")?.focus();
+  }, [params]);
+
+  function closeTask() {
+    setPicked(null);
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("task")) return;
+    url.searchParams.delete("task");
+    // No state is passed: with it, Next would not notice the change and the same link could not open the task again.
+    window.history.replaceState(null, "", url);
+  }
 
   useEffect(() => {
-    fetch("/api/team")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { members?: Member[] } | null) => setMembers((j?.members ?? []).filter((m) => m.userId)))
-      .catch(() => setMembers([]));
+    void loadMemberOptions().then(setMembers);
   }, []);
-
-  const memberLabel = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const m of members) if (m.userId) map.set(m.userId, m.isSelf ? "You" : m.email ?? m.userId.slice(0, 8));
-    return map;
-  }, [members]);
 
   async function add() {
     const title = draft.trim();
     if (!title) return;
+    if (repeat && !due) return setError("A repeating task needs a due date.");
+    setError(null);
     setDraft("");
     const body: Record<string, unknown> = { title, priority };
     const dueIso = localToIso(due);
     if (dueIso) body.due_at = dueIso;
     if (assignee) body.assignee_id = assignee;
-    const res = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    if (!res.ok) setError("Could not add the task.");
+    if (repeat) {
+      body.repeat_freq = repeat;
+      if (until) body.repeat_until = until;
+    }
+    const res = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+    if (!res?.ok) {
+      setDraft(title);
+      return setError(await problemText(res, "Could not add the task."));
+    }
     setDue("");
+    setRepeat("");
+    setUntil("");
     void refresh();
   }
 
   async function patch(id: string, changes: Partial<Pick<Task, "done" | "due_at" | "assignee_id" | "priority">>) {
     setTasks((arr) => arr.map((x) => (x.id === id ? { ...x, ...changes, overdue: computeOverdue({ ...x, ...changes }) } : x)));
-    const res = await fetch("/api/tasks", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, ...changes }) });
-    if (!res.ok) {
-      setError("Could not update the task.");
-      void refresh();
+    const res = await fetch("/api/tasks", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, ...changes }) }).catch(() => null);
+    if (!res?.ok) {
+      const text = await problemText(res, "Could not update the task.");
+      await refresh();
+      setError(text);
+      return;
     }
+    // Finishing a repeating task adds the next one.
+    if (changes.done && tasks.find((x) => x.id === id)?.repeat_freq) void refresh();
   }
 
   async function remove(id: string) {
@@ -149,7 +174,7 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
   return (
     <div className="space-y-6">
       <form
-        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto_auto]"
+        className="grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-[1fr_auto_auto_auto_auto]"
         onSubmit={(e) => {
           e.preventDefault();
           void add();
@@ -163,8 +188,8 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
         <Select value={assignee} onChange={(e) => setAssignee(e.target.value)} aria-label="Assignee">
           <option value="">Unassigned</option>
           {members.map((m) => (
-            <option key={m.userId ?? ""} value={m.userId ?? ""}>
-              {m.isSelf ? "Me" : m.email ?? m.userId}
+            <option key={m.id} value={m.id}>
+              {m.label}
             </option>
           ))}
         </Select>
@@ -175,9 +200,23 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
             </option>
           ))}
         </Select>
+        <Select value={repeat} onChange={(e) => setRepeat(e.target.value as TaskRepeat | "")} aria-label="Repeat">
+          <option value="">Does not repeat</option>
+          {TASK_REPEATS.map((f) => (
+            <option key={f} value={f}>
+              {REPEAT_OPTION[f]}
+            </option>
+          ))}
+        </Select>
         <Button type="submit" touch disabled={!draft.trim()} aria-label="Add task">
           <Plus className="h-4 w-4" aria-hidden /> <span className="sm:hidden">Add task</span>
         </Button>
+        {repeat ? (
+          <label className="flex min-w-0 items-center gap-2 sm:col-span-full">
+            <span className="shrink-0 text-xs text-muted-foreground">Repeat until (optional)</span>
+            <Input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="min-w-0 sm:w-44" />
+          </label>
+        ) : null}
       </form>
 
       <div className="flex items-center gap-2">
@@ -189,12 +228,30 @@ export function TaskList({ initialOverdueOnly = false }: { initialOverdueOnly?: 
       {!loaded ? (
         <Loading label="Loading tasks…" />
       ) : (
-        <Section title={`Open (${open.length})`} tasks={open} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} />
+        <Section title={`Open (${open.length})`} tasks={open} members={members} onPatch={patch} onDelete={remove} onOpen={setPicked} />
       )}
-      {done.length > 0 && <Section title={`Done (${done.length})`} tasks={done} members={members} memberLabel={memberLabel} onPatch={patch} onDelete={remove} dim />}
+      {done.length > 0 && <Section title={`Done (${done.length})`} tasks={done} members={members} onPatch={patch} onDelete={remove} onOpen={setPicked} dim />}
       <LoadMore hasMore={Boolean(cursor)} loading={loadingMore} count={tasks.length} onMore={loadMore} noun="tasks" />
+      {openId ? (
+        <TaskDetails
+          key={openId}
+          taskId={openId}
+          members={members}
+          onClose={closeTask}
+          onSaved={() => {
+            closeTask();
+            void refresh();
+          }}
+        />
+      ) : null}
     </div>
   );
+}
+
+/** The server's own words when it gave a reason, otherwise the fallback. */
+async function problemText(res: Response | null, fallback: string): Promise<string> {
+  const d = (await res?.json().catch(() => null)) as { error?: unknown } | null | undefined;
+  return res?.status === 400 && typeof d?.error === "string" && d.error !== "bad request" ? d.error : fallback;
 }
 
 function computeOverdue(t: { done: boolean; due_at: string | null }): boolean {
@@ -205,17 +262,17 @@ function Section({
   title,
   tasks,
   members,
-  memberLabel,
   onPatch,
   onDelete,
+  onOpen,
   dim,
 }: {
   title: string;
   tasks: Task[];
-  members: Member[];
-  memberLabel: Map<string, string>;
+  members: MemberOption[];
   onPatch: (id: string, changes: Partial<Pick<Task, "done" | "due_at" | "assignee_id" | "priority">>) => void;
   onDelete: (id: string) => void;
+  onOpen: (id: string) => void;
   dim?: boolean;
 }) {
   // On a phone the three pickers are folded away so a list of tasks stays readable.
@@ -233,7 +290,9 @@ function Section({
                 <input type="checkbox" checked={t.done} onChange={() => onPatch(t.id, { done: !t.done })} className="h-4 w-4 accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background" aria-label={`Mark ${t.title} ${t.done ? "open" : "done"}`} />
               </label>
               <div className="min-w-0 flex-1">
-                <div className={dim ? "break-words text-sm text-muted-foreground line-through" : "break-words text-sm"}>{t.title}</div>
+                <button type="button" onClick={() => onOpen(t.id)} className={cn("block max-w-full break-words rounded text-left text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", dim && "text-muted-foreground line-through")}>
+                  {t.title}
+                </button>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                   <span>{timeAgo(t.created_at)}</span>
                   {t.due_at ? (
@@ -245,10 +304,21 @@ function Section({
                   {t.assignee_id ? (
                     <Pill tone="accent">
                       <UserRound className="h-3 w-3" aria-hidden />
-                      {memberLabel.get(t.assignee_id) ?? t.assignee_id.slice(0, 8)}
+                      {nameOf(members, t.assignee_id)}
                     </Pill>
                   ) : null}
                   {t.priority !== "normal" ? <Pill tone={PRIORITY_TONE[t.priority]}>{capitalise(t.priority)}</Pill> : null}
+                  {t.repeat_freq ? (
+                    <Pill tone="neutral">
+                      <Repeat className="h-3 w-3" aria-hidden />
+                      {REPEAT_LABEL[t.repeat_freq]}
+                    </Pill>
+                  ) : null}
+                  {t.notes ? (
+                    <span className="inline-flex items-center gap-1">
+                      <StickyNote className="h-3 w-3" aria-hidden /> Notes
+                    </span>
+                  ) : null}
                 </div>
               </div>
               {!dim ? (
@@ -263,10 +333,11 @@ function Section({
                   <Select value={t.assignee_id ?? ""} onChange={(e) => onPatch(t.id, { assignee_id: e.target.value || null })} aria-label={`Assignee of ${t.title}`} className="sm:h-8 sm:w-auto sm:text-xs">
                     <option value="">Unassigned</option>
                     {members.map((m) => (
-                      <option key={m.userId ?? ""} value={m.userId ?? ""}>
-                        {m.isSelf ? "Me" : m.email ?? m.userId}
+                      <option key={m.id} value={m.id}>
+                        {m.label}
                       </option>
                     ))}
+                    {t.assignee_id && !members.some((m) => m.id === t.assignee_id) ? <option value={t.assignee_id}>A teammate</option> : null}
                   </Select>
                   <Input
                     type="datetime-local"

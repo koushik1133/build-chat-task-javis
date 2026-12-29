@@ -5,6 +5,7 @@
  * shift arithmetic, conflict detection, week bucketing in a timezone,
  * leave-balance math and payroll lines.
  */
+import { isCalendarDate } from "@/lib/date-param";
 
 export const EMPLOYMENT_TYPES = ["full_time", "part_time", "contractor"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -180,8 +181,9 @@ export function dayOfWeek(ymd: string): number {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
+/** YYYY-MM-DD for a day that is on the calendar (30 February is not). */
 export function isValidYmd(v: unknown): v is string {
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+  return isCalendarDate(v);
 }
 
 /** UTC instant of local midnight for `ymd` in `timezone` (iterative offset fix handles DST). */

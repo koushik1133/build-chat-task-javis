@@ -1,7 +1,10 @@
 import { randomUUID } from "crypto";
-import { query, queryOne, withRetry } from "@/lib/dsql";
+import { query, queryOne, transaction, withRetry } from "@/lib/dsql";
+import { isWorkspaceMember } from "@/lib/auth/members";
 import { emitEvent } from "@/lib/events/bus";
+import { notifyAssigned } from "@/lib/notifications/assigned";
 import { enqueueNotification } from "@/lib/notifications/outbox";
+import { getOrgSettings } from "@/lib/org-settings";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import {
   computeDueTimes,
@@ -93,6 +96,43 @@ export function parseTags(raw: string | null | undefined): string[] {
 
 export function formatTicketNumber(n: number): string {
   return `#${String(n).padStart(4, "0")}`;
+}
+
+/** Something the caller asked for cannot be done. The words are for them to read. */
+export class TicketInputError extends Error {
+  readonly status: number = 400;
+  constructor(message: string) {
+    super(message);
+    this.name = "TicketInputError";
+  }
+}
+
+export class TicketClosedError extends TicketInputError {
+  override readonly status = 409;
+  constructor() {
+    super("This ticket is already closed");
+    this.name = "TicketClosedError";
+  }
+}
+
+/** The page inside the app that opens a ticket. */
+export const ticketHref = (id: string): string => `/helpdesk?ticket=${encodeURIComponent(id)}`;
+
+/** Only people who work in this workspace can own a ticket. */
+async function assertAssignee(dataId: string, userId: string | null): Promise<void> {
+  if (userId && !(await isWorkspaceMember(dataId, userId))) {
+    throw new TicketInputError("The person a ticket is assigned to must work in this workspace");
+  }
+}
+
+/** Time zone the policy's office hours are kept in. A failed lookup means UTC: a ticket must still be saved. */
+async function officeTimeZone(dataId: string, policy: SlaPolicyLike): Promise<string> {
+  if (!policy.business_hours_only) return "UTC";
+  try {
+    return (await getOrgSettings(dataId)).timezone;
+  } catch {
+    return "UTC";
+  }
 }
 
 /* ───────────────────────── numbering ───────────────────────── */
@@ -244,10 +284,12 @@ export async function createTicket(dataId: string, input: CreateTicketInput): Pr
   if (!subject) throw new Error("subject is required");
   const priority: TicketPriority = isTicketPriority(input.priority) ? input.priority : "normal";
   const source: TicketSource = isTicketSource(input.source) ? input.source : "manual";
+  const assignee = input.assigned_to || null;
+  await assertAssignee(dataId, assignee);
 
   const policy = input.sla_policy_id ? await getPolicy(dataId, input.sla_policy_id) : await getDefaultPolicy(dataId);
   const createdAt = new Date();
-  const due = policy ? computeDueTimes(policy, priority, createdAt) : null;
+  const due = policy ? computeDueTimes(policy, priority, createdAt, await officeTimeZone(dataId, policy)) : null;
 
   const id = randomUUID();
   const number = await nextTicketNumber(dataId);
@@ -265,7 +307,7 @@ export async function createTicket(dataId: string, input: CreateTicketInput): Pr
       input.contact_id ?? null,
       input.requester_email?.trim().toLowerCase().slice(0, 200) || null,
       input.requester_name?.trim().slice(0, 200) || null,
-      input.assigned_to ?? null,
+      assignee,
       policy?.id ?? null,
       due?.firstResponseDueAt.toISOString() ?? null,
       due?.resolutionDueAt.toISOString() ?? null,
@@ -293,7 +335,12 @@ export async function createTicket(dataId: string, input: CreateTicketInput): Pr
     entityId: id,
     data: { number, subject, priority, source, requester_email: row.requester_email },
   });
+  if (assignee) await tellAssignee(dataId, row, assignee, input.author_id);
   return row;
+}
+
+function tellAssignee(dataId: string, t: TicketRow, assigneeId: string, actorId: string | null | undefined): Promise<void> {
+  return notifyAssigned(dataId, { kind: "ticket", title: `${formatTicketNumber(t.number)} ${t.subject}`, href: ticketHref(t.id), assigneeId, actorId: actorId ?? "" });
 }
 
 export async function getTicketRow(dataId: string, id: string): Promise<TicketRow | null> {
@@ -325,6 +372,10 @@ export interface ListTicketsOptions {
   q?: string | null;
   contact_id?: string | null;
   priority?: string | null;
+  /** Only tickets this person owns. */
+  assigned_to?: string | null;
+  /** Only tickets nobody owns. Wins over `assigned_to`. */
+  unassigned?: boolean;
   limit?: number;
   /** "priority" (default: open/urgent first) or "created" (newest first, cursor-friendly). */
   order?: "priority" | "created";
@@ -345,6 +396,12 @@ export async function listTickets(dataId: string, opts: ListTicketsOptions = {})
   if (opts.priority && isTicketPriority(opts.priority)) {
     params.push(opts.priority);
     where.push(`priority = $${params.length}`);
+  }
+  if (opts.unassigned) {
+    where.push(`assigned_to IS NULL`);
+  } else if (opts.assigned_to) {
+    params.push(opts.assigned_to);
+    where.push(`assigned_to = $${params.length}`);
   }
   if (opts.contact_id) {
     params.push(opts.contact_id);
@@ -382,39 +439,51 @@ export interface AddMessageInput {
   author_id?: string | null;
   body: string;
   is_internal?: boolean;
+  /** Refuse with TicketClosedError instead of adding to a closed ticket. */
+  refuse_closed?: boolean;
 }
 
 /**
  * Append a message. Side effects:
- *   - a customer message re-opens a pending ticket;
+ *   - a customer message re-opens a pending or resolved ticket;
  *   - the first public agent/ai reply stamps `first_responded_at` and moves open → pending.
  */
 export async function addMessage(dataId: string, ticketId: string, input: AddMessageInput): Promise<{ message: TicketMessageRow; ticket: TicketRow }> {
   const ticket = await getTicketRow(dataId, ticketId);
   if (!ticket) throw new Error("Ticket not found");
-  const body = input.body.trim().slice(0, 20_000);
+  // Statements inside a transaction skip the null-character clean-up that query() does, and Postgres refuses the character.
+  const body = input.body.replaceAll("\0", "").trim().slice(0, 20_000);
   if (!body) throw new Error("body is required");
   const isInternal = input.author_kind === "customer" ? false : Boolean(input.is_internal);
 
   const id = randomUUID();
-  await query(
-    `INSERT INTO ticket_messages (id, user_id, ticket_id, author_kind, author_id, body, is_internal) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [id, dataId, ticketId, input.author_kind, input.author_id ?? null, body, isInternal]
-  );
-
   // Transitions are expressed against the row's current values (not the copy
   // read above) so two concurrent replies cannot re-stamp first_responded_at
   // or re-open a ticket that was just resolved.
   const sets: string[] = ["updated_at = NOW()"];
   if (input.author_kind === "customer") {
-    sets.push(`status = CASE WHEN status = 'pending' THEN 'open' ELSE status END`);
+    sets.push(`status = CASE WHEN status IN ('pending', 'resolved') THEN 'open' ELSE status END`);
+    sets.push(`resolved_at = CASE WHEN status = 'resolved' THEN NULL ELSE resolved_at END`);
   }
   const publicStaffReply = (input.author_kind === "agent" || input.author_kind === "ai") && !isInternal;
   if (publicStaffReply) {
     sets.push(`first_responded_at = COALESCE(first_responded_at, NOW())`);
     sets.push(`status = CASE WHEN status = 'open' THEN 'pending' ELSE status END`);
   }
-  await query(`UPDATE tickets SET ${sets.join(", ")} WHERE user_id = $1 AND id = $2`, [dataId, ticketId]);
+  // One transaction: a refused message is never stored, and a stored one always moves the ticket.
+  await withRetry(() =>
+    transaction(async (client) => {
+      const moved = await client.query(
+        `UPDATE tickets SET ${sets.join(", ")} WHERE user_id = $1 AND id = $2${input.refuse_closed ? " AND status <> 'closed'" : ""} RETURNING id`,
+        [dataId, ticketId]
+      );
+      if (input.refuse_closed && moved.rows.length === 0) throw new TicketClosedError();
+      await client.query(
+        `INSERT INTO ticket_messages (id, user_id, ticket_id, author_kind, author_id, body, is_internal) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [id, dataId, ticketId, input.author_kind, input.author_id ?? null, body, isInternal]
+      );
+    })
+  );
 
   const message = await queryOne<TicketMessageRow>(`SELECT ${MESSAGE_COLS} FROM ticket_messages WHERE id = $1`, [id]);
   const updated = await getTicketRow(dataId, ticketId);
@@ -471,10 +540,18 @@ export interface UpdateTicketInput {
   status?: TicketStatus;
 }
 
-/** Field updates. A priority or policy change recomputes due times from created_at. */
+/**
+ * Field updates. A priority or policy change recomputes due times from created_at, in the workspace's current time
+ * zone. A new owner is told once; saving the same owner again tells nobody.
+ */
 export async function updateTicket(dataId: string, ticketId: string, patch: UpdateTicketInput, opts: { actorId?: string | null } = {}): Promise<TicketRow> {
   const ticket = await getTicketRow(dataId, ticketId);
   if (!ticket) throw new Error("Ticket not found");
+
+  const assignee = patch.assigned_to === undefined ? ticket.assigned_to : patch.assigned_to || null;
+  const reassigned = assignee !== ticket.assigned_to;
+  // Checked only on a change, so a ticket whose owner has since left can still be edited.
+  if (reassigned) await assertAssignee(dataId, assignee);
 
   const priority = patch.priority && isTicketPriority(patch.priority) ? patch.priority : ticket.priority;
   const policyId = patch.sla_policy_id === undefined ? ticket.sla_policy_id : patch.sla_policy_id;
@@ -483,7 +560,7 @@ export async function updateTicket(dataId: string, ticketId: string, patch: Upda
   if (priority !== ticket.priority || policyId !== ticket.sla_policy_id) {
     const policy = policyId ? await getPolicy(dataId, policyId) : null;
     if (policy) {
-      const due = computeDueTimes(policy as SlaPolicyLike, priority, ticket.created_at);
+      const due = computeDueTimes(policy, priority, ticket.created_at, await officeTimeZone(dataId, policy));
       firstDue = due.firstResponseDueAt.toISOString();
       resDue = due.resolutionDueAt.toISOString();
     } else {
@@ -492,8 +569,9 @@ export async function updateTicket(dataId: string, ticketId: string, patch: Upda
     }
   }
 
+  // The owner is written only when this request changes it, so a colleague assigning the ticket at the same moment is kept.
   await query(
-    `UPDATE tickets SET subject = $3, priority = $4, assigned_to = $5, sla_policy_id = $6, tags = $7, contact_id = $8,
+    `UPDATE tickets SET subject = $3, priority = $4, assigned_to = CASE WHEN $13 THEN $5 ELSE assigned_to END, sla_policy_id = $6, tags = $7, contact_id = $8,
         requester_email = $9, requester_name = $10, first_response_due_at = $11, resolution_due_at = $12, updated_at = NOW()
      WHERE user_id = $1 AND id = $2`,
     [
@@ -501,7 +579,7 @@ export async function updateTicket(dataId: string, ticketId: string, patch: Upda
       ticketId,
       (patch.subject ?? ticket.subject).trim().slice(0, 300) || ticket.subject,
       priority,
-      patch.assigned_to === undefined ? ticket.assigned_to : patch.assigned_to,
+      assignee,
       policyId,
       patch.tags ? JSON.stringify(patch.tags.map((t) => t.trim()).filter(Boolean).slice(0, 50)) : ticket.tags,
       patch.contact_id === undefined ? ticket.contact_id : patch.contact_id,
@@ -509,8 +587,10 @@ export async function updateTicket(dataId: string, ticketId: string, patch: Upda
       patch.requester_name === undefined ? ticket.requester_name : patch.requester_name?.trim() || null,
       firstDue,
       resDue,
+      reassigned,
     ]
   );
+  if (reassigned && assignee) await tellAssignee(dataId, ticket, assignee, opts.actorId);
   if (patch.status && patch.status !== ticket.status) {
     return setStatus(dataId, ticketId, patch.status, opts);
   }
@@ -596,7 +676,7 @@ export async function runSlaSweep(limit = 200): Promise<SlaSweepResult> {
           recipient: t.user_id,
           subject: `Overdue: ${label}`,
           body: `The ${kind} target on ticket ${label} (${t.priority}) has been missed. It has been moved up.`,
-          data: { ticketId: t.id, kind: "ticket.sla_breached", href: `/helpdesk?ticket=${t.id}` },
+          data: { ticketId: t.id, kind: "ticket.sla_breached", href: ticketHref(t.id) },
         });
       } catch (err) {
         console.error(`[sla] notification enqueue failed for ${t.id}:`, err);

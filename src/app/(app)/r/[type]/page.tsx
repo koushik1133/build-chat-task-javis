@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, ArrowRightLeft, Boxes, Clock, Columns3, Link2, Loader2, MessageSquare, Pencil, Plus, RefreshCw, Search, Table2, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRightLeft, Boxes, Clock, Columns3, Link2, Loader2, MessageSquare, Pencil, Plus, RefreshCw, RotateCcw, Search, Table2, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { Dialog, DialogFooter, Drawer } from "@/components/ui/dialog";
@@ -32,6 +32,8 @@ import {
 } from "@/components/records/shared";
 import type { ActivityRow, FieldDef, LinkRow, RecordItem, RecordType } from "@/lib/records/types";
 import { LINK_KINDS } from "@/lib/records/types";
+import { DeletedRecordsDialog } from "@/components/records/deleted-dialog";
+import { useCanEdit } from "@/components/billing/use-can-edit";
 import { AttachmentPanel } from "@/components/attachments/attachment-panel";
 import { RecordPicker, useRecordNames } from "@/components/ui/record-picker";
 import { LOOKUP_NOUN, typedValue } from "@/lib/lookup/kinds";
@@ -52,6 +54,7 @@ const ACTIVITY_ICON: Record<string, React.ReactNode> = {
   updated: <Pencil className="h-3.5 w-3.5" aria-hidden />,
   comment: <MessageSquare className="h-3.5 w-3.5" aria-hidden />,
   linked: <Link2 className="h-3.5 w-3.5" aria-hidden />,
+  restored: <RotateCcw className="h-3.5 w-3.5" aria-hidden />,
 };
 
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -78,6 +81,8 @@ export default function RecordTypePage() {
   const search = useDebouncedValue(q.trim(), 300);
   const [mobileStage, setMobileStage] = useState<string>("");
   const [creating, setCreating] = useState(false);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const canEdit = useCanEdit("crm");
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -251,6 +256,11 @@ export default function RecordTypePage() {
           <Button variant="outline" size="icon" touch onClick={() => void load()} disabled={loading} aria-label="Refresh">
             {loading ? <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <RefreshCw className="h-4 w-4" aria-hidden />}
           </Button>
+          {canEdit && (
+            <Button variant="outline" size="icon" touch onClick={() => setShowDeleted(true)} disabled={!type} aria-label="Recently deleted" title="Recently deleted">
+              <Trash2 className="h-4 w-4" aria-hidden />
+            </Button>
+          )}
           <Button touch onClick={() => setCreating(true)} disabled={!type}>
             <Plus className="h-4 w-4" aria-hidden /> New
           </Button>
@@ -364,6 +374,8 @@ export default function RecordTypePage() {
         />
       )}
 
+      {showDeleted && type && <DeletedRecordsDialog type={type} onClose={() => setShowDeleted(false)} onRestored={() => void load()} />}
+
       {openRecord && type && (
         <DetailDrawer
           type={type}
@@ -378,7 +390,7 @@ export default function RecordTypePage() {
             setRecords((rs) => rs.filter((x) => x.id !== openRecord.id));
             setCounts((c) => ({ ...c, [openRecord.stage]: Math.max(0, (c[openRecord.stage] ?? 1) - 1) }));
             setOpenId(null);
-            setNotice(`Deleted “${openRecord.title}”.`);
+            setNotice(`Deleted “${openRecord.title}”. You can restore it from Recently deleted.`);
           }}
         />
       )}

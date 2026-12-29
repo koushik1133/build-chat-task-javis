@@ -1,5 +1,6 @@
 import { query } from "@/lib/dsql";
 import { AccountingNotConfiguredError, type AccountingProvider, type DateRange, type ExportFile } from "./types";
+import { isFormulaLike } from "@/lib/export/formula";
 import { minorToText } from "@/lib/money/minor";
 import { creditedSql } from "@/lib/money/credits";
 
@@ -19,13 +20,7 @@ import { creditedSql } from "@/lib/money/credits";
 
 export type CsvCell = string | number | boolean | null | undefined;
 
-const PLAIN_NUMBER = /^-?\d+(?:\.\d+)?$/;
-const FORMULA_START = /^[=+\-@\t\r]/;
-
-/** True when a cell would be interpreted as a formula by a spreadsheet. */
-export function isFormulaLike(s: string): boolean {
-  return FORMULA_START.test(s) && !PLAIN_NUMBER.test(s);
-}
+export { isFormulaLike };
 
 export function csvField(v: CsvCell): string {
   if (v === null || v === undefined) return "";

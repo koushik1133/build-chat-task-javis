@@ -149,4 +149,5 @@ export const events_pt: Partial<PublicMessages> = {
   "public.checkin.cameraPreview": "Pré-visualização da câmera",
   "public.checkin.stopCamera": "Parar câmera",
   "public.checkin.startCamera": "Ler com a câmera",
+  "public.events.err.freeLimit": "Você atingiu o limite de ingressos gratuitos para este evento. Fale com o organizador se precisar de mais.",
 };

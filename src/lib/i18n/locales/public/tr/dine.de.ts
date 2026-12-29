@@ -134,4 +134,5 @@ export const dine_de: Partial<PublicMessages> = {
   "public.dine.mail.cancelledSubject": "Abgesagt: Ihr Tisch bei {org}, {when}",
   "public.dine.mail.cancelledBody": "Hallo {name},\n\nIhre Reservierung bei {org} ({when}, Gäste: {party}) ist abgesagt.",
   "public.dine.mail.tableReady": "{name}, Ihr Tisch bei {org} ist bereit. Bitte kommen Sie zum Empfang.",
+  "public.dine.tooMany": "Sie haben hier bereits mehrere bevorstehende Reservierungen. Sagen Sie zuerst eine ab oder wenden Sie sich an das Restaurant.",
 };

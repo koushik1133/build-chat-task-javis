@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MANUAL_METHODS } from "./manual-methods.shared";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 export * from "./manual-methods.shared";
 
 /** The ways a payment taken outside the payment provider can be made, and the form of the request that records one. Client safe. */
@@ -21,7 +22,7 @@ export const ManualPaymentSchema = z
     amount_minor: z.number().int().positive().max(1_000_000_000_000),
     method: z.enum(MANUAL_METHODS),
     /** The day the money came in, YYYY-MM-DD. Blank = today. */
-    paid_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use the date format YYYY-MM-DD").optional(),
+    paid_on: CalendarDate.optional(),
     /** Cheque number, bank reference, anything the person wants to find it by. */
     reference: z.string().trim().max(120).nullable().optional(),
     /** One value per time the form is opened: a double click or a retry records the payment once. */

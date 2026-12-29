@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recordAudit } from "@/lib/audit";
 import { registerTool } from "@/lib/agents/registry";
 import type { ToolResult } from "@/lib/agents/types";
 import { createRecord, getType, listRecords, listTypes, moveRecord, updateRecord } from "@/lib/records/store";
@@ -226,7 +227,7 @@ const DeleteInput = z.object({ type: z.string().min(1).max(60), record_id: z.str
 registerTool<z.infer<typeof DeleteInput>>({
   name: "records.delete",
   module: "records",
-  description: "Soft-delete a record (recoverable by an admin). Always needs approval.",
+  description: "Delete a record. A person who can edit records can restore it from Recently deleted on the record list page. Always needs approval.",
   input: DeleteInput,
   parameters: { type: "object", properties: { type: { type: "string", description: "Record type slug" }, record_id: { type: "string" } }, required: ["type", "record_id"] },
   scope: "write",
@@ -239,6 +240,7 @@ registerTool<z.infer<typeof DeleteInput>>({
       const rec = await getRecord(ctx.userId, input.record_id);
       if (!rec || rec.type_id !== type.id) return fail("Record not found");
       const ok = await softDeleteRecord(ctx.userId, type, input.record_id);
+      if (ok) void recordAudit({ dataId: ctx.userId, userId: ctx.agentId ? `agent:${ctx.agentId}` : null }, { action: "record.deleted", entity: "record", entityId: input.record_id, after: { type: type.slug } });
       return ok ? { ok: true, data: { id: input.record_id, deleted: true }, summary: `Deleted "${rec.title}"` } : fail("Record not found");
     } catch (err) {
       return fail(`Delete failed: ${errMsg(err)}`);

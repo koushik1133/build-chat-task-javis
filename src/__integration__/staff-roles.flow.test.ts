@@ -1,5 +1,5 @@
 /** What each staff role may see and do where a page alone does not decide it. */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { api, cleanupDataIds, createTestOrg, describeDb, setScope, sql, sqlOne, type TestOrg } from "./setup";
 
@@ -101,5 +101,67 @@ describeDb("staff roles", () => {
     await expect(replaceScimUser(ctx, user.id, { userName: email, roles: [{ value: "admin" }] }, "http://x")).rejects.toThrow(/Admins cannot/);
     await expect(patchScimGroup(ctx, "role:admin", { add: [user.id], remove: [], replace: null }, "http://x")).rejects.toThrow(/Admins cannot/);
     expect(await sqlOne(`SELECT role FROM memberships WHERE id = $1`, [user.id])).toEqual({ role: "member" });
+  });
+
+  it("leaving a provisioning group never gives more access, and only counts for people in that group", async () => {
+    const { patchScimGroup } = await import("@/lib/scim/users");
+    const ctx = { orgId: org.orgId, dataId: org.dataId, orgName: org.name } as Parameters<typeof patchScimGroup>[0];
+    const person = async (role: string) => {
+      const id = randomUUID();
+      await sql(`INSERT INTO memberships (id, org_id, user_id, role, status, invited_email, accepted_at) VALUES ($1, $2, $3, $4, 'active', $5, NOW())`, [id, org.orgId, randomUUID(), role, `${id.slice(0, 8)}@example.test`]);
+      return id;
+    };
+    const roleOf = async (id: string) => (await sqlOne<{ role: string }>(`SELECT role FROM memberships WHERE id = $1`, [id]))?.role;
+    const change = (role: string, c: { add?: string[]; remove?: string[]; replace?: string[] }) => patchScimGroup(ctx, `role:${role}`, { add: c.add ?? [], remove: c.remove ?? [], replace: c.replace ?? null }, "http://x");
+
+    // Downgraded in the identity provider: added to viewers first, then taken out of managers.
+    const downgraded = await person("manager");
+    await change("viewer", { add: [downgraded] });
+    await change("manager", { remove: [downgraded] });
+    expect(await roleOf(downgraded)).toBe("viewer");
+    await change("viewer", { remove: [downgraded] });
+    expect(await roleOf(downgraded)).toBe("viewer");
+    await change("viewer", { replace: [] });
+    expect(await roleOf(downgraded)).toBe("viewer");
+
+    const admin = await person("admin");
+    await change("member", { remove: [admin] });
+    expect(await roleOf(admin)).toBe("admin");
+
+    const [one, two] = [await person("manager"), await person("manager")];
+    await change("manager", { remove: [one] });
+    expect(await roleOf(one)).toBe("member");
+    await change("manager", { replace: [] });
+    expect(await roleOf(two)).toBe("member");
+  });
+
+  it("invites people added as inactive only once they are switched on", async () => {
+    const { createScimUser, getScimUser, patchScimUser, replaceScimUser } = await import("@/lib/scim/users");
+    const ctx = { orgId: org.orgId, dataId: org.dataId, orgName: org.name } as Parameters<typeof createScimUser>[0];
+    const invites = (email: string) => sql<{ body: string }>(`SELECT body FROM notification_outbox WHERE user_id = $1 AND recipient = $2`, [org.dataId, email]);
+    const row = (id: string) => sqlOne<{ status: string; invite_token_hash: string | null }>(`SELECT status, invite_token_hash FROM memberships WHERE id = $1`, [id]);
+
+    const later = `later-${randomUUID().slice(0, 8)}@example.test`;
+    const staged = await createScimUser(ctx, { userName: later, active: false }, "http://x");
+    expect(staged.active).toBe(false);
+    expect(await row(staged.id)).toEqual({ status: "removed", invite_token_hash: null });
+    expect(await invites(later)).toHaveLength(0);
+    // Identity providers read the person before switching them on.
+    expect(await getScimUser(ctx, staged.id, "http://x")).toMatchObject({ id: staged.id, userName: later, active: false });
+    // A profile update that does not mention `active` leaves them switched off.
+    expect((await replaceScimUser(ctx, staged.id, { userName: later }, "http://x"))?.active).toBe(false);
+    expect(await invites(later)).toHaveLength(0);
+
+    expect((await patchScimUser(ctx, staged.id, [{ op: "replace", path: "active", value: true }], "http://x"))?.active).toBe(true);
+    const on = await row(staged.id);
+    expect(on?.status).toBe("invited");
+    const sent = await invites(later);
+    expect(sent).toHaveLength(1);
+    const token = /\/invite\/([a-f0-9]{64})/.exec(sent[0].body)![1];
+    expect(createHash("sha256").update(token).digest("hex")).toBe(on?.invite_token_hash);
+
+    const now = `now-${randomUUID().slice(0, 8)}@example.test`;
+    await createScimUser(ctx, { userName: now, active: true }, "http://x");
+    expect(await invites(now)).toHaveLength(1);
   });
 });

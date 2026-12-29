@@ -18,6 +18,7 @@ const ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_time: "public.dine.slotTaken",
   no_table: "public.dine.slotTaken",
   party_size: "public.dine.partySize",
+  too_many_reservations: "public.dine.tooMany",
 };
 
 interface Done {

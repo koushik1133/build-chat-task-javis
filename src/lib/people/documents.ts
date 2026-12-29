@@ -6,6 +6,7 @@ import { deleteAttachment, openAttachment, uploadAttachment } from "@/lib/attach
 import { RecruitingError } from "@/lib/recruiting/errors";
 import { isAdmin, staffIdForUser, type Viewer } from "./access";
 import { EMPLOYEE_DOC_KINDS, type EmployeeDocDTO, type EmployeeDocKind } from "./types";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /**
  * Employee documents (contracts, IDs, tax forms…). Restricted: owners/admins
@@ -51,7 +52,7 @@ export const EmployeeDocMetaSchema = z
     kind: z.enum(EMPLOYEE_DOC_KINDS).default("other"),
     title: z.string().trim().min(1).max(160),
     employee_visible: z.boolean().default(false),
-    expires_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    expires_on: CalendarDate.nullable().optional(),
   })
   .strict();
 export type EmployeeDocMeta = z.infer<typeof EmployeeDocMetaSchema>;
@@ -77,7 +78,11 @@ export async function uploadEmployeeDoc(dataId: string, meta: EmployeeDocMeta, f
   await query(
     `INSERT INTO employee_documents (id, user_id, staff_id, kind, title, attachment_id, employee_visible, expires_on, uploaded_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [id, dataId, meta.staff_id, meta.kind, meta.title, att.id, meta.employee_visible, meta.expires_on ?? null, viewer.userId]
-  );
+  ).catch(async (err: unknown) => {
+    // Without its document entry nobody could see the file or delete it.
+    await deleteAttachment(dataId, att.id, viewer.userId).catch(() => undefined);
+    throw err;
+  });
   void recordAudit({ dataId, userId: viewer.userId }, { action: "employee_document.added", entity: "staff_profile", entityId: meta.staff_id, after: { document_id: id, kind: meta.kind } });
   const row = await queryOne<Row>(`SELECT ${COLS} FROM ${FROM} WHERE d.user_id = $1 AND d.id = $2`, [dataId, id]);
   return toDto(row as Row);

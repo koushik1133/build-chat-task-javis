@@ -204,4 +204,6 @@ export const shop_fr: Partial<PublicMessages> = {
   "public.track.history": "Historique",
   "public.track.noScans": "Aucun scan pour le moment.",
   "public.track.utc": "{time} UTC",
+  "public.shop.error.too_many_unpaid": "Vous avez déjà des commandes impayées dans cette boutique. Payez-en une d'abord, ou réessayez plus tard, une fois qu'elles auront expiré.",
+  "public.shop.error.busy": "Une autre de vos commandes est en cours d'enregistrement. Réessayez dans un instant.",
 };

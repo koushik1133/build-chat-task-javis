@@ -8,7 +8,7 @@ if (!script) return;
 var ds = script.dataset||{}, SITE = ds.site;
 if (!SITE) return;
 var BASE = (ds.base||(() => { try {return new URL(script.src).origin} catch (e) {return ""}})()).replace(/\/$/, "");
-var CONSENT_MSG = "Please tick the consent box to continue.", NAME_MSG = "Please enter your name and a valid email.", MODES = ["chat", "lead", "booking", "help"], P = "/api/widget/", CH = P + "chat/" + SITE + "/";
+var CONSENT_MSG = "Please tick the consent box to continue.", NAME_MSG = "Please enter your name and a valid email.", ADDR_MSG = "Please enter the address for the visit: a street address and a city or postal code.", MODES = ["chat", "lead", "booking", "help"], P = "/api/widget/", CH = P + "chat/" + SITE + "/";
 var ov = {
 mode: MODES.indexOf(ds.mode) >= 0 ? ds.mode : null,
 color: /^#[0-9a-fA-F]{6}$/.test(ds.color||"") ? ds.color : null,
@@ -72,7 +72,7 @@ var CSS = ":host{all:initial}*{box-sizing:border-box;font-family:system-ui,sans-
 ".kh-send{background:var(--c);color:var(--cf);border:0;border-radius:10px;min-width:44px;height:44px;font-weight:700;cursor:pointer}" +
 ".kh-form{display:flex;flex-direction:column;gap:10px}.kh-form label{font-size:13px;font-weight:600;display:flex;flex-direction:column;gap:4px}.kh-form input,.kh-form textarea,.kh-form select{border:1px solid var(--bd);border-radius:10px;padding:10px;font-size:16px;background:var(--bg);color:var(--fg);min-height:44px;width:100%}.kh-form textarea{min-height:80px;resize:vertical}" +
 ".kh-check{display:flex;gap:8px;align-items:center;min-height:44px;font-size:13px;color:var(--mut);font-weight:400!important;flex-direction:row!important}.kh-check input{width:22px;height:22px;min-height:0;flex:none}" +
-".kh-primary{background:var(--c);color:var(--cf);border:0;border-radius:10px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;min-height:44px}.kh-root button:disabled{opacity:.5;cursor:not-allowed}.kh-link{background:none;border:0;color:var(--c);font-size:13px;font-weight:600;cursor:pointer;padding:8px;min-height:44px;text-decoration:underline}" +
+"a.kh-primary{display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;margin-top:8px}.kh-primary{background:var(--c);color:var(--cf);border:0;border-radius:10px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;min-height:44px}.kh-root button:disabled{opacity:.5;cursor:not-allowed}.kh-link{background:none;border:0;color:var(--c);font-size:13px;font-weight:600;cursor:pointer;padding:8px;min-height:44px;text-decoration:underline}" +
 ".kh-err{color:var(--err);font-size:13px;margin:0}.kh-ok{color:var(--ok);font-size:14px}.kh-mut{color:var(--mut);font-size:13px;margin:0}" +
 ".kh-slots{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.kh-slots button,.kh-days button{border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:8px;padding:8px 4px;font-size:13px;cursor:pointer;min-height:44px}.kh-slots [aria-pressed=true],.kh-days [aria-pressed=true]{background:var(--c);color:var(--cf);border-color:var(--c)}.kh-days{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}.kh-days button{flex:none;min-width:64px}" +
 ".kh-art{border:1px solid var(--bd);border-radius:10px;padding:10px;display:block;color:inherit;text-decoration:none}.kh-art strong{display:block;font-size:14px}.kh-art span{font-size:12px;color:var(--mut)}" +
@@ -250,15 +250,19 @@ var e = err(), f = form(), sel = el("select", {name: "type", "aria-label": "Appo
 types.forEach((t) => { sel.appendChild(el("option", {value: t.slug, text: t.name + " · " + t.durationMinutes + " min"}))});
 var days = el("div", {class: "kh-days", role: "group", "aria-label": "Choose a day"}), slots = el("div", {class: "kh-slots", role: "group", "aria-label": "Choose a time"}), picked = null, tz;
 var name = inp("name"), email = inp("email", "email"), phone = inp("phone", "tel");
+var line1 = inp("line1", "text", {maxlength: "200", autocomplete: "address-line1"}), city = inp("city", "text", {maxlength: "120", autocomplete: "address-level2"}), post = inp("postal_code", "text", {maxlength: "20", autocomplete: "postal-code"}), visit;
+var addr = el("div", {class: "kh-form"}, [lbl("Street address", line1), lbl("City or town", city), lbl("Postal code", post)]);
+function setVisit(on) { visit = on; addr.style.display = on ? "" : "none"}
+setVisit(false);
 f.appendChild(lbl("Appointment", sel)); f.appendChild(days); f.appendChild(slots);
-contactFields(f, name, email, phone);
+contactFields(f, name, email, phone); f.appendChild(addr);
 var consent = consentField(f), submit = primary("Confirm booking");
 f.appendChild(submit); f.appendChild(e); body.appendChild(f); consent.bind(submit);
 function press(group, b) { each(group.children, (x) => { x.setAttribute("aria-pressed", "false")}); b.setAttribute("aria-pressed", "true")}
 function loadSlots() {
 days.textContent = L("Loading…"); slots.textContent = ""; picked = null;
 api(P + "booking/" + SITE + "?type=" + encodeURIComponent(sel.value)).then((r) => {
-tz = r.timezone; days.textContent = "";
+tz = r.timezone; days.textContent = ""; setVisit(!!r.type.homeVisit);
 var keys = Object.keys(r.byDay||{});
 if (!keys.length) return days.appendChild(el("p", {class: "kh-mut", text: "No open times in the next 2 weeks."}));
 keys.forEach((d, i) => {
@@ -280,15 +284,18 @@ f.addEventListener("submit", (ev) => {
 ev.preventDefault(); e.textContent = "";
 if (!picked) return (e.textContent = L("Please pick a time."));
 if (!v(name)||!isEmail(v(email))) return (e.textContent = L(NAME_MSG));
+if (visit&&(v(line1).length < 3||!(v(city)||v(post)))) return (e.textContent = L(ADDR_MSG));
 if (!consent.ok()) return (e.textContent = L(CONSENT_MSG));
 submit.disabled = true;
 var payload = {type: sel.value, name: v(name), email: v(email), startsAt: picked }, c = consent.value();
 if (v(phone)) payload.phone = v(phone);
+if (visit) payload.address = {line1: v(line1), city: v(city), postal_code: v(post)};
 if (c) payload.consent = c;
 api(P + "booking/" + SITE, {method: "POST", body: payload}).then((r) => {
 ok(F("Booked! {when}. Confirmation sent to {email}.", {when: new Date(r.booking.startsAt).toLocaleString(cfg.locale||[], {dateStyle: "full", timeStyle: "short", timeZone: tz||undefined}), email: payload.email}));
+[[r.depositUrl, "Pay the deposit to keep this time"], [r.cardUrl, "Save a card to keep this time"]].forEach((x) => { if (x[0]) body.appendChild(el("a", {class: "kh-primary", href: x[0], target: "_blank", rel: "noopener", text: x[1]}))});
 body.appendChild(el("a", {class: "kh-link", href: BASE + r.cancelPath, target: "_blank", rel: "noopener", text: "Need to cancel?"}));
-}).catch((x) => { e.textContent = L(x.status === 409 ? "That time was just taken — please pick another." : "Booking failed. Please try again."); submit.disabled = false; if (x.status === 409) loadSlots()});
+}).catch((x) => { var bad = /^address_/.test(x.message); if (bad) setVisit(true); e.textContent = L(bad ? ADDR_MSG : x.status === 409 ? "That time was just taken — please pick another." : "Booking failed. Please try again."); submit.disabled = false; if (x.status === 409) loadSlots()});
 });
 }
 

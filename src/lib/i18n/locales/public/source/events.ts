@@ -157,4 +157,5 @@ export const events = {
   "public.checkin.cameraPreview": "Camera preview",
   "public.checkin.stopCamera": "Stop camera",
   "public.checkin.startCamera": "Scan with camera",
+  "public.events.err.freeLimit": "The limit for free tickets to this event has been reached for you. Please contact the organiser if you need more.",
 } as const;

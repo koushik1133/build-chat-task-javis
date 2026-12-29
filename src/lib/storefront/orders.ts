@@ -9,6 +9,7 @@ import { formatMoney, parseItems, type LineItem } from "@/lib/money/items";
 import { parseBreakdown, type TaxBreakdownRow } from "@/lib/money/tax";
 import { getInvoice, listPayments, recomputeInvoiceStatus, voidInvoice, type PaymentRow } from "@/lib/money/invoices";
 import { refundPayment, settleOldStoreCredit } from "@/lib/money/credit-notes";
+import type { OrderFollowUp } from "@/lib/payments/refund-followup";
 import { consumeForOrder, releaseForOrder } from "@/lib/inventory/stock";
 import { keysetClause, keysetOrder, type Cursor } from "@/lib/public-api/pagination";
 import { canTransition, formatAddress, ORDER_STATUS_LABEL, parseShippingAddress, type OrderStatus, type ShippingAddress } from "./pure";
@@ -454,15 +455,17 @@ export async function finishUnpaidCancel(dataId: string, order: Pick<OrderDTO, "
     // A partially gift-card-paid checkout leaves the card debited: put each applied amount back (idempotent per ledger entry).
     const invId = order.invoice_id;
     await (async () => {
-      const gc = await query<{ provider_ref: string | null; amount_minor: string | number }>(`SELECT provider_ref, amount_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = 'gift_card' AND status = 'succeeded'`, [invId]).catch(() => []);
+      const gc = await query<{ provider_ref: string | null; amount_minor: string | number; refunded_minor: string | number | null }>(`SELECT provider_ref, amount_minor, refunded_minor FROM invoice_payments WHERE invoice_id = $1 AND provider = 'gift_card' AND status = 'succeeded'`, [invId]).catch(() => []);
       if (gc.length === 0) return;
-      const { refundToGiftCard } = await import("@/lib/engagement/giftcards");
+      const { returnToCard } = await import("@/lib/engagement/giftcards");
       for (const p of gc) {
-        if (!p.provider_ref) continue;
+        // Part of it may have gone back to the card before: only the rest is still owed.
+        const left = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
+        if (!p.provider_ref || left <= 0) continue;
         const led = await queryOne<{ gift_card_id: string }>(`SELECT gift_card_id FROM gift_card_ledger WHERE id = $1 AND user_id = $2`, [p.provider_ref, dataId]);
         if (!led) continue;
         try {
-          await refundToGiftCard(dataId, led.gift_card_id, Number(p.amount_minor), { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` });
+          await returnToCard(dataId, led.gift_card_id, left, { refKind: "order_cancel", refId: `${invId}:${p.provider_ref}` }, { contactId: order.contact_id, orderId: id });
           // The payment row must say the money went back, or the invoice and the books keep treating it as received.
           await query(`UPDATE invoice_payments SET refunded_minor = amount_minor, refunded_at = NOW() WHERE invoice_id = $1 AND provider = 'gift_card' AND provider_ref = $2 AND status = 'succeeded'`, [invId, p.provider_ref]);
         } catch (err) {
@@ -501,7 +504,7 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
     if ((await getOrder(dataId, id))?.status === "paid") throw new Error("The payment for this order arrived while it was being cancelled, so it stays paid. Cancel it again to refund it.");
   } else {
     if (!canTransition(order.status, "refunded")) throw new Error(`Order is ${order.status_label.toLowerCase()} and cannot be cancelled`);
-    refunded = await refundOrder(dataId, order, { reason: opts.reason ?? "Order cancelled" });
+    refunded = await refundOrder(dataId, order, { reason: opts.reason ?? "Order cancelled", cancel: { reason: opts.reason ?? null, restock: opts.restock ?? false, actor: opts.actorId ?? null } });
     // A full refund already moved the order to `refunded`; otherwise close it here.
     const after = (await getOrder(dataId, id)) ?? order;
     if (after.status !== "refunded") {
@@ -521,7 +524,7 @@ export async function cancelOrder(dataId: string, id: string, opts: { reason?: s
 }
 
 /** Refund up to `amount_minor` (default: everything refundable) across the linked invoice's payments via the existing refund path. */
-export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void; returned?: LineItem[]; /** Set when the caller deals with the tickets itself (one ticket refunded). */ keepTickets?: boolean } = {}): Promise<number> {
+export async function refundOrder(dataId: string, order: OrderDTO, opts: { amount_minor?: number | null; reason?: string | null; onSent?: () => void; returned?: LineItem[]; /** Set when the caller deals with the tickets itself (one ticket refunded). */ keepTickets?: boolean; /** Set by cancelOrder, so that a cancellation that is cut off is finished as one. */ cancel?: OrderFollowUp["cancel"] } = {}): Promise<number> {
   if (!order.invoice_id) throw new Error("Order has no invoice to refund");
   const inv = await getInvoice(dataId, order.invoice_id);
   if (!inv) throw new Error("Invoice not found");
@@ -539,7 +542,9 @@ export async function refundOrder(dataId: string, order: OrderDTO, opts: { amoun
     const refundable = Number(p.amount_minor) - Number(p.refunded_minor ?? 0);
     if (refundable <= 0) continue;
     const amount = Math.min(refundable, remaining);
-    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent, returned: opts.returned });
+    // The order is only closed with the last payment of this refund.
+    const last = amount === remaining;
+    await refundPayment(dataId, inv.id, { paymentId: p.id, amount_minor: amount, reason: opts.reason ?? null }, { onSent: opts.onSent, returned: opts.returned, order: last ? { id: order.id, keep_tickets: opts.keepTickets, cancel: opts.cancel } : undefined });
     remaining -= amount;
     done += amount;
   }
@@ -553,6 +558,22 @@ export async function closeIfFullyRefunded(dataId: string, orderId: string, invo
   const totalRefunded = (await listPayments(invoiceId)).reduce((s, p) => s + Number(p.refunded_minor ?? 0), 0);
   if (!fresh || totalRefunded < fresh.total_minor || !canTransition(fresh.status, "refunded")) return false;
   return setStatus(dataId, orderId, fresh.status, "refunded", { cancelled_at: new Date().toISOString() });
+}
+
+/**
+ * What a refund for an order does to the order once the money is back. Safe to run again. `cutOff` when the request that
+ * started it is gone: a cancellation is then finished here (restock included), but only if no money is left that it would
+ * still send. While cancelOrder is running it does all of that itself.
+ */
+export async function finishOrderRefund(dataId: string, invoiceId: string, work: OrderFollowUp, cutOff: boolean): Promise<void> {
+  if (work.cancel) {
+    if (!cutOff) return;
+    const left = (await listPayments(invoiceId)).reduce((s, p) => s + (p.status === "succeeded" ? Number(p.amount_minor) - Number(p.refunded_minor ?? 0) : 0), 0);
+    if (left > 0) return;
+    await cancelOrder(dataId, work.id, { reason: work.cancel.reason, restock: work.cancel.restock, actorId: work.cancel.actor });
+  }
+  await closeIfFullyRefunded(dataId, work.id, invoiceId);
+  if (!work.keep_tickets && (await getOrder(dataId, work.id))?.status === "refunded") await unwindTickets(dataId, work.id);
 }
 
 /** A ticket order that is cancelled or fully refunded also gives its seats back and voids its tickets. */

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { BOOKING_COLS, BookingConflictError, BookingValidationError, createBooking, getBookingExtras, type BookingRow } from "@/lib/calendar/booking";
 import { parseVisitAddress } from "@/lib/calendar/visit-address";
-import { query } from "@/lib/dsql";
+import { query, queryOne } from "@/lib/dsql";
 
 export const runtime = "nodejs";
 
@@ -57,6 +57,10 @@ export async function POST(req: NextRequest) {
       const a = parseVisitAddress(body.siteAddress);
       if (!a.ok) return NextResponse.json({ error: a.error }, { status: 400 });
       siteAddress = a.address;
+    }
+    if (body.contactId) {
+      const owned = await queryOne<{ id: string }>(`SELECT id FROM crm_contacts WHERE user_id = $1 AND id = $2 AND deleted_at IS NULL`, [scope.dataId, String(body.contactId)]);
+      if (!owned) return NextResponse.json({ error: "unknown contact" }, { status: 400 });
     }
     const { booking } = await createBooking(scope.dataId, {
       name: body.name,

@@ -55,9 +55,9 @@ export async function PATCH(req: Request, { params }: Params) {
 
   if (!post) {
     const refused = await refusedResponse(userId, id);
-    if (refused) return refused;
+    return refused ?? NextResponse.json({ error: "This post no longer exists. Refresh the page.", code: "not_found" }, { status: 404 });
   }
-  return NextResponse.json({ post: post ?? null });
+  return NextResponse.json({ post });
 }
 
 export async function DELETE(_req: Request, { params }: Params) {

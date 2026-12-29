@@ -115,7 +115,12 @@ export const portal2_fr: Partial<PublicMessages> = {
   "public.portal.support.authorYou": "Vous",
   "public.portal.support.authorSystem": "Mise à jour",
   "public.portal.support.authorSupport": "Assistance",
-  "public.portal.support.replyByEmail": "Pour compléter cette demande, répondez à l’e-mail que vous avez reçu.",
+  "public.portal.support.reply.label": "Votre réponse",
+  "public.portal.support.reply.send": "Envoyer la réponse",
+  "public.portal.support.reply.sent": "Votre réponse a été envoyée.",
+  "public.portal.support.reply.failed": "Impossible d’envoyer votre réponse. Veuillez réessayer.",
+  "public.portal.support.reply.reopens": "Cette demande est marquée comme résolue. Envoyer une réponse la rouvrira.",
+  "public.portal.support.reply.closed": "Cette demande est fermée. Si vous avez encore besoin d’aide, ouvrez une nouvelle demande.",
 
   // Privacy
   "public.portal.privacy.loadFailed": "Impossible de charger vos paramètres de confidentialité.",

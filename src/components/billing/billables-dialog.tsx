@@ -103,15 +103,15 @@ export function BillablesDialog({ invoice, onClose, onDone }: { invoice: { id: s
                 <li key={r.key} className="flex items-start justify-between gap-3 p-3 text-sm">
                   <Checkbox
                     checked={chosen.has(r.key)}
-                    disabled={saving || r.tooLong}
+                    disabled={saving}
                     onChange={() => toggle(r.key)}
                     label={
                       <span className="block min-w-0">
-                        <span className="block [overflow-wrap:anywhere]">{r.title}</span>
+                        <span className="line-clamp-3 [overflow-wrap:anywhere]">{r.title}</span>
                         <span className="block text-xs text-muted-foreground">
                           {[r.kind === "time" ? `Time, ${fmtMinutes(r.minutes)}` : "Expense", fmtDate(r.date), r.project?.name].filter(Boolean).join(" · ")}
                         </span>
-                        {r.tooLong && <span className="block text-xs text-muted-foreground">Its description is too long for an invoice line. Shorten it under Finance first.</span>}
+                        {r.shortened && <span className="block text-xs text-muted-foreground">This is long, so the invoice line will show a shortened version. Your record keeps the full text.</span>}
                       </span>
                     }
                   />

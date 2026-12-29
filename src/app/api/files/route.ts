@@ -2,14 +2,19 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import { requireScope, scopeErrorResponse } from "@/lib/auth/scope";
 import { query, queryOne } from "@/lib/dsql";
+import { cappedRequest, isBodyTooLarge } from "@/lib/attachments/body-limit";
 import { extractText, chunkText } from "@/lib/chunk";
 import { upsertChunks, deleteFile as deleteFromVector } from "@/lib/pinecone";
 import { fileContentType, fileStorageKey, isOwnFileKey } from "@/lib/files/storage-key";
+import { isUuid } from "@/lib/uuid";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
 const MAX_BYTES = 15 * 1024 * 1024;
+/** The file plus what the form around it takes. */
+const MAX_BODY_BYTES = MAX_BYTES + 64 * 1024;
+const tooLargeResponse = () => NextResponse.json({ error: "file too large (max 15MB)" }, { status: 413 });
 
 export async function GET() {
   let scope;
@@ -40,16 +45,24 @@ export async function POST(req: Request) {
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const supabase = createAdminClient();
-
-  const form = await req.formData();
+  const declared = Number(req.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return tooLargeResponse();
+  // Counted while it arrives: reading stops at the limit instead of holding the whole upload.
+  let tooLarge = false;
+  const form = await cappedRequest(req, MAX_BODY_BYTES)
+    .formData()
+    .catch((err: unknown) => {
+      tooLarge = isBodyTooLarge(err);
+      return null;
+    });
+  if (tooLarge) return tooLargeResponse();
+  if (!form) return NextResponse.json({ error: "Send the file as a form upload" }, { status: 400 });
   const file = form.get("file");
   if (!(file instanceof File)) {
     return NextResponse.json({ error: "no file" }, { status: 400 });
   }
-  if (file.size > MAX_BYTES) {
-    return NextResponse.json({ error: "file too large (max 15MB)" }, { status: 413 });
-  }
+  if (file.size > MAX_BYTES) return tooLargeResponse();
+  const supabase = createAdminClient();
 
   // 1. Extract & chunk before any DB write — fail fast on bad files.
   let text = "";
@@ -130,16 +143,17 @@ export async function DELETE(req: Request) {
   } catch (err) {
     return scopeErrorResponse(err) ?? NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
-  const supabase = createAdminClient();
 
   const rawBody = await req.json().catch(() => null);
   if (!rawBody || typeof rawBody !== "object") return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   const { id } = rawBody;
+  if (!isUuid(id)) return NextResponse.json({ error: "not found" }, { status: 404 });
   const file = await queryOne<{ id: string; storage_path: string | null }>(
     "SELECT id, storage_path FROM files WHERE id = $1 AND user_id = $2",
     [id, scope.dataId]
   );
   if (!file) return NextResponse.json({ error: "not found" }, { status: 404 });
+  const supabase = createAdminClient();
 
   await deleteFromVector(scope.dataId, file.id).catch(() => {});
   if (file.storage_path && isOwnFileKey(scope.dataId, file.storage_path)) {

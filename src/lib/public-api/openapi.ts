@@ -114,7 +114,7 @@ function operation(def: RouteDef): JsonSchema {
   if (def.scope !== null) {
     responses["401"] = errorResponse("Missing or invalid API key");
     responses["403"] = errorResponse(`API key lacks the \`${def.scope}\` scope`);
-    responses["429"] = errorResponse(`Rate limited (${RATE_LIMIT_PER_MIN}/min per key); see Retry-After`);
+    responses["429"] = errorResponse("Rate limited; see Retry-After and X-RateLimit-Limit");
     if (def.method !== "GET") responses["404"] = errorResponse("Not found");
     if (def.method === "GET" && def.params) responses["404"] = errorResponse("Not found");
   }
@@ -153,7 +153,7 @@ export function buildOpenApiDocument(opts: BuildOptions, routes: readonly RouteD
       description:
         "Public REST API. Authenticate with `Authorization: Bearer kh_…` (Settings → API keys). " +
         "Responses are wrapped as `{ data, meta }`; errors as `{ error: { code, message } }`. " +
-        `Lists use opaque cursors (\`meta.next_cursor\`). ${RATE_LIMIT_PER_MIN} requests/min per key; ` +
+        `Lists use opaque cursors (\`meta.next_cursor\`). Requests are limited per minute, ${RATE_LIMIT_PER_MIN} per key by default; the \`X-RateLimit-Limit\` header gives the limit that applies to you; ` +
         "`X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` are sent on every authenticated response.",
     },
     servers: [{ url: opts.serverUrl }],

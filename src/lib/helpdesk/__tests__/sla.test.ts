@@ -114,3 +114,47 @@ describe("slaHealth / formatCountdown", () => {
     expect(formatCountdown("2026-11-04T13:00:00Z", now)).toBe("2d 1h");
   });
 });
+
+describe("business hours in the workspace's time zone", () => {
+  const due = (at: string, zone?: string) => computeDueTimes(business, "normal", at, zone).firstResponseDueAt.toISOString();
+
+  it("starts the New York clock at 9 in New York", () => {
+    // Monday 05:00 in New York (EST): the shop opens at 14:00 UTC.
+    expect(due("2026-11-02T10:00:00Z", "America/New_York")).toBe("2026-11-02T15:00:00.000Z");
+    // Monday 16:30 in New York: half an hour today, half an hour tomorrow morning.
+    expect(due("2026-11-02T21:30:00Z", "America/New_York")).toBe("2026-11-03T14:30:00.000Z");
+  });
+
+  it("handles a half-hour offset", () => {
+    // Monday 10:30 in Kolkata is inside the day; 18:30 there is after closing.
+    expect(due("2026-11-02T05:00:00Z", "Asia/Kolkata")).toBe("2026-11-02T06:00:00.000Z");
+    expect(due("2026-11-02T13:00:00Z", "Asia/Kolkata")).toBe("2026-11-03T04:30:00.000Z");
+  });
+
+  it("uses the local weekend, not the UTC one", () => {
+    // Friday 22:00 UTC is already Saturday in Kolkata; Sunday 22:00 UTC is Monday 03:30 there.
+    expect(nextBusinessInstant(new Date("2026-11-06T22:00:00Z"), "Asia/Kolkata").toISOString()).toBe("2026-11-09T03:30:00.000Z");
+    expect(nextBusinessInstant(new Date("2026-11-08T22:00:00Z"), "Asia/Kolkata").toISOString()).toBe("2026-11-09T03:30:00.000Z");
+    // Saturday 01:00 UTC is still Friday evening in New York.
+    expect(nextBusinessInstant(new Date("2026-11-07T01:00:00Z"), "America/New_York").toISOString()).toBe("2026-11-09T14:00:00.000Z");
+  });
+
+  it("keeps 9 to 5 across a clock change", () => {
+    // New York moves from UTC-5 to UTC-4 on Sunday 8 March 2026.
+    expect(due("2026-03-06T21:30:00Z", "America/New_York")).toBe("2026-03-09T13:30:00.000Z");
+    // And back on Sunday 1 November 2026.
+    expect(due("2026-10-30T20:30:00Z", "America/New_York")).toBe("2026-11-02T14:30:00.000Z");
+  });
+
+  it("gives the same answer as before for UTC", () => {
+    for (const at of [MON_10, FRI_1630, SAT_NOON]) {
+      expect(computeDueTimes(business, "normal", at, "UTC")).toEqual(computeDueTimes(business, "normal", at));
+    }
+    expect(addBusinessMinutes(MON_10, 480).toISOString()).toBe("2026-11-03T10:00:00.000Z");
+    expect(addBusinessMinutes(MON_10, 420).toISOString()).toBe("2026-11-02T17:00:00.000Z");
+  });
+
+  it("ignores the time zone when every hour counts", () => {
+    expect(computeDueTimes(calendar, "normal", MON_10, "Asia/Kolkata")).toEqual(computeDueTimes(calendar, "normal", MON_10));
+  });
+});

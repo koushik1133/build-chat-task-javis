@@ -156,6 +156,25 @@ export async function adjustPoints(dataId: string, contactId: string, delta: num
   }
 }
 
+/**
+ * Take back points a purchase earned, once per ref. Points the customer has already spent cannot be taken: what is left
+ * is taken and that settles it, so a repeat never tries for the rest.
+ */
+export async function takeBackPoints(dataId: string, contactId: string, points: number, ref: { refKind: string; refId: string }, note: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    const account = await getAccount(dataId, contactId);
+    const take = Math.min(Math.trunc(points), account?.balance ?? 0);
+    if (!account || take <= 0) return;
+    try {
+      await postDelta(LOYALTY_CFG, dataId, account.id, -take, { kind: "adjust", refKind: ref.refKind, refId: ref.refId, note });
+      return;
+    } catch (err) {
+      // Some were spent just now: look again.
+      if (!(err instanceof InsufficientBalanceError) || attempt >= 4) throw err;
+    }
+  }
+}
+
 export interface LedgerEntryDTO { id: string; kind: LoyaltyKind; points: number; balance_after: number; ref_kind: string | null; ref_id: string | null; note: string | null; created_at: string }
 export async function listLedger(dataId: string, accountId: string, limit = 50): Promise<LedgerEntryDTO[]> {
   const rows = await query<{ id: string; kind: LoyaltyKind; points: string | number; balance_after: string | number; ref_kind: string | null; ref_id: string | null; note: string | null; created_at: string | Date }>(

@@ -75,15 +75,11 @@ export interface MemberOption {
   label: string;
 }
 
-/** Team members (user ids) for assignee / owner pickers; silently empty when the caller lacks the team area. */
+/** The people work can be given to, for assignee and owner pickers. */
 export async function loadMemberOptions(selfId?: string | null): Promise<MemberOption[]> {
   try {
-    const d = await jsonFetch<{ members: Array<{ userId: string | null; email: string | null; role: string; isSelf: boolean }> }>("/api/team");
-    const out: MemberOption[] = [];
-    for (const m of d.members) {
-      if (!m.userId) continue;
-      out.push({ id: m.userId, label: m.isSelf ? `Me${m.email ? ` (${m.email})` : ""}` : (m.email ?? `${m.role} · ${m.userId.slice(0, 8)}`) });
-    }
+    const d = await jsonFetch<{ assignees: Array<{ userId: string; label: string; isSelf: boolean }> }>("/api/team/assignees");
+    const out: MemberOption[] = d.assignees.map((m) => ({ id: m.userId, label: m.isSelf ? `Me (${m.label})` : m.label }));
     if (selfId && !out.some((o) => o.id === selfId)) out.unshift({ id: selfId, label: "Me" });
     return out;
   } catch {
@@ -91,7 +87,8 @@ export async function loadMemberOptions(selfId?: string | null): Promise<MemberO
   }
 }
 
+/** Somebody who has left the workspace is no longer in the list. */
 export function memberLabel(options: MemberOption[], id: string | null | undefined): string {
   if (!id) return "Unassigned";
-  return options.find((o) => o.id === id)?.label ?? "A teammate"; // names are hidden from roles that cannot see the team
+  return options.find((o) => o.id === id)?.label ?? "A teammate";
 }

@@ -17,6 +17,10 @@ export interface BillingSettings {
   default_terms_days: number;
   /** Reminder offsets in days relative to the due date (negative = before). */
   dunning_schedule: number[];
+  /** Remind customers who have not answered a quote. Off until the business turns it on. */
+  quote_followups_enabled: boolean;
+  /** Days after a quote was sent on which to remind the customer. */
+  quote_followup_days: number[];
   quote_prefix: string;
   invoice_prefix: string;
   credit_note_prefix: string;
@@ -26,6 +30,11 @@ export interface BillingSettings {
 
 export const DEFAULT_DUNNING_SCHEDULE: readonly number[] = [-3, 0, 7, 14, 30];
 
+export const DEFAULT_QUOTE_FOLLOWUP_DAYS: readonly number[] = [3, 7];
+/** The latest day a follow-up can be set to, and how many there can be. */
+export const MAX_FOLLOWUP_DAY = 60;
+export const MAX_FOLLOWUPS = 5;
+
 export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
   tax_id_label: null,
   tax_number: null,
@@ -33,6 +42,8 @@ export const DEFAULT_BILLING_SETTINGS: BillingSettings = {
   tax_rounding: "per_line",
   default_terms_days: 14,
   dunning_schedule: [...DEFAULT_DUNNING_SCHEDULE],
+  quote_followups_enabled: false,
+  quote_followup_days: [...DEFAULT_QUOTE_FOLLOWUP_DAYS],
   quote_prefix: "Q",
   invoice_prefix: "INV",
   credit_note_prefix: "CN",
@@ -55,6 +66,9 @@ export function toBillingSettings(raw: Record<string, unknown>): BillingSettings
   const sched = Array.isArray(raw.dunning_schedule)
     ? Array.from(new Set(raw.dunning_schedule.map(Number).filter((n) => Number.isInteger(n) && n >= -60 && n <= 365))).sort((a, b) => a - b)
     : null;
+  const followups = Array.isArray(raw.quote_followup_days)
+    ? Array.from(new Set(raw.quote_followup_days.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= MAX_FOLLOWUP_DAY))).sort((a, b) => a - b).slice(0, MAX_FOLLOWUPS)
+    : null;
   const terms = Number(raw.default_terms_days);
   const rc = typeof raw.reporting_currency === "string" ? raw.reporting_currency.toUpperCase() : null;
   return {
@@ -64,6 +78,8 @@ export function toBillingSettings(raw: Record<string, unknown>): BillingSettings
     tax_rounding: raw.tax_rounding === "per_total" ? "per_total" : "per_line",
     default_terms_days: Number.isInteger(terms) && terms >= 0 && terms <= 365 ? terms : DEFAULT_BILLING_SETTINGS.default_terms_days,
     dunning_schedule: sched && sched.length > 0 ? sched : [...DEFAULT_DUNNING_SCHEDULE],
+    quote_followups_enabled: raw.quote_followups_enabled === true,
+    quote_followup_days: followups && followups.length > 0 ? followups : [...DEFAULT_QUOTE_FOLLOWUP_DAYS],
     quote_prefix: prefix(raw.quote_prefix, "Q"),
     invoice_prefix: prefix(raw.invoice_prefix, "INV"),
     credit_note_prefix: prefix(raw.credit_note_prefix, "CN"),
@@ -78,6 +94,7 @@ export async function getBillingSettings(dataId: string): Promise<BillingSetting
 
 const KEYS: ReadonlyArray<keyof BillingSettings> = [
   "tax_id_label", "tax_number", "prices_include_tax", "tax_rounding", "default_terms_days", "dunning_schedule",
+  "quote_followups_enabled", "quote_followup_days",
   "quote_prefix", "invoice_prefix", "credit_note_prefix", "reporting_currency",
 ];
 

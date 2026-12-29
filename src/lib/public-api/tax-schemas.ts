@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { ListQuery } from "./schemas";
+import { CalendarDate } from "@/lib/validation/calendar-date";
 
 /** API v1 schemas for tax compliance (Phase 11). */
 
 export const TaxReportQuery = z.object({
   regime: z.enum(["india_gst", "eu_vat", "uk_vat", "us_sales"]).optional().describe("Defaults to the workspace tax profile regime"),
-  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Period start (YYYY-MM-DD)"),
-  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Period end (YYYY-MM-DD)"),
+  from: CalendarDate.describe("Period start (YYYY-MM-DD)"),
+  to: CalendarDate.describe("Period end (YYYY-MM-DD)"),
 });
 
 export const TaxReport = z.object({
