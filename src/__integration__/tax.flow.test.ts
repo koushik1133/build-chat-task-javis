@@ -182,7 +182,7 @@ describeDb("tax compliance flow", () => {
 
     const { resolveDocumentTax } = await import("@/lib/tax-compliance/document");
     const on = async (day: string) =>
-      (await resolveDocumentTax(org.dataId, [{ description: "Desk", qty: 1, unit_minor: 10_000, tax_rate_id: rate }], { contactId: buyer, shipTo: { state: "CA" }, docDate: new Date(day) }))?.meta.vat_category;
+      (await resolveDocumentTax(org.dataId, [{ description: "Desk", qty: 1, unit_minor: 10_000, tax_rate_bp: 725, tax_rate_id: rate }], { contactId: buyer, shipTo: { state: "CA" }, docDate: new Date(day) }))?.meta.vat_category;
     expect(await on("2026-01-31T18:00:00-08:00")).toBe("E");
     expect(await on("2026-02-02T10:00:00-08:00")).toBe("S");
   });

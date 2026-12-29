@@ -195,7 +195,8 @@ describeDb("workspace payment accounts", () => {
     const { setBookkeeping } = await import("@/lib/ledger/accounts");
     await setBookkeeping(A.dataId, { enabled: true, base_currency: "USD", start_date: "2020-01-01" });
   });
-  beforeEach(() => {
+  beforeEach(async () => {
+    (await import("@/lib/request-limits")).resetRateLimits();
     calls = [];
     next = {};
     sessionSecurity.lastAuthAt = Date.now();

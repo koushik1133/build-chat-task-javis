@@ -45,11 +45,11 @@ interface OrderRow extends DocRow {
 }
 
 /** Read every row in pages by id. True when there were more than the report reads. */
-async function eachPage<T extends { id: string }>(read: (after: string) => Promise<T[]>, use: (rows: T[]) => Promise<void>): Promise<boolean> {
+async function eachPage<T extends { id: string }>(read: (after: string) => Promise<T[]>, handle: (rows: T[]) => Promise<void>): Promise<boolean> {
   let after = "";
   for (let seen = 0; seen < MAX_DOCS; seen += PAGE) {
     const rows = await read(after);
-    if (rows.length > 0) await use(rows);
+    if (rows.length > 0) await handle(rows);
     if (rows.length < PAGE) return false;
     after = rows[rows.length - 1].id;
   }

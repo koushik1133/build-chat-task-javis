@@ -31,8 +31,9 @@ const ALLOWED: ReadonlySet<string> = new Set([
   "POST recruiting/applications/[id]/scorecards", "POST recruiting/applications/[id]/summary",
   // Permission depends on what is in the request, and is checked once it is read.
   "POST attachments", "DELETE attachments/[id]", "POST contracts/[id]/approvals", "PUT payment-plans/rules", "DELETE payment-plans/rules", "POST reputation/sources/[id]",
+  "POST import/guided", "POST import/preview", "POST import/run",
   // Work something out and save nothing.
-  "POST manufacturing/planner", "POST marketing/preview", "POST optimize/pricing", "POST pos/sales/quote", "POST tax/validate",
+  "POST inventory/labels", "POST manufacturing/planner", "POST marketing/preview", "POST optimize/pricing", "POST pos/sales/quote", "POST tax/validate",
 ]);
 
 const routes = import.meta.glob<Record<string, unknown>>("../app/api/**/route.ts");

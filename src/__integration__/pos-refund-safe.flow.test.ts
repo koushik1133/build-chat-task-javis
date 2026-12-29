@@ -50,6 +50,7 @@ describeDb("till refunds that go wrong", () => {
     await api(s.POST, "/api/pos/sessions", { json: { register_id: registerId, opening_float_minor: 10_000 }, expect: 201 });
   });
   beforeEach(async () => {
+    (await import("@/lib/request-limits")).resetRateLimits();
     const { issueGiftCard } = await import("@/lib/engagement/giftcards");
     const c = await issueGiftCard(org.dataId, { amountMinor: 2000, currency: "USD", issuedVia: "manual" });
     card = { id: c.card.id, code: c.code as string };

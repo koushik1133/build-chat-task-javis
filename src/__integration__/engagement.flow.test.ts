@@ -143,7 +143,7 @@ describeDb("engagement flow", () => {
 
     const { refundGiftCardPayment } = await import("@/lib/engagement/giftcards");
     const led = await sqlOne<{ id: string }>(`SELECT id FROM gift_card_ledger WHERE gift_card_id = $1 AND kind = 'redeem'`, [issued.body.gift_card.id]);
-    await refundGiftCardPayment(org.dataId, led!.id, 1000, o!.invoice_id);
+    await refundGiftCardPayment(org.dataId, led!.id, 1000, o!.invoice_id, 0, async () => undefined);
     const after = await sqlOne<{ balance_minor: string; status: string }>(`SELECT balance_minor, status FROM gift_cards WHERE id = $1`, [issued.body.gift_card.id]);
     expect(Number(after!.balance_minor)).toBe(1000);
     expect(after!.status).toBe("active");

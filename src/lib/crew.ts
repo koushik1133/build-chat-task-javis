@@ -453,7 +453,7 @@ export async function runCrewAction(t: CrewToken, a: CrewAction): Promise<Record
         const line = `[${stamp} ${who}] ${note}`;
         const rows = await onlyTheirs<{ id: string }>("staff_id", Boolean(t.staff_id), t.staff_id, 4, (and, value) =>
           query<{ id: string }>(
-            `UPDATE bookings SET notes = CONCAT(COALESCE(notes, ''), CASE WHEN notes IS NULL OR notes = '' THEN '' ELSE E'\n' END, $3), updated_at = NOW()
+            `UPDATE bookings SET notes = CONCAT(COALESCE(notes, ''), CASE WHEN notes IS NULL OR notes = '' THEN '' ELSE E'\n' END, $3::text), updated_at = NOW()
               WHERE id = $1 AND user_id = $2${and} RETURNING id`,
             [a.bookingId, dataId, line, ...value]
           )
