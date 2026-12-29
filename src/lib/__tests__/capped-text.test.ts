@@ -29,7 +29,8 @@ describe("readCappedText", () => {
     const { init, seen } = chunked(Array.from({ length: 100 }, () => new Uint8Array(1000)));
     expect(await readCappedText(new Request(url, init), 5000)).toBeNull();
     expect(seen.pulled).toBeLessThan(20);
-    expect(seen.cancelled).toBe(true);
+    // Newer Node versions pass the cancel on to the source a moment after the read is refused.
+    await vi.waitFor(() => expect(seen.cancelled).toBe(true));
   });
 
   it("decodes characters split across chunks, and accepts a body exactly at the limit", async () => {
